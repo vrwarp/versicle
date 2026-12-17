@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { type ReactNode } from 'react';
 import { LibraryView } from './LibraryView';
+import { LIBRARY_PAGE_SIZE, resetLibraryPagingForTests } from './libraryPaging';
 import { usePreferencesStore } from '@store/usePreferencesStore';
 import { useLibraryStore, useBookStore } from '@store/useLibraryStore';
 import { useToastStore } from '@store/useToastStore';
@@ -630,3 +631,198 @@ describe('regression: single import/restore progress indicators and non-overlapp
     });
 });
 
+/**
+ * perf: the shelf used to mount one BookCard (cover, dropdown menu, resume
+ * badge) per book on the first library render — the tail of every launch. For
+ * a 3,000-book library that was several seconds of main-thread work, plus the
+ * layout of ~120k DOM nodes, before the first card painted, all of it still
+ * behind the boot screen. Only one page is mounted now; the rest page in as
+ * the sentinel scrolls into range (the Drive shelf's pattern).
+ */
+describe('regression: the shelf mounts one page of books, not the whole library', () => {
+    interface FakeObserver {
+        callback: IntersectionObserverCallback;
+        targets: Element[];
+    }
+    /** Live fake observers, so a test decides exactly what "scrolls into view". */
+    const observers: FakeObserver[] = [];
+
+    class FakeIntersectionObserver implements IntersectionObserver {
+        readonly root = null;
+        readonly rootMargin = '';
+        readonly thresholds: readonly number[] = [];
+        private readonly entry: FakeObserver;
+
+        constructor(callback: IntersectionObserverCallback) {
+            this.entry = { callback, targets: [] };
+            observers.push(this.entry);
+        }
+        observe(el: Element): void {
+            this.entry.targets.push(el);
+        }
+        unobserve(el: Element): void {
+            this.entry.targets = this.entry.targets.filter((t) => t !== el);
+        }
+        disconnect(): void {
+            const i = observers.indexOf(this.entry);
+            if (i >= 0) observers.splice(i, 1);
+        }
+        takeRecords(): IntersectionObserverEntry[] {
+            return [];
+        }
+    }
+
+    /** Report the sentinel as intersecting to whoever is observing it. */
+    const scrollSentinelIntoView = () => {
+        act(() => {
+            for (const observer of observers.slice()) {
+                const hits = observer.targets.filter(
+                    (el) => el.getAttribute('data-testid') === 'library-scroll-sentinel',
+                );
+                if (hits.length === 0) continue;
+                observer.callback(
+                    hits.map((target) => ({ isIntersecting: true, target }) as IntersectionObserverEntry),
+                    null as unknown as IntersectionObserver,
+                );
+            }
+        });
+    };
+
+    const seedBooks = (count: number) => {
+        const books: Record<string, UserInventoryItem> = {};
+        for (let i = 0; i < count; i++) {
+            const id = `book-${String(i).padStart(4, '0')}`;
+            books[id] = {
+                bookId: id,
+                title: `Title ${String(i).padStart(4, '0')}`,
+                author: `Author ${i}`,
+                addedAt: 1000 + i,
+                lastInteraction: 1000 + i,
+                tags: [],
+                status: 'unread' as const,
+            };
+        }
+        useBookStore.setState({ books });
+        useLibraryStore.setState({ staticMetadata: {}, offloadedBookIds: new Set<string>(), isLoading: false, error: null });
+        usePreferencesStore.setState({ libraryFilterMode: 'all', librarySortOrder: 'title', libraryLayout: 'grid' });
+    };
+
+    const renderShelf = () =>
+        render(
+            <MemoryRouter>
+                <LibraryView />
+            </MemoryRouter>,
+        );
+
+    const cards = () => screen.queryAllByTestId('book-card');
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        observers.length = 0;
+        resetLibraryPagingForTests();
+        vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (useToastStore as unknown as Mock).mockImplementation((selector: any) =>
+            selector ? selector({ showToast: vi.fn() }) : { showToast: vi.fn() },
+        );
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it('mounts one page of a large library and says how much is showing', () => {
+        seedBooks(100);
+        renderShelf();
+
+        expect(cards()).toHaveLength(LIBRARY_PAGE_SIZE);
+        // The page is the HEAD of the sorted list.
+        expect(cards()[0]).toHaveTextContent('Title 0000');
+        expect(cards()[LIBRARY_PAGE_SIZE - 1]).toHaveTextContent(`Title ${String(LIBRARY_PAGE_SIZE - 1).padStart(4, '0')}`);
+        expect(screen.getByTestId('library-scroll-sentinel')).toHaveTextContent(
+            `Showing ${LIBRARY_PAGE_SIZE} of 100 books`,
+        );
+    });
+
+    it('pages the rest in as the sentinel scrolls into range, then retires the sentinel', () => {
+        seedBooks(60);
+        renderShelf();
+
+        scrollSentinelIntoView();
+        expect(cards()).toHaveLength(LIBRARY_PAGE_SIZE * 2);
+        expect(screen.getByTestId('library-scroll-sentinel')).toHaveTextContent(
+            `Showing ${LIBRARY_PAGE_SIZE * 2} of 60 books`,
+        );
+
+        scrollSentinelIntoView();
+        expect(cards()).toHaveLength(60);
+        expect(screen.queryByTestId('library-scroll-sentinel')).not.toBeInTheDocument();
+    });
+
+    it('shows no sentinel for a library that fits on one page', () => {
+        seedBooks(LIBRARY_PAGE_SIZE);
+        renderShelf();
+
+        expect(cards()).toHaveLength(LIBRARY_PAGE_SIZE);
+        expect(screen.queryByTestId('library-scroll-sentinel')).not.toBeInTheDocument();
+    });
+
+    it('still counts, filters and sorts over the WHOLE library', () => {
+        seedBooks(100);
+        usePreferencesStore.setState({ librarySortOrder: 'recent' });
+        renderShelf();
+
+        // 'recent' = addedAt descending, so the page starts at the LAST book
+        // seeded — one that is far outside the first page in title order.
+        expect(cards()[0]).toHaveTextContent('Title 0099');
+        expect(screen.getByTestId('library-scroll-sentinel')).toHaveTextContent('of 100 books');
+    });
+
+    it('starts back at page one when the sort order changes', () => {
+        seedBooks(100);
+        renderShelf();
+        scrollSentinelIntoView();
+        expect(cards()).toHaveLength(LIBRARY_PAGE_SIZE * 2);
+
+        fireEvent.change(screen.getByTestId('sort-select'), { target: { value: 'recent' } });
+
+        expect(cards()).toHaveLength(LIBRARY_PAGE_SIZE);
+        expect(cards()[0]).toHaveTextContent('Title 0099');
+    });
+
+    it('comes back from the reader as deep as it was left', () => {
+        seedBooks(100);
+        const first = renderShelf();
+        scrollSentinelIntoView();
+        scrollSentinelIntoView();
+        expect(cards()).toHaveLength(LIBRARY_PAGE_SIZE * 3);
+
+        // Opening a book unmounts the shelf; back navigation remounts it, and
+        // the browser restores a scroll position the rows must exist for.
+        first.unmount();
+        renderShelf();
+
+        expect(cards()).toHaveLength(LIBRARY_PAGE_SIZE * 3);
+    });
+
+    it('pages the list layout too', () => {
+        seedBooks(60);
+        usePreferencesStore.setState({ libraryLayout: 'list' });
+        const { container } = renderShelf();
+        const rows = () => container.querySelectorAll('[data-testid^="book-list-item-"]');
+
+        expect(rows()).toHaveLength(LIBRARY_PAGE_SIZE);
+        scrollSentinelIntoView();
+        expect(rows()).toHaveLength(LIBRARY_PAGE_SIZE * 2);
+    });
+
+    it('mounts everything where IntersectionObserver does not exist (nothing could page the rest in)', () => {
+        vi.unstubAllGlobals();
+        expect(typeof IntersectionObserver).toBe('undefined');
+        seedBooks(60);
+        renderShelf();
+
+        expect(cards()).toHaveLength(60);
+        expect(screen.queryByTestId('library-scroll-sentinel')).not.toBeInTheDocument();
+    });
+});
