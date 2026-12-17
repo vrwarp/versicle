@@ -2,7 +2,8 @@
  * Row schemas for the CACHE domain stores (`cache_render_metrics`,
  * `cache_audio_blobs`, `cache_session_state`, `cache_tts_preparation`,
  * `cache_table_images`, `cache_search_text`, `cache_embeddings`,
- * `cache_embed_jobs`, `cache_query_embeddings`, `cache_drive_previews`).
+ * `cache_embed_jobs`, `cache_query_embeddings`, `cache_drive_previews`,
+ * `cache_book_index`).
  *
  * See rows/static.ts for the shared posture (loose envelope, strict
  * required keys, `z.custom` binaries, ingress-only validation) and for why
@@ -17,7 +18,7 @@ import type {
   CitationMarker,
 } from '~types/cache';
 import type { TTSQueueItem, Timepoint } from '~types/tts';
-import { binaryValueSchema } from './static';
+import { binaryValueSchema, staticManifestRowSchema, type StaticManifestRow } from './static';
 
 /** `cache_render_metrics` row (key: bookId). */
 export const cacheRenderMetricsRowSchema = z.looseObject({
@@ -377,6 +378,47 @@ export type CacheDrivePreviewRow = {
   coverType?: string;
 };
 
+/**
+ * `cache_book_index` row (key: bookId) — the boot-path projection of one
+ * `static_manifests` row: every manifest field EXCEPT the cover bytes, plus
+ * `hasCover`.
+ *
+ * Why it exists: IndexedDB cannot project fields, so reading a manifest row
+ * always reads (and structured-clone deserializes) its cover thumbnail — up to
+ * ~100 KB. Hydrating the library from `static_manifests` therefore cost one
+ * cover per book on EVERY launch (~150 MB for a 3,000-book library). This
+ * store holds the same metadata at ~1 KB per book, so the boot read is a few
+ * megabytes regardless of how many covers the library has.
+ *
+ * Derived and rebuildable: `repos/bookContent` writes it in the SAME
+ * transaction as every manifest write/delete, and `listBookIndex` reconciles
+ * its key set against `static_manifests` on read (missing rows are rebuilt
+ * from the manifest, orphans dropped) — so a database upgraded from before
+ * the store existed, or one whose cache stores were cleared, heals itself.
+ *
+ * @public C1 row contract: no parse call site (the rows are written and read
+ * only by repos/bookContent) — kept exported as the drift-guard anchor
+ * (`_BookIndexSchemaMatches` below pins it).
+ */
+export const cacheBookIndexRowSchema = staticManifestRowSchema
+  .omit({ coverBlob: true })
+  .extend({ hasCover: z.boolean() });
+export type CacheBookIndexRow = Omit<StaticManifestRow, 'coverBlob'> & {
+  /** Whether the manifest row carries a cover thumbnail. */
+  hasCover: boolean;
+};
+
+/**
+ * Project a manifest row onto its `cache_book_index` row. The ONE place the
+ * projection is defined (every writer in repos/bookContent goes through it).
+ * Unknown fields written by other builds pass through, like the loose
+ * envelope they came from.
+ */
+export function toBookIndexRow(manifest: StaticManifestRow): CacheBookIndexRow {
+  const { coverBlob, ...lean } = manifest;
+  return { ...lean, hasCover: !!coverBlob };
+}
+
 // ── Compile-time drift guards (see rows/static.ts for the pattern) ────────
 type _MetricsSchemaMatches = z.infer<typeof cacheRenderMetricsRowSchema> extends CacheRenderMetricsRow ? true : never;
 type _AudioSchemaMatches = z.infer<typeof cacheAudioBlobRowSchema> extends CacheAudioBlobRow ? true : never;
@@ -389,6 +431,7 @@ type _EmbeddingsSchemaMatches = z.infer<typeof cacheEmbeddingsRowSchema> extends
 type _EmbedJobsSchemaMatches = z.infer<typeof cacheEmbedJobsRowSchema> extends CacheEmbedJobsRow ? true : never;
 type _QueryEmbeddingsSchemaMatches = z.infer<typeof cacheQueryEmbeddingsRowSchema> extends CacheQueryEmbeddingsRow ? true : never;
 type _DrivePreviewSchemaMatches = z.infer<typeof cacheDrivePreviewRowSchema> extends CacheDrivePreviewRow ? true : never;
+type _BookIndexSchemaMatches = z.infer<typeof cacheBookIndexRowSchema> extends CacheBookIndexRow ? true : never;
 type _AudioRound = CacheAudioBlobRow extends CacheAudioBlob ? true : never;
 type _SessionRound = CacheSessionStateRow extends CacheSessionState ? true : never;
 type _PrepRound = CacheTtsPreparationRow extends CacheTtsPreparation ? true : never;
@@ -404,10 +447,11 @@ const _schemaChecks: [
   _EmbedJobsSchemaMatches,
   _QueryEmbeddingsSchemaMatches,
   _DrivePreviewSchemaMatches,
+  _BookIndexSchemaMatches,
   _AudioRound,
   _SessionRound,
   _PrepRound,
-] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
 void _schemaChecks;
 
 function _rowTypeDriftGuard(

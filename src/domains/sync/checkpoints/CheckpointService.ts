@@ -78,10 +78,12 @@ export class CheckpointService {
    * Returns the new checkpoint ID if created, or null if skipped.
    */
   static async createAutomaticCheckpoint(trigger: string, intervalMs: number): Promise<number | null> {
-    const lastCheckpoint = await checkpoints.latestByTrigger(trigger);
+    // Index-only read: every checkpoint row carries a full copy of the
+    // document, and this runs on every sync connect.
+    const lastTimestamp = await checkpoints.latestTimestampByTrigger(trigger);
 
-    if (lastCheckpoint) {
-      const timeSinceLast = Date.now() - lastCheckpoint.timestamp;
+    if (lastTimestamp !== undefined) {
+      const timeSinceLast = Date.now() - lastTimestamp;
       if (timeSinceLast < intervalMs) {
         return null; // Skip checkpoint
       }
@@ -221,9 +223,22 @@ export class CheckpointService {
 
   /**
    * Retrieves all available checkpoints, sorted by timestamp descending.
+   *
+   * Reads every row INCLUDING its document copy — for the Recovery panel,
+   * which the user opens deliberately. Never call it on the boot path: use
+   * {@link listExpiredCheckpointIds} (or another index-only read) instead.
    */
   static async listCheckpoints(): Promise<SyncCheckpoint[]> {
     return checkpoints.list();
+  }
+
+  /**
+   * Ids of the checkpoints with the given trigger that are older than
+   * `maxAgeMs` (the boot interceptor's zombie sweep). Index-only: no
+   * checkpoint row is read.
+   */
+  static async listExpiredCheckpointIds(trigger: string, maxAgeMs: number): Promise<number[]> {
+    return checkpoints.idsByTriggerOlderThan(trigger, Date.now() - maxAgeMs);
   }
 
   /**

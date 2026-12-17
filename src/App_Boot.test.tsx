@@ -39,7 +39,7 @@ const h = vi.hoisted(() => {
     touchDevice: vi.fn(),
     syncInitialize: vi.fn(),
     restoreCheckpoint: vi.fn(),
-    listCheckpoints: vi.fn(),
+    listExpiredCheckpointIds: vi.fn(),
     deleteCheckpoint: vi.fn(),
     repairCoverBlobs: vi.fn(),
     shouldAutoSync: vi.fn(),
@@ -90,7 +90,7 @@ vi.mock('./app/sync/createSync', () => ({
 vi.mock('./domains/sync/checkpoints/CheckpointService', () => ({
   CheckpointService: {
     restoreCheckpoint: h.restoreCheckpoint,
-    listCheckpoints: h.listCheckpoints,
+    listExpiredCheckpointIds: h.listExpiredCheckpointIds,
     deleteCheckpoint: h.deleteCheckpoint,
   },
 }));
@@ -225,7 +225,7 @@ function resetBootMocks() {
   h.syncInitialize.mockReturnValue(new Promise(() => {})); // never resolves — boot must not block on sync
   h.restoreCheckpoint.mockReturnValue(new Promise(() => {})); // restore reloads the page; never resolves in tests
   h.applyStagedSwap.mockReturnValue(new Promise(() => {})); // apply reloads the page; never resolves in tests
-  h.listCheckpoints.mockResolvedValue([]);
+  h.listExpiredCheckpointIds.mockResolvedValue([]);
   h.deleteCheckpoint.mockResolvedValue(undefined);
   h.shouldAutoSync.mockResolvedValue(false);
   h.scanAndIndex.mockResolvedValue(undefined);
@@ -288,15 +288,12 @@ describe('boot: post-wipe first boot', () => {
 });
 
 describe('boot: zombie checkpoint GC (standard boot only)', () => {
-  it('prunes pre-migration checkpoints older than 7 days, keeps recent and manual ones', async () => {
+  it('prunes the pre-migration checkpoints the index reports as older than 7 days', async () => {
     h.books = { b1: { id: 'b1' } };
-    const now = Date.now();
-    const EIGHT_DAYS = 8 * 24 * 60 * 60 * 1000;
-    h.listCheckpoints.mockResolvedValue([
-      { id: 7, trigger: 'pre-migration', timestamp: now - EIGHT_DAYS },
-      { id: 8, trigger: 'pre-migration', timestamp: now - 1000 },
-      { id: 9, trigger: 'manual', timestamp: now - EIGHT_DAYS },
-    ]);
+    // The interceptor asks the checkpoint INDEX which pre-migration backups
+    // have expired — it must never list the rows themselves (each embeds a
+    // full copy of the CRDT document).
+    h.listExpiredCheckpointIds.mockResolvedValue([7]);
 
     render(<App />);
 
@@ -311,6 +308,7 @@ describe('boot: zombie checkpoint GC (standard boot only)', () => {
       expect(h.deleteCheckpoint).toHaveBeenCalledWith(7);
     });
     expect(h.deleteCheckpoint).toHaveBeenCalledTimes(1);
+    expect(h.listExpiredCheckpointIds).toHaveBeenCalledWith('pre-migration', 7 * 24 * 60 * 60 * 1000);
   });
 });
 
@@ -346,7 +344,7 @@ describe('boot: migration interceptor — AWAITING_CONFIRMATION', () => {
     // "Do NOT initialize sync" is the entire point of this state.
     expect(h.syncInitialize).not.toHaveBeenCalled();
     // Zombie GC belongs to the standard boot path only.
-    expect(h.listCheckpoints).not.toHaveBeenCalled();
+    expect(h.listExpiredCheckpointIds).not.toHaveBeenCalled();
     expect(h.restoreCheckpoint).not.toHaveBeenCalled();
   });
 });
@@ -378,7 +376,7 @@ describe('boot: migration interceptor — RESTORING_BACKUP', () => {
     });
 
     expect(h.syncInitialize).not.toHaveBeenCalled();
-    expect(h.listCheckpoints).not.toHaveBeenCalled();
+    expect(h.listExpiredCheckpointIds).not.toHaveBeenCalled();
     // The rollback path never raises the confirmation modal.
     expect(screen.queryByTestId('migration-confirm-modal')).not.toBeInTheDocument();
   });
@@ -416,7 +414,7 @@ describe('boot: migration interceptor — STAGED (P4-5 staged swap)', () => {
 
     // The apply arm halts boot exactly like the rollback arm does.
     expect(h.syncInitialize).not.toHaveBeenCalled();
-    expect(h.listCheckpoints).not.toHaveBeenCalled();
+    expect(h.listExpiredCheckpointIds).not.toHaveBeenCalled();
     expect(h.restoreCheckpoint).not.toHaveBeenCalled();
     expect(screen.queryByTestId('migration-confirm-modal')).not.toBeInTheDocument();
   });

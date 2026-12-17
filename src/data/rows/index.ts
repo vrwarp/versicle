@@ -7,7 +7,7 @@
  *               cache_session_state, cache_tts_preparation,
  *               cache_table_images, cache_search_text, cache_embeddings,
  *               cache_embed_jobs, cache_query_embeddings,
- *               cache_drive_previews
+ *               cache_drive_previews, cache_book_index
  *   app.ts    — checkpoints, sync_log (frozen), flight_snapshots, and the
  *               app_metadata schema-evolution envelope
  *   backup.ts — the backup-manifest envelope (untrusted restore ingress)

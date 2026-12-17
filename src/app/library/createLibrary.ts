@@ -60,6 +60,7 @@ export function buildProjectionPort(): LibraryProjectionPort {
   const s = () => useLibraryStore.getState();
   return {
     staticIds: () => new Set(Object.keys(s().staticMetadata)),
+    getStatic: (bookId) => s().staticMetadata[bookId],
     setStatic: (bookId, meta) => s().setStaticMetadata(bookId, meta),
     setStaticMany: (entries) => s().setStaticMetadataMany(entries),
     removeStatic: (bookId) => s().removeStaticMetadata(bookId),

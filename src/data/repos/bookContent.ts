@@ -14,7 +14,15 @@
  * SYNCHRONOUSLY (intra-transaction awaits are WebKit hang trigger #2).
  * Read-modify-write sites read in a plain readonly transaction OUTSIDE the
  * gate first (last-write-wins between read and write).
+ *
+ * The book index (`cache_book_index`): every manifest writer below ALSO
+ * writes the manifest's cover-less projection (`toBookIndexRow`) in the same
+ * transaction, and {@link BookContentRepo.getBookIndexBulk} is the library's
+ * boot read. A new manifest write path must do the same — a missed one is
+ * healed (by key) on the next index read, but would serve stale fields until
+ * the manifest is next rewritten.
  */
+import { unwrap } from 'idb';
 import { getConnection } from '../connection';
 import { write } from '../write-gate';
 import { handleDbError } from '../errors';
@@ -22,10 +30,12 @@ import type {
   StaticManifestRow,
   StaticStructureRow,
 } from '../rows/static';
-import type {
-  CacheRenderMetricsRow,
-  CacheTtsPreparationRow,
-  TableImageRow,
+import {
+  toBookIndexRow,
+  type CacheBookIndexRow,
+  type CacheRenderMetricsRow,
+  type CacheTtsPreparationRow,
+  type TableImageRow,
 } from '../rows/cache';
 import { APP_METADATA_KEYS } from '../rows/app';
 import type { NavigationItem, SectionMetadata } from '~types/book';
@@ -46,6 +56,21 @@ export interface ManifestBundle {
   /** Whether the binary EPUB resource is present locally (false ⇒ offloaded). */
   hasResource: boolean;
 }
+
+/**
+ * The boot-path (bulk) view of one book: the manifest WITHOUT its cover bytes
+ * and without the structure row (see {@link BookContentRepo.getBookIndexBulk}).
+ */
+export interface BookIndexEntry {
+  row: CacheBookIndexRow;
+  /** Whether the binary EPUB resource is present locally (false ⇒ offloaded). */
+  hasResource: boolean;
+}
+
+/** Rows fetched per `getAll` page when reading the book index. */
+const BOOK_INDEX_PAGE_SIZE = 2000;
+/** Manifests read per transaction while (re)building missing index rows. */
+const BOOK_INDEX_REBUILD_CHUNK = 50;
 
 /** The ingestion payload's persisted slice (everything ingest() writes). */
 export interface BookIngestData {
@@ -86,55 +111,115 @@ class BookContentRepo {
   // ── Reads ──────────────────────────────────────────────────────────────
 
   /**
-   * Retrieves the raw static rows for multiple books in a single transaction.
-   * Optimized for bulk hydration by querying specifically requested IDs within one transaction.
-   * Preserves the exact index mapping of the input array.
+   * The library's boot read: the cover-less index row plus local-binary
+   * presence for each requested id (index-aligned; undefined when the book
+   * has no manifest on this device).
+   *
+   * perf: this replaces a per-book `static_manifests` + `static_structure`
+   * read. A manifest row embeds the cover thumbnail and IndexedDB cannot
+   * project fields, so that read pulled every cover (and every stored TOC)
+   * through the IDB bridge on each launch — ~150 MB for a 3,000-book
+   * library. The index rows are ~1 KB each, and presence comes from two
+   * key-only reads (no values cross the bridge at all).
+   *
+   * Self-healing by key: the index is derived data, so its key set is
+   * reconciled against `static_manifests` on every read — manifests without
+   * an index row (the first read after the v32 upgrade, a cleared cache
+   * store) are projected and written back, and rows whose manifest is gone
+   * are dropped. The steady state costs the two key reads.
    */
-  async getManifestBundleBulk(ids: string[]): Promise<(ManifestBundle | undefined)[]> {
+  async getBookIndexBulk(ids: string[]): Promise<(BookIndexEntry | undefined)[]> {
     try {
       if (ids.length === 0) return [];
       const db = await getConnection();
-      const tx = db.transaction(['static_manifests', 'static_resources', 'static_structure'], 'readonly');
+      const tx = db.transaction(['cache_book_index', 'static_manifests', 'static_resources'], 'readonly');
+      const indexStore = tx.objectStore('cache_book_index');
 
-      const manifestStore = tx.objectStore('static_manifests');
-      const resourceStore = tx.objectStore('static_resources');
-      const structureStore = tx.objectStore('static_structure');
+      // Paged so one response never carries the whole library.
+      const readIndexRows = async (): Promise<Map<string, CacheBookIndexRow>> => {
+        const byId = new Map<string, CacheBookIndexRow>();
+        let range: IDBKeyRange | undefined;
+        for (;;) {
+          const page = await indexStore.getAll(range, BOOK_INDEX_PAGE_SIZE);
+          for (const row of page) byId.set(row.bookId, row);
+          if (page.length < BOOK_INDEX_PAGE_SIZE) return byId;
+          range = IDBKeyRange.lowerBound(page[page.length - 1].bookId, true);
+        }
+      };
 
-      // BOLT OPTIMIZATION: Avoid getAll() on large arrays across IDB bridge to prevent serialization OOMs
-      // and use count() instead of getKey() to avoid fetching the key value itself.
-      // FURTHER OPTIMIZATION: Chunk parallel requests to avoid flooding the transaction/microtask queue.
-      const manifests: (StaticManifestRow | undefined)[] = [];
-      const resourceCounts: number[] = [];
-      const structures: (StaticStructureRow | undefined)[] = [];
-      const CHUNK_SIZE = 100;
-
-      for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
-        const chunk = ids.slice(i, i + CHUNK_SIZE);
-        const manifestsPromise = Promise.all(chunk.map(id => manifestStore.get(id)));
-        const resourceCountPromise = Promise.all(chunk.map(id => resourceStore.count(id)));
-        const structuresPromise = Promise.all(chunk.map(id => structureStore.get(id)));
-
-        const [m, r, s] = await Promise.all([manifestsPromise, resourceCountPromise, structuresPromise]);
-        manifests.push(...m);
-        resourceCounts.push(...r);
-        structures.push(...s);
-      }
-
+      // The two presence reads are key-only: nothing but ids crosses the
+      // IDB bridge. All three are issued before the first await so they
+      // share the transaction.
+      const [rows, manifestKeys, resourceKeys] = await Promise.all([
+        readIndexRows(),
+        tx.objectStore('static_manifests').getAllKeys(),
+        tx.objectStore('static_resources').getAllKeys(),
+      ]);
       await tx.done;
 
-      const manifestsMap = new Map<string, ManifestBundle>();
-      manifests.forEach((m, i) => {
-        if (m) {
-          manifestsMap.set(m.bookId, { manifest: m, structure: structures[i], hasResource: resourceCounts[i] > 0 });
-        }
-      });
+      const manifestIds = new Set<string>(manifestKeys);
+      const missing = manifestKeys.filter((id) => !rows.has(id));
+      const orphaned = [...rows.keys()].filter((id) => !manifestIds.has(id));
+      if (missing.length > 0 || orphaned.length > 0) {
+        for (const row of await this.repairBookIndex(missing, orphaned)) rows.set(row.bookId, row);
+        for (const id of orphaned) rows.delete(id);
+      }
 
-      // Map results back preserving index and handling missing records
-      return ids.map((id) => manifestsMap.get(id));
+      const resourceIds = new Set<string>(resourceKeys);
+      return ids.map((id) => {
+        const row = rows.get(id);
+        return row ? { row, hasResource: resourceIds.has(id) } : undefined;
+      });
     } catch (error) {
       handleDbError(error);
     }
     return ids.map(() => undefined);
+  }
+
+  /**
+   * Rebuild the index rows for `missing` manifests and drop `orphaned` ones.
+   * Returns the rebuilt rows. The (cover-carrying) manifests are read in
+   * small chunks OUTSIDE the gate and only their projections are retained.
+   *
+   * The write is add-if-absent: a book ingested or reprocessed between the
+   * read and this write already has a newer index row, and that one must win.
+   */
+  private async repairBookIndex(missing: string[], orphaned: string[]): Promise<CacheBookIndexRow[]> {
+    const db = await getConnection();
+    const rebuilt: CacheBookIndexRow[] = [];
+    for (let i = 0; i < missing.length; i += BOOK_INDEX_REBUILD_CHUNK) {
+      const chunk = missing.slice(i, i + BOOK_INDEX_REBUILD_CHUNK);
+      const tx = db.transaction('static_manifests', 'readonly');
+      const store = tx.objectStore('static_manifests');
+      const manifests = await Promise.all(chunk.map((id) => store.get(id)));
+      await tx.done;
+      for (const manifest of manifests) {
+        if (manifest) rebuilt.push(toBookIndexRow(manifest));
+      }
+    }
+    logger.info(`Book index repair: ${rebuilt.length} row(s) rebuilt, ${orphaned.length} orphan(s) dropped.`);
+
+    try {
+      await write(['cache_book_index'], (tx) => {
+        const store = tx.objectStore('cache_book_index');
+        for (const row of rebuilt) {
+          // Raw request: a ConstraintError (the row appeared meanwhile) must
+          // fail only this add, not abort the whole repair transaction.
+          const request = unwrap(store).add(row);
+          request.onerror = (event) => {
+            if (request.error?.name === 'ConstraintError') {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          };
+        }
+        for (const id of orphaned) store.delete(id);
+      });
+    } catch (error) {
+      // The rows are still correct for THIS read; the next read retries.
+      logger.warn('Book index repair write failed (will retry on next read):', error);
+    }
+    return rebuilt;
   }
 
   /**
@@ -438,7 +523,7 @@ class BookContentRepo {
 
       await write([
         'static_manifests', 'static_resources', 'static_structure',
-        'cache_tts_preparation', 'cache_table_images'
+        'cache_tts_preparation', 'cache_table_images', 'cache_book_index'
       ], (tx) => {
         // populate is SYNCHRONOUS: requests are issued and their promises
         // deliberately silenced — a failed request (e.g. ConstraintError on
@@ -460,6 +545,10 @@ class BookContentRepo {
           silence(resourceStore.add(resourceToStore));
           silence(structureStore.add(data.structure));
         }
+        // The cover-less projection rides every manifest write. Always `put`:
+        // in 'add' mode a duplicate manifest aborts the whole transaction, and
+        // a leftover index row for a manifest-less id must not.
+        silence(tx.objectStore('cache_book_index').put(toBookIndexRow(manifestToStore)));
 
         // User data (overrides, progress, inventory) is handled by Yjs stores exclusively.
 
@@ -498,9 +587,13 @@ class BookContentRepo {
       const oldTableKeys = await db.getAllKeysFromIndex('cache_table_images', 'by_bookId', bookId);
 
       await write([
-        'static_manifests', 'static_structure', 'cache_tts_preparation', 'cache_table_images'
+        'static_manifests', 'static_structure', 'cache_tts_preparation', 'cache_table_images',
+        'cache_book_index'
       ], (tx) => {
-        if (replacement.manifest) tx.objectStore('static_manifests').put(replacement.manifest);
+        if (replacement.manifest) {
+          tx.objectStore('static_manifests').put(replacement.manifest);
+          tx.objectStore('cache_book_index').put(toBookIndexRow(replacement.manifest));
+        }
 
         tx.objectStore('static_structure').put(replacement.structure);
 
@@ -552,9 +645,10 @@ class BookContentRepo {
         'static_manifests', 'static_resources', 'static_structure',
         'cache_render_metrics', 'cache_session_state', 'cache_tts_preparation',
         'cache_table_images', 'cache_search_text',
-        'cache_embeddings', 'cache_embed_jobs'
+        'cache_embeddings', 'cache_embed_jobs', 'cache_book_index'
       ], (tx) => {
         tx.objectStore('static_manifests').delete(id);
+        tx.objectStore('cache_book_index').delete(id);
         tx.objectStore('static_resources').delete(id);
         tx.objectStore('static_structure').delete(id);
         tx.objectStore('cache_render_metrics').delete(id);
@@ -643,9 +737,13 @@ class BookContentRepo {
   async putManifests(rows: StaticManifestRow[]): Promise<void> {
     if (rows.length === 0) return;
     try {
-      await write(['static_manifests'], (tx) => {
+      await write(['static_manifests', 'cache_book_index'], (tx) => {
         const store = tx.objectStore('static_manifests');
-        for (const row of rows) store.put(row);
+        const index = tx.objectStore('cache_book_index');
+        for (const row of rows) {
+          store.put(row);
+          index.put(toBookIndexRow(row));
+        }
       });
     } catch (error) {
       handleDbError(error);

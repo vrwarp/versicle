@@ -77,6 +77,7 @@ const build = (
 
   const projection: LibraryProjectionPort = {
     staticIds: () => new Set(statics.keys()),
+    getStatic: (id) => statics.get(id),
     setStatic: (id, m) => {
       calls.push(`setStatic:${id}`);
       statics.set(id, m);
@@ -331,6 +332,27 @@ describe('LibraryService.hydrate — reading manifests', () => {
     expect(f.statics.get('a')?.title).toBe('Title a');
   });
 
+  it('re-reads a FORCED id through the single-book path, so a bulk row never downgrades it', async () => {
+    // The bulk read is the boot projection: no stored TOC. A forced refresh
+    // REPLACES the projection entry, so it must carry the full view.
+    const toc = [{ id: 't', href: 'h', label: 'L' }];
+    const bulk = vi.fn(async (ids: string[]) => ids.map((id) => meta(id, { title: `Bulk ${id}` })));
+    const f = build({
+      inventory: { a: item('a'), b: item('b') },
+      persistence: {
+        getBookMetadataBulk: bulk,
+        getBookMetadata: async (id) => meta(id, { title: `Full ${id}`, syntheticToc: toc }),
+      },
+    });
+    f.statics.set('a', meta('a', { title: 'Old a', syntheticToc: toc }));
+
+    await f.service.hydrate(['a']);
+
+    expect(f.statics.get('a')).toMatchObject({ title: 'Full a', syntheticToc: toc });
+    // An unforced id still comes from the bulk read.
+    expect(f.statics.get('b')?.title).toBe('Bulk b');
+  });
+
   it('a force list does not force OTHER ids', async () => {
     const f = build({ inventory: { a: item('a'), b: item('b') } });
     f.statics.set('a', meta('a', { title: 'keep me' }));
@@ -517,6 +539,146 @@ describe('LibraryService.hydrate — the offloaded projection', () => {
 
     expect([...f.statics.keys()]).toEqual(['a']);
     expect(f.hasHydratedFlags).toEqual([true]);
+  });
+});
+
+/**
+ * perf: boot hydration is served from the cover-less book index, so its
+ * entries carry no stored TOC — reading every book's structure row (and, with
+ * the manifest, its cover) on every launch is what made boot scale with
+ * library size. The reader is the only consumer of the TOC and reads it at
+ * book-load time; ReaderRoute awaits `ensureFullMetadata` before it mounts.
+ */
+describe('LibraryService.ensureFullMetadata — the per-book extras the boot read leaves out', () => {
+  const toc = [{ id: 't', href: 'h', label: 'L' }];
+  const fullRead = (over: Partial<BookMetadata> = {}) =>
+    vi.fn(async (id: string) => meta(id, { title: `Full ${id}`, syntheticToc: toc, ...over }));
+
+  it('replaces a boot (lean) entry with the single-book view, once', async () => {
+    const getBookMetadata = fullRead();
+    const f = build({ inventory: { a: item('a') }, persistence: { getBookMetadata } });
+    f.statics.set('a', meta('a'));
+    expect(f.service.hasFullMetadata('a')).toBe(false);
+
+    await f.service.ensureFullMetadata('a');
+
+    expect(f.statics.get('a')).toMatchObject({ title: 'Full a', syntheticToc: toc });
+    expect(f.service.hasFullMetadata('a')).toBe(true);
+
+    await f.service.ensureFullMetadata('a');
+    expect(getBookMetadata).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads nothing for an entry that already carries a stored TOC (an import wrote it)', async () => {
+    const getBookMetadata = fullRead();
+    const f = build({ inventory: { a: item('a') }, persistence: { getBookMetadata } });
+    const imported = meta('a', { syntheticToc: toc });
+    f.statics.set('a', imported);
+
+    expect(f.service.hasFullMetadata('a')).toBe(true);
+    await f.service.ensureFullMetadata('a');
+
+    expect(getBookMetadata).not.toHaveBeenCalled();
+    expect(f.statics.get('a')).toBe(imported);
+  });
+
+  it('reads a book with no structure row once, not on every open', async () => {
+    // Its full view legitimately has no TOC — the field cannot be the marker.
+    const getBookMetadata = fullRead({ syntheticToc: undefined });
+    const f = build({ inventory: { a: item('a') }, persistence: { getBookMetadata } });
+    f.statics.set('a', meta('a'));
+
+    await f.service.ensureFullMetadata('a');
+    await f.service.ensureFullMetadata('a');
+
+    expect(getBookMetadata).toHaveBeenCalledTimes(1);
+    expect(f.service.hasFullMetadata('a')).toBe(true);
+  });
+
+  it('re-reads once the entry has been replaced by a lean one', async () => {
+    const getBookMetadata = fullRead({ syntheticToc: undefined });
+    const f = build({ inventory: { a: item('a') }, persistence: { getBookMetadata } });
+    f.statics.set('a', meta('a'));
+    await f.service.ensureFullMetadata('a');
+
+    // Something else (a file replace, a forced bulk refresh) rewrote the entry.
+    f.statics.set('a', meta('a', { title: 'Rewritten' }));
+
+    expect(f.service.hasFullMetadata('a')).toBe(false);
+    await f.service.ensureFullMetadata('a');
+    expect(getBookMetadata).toHaveBeenCalledTimes(2);
+  });
+
+  it('never resurrects: a book outside the inventory is not even read (I-2)', async () => {
+    const getBookMetadata = fullRead();
+    const f = build({ inventory: {}, persistence: { getBookMetadata } });
+
+    await f.service.ensureFullMetadata('gone');
+
+    expect(getBookMetadata).not.toHaveBeenCalled();
+    expect(f.statics.has('gone')).toBe(false);
+  });
+
+  it('never resurrects: a book deleted while the read was in flight is not written (I-2)', async () => {
+    const inventory = { a: item('a') } as Record<string, UserInventoryItem>;
+    const f = build({
+      inventory,
+      persistence: {
+        getBookMetadata: async (id) => {
+          delete inventory[id];
+          return meta(id, { syntheticToc: toc });
+        },
+      },
+    });
+
+    await f.service.ensureFullMetadata('a');
+
+    expect(f.statics.has('a')).toBe(false);
+  });
+
+  it('leaves a ghost book (no local manifest) alone', async () => {
+    const f = build({ inventory: { a: item('a') }, persistence: { getBookMetadata: async () => undefined } });
+
+    await f.service.ensureFullMetadata('a');
+
+    expect(f.statics.has('a')).toBe(false);
+    expect(f.service.hasFullMetadata('a')).toBe(false);
+  });
+
+  it('loses to an entry written while the read was in flight (compare-and-set)', async () => {
+    const reprocessed = meta('a', { title: 'Reprocessed', syntheticToc: toc });
+    const midRead: { publish: (id: string) => void } = { publish: () => undefined };
+    const f = build({
+      inventory: { a: item('a') },
+      persistence: {
+        getBookMetadata: async (id) => {
+          // A reprocess finished and published its (newer) view mid-read.
+          midRead.publish(id);
+          return meta(id, { title: 'Stale read', syntheticToc: toc });
+        },
+      },
+    });
+    midRead.publish = (id) => f.statics.set(id, reprocessed);
+    f.statics.set('a', meta('a'));
+
+    await f.service.ensureFullMetadata('a');
+
+    expect(f.statics.get('a')).toBe(reprocessed);
+  });
+
+  it('does not queue behind the per-book mutex (a background reingest holds it for the whole job)', async () => {
+    const run = vi.fn(<T,>(_key: string, fn: () => Promise<T>) => fn());
+    const f = build({
+      inventory: { a: item('a') },
+      persistence: { getBookMetadata: fullRead() },
+      deps: { mutex: { run } as unknown as LibraryServiceDeps['mutex'] },
+    });
+    f.statics.set('a', meta('a'));
+
+    await f.service.ensureFullMetadata('a');
+
+    expect(run).not.toHaveBeenCalled();
+    expect(f.service.hasFullMetadata('a')).toBe(true);
   });
 });
 

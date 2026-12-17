@@ -44,6 +44,7 @@ import type {
 } from './rows/static';
 import type {
   CacheAudioBlobRow,
+  CacheBookIndexRow,
   CacheDrivePreviewRow,
   CacheEmbedJobsRow,
   CacheEmbeddingsRow,
@@ -80,10 +81,11 @@ export const DB_NAME = 'EpubLibraryDB';
  * documents its own step: v26 `cache_search_text`, v27 `cache_embeddings` +
  * `cache_embed_jobs`, v28 a one-time clear of those two for the
  * embedding-model switch, v29/v30 `cache_query_embeddings`, v31
- * `cache_drive_previews`. The `sync_log` / SW legacy-`books` cover-fallback
- * cleanup has not shipped in any bump yet.
+ * `cache_drive_previews`, v32 `cache_book_index` + the checkpoints
+ * `by_trigger_timestamp` index. The `sync_log` / SW legacy-`books`
+ * cover-fallback cleanup has not shipped in any bump yet.
  */
-export const DB_VERSION = 31;
+export const DB_VERSION = 32;
 
 /**
  * Interface defining the schema for the IndexedDB database.
@@ -171,6 +173,14 @@ export interface EpubLibraryDB extends DBSchema {
       by_lastAccessed: number;
     };
   };
+  /** v32: the boot-path projection of `static_manifests` (keyPath bookId) —
+   *  each manifest minus its cover bytes, so hydrating the library never
+   *  reads one thumbnail per book. Written with every manifest write and
+   *  reconciled on read (repos/bookContent `listBookIndex`); rebuildable. */
+  cache_book_index: {
+    key: string;
+    value: CacheBookIndexRow;
+  };
 
   // --- DOMAIN 3: APP (Sync Infrastructure + Schema Evolution) ---
   checkpoints: {
@@ -178,6 +188,10 @@ export interface EpubLibraryDB extends DBSchema {
     value: SyncCheckpointRow;
     indexes: {
       by_timestamp: number;
+      /** v32: `[trigger, timestamp]` — answers "newest/oldest checkpoint of
+       *  a trigger" from index keys alone, without reading a row (each row
+       *  carries a full copy of the CRDT document). */
+      by_trigger_timestamp: [string, number];
     };
   };
   sync_log: {
@@ -471,6 +485,36 @@ function migrateToV31(
 }
 
 /**
+ * The v32 step (large-library boot):
+ *
+ *  1. Create the EMPTY `cache_book_index` store (keyPath bookId) — the
+ *     cover-less projection of `static_manifests` the library hydrates from.
+ *     Nothing is copied here: the first `listBookIndex` read after the
+ *     upgrade rebuilds it from the manifests OUTSIDE the versionchange
+ *     transaction (a failed or interrupted rebuild just runs again).
+ *  2. Add the `by_trigger_timestamp` index to `checkpoints`. Every checkpoint
+ *     row embeds a full copy of the CRDT document, and the two boot-adjacent
+ *     lookups (newest checkpoint of a trigger, expired pre-migration backups)
+ *     used to `getAll()` the store to answer from two scalar fields.
+ *
+ * Purely additive and guarded by `contains()`; nothing user-authored is read
+ * or rewritten. On an older build the missing store only means the next
+ * newer build rebuilds it.
+ */
+function migrateToV32(
+  db: IDBPDatabase<EpubLibraryDB>,
+  tx: UpgradeTransaction,
+): void {
+  if (!db.objectStoreNames.contains('cache_book_index')) {
+    db.createObjectStore('cache_book_index', { keyPath: 'bookId' });
+  }
+  const checkpoints = tx.objectStore('checkpoints');
+  if (!checkpoints.indexNames.contains('by_trigger_timestamp')) {
+    checkpoints.createIndex('by_trigger_timestamp', ['trigger', 'timestamp']);
+  }
+}
+
+/**
  * The versioned migration registry. APPEND-ONLY: released steps are
  * persisted-format surface (migrations.test.ts runs them against committed
  * v18/v24 fixtures); a later fix is a later step, never an edit. Ordered
@@ -485,6 +529,7 @@ export const MIGRATIONS: readonly IdbMigration[] = [
   { toVersion: 29, migrate: migrateToV29 },
   { toVersion: 30, migrate: migrateToV30 },
   { toVersion: 31, migrate: migrateToV31 },
+  { toVersion: 32, migrate: migrateToV32 },
 ];
 
 /**
@@ -543,6 +588,9 @@ function ensureBaselineStores(
   // LRU index is created by migrateToV31 (which runs on fresh installs too,
   // since oldVersion 0 < 31), mirroring how cache_audio_blobs' index landed.
   createStore('cache_drive_previews', { keyPath: 'fileId' });
+
+  // v32: the cover-less manifest projection the library boots from.
+  createStore('cache_book_index', { keyPath: 'bookId' });
 
   // App Domain
   if (!db.objectStoreNames.contains('checkpoints')) {

@@ -28,6 +28,10 @@
  *    (`cache_embeddings` + `cache_embed_jobs`) steps create empty stores
  *    without touching existing data.
  *  - M.9 v28 clears the legacy embedding vectors and leaves other data intact.
+ *  - M.10 v32 creates the EMPTY `cache_book_index` store and adds the
+ *    `by_trigger_timestamp` index to `checkpoints` (populated for existing
+ *    rows) without touching a manifest or a checkpoint; the first index read
+ *    after the upgrade rebuilds the rows from the manifests.
  *
  * NOTE: like connection.test.ts, this suite mutates module-level connection
  * state — every test leaves the database deleted and the cache reset.
@@ -47,6 +51,8 @@ import {
   type SchemaHistoryEntry,
 } from './rows/app';
 import { audioCache } from './repos/audioCache';
+import { bookContent } from './repos/bookContent';
+import { checkpoints } from './repos/checkpoints';
 import {
   buildV18Fixture,
   buildV24Fixture,
@@ -60,6 +66,7 @@ import {
 const CURRENT_STORE_SET = [
   'app_metadata',
   'cache_audio_blobs',
+  'cache_book_index',
   'cache_drive_previews',
   'cache_embed_jobs',
   'cache_embeddings',
@@ -411,5 +418,96 @@ describe('M.9 v28 abandons legacy embedding vectors (model switch 001 → 2)', (
     // schemaHistory records the 27 → 28 step.
     const history = await getSchemaHistory(db as never);
     expect(history.at(-1)).toMatchObject({ from: 27, to: DB_VERSION });
+  });
+});
+
+describe('M.10 v32 book index + checkpoint trigger index (large-library boot — additive)', () => {
+  it('creates an EMPTY cache_book_index on upgrade from v24 without touching the manifests', async () => {
+    await buildV24Fixture();
+    const db = await getConnection();
+
+    expect(Array.from(db.objectStoreNames)).toContain('cache_book_index');
+    // Nothing is copied inside the versionchange transaction.
+    expect(await db.count('cache_book_index')).toBe(0);
+    const manifest = await db.get('static_manifests', 'bk-1');
+    expect(manifest).toEqual(v24Rows.manifest);
+    expect(toBytes(manifest!.coverBlob as ArrayBuffer)).toEqual(toBytes(v24Rows.manifest.coverBlob));
+
+    const history = await getSchemaHistory(db as never);
+    expect(history.at(-1)).toMatchObject({ from: 24, to: DB_VERSION });
+  });
+
+  it('the first index read after the upgrade rebuilds the rows from the manifests', async () => {
+    await buildV24Fixture();
+    const db = await getConnection();
+
+    const [entry] = await bookContent.getBookIndexBulk(['bk-1']);
+
+    const { coverBlob: _cover, ...lean } = v24Rows.manifest;
+    expect(entry).toEqual({ row: { ...lean, hasCover: true }, hasResource: true });
+    // …and persists them, cover-less.
+    expect(await db.get('cache_book_index', 'bk-1')).toEqual({ ...lean, hasCover: true });
+  });
+
+  it('indexes EXISTING checkpoints by [trigger, timestamp] without rewriting them', async () => {
+    await buildV24Fixture();
+    const db = await getConnection();
+
+    const tx = db.transaction('checkpoints');
+    expect(Array.from(tx.store.indexNames).sort()).toEqual(['by_timestamp', 'by_trigger_timestamp']);
+    expect(tx.store.index('by_trigger_timestamp').keyPath).toEqual(['trigger', 'timestamp']);
+    await tx.done;
+
+    // The pre-existing row is untouched and reachable through the new index.
+    expect(await db.get('checkpoints', 1)).toEqual({ id: 1, ...v24Rows.checkpoint });
+    expect(await checkpoints.latestTimestampByTrigger(v24Rows.checkpoint.trigger)).toBe(
+      v24Rows.checkpoint.timestamp,
+    );
+    expect(await checkpoints.latestTimestampByTrigger('no-such-trigger')).toBeUndefined();
+  });
+
+  it('upgrades a populated v31 database in place', async () => {
+    // A v31 DB as shipped: the stores v32 reads from, no book index, and
+    // checkpoints carrying only the by_timestamp index.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const v31: IDBPDatabase<any> = await openDB(DB_NAME, 31, {
+      upgrade(db) {
+        db.createObjectStore('static_manifests', { keyPath: 'bookId' });
+        const cp = db.createObjectStore('checkpoints', { keyPath: 'id', autoIncrement: true });
+        cp.createIndex('by_timestamp', 'timestamp');
+      },
+    });
+    const blob = new Uint8Array([1, 2, 3]);
+    await v31.put('static_manifests', { bookId: 'bk-keep', title: 'Keep me' });
+    await v31.add('checkpoints', { timestamp: 100, trigger: 'pre-sync', blob, size: 1 });
+    await v31.add('checkpoints', { timestamp: 300, trigger: 'pre-sync', blob, size: 1 });
+    await v31.add('checkpoints', { timestamp: 200, trigger: 'pre-migration', blob, size: 1, protected: true });
+    v31.close();
+
+    const db = await getConnection();
+    expect(db.version).toBe(DB_VERSION);
+    expect(Array.from(db.objectStoreNames)).toContain('cache_book_index');
+
+    expect(await db.count('checkpoints')).toBe(3);
+    expect(await db.get('checkpoints', 3)).toEqual({
+      id: 3, timestamp: 200, trigger: 'pre-migration', blob, size: 1, protected: true,
+    });
+    expect(await checkpoints.latestTimestampByTrigger('pre-sync')).toBe(300);
+    expect(await checkpoints.idsByTriggerOlderThan('pre-sync', 300)).toEqual([1]);
+    expect(await checkpoints.idsByTriggerOlderThan('pre-migration', 250)).toEqual([3]);
+    expect(await db.get('static_manifests', 'bk-keep')).toMatchObject({ bookId: 'bk-keep' });
+
+    const history = await getSchemaHistory(db as never);
+    expect(history.at(-1)).toMatchObject({ from: 31, to: DB_VERSION });
+  });
+
+  it('creates both on fresh installs', async () => {
+    const db = await getConnection();
+    const index = db.transaction('cache_book_index');
+    expect(index.store.keyPath).toBe('bookId');
+    await index.done;
+    const cp = db.transaction('checkpoints');
+    expect(Array.from(cp.store.indexNames)).toContain('by_trigger_timestamp');
+    await cp.done;
   });
 });
