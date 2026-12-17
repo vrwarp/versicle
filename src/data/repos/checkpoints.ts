@@ -12,6 +12,19 @@ const logger = createLogger('CheckpointsRepo');
 /** Rolling cap on unprotected checkpoints (the prune skips protected rows). */
 const CHECKPOINT_LIMIT = 10;
 
+/**
+ * Every row of this store embeds a full copy of the CRDT document (`blob`),
+ * and IndexedDB cannot project fields: reading a row reads the document. A
+ * `getAll()` therefore costs (rows × document size) of I/O, deserialization
+ * and heap — ten checkpoints of an 18 MB document is 180 MB. So anything that
+ * runs unprompted (boot, sync connect, the prune inside `add`) answers from
+ * index KEYS instead: `by_trigger_timestamp` carries `[trigger, timestamp]`
+ * and the primary key is the id. Only an explicit user action (the Recovery
+ * panel's list, a restore) reads rows.
+ */
+const triggerRange = (trigger: string, olderThan = Infinity): IDBKeyRange =>
+  IDBKeyRange.bound([trigger, -Infinity], [trigger, olderThan], false, olderThan !== Infinity);
+
 class CheckpointsRepo {
   /**
    * Persist a checkpoint. Owns BOTH protected-flag invariants inside ONE
@@ -62,15 +75,19 @@ class CheckpointsRepo {
       // Prune old checkpoints
       const count = await tx.store.count();
       if (count > CHECKPOINT_LIMIT) {
-        // Get the oldest keys
         // Since keys are auto-incrementing integers, the smallest keys are the oldest.
         // Protected checkpoints (in-flight migration backups) are never pruned;
         // records persisted before the flag existed are treated as unprotected.
+        //
+        // perf: walk the KEYS oldest-first and read only the candidate row
+        // (its `protected` flag is not indexable). A value cursor here
+        // deserialized every checkpoint's document copy to delete one row.
         let deleted = 0;
-        let cursor = await tx.store.openCursor();
+        let cursor = await tx.store.openKeyCursor();
         while (cursor && deleted < count - CHECKPOINT_LIMIT) {
-          if (cursor.value?.protected !== true) {
-            await cursor.delete();
+          const candidate = await tx.store.get(cursor.primaryKey);
+          if (candidate?.protected !== true) {
+            await tx.store.delete(cursor.primaryKey);
             deleted++;
           }
           cursor = await cursor.continue();
@@ -100,13 +117,29 @@ class CheckpointsRepo {
     });
   }
 
-  /** Newest checkpoint with the given trigger (createAutomaticCheckpoint's read). */
-  async latestByTrigger(trigger: string): Promise<SyncCheckpointRow | undefined> {
+  /**
+   * Timestamp of the newest checkpoint with the given trigger, or undefined
+   * when there is none (createAutomaticCheckpoint's read). Answered from the
+   * `by_trigger_timestamp` index keys — no row, and so no document copy, is
+   * read. This runs on every sync connect.
+   */
+  async latestTimestampByTrigger(trigger: string): Promise<number | undefined> {
     const db = await getConnection();
-    const checkpoints = await db.getAll('checkpoints');
-    return checkpoints
-      .filter(cp => cp.trigger === trigger)
-      .sort((a, b) => b.timestamp - a.timestamp)[0];
+    const cursor = await db
+      .transaction('checkpoints')
+      .store.index('by_trigger_timestamp')
+      .openKeyCursor(triggerRange(trigger), 'prev');
+    return cursor ? cursor.key[1] : undefined;
+  }
+
+  /**
+   * Ids of the checkpoints with the given trigger created before `cutoff`
+   * (the boot-time zombie sweep's read). Index keys only, like
+   * {@link latestTimestampByTrigger}.
+   */
+  async idsByTriggerOlderThan(trigger: string, cutoff: number): Promise<number[]> {
+    const db = await getConnection();
+    return db.getAllKeysFromIndex('checkpoints', 'by_trigger_timestamp', triggerRange(trigger, cutoff));
   }
 }
 

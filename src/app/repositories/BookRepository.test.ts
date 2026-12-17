@@ -3,12 +3,13 @@ import { bookRepository } from './BookRepository';
 import { bookContent } from '@data/repos/bookContent';
 import { useBookStore } from '@store/useBookStore';
 import { useContentAnalysisStore } from '@store/useContentAnalysisStore';
-import type { ManifestBundle } from '@data/repos/bookContent';
+import type { BookIndexEntry, ManifestBundle } from '@data/repos/bookContent';
+import { toBookIndexRow } from '@data/rows/cache';
 
 vi.mock('@data/repos/bookContent', () => ({
     bookContent: {
         getManifestBundle: vi.fn(),
-        getManifestBundleBulk: vi.fn(),
+        getBookIndexBulk: vi.fn(),
         deleteBook: vi.fn().mockResolvedValue(undefined),
     },
 }));
@@ -41,6 +42,12 @@ function bundle(overrides: Partial<ManifestBundle['manifest']> = {}, hasResource
         structure: { bookId: 'b1', toc: [{ id: 't1', href: 'h', label: 'L' }], spineItems: [] },
         hasResource,
     };
+}
+
+/** The boot-path view of {@link bundle}: its cover-less index row + resource presence. */
+function indexEntry(overrides: Partial<ManifestBundle['manifest']> = {}, hasResource = true): BookIndexEntry {
+    const { manifest } = bundle(overrides, hasResource);
+    return { row: toBookIndexRow(manifest), hasResource };
 }
 
 describe('BookRepository', () => {
@@ -117,10 +124,10 @@ describe('BookRepository', () => {
 
     describe('getBookMetadataBulk', () => {
         it('preserves index mapping, including missing books', async () => {
-            vi.mocked(bookContent.getManifestBundleBulk).mockResolvedValue([
-                bundle({ bookId: 'a' }),
+            vi.mocked(bookContent.getBookIndexBulk).mockResolvedValue([
+                indexEntry({ bookId: 'a' }),
                 undefined,
-                bundle({ bookId: 'c' }),
+                indexEntry({ bookId: 'c' }),
             ]);
 
             const result = await bookRepository.getBookMetadataBulk(['a', 'b', 'c']);
@@ -129,6 +136,57 @@ describe('BookRepository', () => {
             expect(result[0]?.bookId).toBe('a');
             expect(result[1]).toBeUndefined();
             expect(result[2]?.bookId).toBe('c');
+        });
+    });
+
+    /**
+     * perf: the library's boot read used to be one `static_manifests` +
+     * `static_structure` read PER BOOK. A manifest row embeds the cover
+     * thumbnail, so that pulled every cover and every stored TOC through
+     * IndexedDB on each launch (~150 MB for a 3,000-book library). The bulk
+     * read is now served from the cover-less book index; the two views must
+     * agree on every field they share, and the bulk one must carry neither
+     * per-book extra.
+     */
+    describe('regression: the bulk boot read is served from the book index', () => {
+        it('reads the index, never the manifest bundles', async () => {
+            vi.mocked(bookContent.getBookIndexBulk).mockResolvedValue([indexEntry({ bookId: 'a' })]);
+
+            await bookRepository.getBookMetadataBulk(['a']);
+
+            expect(bookContent.getBookIndexBulk).toHaveBeenCalledWith(['a']);
+            expect(bookContent.getManifestBundle).not.toHaveBeenCalled();
+        });
+
+        it('agrees with the single-book view on every shared field', async () => {
+            const overrides = { bookId: 'a', coverBlob: new ArrayBuffer(4) as never, coverPalette: [1, 2, 3, 4, 5] };
+            vi.mocked(useBookStore.getState).mockReturnValue({
+                books: { a: { bookId: 'a', customTitle: 'Custom', author: 'Inv Author', addedAt: 42, sourceFilename: 'a.epub' } },
+            } as never);
+            vi.mocked(bookContent.getManifestBundle).mockResolvedValue(bundle(overrides, false));
+            vi.mocked(bookContent.getBookIndexBulk).mockResolvedValue([indexEntry(overrides, false)]);
+
+            const full = await bookRepository.getBookMetadata('a');
+            const [lean] = await bookRepository.getBookMetadataBulk(['a']);
+
+            // The single-book view = the bulk view + the two per-book extras.
+            expect({ ...full, coverBlob: undefined, syntheticToc: undefined }).toEqual({
+                ...lean,
+                coverBlob: undefined,
+                syntheticToc: undefined,
+            });
+            expect(lean).toMatchObject({ title: 'Custom', author: 'Inv Author', addedAt: 42, isOffloaded: true, hasCover: true });
+        });
+
+        it('carries no stored TOC — the reader route loads it per book', async () => {
+            vi.mocked(bookContent.getBookIndexBulk).mockResolvedValue([indexEntry({ bookId: 'a' })]);
+            vi.mocked(bookContent.getManifestBundle).mockResolvedValue(bundle({ bookId: 'a' }));
+
+            const [lean] = await bookRepository.getBookMetadataBulk(['a']);
+            const full = await bookRepository.getBookMetadata('a');
+
+            expect(lean?.syntheticToc).toBeUndefined();
+            expect(full?.syntheticToc).toEqual([{ id: 't1', href: 'h', label: 'L' }]);
         });
     });
 
@@ -202,16 +260,21 @@ describe('BookRepository', () => {
         });
 
         it('holds no cover bytes for ANY book in the bulk boot read', async () => {
-            setController({});
-            vi.mocked(bookContent.getManifestBundleBulk).mockResolvedValue([
-                bundle({ bookId: 'a', coverBlob: new ArrayBuffer(4) as never }),
-                bundle({ bookId: 'b', coverBlob: new ArrayBuffer(4) as never }),
-            ]);
+            // With OR without a controller: the bulk read is served from the
+            // cover-less index, so there are no bytes to hold in either lane
+            // (the fallback lane reads one cover on demand, see useCoverUrl).
+            for (const controller of [{}, null]) {
+                setController(controller);
+                vi.mocked(bookContent.getBookIndexBulk).mockResolvedValue([
+                    indexEntry({ bookId: 'a', coverBlob: new ArrayBuffer(4) as never }),
+                    indexEntry({ bookId: 'b', coverBlob: new ArrayBuffer(4) as never }),
+                ]);
 
-            const result = await bookRepository.getBookMetadataBulk(['a', 'b']);
+                const result = await bookRepository.getBookMetadataBulk(['a', 'b']);
 
-            expect(result.map((m) => m?.coverBlob)).toEqual([undefined, undefined]);
-            expect(result.map((m) => m?.hasCover)).toEqual([true, true]);
+                expect(result.map((m) => m?.coverBlob)).toEqual([undefined, undefined]);
+                expect(result.map((m) => m?.hasCover)).toEqual([true, true]);
+            }
         });
     });
 

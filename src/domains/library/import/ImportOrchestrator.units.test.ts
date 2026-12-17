@@ -151,6 +151,7 @@ const build = (over: Partial<ImportOrchestratorDeps> = {}): Harness => {
     },
     projection: {
       staticIds: () => new Set(statics.keys()),
+      getStatic: (id) => statics.get(id),
       setStatic: (id, m) => {
         calls.push(`setStatic:${id}`);
         statics.set(id, m);

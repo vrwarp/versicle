@@ -13,7 +13,7 @@ transaction literals and `idb` imports are lint-banned everywhere else
 `await` inside a transaction unrepresentable — the WebKit-hang discipline
 is structural.
 
-The database is `EpubLibraryDB` at **v31** (`schema.ts`). Migration
+The database is `EpubLibraryDB` at **v32** (`schema.ts`). Migration
 steps are append-only registry entries; the steps past the v24 baseline:
 
 | Step | Transform |
@@ -25,6 +25,7 @@ steps are append-only registry entries; the steps past the v24 baseline:
 | v29 | `migrateToV29` |
 | v30 | `migrateToV30` |
 | v31 | `migrateToV31` |
+| v32 | `migrateToV32` |
 
 Captured-fixture upgrades (v18, v24 → current) are pinned in
 `migrations.test.ts`; multi-tab upgrade behavior in `connection.test.ts`.

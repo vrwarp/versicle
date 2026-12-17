@@ -35,6 +35,7 @@ import { useImportController } from '@app/library/useImportController';
 import { presentError } from '@app/errors/presentError';
 import { LibrarySearchBar, type LibrarySearchBarRef } from './LibrarySearchBar';
 import { compareTitles } from '@kernel/locale/format';
+import { LIBRARY_PAGE_SIZE, recallLibraryPager, rememberLibraryPager } from './libraryPaging';
 
 const logger = createLogger('LibraryView');
 
@@ -449,6 +450,51 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
     });
   }, [context, books, debouncedSearchQuery, librarySortOrder, libraryFilterMode, staticMetadata]);
 
+  // Paging: only `visibleCount` books are mounted; the rest page in as the
+  // sentinel scrolls into range (the Drive shelf's pattern). The state is
+  // keyed to the active query/filter/sort so a changed list starts back at
+  // page one, and adjusted DURING RENDER (React's "reset state on prop change"
+  // pattern) rather than in an effect.
+  //
+  // Without IntersectionObserver there is nothing to drive the paging, so the
+  // whole list is mounted, as it always was.
+  const canPage = typeof IntersectionObserver !== 'undefined';
+  const listKey = `${debouncedSearchQuery}\u0000${libraryFilterMode ?? ''}\u0000${librarySortOrder ?? ''}`;
+  // Seeded from the depth last reached (see libraryPaging.ts): a return from
+  // the reader finds the shelf as deep as it was left.
+  const [pager, setPager] = useState(() => recallLibraryPager(listKey));
+  if (pager.key !== listKey) setPager({ key: listKey, count: LIBRARY_PAGE_SIZE });
+  const total = filteredAndSortedBooks.length;
+  const visibleCount = !canPage ? total : pager.key === listKey ? pager.count : LIBRARY_PAGE_SIZE;
+  useEffect(() => {
+    rememberLibraryPager(pager);
+  }, [pager]);
+
+  const visibleBooks = useMemo(
+    () => (visibleCount >= total ? filteredAndSortedBooks : filteredAndSortedBooks.slice(0, visibleCount)),
+    [filteredAndSortedBooks, visibleCount, total],
+  );
+
+  // Infinite scroll. The observer is rebuilt on every page because a fresh
+  // observe() re-reports the sentinel's current state: if the new page still
+  // didn't push it out of range the next page loads immediately, and once it
+  // does the callback simply stops firing.
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!canPage || !el || visibleCount >= total) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setPager((p) => (p.key === listKey ? { ...p, count: p.count + LIBRARY_PAGE_SIZE } : p));
+        }
+      },
+      { rootMargin: '600px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [canPage, visibleCount, total, listKey]);
+
   // OPTIMIZATION: Memoize rendered VDOM items to prevent O(N) allocation on every keystroke in the search bar.
   // When `searchQuery` updates (keystroke), LibraryView re-renders immediately, but `debouncedSearchQuery`
   // (and thus `filteredAndSortedBooks`) stays the same until the debounce delay elapses.
@@ -460,7 +506,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
   // lazy component and builds its own rows).
   const renderedGridItems = useMemo(() => {
     if (context !== 'library' || viewMode !== 'grid') return null;
-    return filteredAndSortedBooks.map((book) => {
+    return visibleBooks.map((book) => {
       const isGhostBook = !staticMetadata[book.id] && !offloadedBookIds.has(book.id);
       return (
         <div key={book.id} className="flex justify-center">
@@ -476,11 +522,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
         </div>
       );
     });
-  }, [context, viewMode, filteredAndSortedBooks, staticMetadata, offloadedBookIds, handleBookOpen, handleDelete, handleOffload, handleRestore, handleResumeReading]);
+  }, [context, viewMode, visibleBooks, staticMetadata, offloadedBookIds, handleBookOpen, handleDelete, handleOffload, handleRestore, handleResumeReading]);
 
   const renderedListItems = useMemo(() => {
     if (context !== 'library' || viewMode !== 'list') return null;
-    return filteredAndSortedBooks.map((book) => {
+    return visibleBooks.map((book) => {
       const isGhostBook = !staticMetadata[book.id] && !offloadedBookIds.has(book.id);
       return (
         <BookListItem
@@ -494,7 +540,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
         />
       );
     });
-  }, [context, viewMode, filteredAndSortedBooks, staticMetadata, offloadedBookIds, handleBookOpen, handleDelete, handleOffload, handleRestore]);
+  }, [context, viewMode, visibleBooks, staticMetadata, offloadedBookIds, handleBookOpen, handleDelete, handleOffload, handleRestore]);
 
 
   return (
@@ -795,6 +841,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
                   ) : (
                     <div className="flex flex-col gap-2 w-full">
                       {renderedListItems}
+                    </div>
+                  )}
+                  {/* Infinite-scroll sentinel */}
+                  {visibleCount < total && (
+                    <div
+                      ref={sentinelRef}
+                      data-testid="library-scroll-sentinel"
+                      className="flex items-center justify-center py-8 text-sm text-muted-foreground"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      Showing {visibleCount} of {total} books
                     </div>
                   )}
                   {/* Spacer for bottom navigation or just breathing room */}

@@ -86,7 +86,13 @@ async function whenHydrated(timeoutMs = 8000): Promise<void> {
 
 export const whenHydratedTask: BootTask = {
   name: 'state/when-hydrated',
-  run: () => whenHydrated(),
+  run: (ctx) => {
+    // The database is open by now; what follows is reading the user's data
+    // out of it. Saying so keeps a slow load from being reported (and
+    // diagnosed) as a database-connection problem.
+    ctx.setStatusMessage('Loading your library...');
+    return whenHydrated();
+  },
 };
 
 export const hydrateStaticMetadataTask: BootTask = {

@@ -56,6 +56,13 @@ export class LibraryService {
   private hydrating = false;
   private unsubscribeInventory: (() => void) | null = null;
   private knownBookIds = new Set<string>();
+  /**
+   * Projection entries {@link ensureFullMetadata} wrote. Keyed by the entry
+   * OBJECT, not the book id: whatever later replaces the entry (a forced
+   * hydrate, a file replace) is judged on its own, so a downgraded entry is
+   * re-read rather than trusted because the id was once loaded.
+   */
+  private fullEntries = new WeakSet<BookMetadata>();
 
   constructor(private readonly deps: LibraryServiceDeps) {}
 
@@ -113,6 +120,17 @@ export class LibraryService {
       }
 
       const force = new Set(forceBookIds ?? []);
+      // The bulk read is the boot projection (no stored TOC, no cover bytes).
+      // A forced id is an explicit "refresh THIS book" and replaces whatever
+      // is in the projection, so it must not downgrade a full entry — re-read
+      // those few through the single-book path.
+      if (persistence.getBookMetadataBulk && force.size > 0) {
+        await Promise.all(
+          bookIds.map(async (id, i) => {
+            if (force.has(id)) manifests[i] = await persistence.getBookMetadata(id);
+          }),
+        );
+      }
       const staticIds = projection.staticIds();
       // Collected, then written ONCE (boot critical path): a per-book write
       // re-derives the whole library view per book, so hydrating an N-book
@@ -168,6 +186,51 @@ export class LibraryService {
       projection.setHydrating(false);
       projection.setHasHydrated(true);
     }
+  }
+
+  /**
+   * Whether a projection entry is the full single-book view. A stored TOC
+   * proves it (only the single-book read and the import path set one); the
+   * WeakSet covers a book with no structure row, whose full view has none.
+   */
+  private isFullEntry(entry: BookMetadata | undefined): boolean {
+    return entry !== undefined && (entry.syntheticToc !== undefined || this.fullEntries.has(entry));
+  }
+
+  /** Sync probe for {@link ensureFullMetadata}: nothing left to read for `bookId`. */
+  hasFullMetadata(bookId: string): boolean {
+    return this.isFullEntry(this.deps.projection.getStatic(bookId));
+  }
+
+  /**
+   * Make sure the projection entry for `bookId` is the FULL single-book view.
+   *
+   * Boot hydration is served from the cover-less book index, so its entries
+   * carry no stored TOC (`syntheticToc`) — reading every book's structure row
+   * on every launch is what made boot scale with library size. The reader is
+   * the only consumer of that field, and it reads it at book-load time, so the
+   * reader route awaits this BEFORE mounting (src/app/reader/ReaderRoute.tsx).
+   *
+   * One read per projection entry, and never a wait: it does NOT take the
+   * per-book mutex (a background reingest holds it for the whole job, and
+   * opening that book must not stall behind it). Instead the write is a
+   * compare-and-set — an import/reprocess/restore that replaced the entry
+   * while the read was in flight wrote a newer view, and that one wins.
+   * Never resurrects (I-2): a book that left the inventory, or has no local
+   * manifest (ghost), is left alone.
+   */
+  async ensureFullMetadata(bookId: string): Promise<void> {
+    const { inventory, projection, persistence } = this.deps;
+    if (!inventory.get(bookId)) return;
+
+    const before = projection.getStatic(bookId);
+    if (this.isFullEntry(before)) return;
+
+    const fresh = await persistence.getBookMetadata(bookId);
+    if (!fresh || !inventory.get(bookId)) return;
+    if (projection.getStatic(bookId) !== before) return;
+    this.fullEntries.add(fresh);
+    projection.setStatic(bookId, fresh);
   }
 
   /** Update user-editable inventory fields (pass-through to the synced store). */

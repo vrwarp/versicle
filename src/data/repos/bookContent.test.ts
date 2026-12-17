@@ -246,9 +246,10 @@ describe('data/repos/bookContent', () => {
       expect(bundle!.structure?.spineItems).toHaveLength(2);
 
       // Bulk read preserves input-index mapping (missing ids stay undefined).
-      const bulk = await bookContent.getManifestBundleBulk(['missing-id', id]);
+      const bulk = await bookContent.getBookIndexBulk(['missing-id', id]);
       expect(bulk[0]).toBeUndefined();
-      expect(bulk[1]?.manifest.bookId).toBe(id);
+      expect(bulk[1]?.row.bookId).toBe(id);
+      expect(bulk[1]?.hasResource).toBe(true);
 
       // TTS preparation row readable via the composite key.
       const tts = await bookContent.getTTSPreparation(id, 'ch1.html');
@@ -456,6 +457,218 @@ describe('data/repos/bookContent', () => {
       expect((await bookContent.getManifestBundle('off-1'))?.hasResource).toBe(false);
       expect((await bookContent.getAvailableResourceIds()).has('off-1')).toBe(false);
       expect(await bookContent.getManifest('off-1')).toBeDefined();
+    });
+  });
+
+  /**
+   * perf: a `static_manifests` row embeds the book's cover thumbnail, and
+   * IndexedDB cannot project fields — so hydrating the library from that store
+   * read every cover (plus every stored TOC from `static_structure`) on EVERY
+   * launch: ~150 MB through the IDB bridge for a 3,000-book library, most of
+   * the time the boot screen was up. The boot read is now `getBookIndexBulk`,
+   * served from `cache_book_index` (the manifest minus its cover) and two
+   * key-only reads.
+   */
+  describe('regression: the library boot read does not touch cover bytes', () => {
+    /** Wrap the connection's store reads so a test can see what crossed the bridge. */
+    async function spyOnManifestReads() {
+      const db = await getConnection();
+      const original = db.transaction.bind(db);
+      const valueReads: string[] = [];
+      const spy = vi.spyOn(db, 'transaction').mockImplementation(((...args: Parameters<typeof original>) => {
+        const tx = original(...args);
+        const objectStore = tx.objectStore.bind(tx);
+        (tx as unknown as { objectStore: unknown }).objectStore = (name: string) => {
+          const store = objectStore(name as never);
+          if (name !== 'static_manifests' && name !== 'static_structure') return store;
+          return new Proxy(store, {
+            get(target, prop, receiver) {
+              if (prop === 'get' || prop === 'getAll' || prop === 'openCursor') valueReads.push(`${name}.${String(prop)}`);
+              const value = Reflect.get(target, prop, receiver) as unknown;
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          });
+        };
+        return tx;
+      }) as typeof db.transaction);
+      return { valueReads, restore: () => spy.mockRestore() };
+    }
+
+    it('ingest writes the cover-less projection of the manifest in the same transaction', async () => {
+      await bookContent.ingest(makeIngestData('idx-1', 'Indexed'), 'add');
+      const db = await getConnection();
+
+      const row = await db.get('cache_book_index', 'idx-1');
+      expect(row).toMatchObject({
+        bookId: 'idx-1',
+        title: 'Indexed',
+        author: 'Author',
+        schemaVersion: 1,
+        fileHash: 'hash-idx-1',
+        fileSize: 6,
+        totalChars: 42,
+        hasCover: true,
+      });
+      expect(row).not.toHaveProperty('coverBlob');
+    });
+
+    it('a duplicate add leaves the existing index row untouched (the transaction aborts as a whole)', async () => {
+      await bookContent.ingest(makeIngestData('idx-dup', 'First'), 'add');
+      await expect(bookContent.ingest(makeIngestData('idx-dup', 'Second'), 'add')).rejects.toBeInstanceOf(DatabaseError);
+
+      const db = await getConnection();
+      expect((await db.get('cache_book_index', 'idx-dup'))?.title).toBe('First');
+    });
+
+    it('serves the steady-state read without reading a manifest or structure row', async () => {
+      await bookContent.ingest(makeIngestData('idx-a'), 'add');
+      await bookContent.ingest(makeIngestData('idx-b'), 'add');
+      await bookContent.offloadBook('idx-b');
+
+      const { valueReads, restore } = await spyOnManifestReads();
+      try {
+        const [a, b, missing] = await bookContent.getBookIndexBulk(['idx-a', 'idx-b', 'nope']);
+
+        expect(a).toMatchObject({ hasResource: true, row: { bookId: 'idx-a', hasCover: true } });
+        expect(b).toMatchObject({ hasResource: false, row: { bookId: 'idx-b' } });
+        expect(missing).toBeUndefined();
+        expect(valueReads).toEqual([]);
+      } finally {
+        restore();
+      }
+    });
+
+    it('every manifest writer keeps the index row in step', async () => {
+      await bookContent.ingest(makeIngestData('idx-w', 'v1'), 'add');
+      const db = await getConnection();
+      const manifest = (await bookContent.getManifest('idx-w'))!;
+
+      // Bulk restore/repair writer — here also stripping the cover.
+      const { coverBlob: _cover, ...coverless } = manifest;
+      await bookContent.putManifests([{ ...coverless, title: 'v2' }]);
+      expect(await db.get('cache_book_index', 'idx-w')).toMatchObject({ title: 'v2', hasCover: false });
+
+      // Reprocess.
+      await bookContent.replaceDerivedContent('idx-w', {
+        manifest: { ...manifest, title: 'v3', schemaVersion: 7 },
+        structure: { bookId: 'idx-w', toc: [], spineItems: [] },
+        ttsPrep: [],
+        tableImages: [],
+      });
+      expect(await db.get('cache_book_index', 'idx-w')).toMatchObject({ title: 'v3', schemaVersion: 7, hasCover: true });
+
+      // Overwrite ingest.
+      await bookContent.ingest(makeIngestData('idx-w', 'v4'), 'overwrite');
+      expect((await db.get('cache_book_index', 'idx-w'))?.title).toBe('v4');
+
+      // Delete.
+      await bookContent.deleteBook('idx-w');
+      expect(await db.get('cache_book_index', 'idx-w')).toBeUndefined();
+    });
+
+    it('rebuilds missing rows from the manifests and persists them (first read after the v32 upgrade)', async () => {
+      await bookContent.ingest(makeIngestData('idx-old-1', 'Old One'), 'add');
+      await bookContent.ingest(makeIngestData('idx-old-2', 'Old Two'), 'add');
+      const db = await getConnection();
+      // A database upgraded from before the store existed: manifests, no index.
+      await db.clear('cache_book_index');
+
+      const rebuild = await spyOnManifestReads();
+      let first: Awaited<ReturnType<typeof bookContent.getBookIndexBulk>>;
+      try {
+        first = await bookContent.getBookIndexBulk(['idx-old-1', 'idx-old-2']);
+        // The one-time rebuild is the ONLY thing that reads manifest rows.
+        expect(rebuild.valueReads).toEqual(['static_manifests.get', 'static_manifests.get']);
+      } finally {
+        rebuild.restore();
+      }
+      expect(first.map((e) => e?.row.title)).toEqual(['Old One', 'Old Two']);
+      expect(first.map((e) => e?.row.hasCover)).toEqual([true, true]);
+      expect(await db.count('cache_book_index')).toBe(2);
+      expect(await db.get('cache_book_index', 'idx-old-1')).not.toHaveProperty('coverBlob');
+
+      // …after which the read is index-only again.
+      const { valueReads, restore } = await spyOnManifestReads();
+      try {
+        const second = await bookContent.getBookIndexBulk(['idx-old-1', 'idx-old-2']);
+        expect(second.map((e) => e?.row.title)).toEqual(['Old One', 'Old Two']);
+        expect(valueReads).toEqual([]);
+      } finally {
+        restore();
+      }
+    });
+
+    it('rebuilds only the rows that are missing, and never overwrites a live one', async () => {
+      await bookContent.ingest(makeIngestData('idx-keep', 'Keep'), 'add');
+      await bookContent.ingest(makeIngestData('idx-lost', 'Lost'), 'add');
+      const db = await getConnection();
+      await db.delete('cache_book_index', 'idx-lost');
+      // A row the repair must not touch (stand-in for one a concurrent
+      // ingest wrote after the repair's read).
+      await db.put('cache_book_index', { ...(await db.get('cache_book_index', 'idx-keep'))!, title: 'Newer' });
+
+      const [keep, lost] = await bookContent.getBookIndexBulk(['idx-keep', 'idx-lost']);
+
+      expect(keep?.row.title).toBe('Newer');
+      expect(lost?.row.title).toBe('Lost');
+      expect((await db.get('cache_book_index', 'idx-keep'))?.title).toBe('Newer');
+      expect((await db.get('cache_book_index', 'idx-lost'))?.title).toBe('Lost');
+    });
+
+    it('a repair that loses the race to a concurrent writer keeps the newer row and still commits the rest', async () => {
+      await bookContent.ingest(makeIngestData('idx-race', 'Stale'), 'add');
+      await bookContent.ingest(makeIngestData('idx-other', 'Other'), 'add');
+      const db = await getConnection();
+      await db.delete('cache_book_index', 'idx-other');
+      // The repair decided `idx-race` was missing, then a concurrent ingest
+      // wrote its (newer) row before the repair's write ran.
+      await db.put('cache_book_index', { ...(await db.get('cache_book_index', 'idx-race'))!, title: 'Newer' });
+
+      const repair = (bookContent as unknown as {
+        repairBookIndex(missing: string[], orphaned: string[]): Promise<{ bookId: string }[]>;
+      }).repairBookIndex.bind(bookContent);
+      await repair(['idx-race', 'idx-other'], []);
+
+      // The ConstraintError on `idx-race` neither overwrote it nor aborted the
+      // transaction that also restored `idx-other`.
+      expect((await db.get('cache_book_index', 'idx-race'))?.title).toBe('Newer');
+      expect((await db.get('cache_book_index', 'idx-other'))?.title).toBe('Other');
+    });
+
+    it('drops index rows whose manifest is gone', async () => {
+      await bookContent.ingest(makeIngestData('idx-live'), 'add');
+      const db = await getConnection();
+      await db.put('cache_book_index', {
+        bookId: 'idx-orphan', title: 'Orphan', author: 'A', schemaVersion: 1,
+        fileHash: 'h', fileSize: 1, totalChars: 1, hasCover: false,
+      });
+
+      const [live, orphan] = await bookContent.getBookIndexBulk(['idx-live', 'idx-orphan']);
+
+      expect(live?.row.bookId).toBe('idx-live');
+      expect(orphan).toBeUndefined();
+      expect(await db.get('cache_book_index', 'idx-orphan')).toBeUndefined();
+    });
+
+    it('pages through an index larger than one page', async () => {
+      const db = await getConnection();
+      const tx = db.transaction(['static_manifests', 'cache_book_index'], 'readwrite');
+      const ids: string[] = [];
+      // 2,001 rows: one more than a page, so the continuation range is exercised.
+      for (let i = 0; i < 2001; i++) {
+        const bookId = `page-${String(i).padStart(4, '0')}`;
+        ids.push(bookId);
+        const row = { bookId, title: `T${i}`, author: 'A', schemaVersion: 1, fileHash: 'h', fileSize: 1, totalChars: 1 };
+        void tx.objectStore('static_manifests').put(row);
+        void tx.objectStore('cache_book_index').put({ ...row, hasCover: false });
+      }
+      await tx.done;
+
+      const entries = await bookContent.getBookIndexBulk(ids);
+
+      expect(entries.every((e) => e !== undefined)).toBe(true);
+      expect(entries[0]?.row.title).toBe('T0');
+      expect(entries[2000]?.row.title).toBe('T2000');
     });
   });
 });

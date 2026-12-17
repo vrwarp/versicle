@@ -8,6 +8,10 @@ const mocks = vi.hoisted(() => {
     const add = vi.fn();
     const count = vi.fn();
     const openCursor = vi.fn();
+    // Key-only reads (the prune walk and the by_trigger_timestamp index).
+    const openKeyCursor = vi.fn();
+    const indexOpenKeyCursor = vi.fn();
+    const getAllKeysFromIndex = vi.fn();
     const get = vi.fn();
     const getAll = vi.fn();
     const del = vi.fn();
@@ -20,13 +24,16 @@ const mocks = vi.hoisted(() => {
         add,
         count,
         openCursor,
+        openKeyCursor,
+        index: () => ({ openKeyCursor: indexOpenKeyCursor }),
         get,
         getAll,
         delete: del
     };
 
     return {
-        add, count, openCursor, get, getAll, del, store, firestoreDestroy,
+        add, count, openCursor, openKeyCursor, indexOpenKeyCursor, getAllKeysFromIndex,
+        get, getAll, del, store, firestoreDestroy,
         disconnectYjs,
         // null = the suite's default (soft-restore fallback). The hard-reset
         // tests install an object with a clearData spy.
@@ -53,7 +60,8 @@ vi.mock('@data/connection', async (importOriginal) => ({
             done: Promise.resolve()
         }),
         get: mocks.get,
-        getAll: mocks.getAll
+        getAll: mocks.getAll,
+        getAllKeysFromIndex: mocks.getAllKeysFromIndex
     }))
 }));
 
@@ -102,6 +110,24 @@ const readYjsUpdateRows = async (): Promise<Uint8Array[]> => {
     }
 };
 
+/**
+ * Back the `by_trigger_timestamp` index with the given rows: a 'prev' key
+ * cursor over one trigger's range yields its NEWEST `[trigger, timestamp]`
+ * key. Only keys are served — a test that needs a row's value must read it
+ * through `mocks.get`/`mocks.getAll`, which is exactly what the service's
+ * unprompted paths must never do.
+ */
+function seedTriggerIndex(rows: Array<{ id: number; trigger: string; timestamp: number }>): void {
+    mocks.indexOpenKeyCursor.mockImplementation(async (range: IDBKeyRange, direction: string) => {
+        expect(direction).toBe('prev');
+        const trigger = (range.lower as [string, number])[0];
+        const newest = rows
+            .filter((row) => row.trigger === trigger)
+            .sort((a, b) => b.timestamp - a.timestamp)[0];
+        return newest ? { key: [newest.trigger, newest.timestamp], primaryKey: newest.id } : null;
+    });
+}
+
 describe('CheckpointService', () => {
     afterEach(() => {
         vi.restoreAllMocks();
@@ -118,6 +144,10 @@ describe('CheckpointService', () => {
         mocks.add.mockReset();
         mocks.count.mockReset();
         mocks.openCursor.mockReset();
+        mocks.openKeyCursor.mockReset();
+        mocks.indexOpenKeyCursor.mockReset();
+        mocks.getAllKeysFromIndex.mockReset();
+        mocks.del.mockReset();
         mocks.firestoreDestroy.mockReset();
         mocks.disconnectYjs.mockClear();
         mocks.persistence = null;
@@ -158,16 +188,17 @@ describe('CheckpointService', () => {
         mocks.add.mockResolvedValue(11);
         mocks.count.mockResolvedValue(11); // Limit is 10
 
-        // Mock cursor iteration to delete 1 item
-        const cursor = {
-            delete: mocks.del,
+        // The prune walks KEYS oldest-first and reads only the candidate row.
+        mocks.openKeyCursor.mockResolvedValueOnce({
+            primaryKey: 1,
             continue: vi.fn().mockResolvedValue(null) // Stop after one
-        };
-        mocks.openCursor.mockResolvedValueOnce(cursor);
+        });
+        mocks.get.mockResolvedValue({ id: 1, trigger: 'auto' });
 
         await CheckpointService.createCheckpoint('auto');
 
         expect(mocks.del).toHaveBeenCalledTimes(1);
+        expect(mocks.del).toHaveBeenCalledWith(1);
     });
 
     it('should list checkpoints sorted by timestamp', async () => {
@@ -236,7 +267,7 @@ describe('CheckpointService', () => {
     });
 
     it('should create automatic checkpoint if no previous one exists', async () => {
-        mocks.getAll.mockResolvedValue([]);
+        seedTriggerIndex([]);
         mocks.add.mockResolvedValue(1);
         mocks.count.mockResolvedValue(1);
 
@@ -249,7 +280,7 @@ describe('CheckpointService', () => {
     it('should skip automatic checkpoint if recent one exists', async () => {
         const now = Date.now();
         const recentCp = { id: 1, timestamp: now - 500, trigger: 'auto' }; // 500ms ago
-        mocks.getAll.mockResolvedValue([recentCp]);
+        seedTriggerIndex([recentCp]);
 
         const id = await CheckpointService.createAutomaticCheckpoint('auto', 1000); // Limit 1000ms
 
@@ -260,7 +291,7 @@ describe('CheckpointService', () => {
     it('should create automatic checkpoint if previous one is old enough', async () => {
         const now = Date.now();
         const oldCp = { id: 1, timestamp: now - 2000, trigger: 'auto' }; // 2s ago
-        mocks.getAll.mockResolvedValue([oldCp]);
+        seedTriggerIndex([oldCp]);
         mocks.add.mockResolvedValue(2);
         mocks.count.mockResolvedValue(2);
 
@@ -273,7 +304,7 @@ describe('CheckpointService', () => {
     it('should ignore checkpoints with different triggers', async () => {
         const now = Date.now();
         const otherCp = { id: 1, timestamp: now - 100, trigger: 'manual' }; // Recent but different trigger
-        mocks.getAll.mockResolvedValue([otherCp]);
+        seedTriggerIndex([otherCp]);
         mocks.add.mockResolvedValue(2);
         mocks.count.mockResolvedValue(2);
 
@@ -304,7 +335,21 @@ describe('CheckpointService', () => {
                 continue: vi.fn()
             }));
             cursors.forEach((c, i) => c.continue.mockResolvedValue(cursors[i + 1] ?? null));
-            return { first: cursors[0] ?? null, deletedKeys, updates, cursors };
+
+            // The prune's view of the same rows: a KEY cursor (no values), a
+            // by-key read of each candidate, and a by-key delete.
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const keyCursors: any[] = records.map(r => ({ primaryKey: r.key, continue: vi.fn() }));
+            keyCursors.forEach((c, i) => c.continue.mockResolvedValue(keyCursors[i + 1] ?? null));
+            mocks.openKeyCursor.mockResolvedValue(keyCursors[0] ?? null);
+            const readKeys: number[] = [];
+            mocks.get.mockImplementation(async (key: number) => {
+                readKeys.push(key);
+                return records.find(r => r.key === key)?.value;
+            });
+            mocks.del.mockImplementation(async (key: number) => { deletedKeys.push(key); });
+
+            return { first: cursors[0] ?? null, deletedKeys, updates, cursors, readKeys };
         }
 
         it('stores protected: true when requested (pre-migration backup)', async () => {
@@ -357,6 +402,33 @@ describe('CheckpointService', () => {
 
             // The protected rollback target is skipped; the oldest unprotected go
             expect(chain.deletedKeys).toEqual([2, 3, 4]);
+        });
+
+        /**
+         * perf: every checkpoint row embeds a full copy of the CRDT document.
+         * The prune used to walk a VALUE cursor, deserializing every stored
+         * copy (ten 18 MB documents) to delete one row — on every checkpoint,
+         * i.e. daily right after boot for a syncing user.
+         */
+        it('regression: the prune reads only the rows it considers deleting', async () => {
+            mocks.add.mockResolvedValue(12);
+            mocks.count.mockResolvedValue(12); // 2 over the limit
+            const chain = makeCursorChain([
+                { key: 1, value: { trigger: 'pre-migration', protected: true } },
+                { key: 2, value: { trigger: 'pre-sync' } },
+                { key: 3, value: { trigger: 'pre-sync' } },
+                { key: 4, value: { trigger: 'pre-sync' } },
+                { key: 5, value: { trigger: 'pre-sync' } },
+                { key: 6, value: { trigger: 'pre-sync' } }
+            ]);
+
+            await CheckpointService.createCheckpoint('pre-sync');
+
+            expect(chain.deletedKeys).toEqual([2, 3]);
+            // Rows 4-6 (and every newer one) were never read.
+            expect(chain.readKeys).toEqual([1, 2, 3]);
+            expect(mocks.openCursor).not.toHaveBeenCalled();
+            expect(mocks.getAll).not.toHaveBeenCalled();
         });
 
         it('unprotects older protected checkpoints when a new protected one is created', async () => {
@@ -695,14 +767,14 @@ describe('CheckpointService', () => {
         });
 
         it('creates one when no prior checkpoint carries the trigger', async () => {
-            mocks.getAll.mockResolvedValue([]);
+            seedTriggerIndex([]);
 
             await expect(CheckpointService.createAutomaticCheckpoint('pre-sync', 1000)).resolves.toBe(99);
             expect(mocks.add).toHaveBeenCalledTimes(1);
         });
 
         it('SKIPS while the interval has not elapsed', async () => {
-            mocks.getAll.mockResolvedValue([
+            seedTriggerIndex([
                 { id: 1, trigger: 'pre-sync', timestamp: Date.now() - 500 },
             ]);
 
@@ -712,7 +784,7 @@ describe('CheckpointService', () => {
 
         it('creates one once the interval has been REACHED, not merely passed', async () => {
             const interval = 1000;
-            mocks.getAll.mockResolvedValue([
+            seedTriggerIndex([
                 { id: 1, trigger: 'pre-sync', timestamp: Date.now() - interval },
             ]);
 
@@ -722,11 +794,62 @@ describe('CheckpointService', () => {
         });
 
         it('creates one when the interval is well past', async () => {
-            mocks.getAll.mockResolvedValue([
+            seedTriggerIndex([
                 { id: 1, trigger: 'pre-sync', timestamp: Date.now() - 5000 },
             ]);
 
             await expect(CheckpointService.createAutomaticCheckpoint('pre-sync', 1000)).resolves.toBe(99);
+        });
+
+        it('judges the NEWEST checkpoint of the trigger, whatever the insertion order', async () => {
+            seedTriggerIndex([
+                { id: 3, trigger: 'pre-sync', timestamp: Date.now() - 500 },
+                { id: 1, trigger: 'pre-sync', timestamp: Date.now() - 50_000 },
+                { id: 2, trigger: 'manual', timestamp: Date.now() - 1 },
+            ]);
+
+            await expect(CheckpointService.createAutomaticCheckpoint('pre-sync', 1000)).resolves.toBeNull();
+        });
+    });
+
+    /**
+     * perf: a checkpoint row embeds a full copy of the CRDT document and
+     * IndexedDB cannot project fields, so reading a row reads the document.
+     * The cadence gate (every sync connect) and the boot interceptor's zombie
+     * sweep (every boot) each used to `getAll()` the store to look at two
+     * scalar fields — ten checkpoints of an 18 MB document is 180 MB of I/O,
+     * deserialization and heap on every launch.
+     */
+    describe('regression: unprompted checkpoint lookups never read a checkpoint row', () => {
+        const expectNoRowRead = () => {
+            expect(mocks.getAll).not.toHaveBeenCalled();
+            expect(mocks.get).not.toHaveBeenCalled();
+            expect(mocks.openCursor).not.toHaveBeenCalled();
+        };
+
+        it('the cadence gate answers from the trigger index keys', async () => {
+            seedTriggerIndex([{ id: 1, trigger: 'pre-sync', timestamp: Date.now() - 500 }]);
+
+            await expect(CheckpointService.createAutomaticCheckpoint('pre-sync', 1000)).resolves.toBeNull();
+
+            expect(mocks.indexOpenKeyCursor).toHaveBeenCalledTimes(1);
+            expectNoRowRead();
+        });
+
+        it('the zombie sweep asks the index for one trigger, bounded by age', async () => {
+            vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+            mocks.getAllKeysFromIndex.mockResolvedValue([4, 7]);
+
+            await expect(CheckpointService.listExpiredCheckpointIds('pre-migration', 250_000)).resolves.toEqual([4, 7]);
+
+            const [store, index, range] = mocks.getAllKeysFromIndex.mock.calls[0] as [string, string, IDBKeyRange];
+            expect(store).toBe('checkpoints');
+            expect(index).toBe('by_trigger_timestamp');
+            expect(range.lower).toEqual(['pre-migration', -Infinity]);
+            // Strictly older than the cutoff: the bound itself is excluded.
+            expect(range.upper).toEqual(['pre-migration', 750_000]);
+            expect(range.upperOpen).toBe(true);
+            expectNoRowRead();
         });
     });
 

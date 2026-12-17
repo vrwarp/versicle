@@ -115,16 +115,19 @@ export const migrationInterceptorTask: BootTask = {
 
     // Zombie backup cleanup: prune extremely old pre-migration backups that
     // were abandoned (standard boot only — never while a migration is live).
-    CheckpointService.listCheckpoints().then(checkpoints => {
-      const now = Date.now();
-      const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
-      checkpoints.forEach(cp => {
-        if (cp.trigger === 'pre-migration' && now - cp.timestamp > SEVEN_DAYS) {
-          logger.info(`Cleaning up zombie pre-migration backup checkpoint #${cp.id}`);
-          CheckpointService.deleteCheckpoint(cp.id).catch(err => {
-            logger.warn('Failed to clean up zombie backup:', err);
-          });
-        }
+    //
+    // perf: answered from the checkpoint index's keys. Each checkpoint row
+    // embeds a full copy of the CRDT document, so listing the rows here read
+    // (and held) every one of them at the very start of every boot — 180 MB
+    // for ten checkpoints of an 18 MB document — in parallel with the
+    // database open and the document load it was competing with.
+    const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
+    CheckpointService.listExpiredCheckpointIds('pre-migration', SEVEN_DAYS).then(ids => {
+      ids.forEach(id => {
+        logger.info(`Cleaning up zombie pre-migration backup checkpoint #${id}`);
+        CheckpointService.deleteCheckpoint(id).catch(err => {
+          logger.warn('Failed to clean up zombie backup:', err);
+        });
       });
     }).catch(err => logger.warn('Failed to list zombie backups:', err));
   },

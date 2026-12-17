@@ -44,6 +44,8 @@ export interface BatchImportSummary {
  */
 export interface LibraryProjectionPort {
   staticIds(): ReadonlySet<string>;
+  /** The current projection entry for one book (identity-stable until rewritten). */
+  getStatic(bookId: string): BookMetadata | undefined;
   setStatic(bookId: string, meta: BookMetadata): void;
   /**
    * Bulk `setStatic` — ONE projection write for the whole batch. Boot

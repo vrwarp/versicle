@@ -14,7 +14,8 @@
  *                      choice navigates here instead of opening a modal)
  *   /read/:id        → ReaderShell, React.lazy (pulls epubjs out of the
  *                      entry chunk — asserted by check 4 of
- *                      scripts/check-worker-chunk.mjs)
+ *                      scripts/check-worker-chunk.mjs), behind ReaderRoute
+ *                      (loads that one book's full metadata first)
  *   /settings/:tab?  → SettingsShell over the library (URL-addressable
  *                      overlay; registry-driven, see ./settings/registry.ts).
  *                      Closing = history back, so hardware/browser back
@@ -30,6 +31,7 @@ import { RootLayout } from '../layouts/RootLayout';
 import { LibraryView } from '@components/library/LibraryView';
 import { ErrorBoundary } from '@components/ErrorBoundary';
 import { importWithChunkReload } from '@lib/chunkReload';
+import { ReaderRoute } from './reader/ReaderRoute';
 
 // Route chunks go through importWithChunkReload: a dynamic import aborted
 // mid-flight (e.g. by the workspace switch's back-to-back reloads) is cached
@@ -137,7 +139,12 @@ export const router = createBrowserRouter([
         element: (
           <ErrorBoundary>
             <Suspense fallback={<RouteFallback />}>
-              <ReaderShellLazy />
+              {/* The gate loads THIS book's full metadata (stored TOC)
+                  before the reader mounts — boot no longer reads it for the
+                  whole library. See ./reader/ReaderRoute.tsx. */}
+              <ReaderRoute fallback={<RouteFallback />}>
+                <ReaderShellLazy />
+              </ReaderRoute>
             </Suspense>
           </ErrorBoundary>
         ),
