@@ -54,7 +54,14 @@ async function dismissIntroDialog(page: Page): Promise<void> {
 }
 
 async function openSyncSettings(page: Page): Promise<void> {
-  await page.getByTestId("header-settings-button").click();
+  // The settings overlay is ROUTE state (/settings/:tab): a page that reloads
+  // while it is open — every reload of the switch/rollback below — reopens it
+  // by itself once the lazy settings chunk lands. Clicking the header button
+  // then races that chunk: lose, and the overlay's backdrop swallows the click
+  // until the action times out. The URL says which case this is.
+  if (!new URL(page.url()).pathname.startsWith("/settings")) {
+    await page.getByTestId("header-settings-button").click();
+  }
   await page.getByRole("tab", { name: "Sync & Cloud" }).scrollIntoViewIfNeeded().catch(() => {});
   await page.getByRole("tab", { name: "Sync & Cloud" }).click();
 }
