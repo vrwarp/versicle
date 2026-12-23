@@ -7,16 +7,17 @@
  * through, so import reuses the zip epub.js already inflated instead of
  * opening the file twice.
  *
- * epub.js `Archive.getText/getBlob` take a root-absolute URL and
- * `decodeURIComponent` it, returning `undefined` for a missing entry and
- * throwing on a malformed escape (a literal `%` in a file name) — the
- * encoded retry covers that case.
+ * epub.js `Archive.getText/getBlob` take a root-absolute URL, percent-decode
+ * it, and return `undefined` for a missing entry.
  */
 import type { ArchivePort } from '@lib/epub/structure/bookStructure';
+import { entryFinder, safeDecode } from '@lib/epub/structure/paths';
 import { CancellationError } from '@lib/cancellable-task-runner';
 import { AppError } from '~types/errors';
 
 interface EpubJsArchiveLike {
+  /** The JSZip archive, once the book is open. Absent on test doubles. */
+  zip?: { files?: Record<string, unknown> };
   getText(url: string): Promise<string> | undefined;
   getBlob(url: string, mimeType?: string): Promise<Blob> | undefined;
 }
@@ -138,26 +139,6 @@ export async function disposeBook(book: unknown): Promise<void> {
   opening.destroy();
 }
 
-/** Percent-encode a decoded path segment-wise (keeps `/`). */
-function encodePath(value: string): string {
-  return value
-    .split('/')
-    .map((seg) => encodeURIComponent(seg))
-    .join('/');
-}
-
-async function tryBoth<T>(zipPath: string, read: (url: string) => Promise<T> | undefined): Promise<T | undefined> {
-  try {
-    return (await read(`/${zipPath}`)) ?? undefined;
-  } catch {
-    try {
-      return (await read(`/${encodePath(zipPath)}`)) ?? undefined;
-    } catch {
-      return undefined;
-    }
-  }
-}
-
 /** The port plus the OPF's zip path, or `null` for a non-archived/mocked book. */
 export function archiveOfEpubJsBook(book: unknown): { port: ArchivePort; opfPath: string } | null {
   const { archive, container } = (book ?? {}) as EpubJsBookLike;
@@ -166,11 +147,23 @@ export function archiveOfEpubJsBook(book: unknown): { port: ArchivePort; opfPath
   if (!archive || typeof archive.getText !== 'function' || typeof archive.getBlob !== 'function' || !opfPath) {
     return null;
   }
+  const files = archive.zip?.files;
+  const find = files ? entryFinder(Object.keys(files)) : safeDecode;
+  /** What `read` makes of the file the path means; undefined for one that is missing or damaged. */
+  const attempt = async <T>(zipPath: string, read: (url: string) => Promise<T> | undefined): Promise<T | undefined> => {
+    const name = find(zipPath);
+    if (name === undefined) return undefined;
+    try {
+      return (await read(`/${name.replace(/%/g, '%25')}`)) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  };
   return {
     opfPath,
     port: {
-      readText: (zipPath) => tryBoth(zipPath, (url) => archive.getText(url)),
-      readBlob: (zipPath, mediaType) => tryBoth(zipPath, (url) => archive.getBlob(url, mediaType || undefined)),
+      readText: (zipPath) => attempt(zipPath, (url) => archive.getText(url)),
+      readBlob: (zipPath, mediaType) => attempt(zipPath, (url) => archive.getBlob(url, mediaType || undefined)),
     },
   };
 }

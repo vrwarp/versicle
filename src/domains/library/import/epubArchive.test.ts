@@ -132,4 +132,24 @@ describe('archiveOfEpubJsBook', () => {
     expect(archiveOfEpubJsBook({ archive, container: { packagePath: '/OEBPS/content.opf' } })?.opfPath).toBe('OEBPS/content.opf');
     expect(archiveOfEpubJsBook({ container: { packagePath: 'content.opf' } })).toBeNull();
   });
+
+  it('regression: finds files whose names the archive spells differently', async () => {
+    const book = await openBook({
+      'META-INF/container.xml': CONTAINER,
+      'content.opf': opf(''),
+      'text/cover.xhtml': 'cover page',
+      'ch%201.xhtml': 'chapter',
+      '100%.xhtml': 'percent',
+      'a b.xhtml': 'space',
+    });
+    await whenBookReady(book);
+    const { port } = archiveOfEpubJsBook(book)!;
+    expect(await port.readText('Text/Cover.xhtml')).toBe('cover page');
+    expect(await port.readText('ch%201.xhtml')).toBe('chapter');
+    expect(await port.readText('100%.xhtml')).toBe('percent');
+    expect(await port.readText('a%20b.xhtml')).toBe('space');
+    expect(await port.readText('missing.xhtml')).toBeUndefined();
+    expect((await port.readBlob('TEXT/cover.xhtml', 'text/html'))?.size).toBe(10);
+    await disposeBook(book);
+  });
 });
