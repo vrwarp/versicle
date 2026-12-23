@@ -263,6 +263,27 @@ describe('findNoteTail', () => {
         });
     });
 
+    describe('regression: numbered paragraphs that refer forward to one another are not notes', () => {
+        const rules = (cited: Record<number, number>, count = 60): Array<string | [string, Mark[]]> =>
+            Array.from({ length: count }, (_, i): string | [string, Mark[]] => {
+                const text = `${i + 1}. The council shall keep the harbor in good order at all times.`;
+                return cited[i + 1] ? [text, [ref(cited[i + 1], `#p${cited[i + 1]}`)]] : text;
+            });
+
+        it('leaves a code of rules whole, however many of them point forward', () => {
+            expect(locate(rules({ 3: 20, 10: 31, 18: 44 }))).toBeNull();
+            expect(locate(rules({ 3: 20, 5: 22, 8: 25, 10: 31, 14: 38, 18: 44, 30: 2 }))).toBeNull();
+        });
+
+        it('still finds the notes below numbered paragraphs, which count from 1 again', () => {
+            const tail = locate([
+                ...rules({ 3: 1, 10: 2, 18: 3, 22: 4 }, 24),
+                ...[1, 2, 3, 4].map((n) => `${n}. Harbor Records, vol. ${n}, 1${n}2.`),
+            ]);
+            expect(tail).toMatchObject({ start: 24, evidence: 'paired' });
+        });
+    });
+
     describe('a bibliography', () => {
         const sources = ['Primary Sources', 'Hale, Cora. Letters. Boston: Quay Press, 1931.', 'Lowe, Peter. Maps. London, 1940.', 'Ames, John. Tides. 2 vols.'];
 

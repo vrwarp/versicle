@@ -311,6 +311,7 @@ describe('regression: note labels the first detector read aloud or left unlinked
     const inPage = [
       '<p>Harbors, <a href="ch3.xhtml#index_dest_Harbors_x0nf79">27</a>; <a href="ch4.xhtml#index_dest_Lamps_8s7Nf9">131</a></p>',
       '<p>See chapter <a href="#c4">4</a> and note <a href="#n9">9</a>.</p>',
+      '<p>As set out in paragraph <a href="#p20">20</a>, article <a href="#a4">4</a>, canons <a href="#k7">7</a>–<a href="#k9">9</a> and §<a href="#s5">5</a> below.</p>',
       '<p>So also verses <a href="#v27004009">9</a>, <a href="#v27004017">17</a> (cf. <a href="notes.xhtml#page_312">312</a>).</p>',
       '<h2 id="c7"><a href="toc.xhtml#x7">7</a> The Lamp</h2><p>As he argued in <a href="ch3.xhtml#c7">7</a> above.</p>',
       '<p>See <a id="t1" href="ch3.xhtml#y1">1944</a>.</p><h2 id="y1"><a href="ch3.xhtml#t1">1944</a> The Siege</h2>',

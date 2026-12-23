@@ -78,7 +78,8 @@ const PLACE_WORDS = [
     NOTE_WORDS,
     'chapters?|chs?|sections?|secs?|sect|parts?|questions?|figures?|figs?|tables?|pages?|pp?|verses?|vv?|steps?|items?|lines?|lessons?',
     'exercises?|examples?|problems?|equations?|eqs?|theorems?|appendix|vols?|volumes?|nos?|numbers?|psalms?|pss?|books?|rules?|days?|weeks?',
-    '(?:turn|go|back|return|skip) to|§§?',
+    'paragraphs?|paras?|pars?|articles?|arts?|canons?|clauses?',
+    '(?:turn|go|back|return|skip) to',
     'kapiteln?|kap|abschnitte?n?|seiten?|abb(?:ildung(?:en)?)?|tabellen?|teil|hoofdstuk(?:ken)?',
     'chapitres?|parties?|tableaux?',
     'cap[ií]tulos?|cap|secci[oó]n(?:es)?|p[aá]ginas?|p[aá]gs?|figuras?|tablas?|partes?|capitol[oi]|sezion[ei]|se[cç][aã]o',
@@ -88,7 +89,7 @@ const PLACE_WORDS = [
 /** One of these words right before the number, or before a list the number continues: "chapters 3 and", "vv. 7,". */
 function pointerPattern(words: string): RegExp {
     const listed = String.raw`\d{1,4}(?:\s?[–—-]\s?|[,;]\s+(?:and |or )?|\s+(?:and|or|to|through|und|bis|et|ou|y|o|e|и|&)\s+)`;
-    return new RegExp(String.raw`(?:(?:^|[^\p{L}\p{N}])(?:${words})\.?\s+(?:${listed}){0,40}|第\s*)[(\[]?$`, 'iu');
+    return new RegExp(String.raw`(?:(?:(?:^|[^\p{L}\p{N}])(?:${words})\.?\s+|[§¶]\s*)(?:${listed}){0,40}|第\s*)[(\[]?$`, 'iu');
 }
 const PLACE_POINTER_RE = pointerPattern(PLACE_WORDS);
 const NOTE_POINTER_RE = pointerPattern(NOTE_WORDS);

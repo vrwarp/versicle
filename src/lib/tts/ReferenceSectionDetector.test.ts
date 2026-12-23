@@ -340,6 +340,9 @@ describe('ReferenceSectionDetector', () => {
                 group('epubcfi(/6/14!/4/22[n2]/1,:0,:26)', 'Jones, Another Source.', [2]),
             ].map((g) => ({ ...g, segments: g.segments.map((seg) => ({ ...seg, cfi: g.rootCfi })) }));
             expect([...collectReferenceTailIndices(now, stored)]).toEqual([1, 2]);
+            // Another edition of the book has a paragraph of the chapter there.
+            const edition = now.map((g, i) => (i === 1 ? { ...g, rootCfi: 'epubcfi(/6/14!/4/20/1,:0,:212)' } : g));
+            expect([...collectReferenceTailIndices(edition, stored)]).toEqual([]);
         });
     });
 });

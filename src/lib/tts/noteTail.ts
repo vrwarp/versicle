@@ -600,6 +600,10 @@ function tailFromPairs(
     if (citedFrom === 1 && spanning.length >= (linkedBack ? 4 : 2)) return null;
     if (linkedBack && entries.length > 2 && new Set(entries.map(e => e.href)).size === 1) return null;
     if (!linkedBack) {
+        // The count began above, among the paragraphs that refer to it: rules
+        // or articles that point forward to one another, not notes to a text.
+        const above = Number(first.label) - 1;
+        if (heads.some(h => h.group < first.group && h.group >= first.group - MAX_HEAD_GAP && Number(h.label) === above)) return null;
         // One number leading to one numbered paragraph is as likely "see step 3".
         if (spanning.length === 1 && !mayCite(groups[first.group].fullText)) return null;
         const byReference = risingShare(spanning.map(p => p.head));

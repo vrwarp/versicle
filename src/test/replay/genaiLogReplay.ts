@@ -165,9 +165,10 @@ function failureKind(payload: Record<string, unknown>): string {
 /**
  * Index of the first group of the trailing run of `leadsWithMarker` groups
  * when that run is long enough to reach the detector's position floor — the
- * export-side estimate of the linked-note-tail fast path. The prompt flags
- * every leading marker, linked or not, so this is an upper bound on what the
- * detector (which also requires the link target) decides locally.
+ * export-side estimate of one of the detector's local answers, the run of
+ * notes that link back. The prompt flags every leading marker, linked or not,
+ * so this counts some runs the detector does not accept. Its other local
+ * answers (paired notes, headed lists, no notes at all) are not estimated.
  */
 function leadingMarkerRunStart(nodes: ReadonlyArray<ReferenceDetectionNode>): number {
   let start = nodes.length;

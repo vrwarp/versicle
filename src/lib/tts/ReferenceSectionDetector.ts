@@ -20,7 +20,8 @@
  *    no model call, in either direction: a note block that answers the
  *    section's own references ({@link findNoteTail}), or a section holding
  *    nothing that could be a reference block ({@link hasNoteTraces}). The
- *    model is left the cases in between, such as an unnumbered bibliography.
+ *    model is left the cases in between, such as a bibliography without a
+ *    heading.
  *  - Every model failure reaches the telemetry observer too, with the
  *    section's full marker/group structure, so a section that never gets an
  *    answer is diagnosable offline (the export would otherwise hold only its
@@ -28,7 +29,7 @@
  */
 import type { CitationMarker } from '~types/cache';
 import type { CfiGroup } from '@kernel/cfi';
-import { attributeMarkersToGroups } from '@kernel/cfi';
+import { attributeMarkersToGroups, parseCfiRange } from '@kernel/cfi';
 import { findNoteTail, findNumberedTail, hasNoteTraces } from './noteTail';
 import type { NoteTail } from './noteTail';
 import { findTocItem } from '../reader/titleResolver';
@@ -494,7 +495,9 @@ export function computeMarkerDropoffIndex(
  * The stored CFI spells out where the group's SPOKEN text began, so it changes
  * when a book is extracted again and the note's number is no longer read out.
  * A CFI that names no group is therefore traced to the group now standing in
- * the same place, rather than letting the stored answer lapse.
+ * the same place, rather than letting the stored answer lapse. Where that
+ * group ENDS must not have changed: when the file was replaced by another
+ * edition, the same place may hold a paragraph of the chapter.
  */
 export function collectReferenceTailIndices(
     groups: ReadonlyArray<CfiGroup>,
@@ -504,8 +507,11 @@ export function collectReferenceTailIndices(
     if (!referenceStartCfi) return indicesToSkip;
 
     let start = groups.findIndex(g => g.rootCfi === referenceStartCfi);
-    if (start < 0) [start] = attributeMarkersToGroups(groups, [{ cfi: referenceStartCfi, leading: true }]);
-    if (start < 0) return indicesToSkip;
+    if (start < 0) {
+        [start] = attributeMarkersToGroups(groups, [{ cfi: referenceStartCfi, leading: true }]);
+        const end = parseCfiRange(referenceStartCfi)?.fullEnd;
+        if (start < 0 || !end || parseCfiRange(groups[start].rootCfi)?.fullEnd !== end) return indicesToSkip;
+    }
 
     for (const g of groups.slice(start)) {
         for (const segment of g.segments) {
