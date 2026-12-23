@@ -112,7 +112,7 @@ export function createZustandEngineContext(): EngineContext {
         lexicon: {
             getCompiled: (bookId, language) => LexiconService.getInstance().getCompiled(bookId, language),
             getBibleLexiconPreference: (bookId) =>
-                LexiconService.getInstance().getBibleLexiconPreference(bookId),
+                LexiconService.getInstance().getEffectiveBiblePreference(bookId),
             // Invalidation stream: the assembler bumps on store CRUD + bible-flag changes.
             subscribe: (listener) => LexiconService.getInstance().assembler.subscribe(listener),
         },

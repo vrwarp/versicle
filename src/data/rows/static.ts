@@ -27,6 +27,7 @@ import { z } from 'zod';
 import type {
   NavigationItem,
   PerceptualPalette,
+  ScriptureProfile,
   StaticBookManifest,
   StaticResource,
   StaticStructure,
@@ -42,6 +43,13 @@ const perceptualPaletteSchema = z.looseObject({
   standout: z.number(),
   background: z.number(),
   deltaE: z.number(),
+});
+
+const scriptureProfileSchema = z.looseObject({
+  version: z.number(),
+  references: z.number(),
+  books: z.number(),
+  chars: z.number(),
 });
 
 const navigationItemSchema: z.ZodType<NavigationItem> = z.lazy(() =>
@@ -79,6 +87,8 @@ export const staticManifestRowSchema = z.looseObject({
   language: z.string().optional(),
   baseFontSize: z.number().optional(),
   baseLineHeight: z.number().optional(),
+  /** Scripture-citation scan; absent until the book is first scanned. */
+  scriptureProfile: scriptureProfileSchema.optional(),
 });
 export type StaticManifestRow = {
   bookId: string;
@@ -97,6 +107,7 @@ export type StaticManifestRow = {
   language?: string;
   baseFontSize?: number;
   baseLineHeight?: number;
+  scriptureProfile?: ScriptureProfile;
 };
 
 /** `static_resources` row (key: bookId). */

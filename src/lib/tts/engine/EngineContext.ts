@@ -232,6 +232,12 @@ interface ReaderUIPort {
  */
 interface LexiconPort {
     getCompiled(bookId: string | undefined, language: string): Promise<CompiledLexicon>;
+    /**
+     * The book's EFFECTIVE Bible preference: the host folds content detection
+     * in (an automatic book that does not cite scripture reads as 'off' — see
+     * ../biblePreference), so resolving it against the global flag here
+     * agrees with the rules `getCompiled` serves. 'default' = the flag decides.
+     */
     getBibleLexiconPreference(bookId: string): Promise<'on' | 'off' | 'default'>;
     /** Fires on any lexicon-affecting change (rule CRUD, bible flag). Returns unsubscribe. */
     subscribe(listener: () => void): () => void;

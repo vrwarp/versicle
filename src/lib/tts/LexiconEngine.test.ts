@@ -18,6 +18,7 @@ function makeAssembler(opts: {
     settings?: LexiconStateView['settings'];
     systemProviders?: SystemLexiconProvider[];
     globalBible?: boolean;
+    citesScripture?: (bookId: string) => Promise<boolean | undefined>;
 } = {}) {
     const state: LexiconStateView = { rules: {}, settings: opts.settings ?? {} };
     (opts.rules ?? []).forEach(r => { state.rules[r.id] = r; });
@@ -26,6 +27,7 @@ function makeAssembler(opts: {
         getState: () => state,
         subscribe: (l) => { listeners.add(l); return () => listeners.delete(l); },
         systemProviders: opts.systemProviders,
+        citesScripture: opts.citesScripture,
     });
     if (opts.globalBible !== undefined) assembler.setGlobalBibleEnabled(opts.globalBible);
     return {
@@ -193,6 +195,61 @@ describe('regression: LexiconServiceBible (system-rule injection)', () => {
             globalBible: false,
         });
         expect((await h.assembler.getCompiled('b1')).rules.map(r => r.id)).toEqual(['bible-0']);
+    });
+
+    describe('automatic per-book state (scripture detection)', () => {
+        const bible = [fakeBibleProvider([{ original: 'Bible', replacement: 'Bib' }])];
+        const ids = async (h: ReturnType<typeof makeAssembler>, bookId?: string) =>
+            (await h.assembler.getCompiled(bookId)).rules.map(r => r.id);
+
+        it('omits Bible rules for an undecided book whose text does not cite scripture', async () => {
+            const h = makeAssembler({ systemProviders: bible, globalBible: true, citesScripture: async () => false });
+            expect(await ids(h, 'novel')).toEqual([]);
+        });
+
+        it('injects them for a book that does, and for one that could not be scanned', async () => {
+            const cites: Record<string, boolean | undefined> = { commentary: true, unscanned: undefined };
+            const h = makeAssembler({ systemProviders: bible, globalBible: true, citesScripture: async (id) => cites[id] });
+            expect(await ids(h, 'commentary')).toEqual(['bible-0']);
+            expect(await ids(h, 'unscanned')).toEqual(['bible-0']);
+        });
+
+        it('an explicit per-book choice beats the scan in both directions', async () => {
+            const citesScripture = vi.fn(async (id: string) => id === 'commentary');
+            const h = makeAssembler({
+                settings: { novel: { bibleLexiconEnabled: 'on' }, commentary: { bibleLexiconEnabled: 'off' } },
+                systemProviders: bible,
+                globalBible: true,
+                citesScripture,
+            });
+            expect(await ids(h, 'novel')).toEqual(['bible-0']);
+            expect(await ids(h, 'commentary')).toEqual([]);
+            // Settled without the scan: it is never asked for.
+            expect(citesScripture).not.toHaveBeenCalled();
+        });
+
+        it('a disabled global flag settles an undecided book without scanning it', async () => {
+            const citesScripture = vi.fn(async () => true);
+            const h = makeAssembler({ systemProviders: bible, globalBible: false, citesScripture });
+            expect(await ids(h, 'commentary')).toEqual([]);
+            expect(citesScripture).not.toHaveBeenCalled();
+        });
+
+        it('the book-less (global) lexicon follows the global flag alone', async () => {
+            const citesScripture = vi.fn(async () => false);
+            const h = makeAssembler({ systemProviders: bible, globalBible: true, citesScripture });
+            expect(await ids(h)).toEqual(['bible-0']);
+            expect(citesScripture).not.toHaveBeenCalled();
+        });
+
+        it('switching an undecided non-scripture book to "on" brings the rules in', async () => {
+            const h = makeAssembler({ systemProviders: bible, globalBible: true, citesScripture: async () => false });
+            expect(await ids(h, 'novel')).toEqual([]);
+
+            h.state.settings = { novel: { bibleLexiconEnabled: 'on' } };
+            h.emitChange();
+            expect(await ids(h, 'novel')).toEqual(['bible-0']);
+        });
     });
 
     it('the real Bible provider filters by language prefix and compiles once per language', async () => {

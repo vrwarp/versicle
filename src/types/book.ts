@@ -84,6 +84,28 @@ export interface StaticBookManifest {
   baseFontSize?: number;
   /** The calculated base line height of the book in pixels. */
   baseLineHeight?: number;
+  /**
+   * How often the book's text cites scripture — what the Bible lexicon's
+   * automatic per-book state is decided from. Absent until the book is first
+   * scanned (lazily, on first playback); derived from content, never synced.
+   */
+  scriptureProfile?: ScriptureProfile;
+}
+
+/**
+ * Result of scanning a book's text for scripture citations
+ * (`src/lib/tts/scriptureDetector.ts` produces it,
+ * `src/lib/tts/scriptureProfile.ts` interprets it).
+ */
+export interface ScriptureProfile {
+  /** `SCRIPTURE_PROFILE_VERSION` of the scan that produced these counts; older profiles are rescanned. */
+  version: number;
+  /** Chapter-and-verse citations preceded by a recognised Bible book name. */
+  references: number;
+  /** Distinct Bible books among those citations. */
+  books: number;
+  /** Characters scanned (the density denominator). */
+  chars: number;
 }
 
 /**

@@ -10,13 +10,23 @@
  * settings store and calls setGlobalBibleLexiconEnabled) — a direct
  * settings-store read here would violate the lib-not-to-store boundary rule.
  *
+ * A book left on the automatic ('default') Bible preference gets the Bible
+ * rules only when its text cites scripture (./scriptureProfile). The scan
+ * runs lazily, once per book, over the cached TTS sentences and is stored on
+ * the book's manifest ({@link BookScriptureProfiles}); this service owns the
+ * one instance, and both the assembler and the engine's lexicon port read it.
+ *
  * Text transformation stays in the yjs-free LexiconApplier (worker-safe).
  */
+import { bookContent } from '@data/repos/bookContent';
 import { useLexiconStore } from '@store/useLexiconStore';
 import { waitForYjsSync } from '@store/yjs-provider';
 import type { LexiconRule } from '~types/user-data';
+import { effectiveBiblePreference, type BiblePreference } from './biblePreference';
+import { BookScriptureProfiles } from './bookScriptureProfiles';
 import { lexiconApplier } from './LexiconApplier';
 import { LexiconAssembler, type CompiledLexicon } from './LexiconEngine';
+import { citesScripture, type ScriptureProfile } from './scriptureProfile';
 
 export type { CompiledLexicon };
 
@@ -30,11 +40,24 @@ export class LexiconService {
     /** The (bookId, language, version)-memoized lexicon compiler. */
     readonly assembler: LexiconAssembler;
 
+    /** Lazy per-book scripture scans, stored on the book manifest. */
+    private readonly scriptureProfiles = new BookScriptureProfiles({
+        readStored: async (bookId) => (await bookContent.getManifest(bookId))?.scriptureProfile,
+        readSections: async (bookId) =>
+            (await bookContent.listTtsPrepForBook(bookId)).map((row) => row.sentences.map((s) => s.text)),
+        store: async (bookId, scriptureProfile) => {
+            // Re-read: the scan ran between the first read and this write.
+            const manifest = await bookContent.getManifest(bookId);
+            if (manifest) await bookContent.putManifests([{ ...manifest, scriptureProfile }]);
+        },
+    });
+
     private constructor() {
         this.assembler = new LexiconAssembler({
             getState: () => useLexiconStore.getState(),
             subscribe: (listener) => useLexiconStore.subscribe(listener),
             whenReady: () => waitForYjsSync(),
+            citesScripture: (bookId) => this.citesScripture(bookId),
         });
     }
 
@@ -81,15 +104,35 @@ export class LexiconService {
         }
     }
 
-    async setBibleLexiconPreference(bookId: string, preference: 'on' | 'off' | 'default'): Promise<void> {
+    async setBibleLexiconPreference(bookId: string, preference: BiblePreference): Promise<void> {
         await waitForYjsSync();
         useLexiconStore.getState().setBiblePreference(bookId, preference);
     }
 
-    async getBibleLexiconPreference(bookId: string): Promise<'on' | 'off' | 'default'> {
+    /**
+     * The book's Bible preference as the engine should act on it: the stored
+     * choice, with an automatic ('default') book that does not cite scripture
+     * reported as 'off' (see ./biblePreference). 'default' in the result
+     * still means "the global flag decides".
+     */
+    async getEffectiveBiblePreference(bookId: string): Promise<BiblePreference> {
         await waitForYjsSync();
-        const settings = useLexiconStore.getState().settings[bookId];
-        return settings?.bibleLexiconEnabled || 'default';
+        const stored = useLexiconStore.getState().settings[bookId]?.bibleLexiconEnabled || 'default';
+        if (stored !== 'default') return stored;
+        return effectiveBiblePreference(stored, await this.citesScripture(bookId));
+    }
+
+    /**
+     * The book's scripture-citation scan (scanned on first ask, then stored);
+     * `undefined` when there is nothing to judge by. Never rejects.
+     */
+    getScriptureProfile(bookId: string): Promise<ScriptureProfile | undefined> {
+        return this.scriptureProfiles.get(bookId);
+    }
+
+    private async citesScripture(bookId: string): Promise<boolean | undefined> {
+        const profile = await this.scriptureProfiles.get(bookId);
+        return profile && citesScripture(profile);
     }
 
     async reorderRules(updates: { id: string; order: number }[]): Promise<void> {

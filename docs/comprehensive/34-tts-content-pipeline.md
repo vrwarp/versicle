@@ -337,18 +337,38 @@ async merge(customAbbreviations: string[], includeBible: boolean): Promise<strin
 
 The result is a reference-stable array — the same `customAbbreviations` reference + same `includeBible` flag returns the identical array object, so `refineSegments`'s trie cache does not rebuild. Bible abbreviations are lazy-loaded via `loadBibleLexicon()` (a JSON fetch, cached after the first call).
 
-### `resolveBiblePreference`
+### `effectiveBiblePreference` and `resolveBiblePreference`
 
-[`src/lib/tts/biblePreference.ts`](../../src/lib/tts/biblePreference.ts) provides the one canonical preference resolution:
+[`src/lib/tts/biblePreference.ts`](../../src/lib/tts/biblePreference.ts) provides the one canonical preference resolution, in two steps:
 
 ```typescript
+export function effectiveBiblePreference(perBook: BiblePreference | undefined, citesScripture: boolean | undefined): BiblePreference {
+    const pref = perBook ?? 'default';
+    return pref === 'default' && citesScripture === false ? 'off' : pref;
+}
+
 export function resolveBiblePreference(perBook: BiblePreference | undefined, globalEnabled: boolean): boolean {
     const pref = perBook ?? 'default';
     return pref === 'on' || (pref === 'default' && globalEnabled);
 }
 ```
 
-Per-book preference (`'on'` | `'off'` | `'default'`) wins; `'default'` defers to the global setting. This replaced two independent computations in the legacy `AudioContentPipeline` and `LexiconService` that could diverge.
+An explicit per-book preference (`'on'` | `'off'`) always wins. `'default'` is the AUTOMATIC state (labelled "Auto" in the UI): the Bible lexicon applies when the global setting is on **and** the book's text cites scripture. A book that could not be scanned (`citesScripture === undefined`) follows the global setting alone. The per-book control (`LexiconManager`, "This Book" scope) always shows what Auto resolves to — the Auto button reads "Auto · On" or "Auto · Off", and the status line reports the scan's finding even when an explicit On/Off overrides it. This replaced two independent computations in the legacy `AudioContentPipeline` and `LexiconService` that could diverge.
+
+Step 1 runs on the main thread, which owns the lexicon store and the scan: `LexiconAssembler` applies it when assembling a book's rules, and `LexiconService.getEffectiveBiblePreference` serves it to the engine through the lexicon port. Step 2 runs where the global flag is at hand — the system-lexicon provider and the queue-building path — so the rules and the abbreviation list always agree for a book.
+
+### Scripture detection
+
+The automatic state exists because the Bible rules are only safe in books that cite scripture: they are compiled case-insensitively, so in ordinary prose "is 42" is read as "Isaiah 42", "CO2" as "Colossians2", and `但3个月` as `但以理書3个月`; the abbreviation list likewise suppresses sentence breaks after "is." or "so.".
+
+[`src/lib/tts/scriptureDetector.ts`](../../src/lib/tts/scriptureDetector.ts) answers the narrower question that actually matters — does this text contain the citations the lexicon exists to read aloud?
+
+- **What counts.** A chapter-and-verse pair (`3:16`, `3.16`, `iii. 16`, `3：16`) directly preceded by a Bible book name or abbreviation. One regex pass anchors on the verse pair (a few ms per MB), then the preceding words are looked up.
+- **Book names are derived** from `bible-lexicon.json` itself (each book rule's alternation plus its replacement), so the detector recognises exactly the books the lexicon acts on, for both Latin and CJK scripts. `countDerivedBooks` pins 66 + 66 in the suite — a reshaped rule cannot silently blind the detector.
+- **What does not count.** The lexicon's abbreviations that double as ordinary words (Is, Am, So, He, Co): Latin names must be three or more characters or a vowel-less pair (Mt, Jn, Ps), and matching is case-sensitive. Clock times (`10:30 am`, `7:05`), impossible numbers, and CJK abbreviations preceded by another CJK character (`大约3:16`) are rejected.
+- **The decision** (`citesScripture`, in [`scriptureProfile.ts`](../../src/lib/tts/scriptureProfile.ts)) needs at least 6 citations and at least 2 per 100k characters, from 3 or more distinct books — or four times that count from fewer (a psalter, a single-book study). It is computed from the stored counts on every read, so thresholds can be tuned without rescanning.
+
+[`src/lib/tts/bookScriptureProfiles.ts`](../../src/lib/tts/bookScriptureProfiles.ts) runs the scan lazily, once per book, the first time the book's lexicon is assembled or its per-book lexicon settings are shown. It reads the cached TTS sentences (`cache_tts_preparation`, joined per section because raw sentence rows split "Rom." from "8:28") and stores the counts on the book's manifest as `scriptureProfile` — derived from content, local to the device, never synced. Existing libraries need no migration or backfill pass; a profile written by an older `SCRIPTURE_PROFILE_VERSION` is rescanned. The scanner is imported dynamically (a book is scanned once), so only the small profile module rides the entry chunk.
 
 ---
 

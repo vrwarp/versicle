@@ -63,7 +63,7 @@
 *   **AI Content Filtering**: Automatically skip citations, footnotes, and tables during playback using Gemini. Optimizes API usage by finding the boundary where references begin rather than analyzing individual elements.
 *   **Smart Rotation**: Automatically switches between Gemini models (Flash Lite/Flash) to handle rate limits (429) and maximize free quotas.
 *   **Lexicon**: Fix mispronounced words with custom rules (Regex supported). Includes "Trace Mode" for debugging rule application.
-*   **Bible Lexicon**: Specialized pronunciation rules for Bible verses (e.g., "Gen 1:1"), enabled by default in settings.
+*   **Bible Lexicon**: Specialized pronunciation rules for Bible verses (e.g., "Gen 1:1"). Applied automatically to books that cite scripture (detected from the text), with a global switch in settings and a per-book Auto / On / Off override.
 *   **Offline Cache**: Generated audio is cached locally to save bandwidth and costs.
 *   **Transactional Download**: Piper voice models are downloaded, verified, and cached transactionally to prevent corruption.
 *   **Hardware Acceleration**: Uses WebGPU via ONNX Runtime Web for fast, local Piper voice generation, falling back to WebAssembly (WASM) when unavailable.
