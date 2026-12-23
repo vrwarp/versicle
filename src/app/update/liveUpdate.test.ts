@@ -1,3 +1,4 @@
+import { createPublicKey } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { findDestination } from '@kernel/net';
 import {
@@ -469,5 +470,19 @@ describe('ota.config.json', () => {
     const host = new URL(otaConfig.manifestUrl).host;
     expect(findDestination('app-updates')?.hosts).toContain(host);
     expect(new URL(otaConfig.manifestUrl).protocol).toBe('https:');
+  });
+
+  it('holds a signing key the plugin can read, or none at all', () => {
+    // An empty key turns updates off. A damaged one is worse: every download
+    // would be refused on the device ("Invalid public key"), with nothing
+    // here to say why.
+    if (otaConfig.publicKey === '') return;
+    expect(otaConfig.publicKey).not.toMatch(/\s*\n/);
+    // What the plugin does with it: strip the PEM armour, base64-decode,
+    // read an X.509 RSA public key.
+    const body = otaConfig.publicKey.replace('-----BEGIN PUBLIC KEY-----', '').replace('-----END PUBLIC KEY-----', '');
+    const key = createPublicKey({ key: Buffer.from(body, 'base64'), format: 'der', type: 'spki' });
+    expect(key.asymmetricKeyType).toBe('rsa');
+    expect(key.asymmetricKeyDetails?.modulusLength).toBeGreaterThanOrEqual(2048);
   });
 });

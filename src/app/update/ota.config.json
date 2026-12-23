@@ -1,4 +1,4 @@
 {
   "manifestUrl": "https://versicle-latest.vrwarp.com/ota/latest.json",
-  "publicKey": ""
+  "publicKey": "-----BEGIN PUBLIC KEY-----MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAz+3mPPQfCbkOt3dpuYEcWzMxQgmdhEGngjG7RZRx5bzHltkeOyY5b3hXHYFUF9OsH03ioHF/byVrm2rlH7gmaiYPNYfDUqmRykvqtkedtkoPiAykIwlqG/AB0AkFd/cI0QWNTS/qW7UWWL09tTwHBGxx+o1al62i1ONYnB+ZPr7LRZqoCcolXUdxIQybExKlZ69gOjzwCp7U7IaP0RbjiuUIE8eSG0xeuTcQnfbV//EjKXcxANVboP1bJ+/oJvqatC3Jh17Xx3RLGmTQbg1DBA+tTt0WBz524dwSsaEtilGk1KTYJbtFckws6nMdIk3uU4v6OBaRLboct1960pRb7wIDAQAB-----END PUBLIC KEY-----"
 }
