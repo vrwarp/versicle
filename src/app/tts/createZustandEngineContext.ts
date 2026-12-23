@@ -10,6 +10,7 @@
  * circular-import hazard.
  */
 import { Capacitor } from '@capacitor/core';
+import { engineProgress } from './engineProgress';
 import { BatteryOptimization } from '@capawesome-team/capacitor-android-battery-optimization';
 import { useTTSSettingsStore, getDefaultMinSentenceLength } from '@store/useTTSSettingsStore';
 import { useGenAIStore } from '@store/useGenAIStore';
@@ -62,7 +63,7 @@ export function createZustandEngineContext(): EngineContext {
         },
 
         readingState: {
-            getProgress: (bookId) => useReadingStateStore.getState().getProgress(bookId),
+            getProgress: (bookId) => engineProgress(bookId),
             updateTTSProgress: (bookId, queueIndex, sectionIndex) =>
                 useReadingStateStore.getState().updateTTSProgress(bookId, queueIndex, sectionIndex),
             addCompletedRange: (bookId, cfiRange, type) =>
