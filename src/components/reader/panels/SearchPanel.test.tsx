@@ -298,6 +298,26 @@ describe('SearchPanel', () => {
         expect(screen.getByText('100% of book text indexed by meaning.')).toBeInTheDocument();
     });
 
+    describe('regression: a Traditional query finds text stored in Simplified', () => {
+        it('retries in Simplified when the query as typed finds nothing', async () => {
+            const zhRow: CacheSearchTextRow = {
+                bookId: BOOK_ID,
+                extractionVersion: 3,
+                sections: [{ href: 'c1.xhtml', title: '第一回', text: '贾宝玉初试云雨情，刘姥姥一进荣国府。' }],
+            };
+            const session = makeSession({ rows: { [BOOK_ID]: zhRow } });
+            renderPanel({ session });
+            await awaitIndexed(session);
+
+            // 劉姥姥 as shown with Force Traditional on; stored as 刘姥姥.
+            await runSearch('劉姥姥', 'enter');
+
+            await waitFor(() => {
+                expect(screen.getAllByTestId(/^search-result/)).toHaveLength(1);
+            });
+        });
+    });
+
     describe('regression: a search submitted during indexing is repeated when indexing finishes', () => {
         it('shows the matches instead of staying on an empty result', async () => {
             let resolveRow: (row: CacheSearchTextRow) => void = () => {};

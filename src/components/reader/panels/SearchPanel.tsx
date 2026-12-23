@@ -11,6 +11,7 @@
  * result to `onNavigate`, which lands on the EXACT match with a temporary
  * highlight (app/reader/searchNavigation).
  */
+import { canonicalizeChar } from '@domains/chinese/vocabulary/canonicalize';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Input } from '../../ui/Input';
 import { Button } from '../../ui/Button';
@@ -153,7 +154,17 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
         setTruncated(false);
 
         try {
-            const batch = await session.search(bookId, capturedQuery);
+            let batch = await session.search(bookId, capturedQuery);
+            // A book stored in Simplified can be DISPLAYED in Traditional
+            // (Force Traditional Characters), so the text a reader sees and
+            // types finds nothing. Retry in Simplified: the table is
+            // character-for-character, so offsets still line up.
+            if (batch.results.length === 0) {
+                const simplified = Array.from(capturedQuery, canonicalizeChar).join('');
+                if (simplified !== capturedQuery) {
+                    batch = await session.search(bookId, simplified);
+                }
+            }
             // Re-verify after async operation
             if (currentReq === requestCounter.current) {
                 setActiveSearchQuery(capturedQuery);
