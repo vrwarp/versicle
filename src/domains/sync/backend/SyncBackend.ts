@@ -141,8 +141,15 @@ export interface SyncBackend {
 
   /** Write a new workspace's metadata document. */
   createWorkspace(meta: WorkspaceMetadata): Promise<void>;
-  /** List workspace metadata; tombstoned entries filtered unless asked for. */
-  listWorkspaces(opts?: { includeDeleted?: boolean }): Promise<WorkspaceMetadata[]>;
+  /**
+   * List workspace metadata; tombstoned entries filtered unless asked for.
+   *
+   * By default a failure reads as an empty list (the list is display data).
+   * `authoritative: true` is for DECISIONS made on "there are none": it
+   * rejects unless the answer came from the server, so an offline or failed
+   * read can never be mistaken for an account with no libraries.
+   */
+  listWorkspaces(opts?: { includeDeleted?: boolean; authoritative?: boolean }): Promise<WorkspaceMetadata[]>;
   /** Patch workspace metadata (e.g. the post-migration schemaVersion stamp). */
   updateWorkspaceMetadata(
     workspaceId: string,

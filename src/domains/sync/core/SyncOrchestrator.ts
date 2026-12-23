@@ -50,6 +50,8 @@ export class SyncOrchestrator {
   private statusCallbacks: Set<StatusChangeCallback> = new Set();
   private currentApp: FirebaseApp | null = null;
   private started = false;
+  /** A routeUnassignedClient pass is in flight (see handleAuthStateChange). */
+  private routingUnassigned = false;
 
   private readonly auth: AuthSession;
   private readonly provider: ProviderConnection;
@@ -141,22 +143,18 @@ export class SyncOrchestrator {
 
       // Smart Routing: Handle unassigned clients
       if (!currentWorkspace) {
-        logger.info('No active workspace assigned. Querying remote...');
-        const availableWorkspaces = await this.listWorkspaces();
-
-        if (availableWorkspaces.length === 0) {
-          logger.info('Zero remote workspaces found. Auto-provisioning "My Library"...');
-          // createWorkspace automatically sets activeWorkspaceId and connects.
-          await this.createWorkspace('My Library');
-          return;
-        } else {
-          logger.info(
-            `${availableWorkspaces.length} workspaces found. Halting connection until user selection.`
-          );
-          // Leave activeWorkspaceId as null. The UI must prompt them to choose.
-          this.setStatus('disconnected');
-          return;
+        // One routing pass at a time: auth can report the same sign-in more
+        // than once, and two passes that both saw "no libraries" each made
+        // one — the account then had two "My Library" and devices split
+        // between them.
+        if (this.routingUnassigned) return;
+        this.routingUnassigned = true;
+        try {
+          await this.routeUnassignedClient(user);
+        } finally {
+          this.routingUnassigned = false;
         }
+        return;
       }
 
       // Only connect if we have a defined destination.
@@ -168,6 +166,38 @@ export class SyncOrchestrator {
       this.auth.setAuthStatus('signed-out');
       this.provider.detach();
     }
+  }
+
+  /**
+   * A signed-in client with no cloud library tied to it: make the first one
+   * if the account has none, otherwise wait for the user to choose.
+   */
+  private async routeUnassignedClient(user: User): Promise<void> {
+    logger.info('No active workspace assigned. Querying remote...');
+    let availableWorkspaces: WorkspaceMetadata[];
+    try {
+      // AUTHORITATIVE: "none" must be the server's answer. A failed or
+      // offline read also looks like an empty list, and provisioning on
+      // that gave an account that already had a library a second one.
+      availableWorkspaces = await this.getBackend(user.uid).listWorkspaces({ authoritative: true });
+    } catch (error) {
+      logger.warn('Could not list cloud libraries; not creating one. Will retry on the next sign-in or start.', error);
+      this.setStatus('disconnected');
+      return;
+    }
+
+    if (availableWorkspaces.length === 0) {
+      logger.info('Zero remote workspaces found. Auto-provisioning "My Library"...');
+      // createWorkspace automatically sets activeWorkspaceId and connects.
+      await this.createWorkspace('My Library');
+      return;
+    }
+
+    logger.info(
+      `${availableWorkspaces.length} workspaces found. Halting connection until user selection.`
+    );
+    // Leave activeWorkspaceId as null. The UI must prompt them to choose.
+    this.setStatus('disconnected');
   }
 
   /**

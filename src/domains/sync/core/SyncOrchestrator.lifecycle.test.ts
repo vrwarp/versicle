@@ -328,6 +328,53 @@ describe('SyncOrchestrator — auth state changes', () => {
     );
   });
 
+  describe('regression: sign-in never starts a second library by mistake', () => {
+    it('does NOT provision when the library list cannot be read from the server', async () => {
+      const asked: unknown[] = [];
+      const h = build({
+        activeWorkspaceId: null,
+        backend: {
+          listWorkspaces: async (opts?: { authoritative?: boolean }) => {
+            asked.push(opts);
+            // What a slow or offline connection used to look like: an
+            // empty list. An authoritative read rejects instead.
+            if (opts?.authoritative) throw new Error('unavailable');
+            return [];
+          },
+        },
+      });
+
+      await h.signIn();
+
+      expect(asked).toEqual([{ authoritative: true }]);
+      expect(h.calls).not.toContain('createWorkspace:My Library');
+      expect(h.orchestrator.getActiveWorkspaceId()).toBeNull();
+      expect(h.orchestrator.getStatus()).toBe('disconnected');
+    });
+
+    it('provisions ONE library when the same sign-in is reported twice', async () => {
+      const pending: Array<(value: never[]) => void> = [];
+      const h = build({
+        activeWorkspaceId: null,
+        backend: {
+          listWorkspaces: () =>
+            new Promise<never[]>((resolve) => {
+              pending.push(resolve);
+            }),
+        },
+      });
+
+      // Both reports land while the first list read is still in flight.
+      await Promise.all([h.signIn(), h.signIn()]);
+      expect(pending).toHaveLength(1); // the second pass stood down
+      pending.forEach((resolve) => resolve([]));
+      await vi.waitFor(() => expect(h.calls).toContain('createWorkspace:My Library'));
+      await new Promise((r) => setTimeout(r, 0));
+
+      expect(h.calls.filter((c) => c === 'createWorkspace:My Library')).toHaveLength(1);
+    });
+  });
+
   it('HALTS for user selection when several remote workspaces exist', async () => {
     const h = build({
       activeWorkspaceId: null,

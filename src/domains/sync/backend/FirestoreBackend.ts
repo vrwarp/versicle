@@ -29,6 +29,7 @@ import {
   deleteDoc,
   collection,
   getDocs,
+  getDocsFromServer,
   query,
   limit,
   writeBatch,
@@ -114,11 +115,17 @@ export class FirestoreBackend implements SyncBackend {
     await setDoc(doc(db, this.metaPath(meta.workspaceId)), { ...meta });
   }
 
-  async listWorkspaces(opts?: { includeDeleted?: boolean }): Promise<WorkspaceMetadata[]> {
+  async listWorkspaces(opts?: { includeDeleted?: boolean; authoritative?: boolean }): Promise<WorkspaceMetadata[]> {
     const db = getFirestoreDb();
-    if (!db) return [];
+    if (!db) {
+      if (opts?.authoritative) throw new Error('Firestore not initialized');
+      return [];
+    }
     try {
-      const snapshot = await getDocs(collection(db, `users/${this.uid}/workspaces`));
+      // getDocsFromServer rejects when the server cannot be reached, where
+      // getDocs would answer from the (possibly empty) local cache.
+      const read = opts?.authoritative ? getDocsFromServer : getDocs;
+      const snapshot = await read(collection(db, `users/${this.uid}/workspaces`));
       const all = observeWorkspaceMetadata(
         snapshot.docs.map((d) => d.data() as WorkspaceMetadata),
         'firestore.listWorkspaces'
@@ -126,6 +133,7 @@ export class FirestoreBackend implements SyncBackend {
       return opts?.includeDeleted ? all : all.filter((ws) => !ws.deletedAt);
     } catch (error) {
       logger.error('Failed to list workspaces:', error);
+      if (opts?.authoritative) throw error;
       return [];
     }
   }
