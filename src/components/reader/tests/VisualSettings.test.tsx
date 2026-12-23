@@ -132,6 +132,19 @@ describe('VisualSettings', () => {
     expect(mockSetFontProfile).toHaveBeenCalledWith('en', { fontSize: 110 });
   });
 
+  describe('regression: the language select is not blank for other languages', () => {
+    it("shows a French book's own language", () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (useBookStore as any).mockImplementation((selector: any) => selector({
+        books: { 'test-book': { id: 'test-book', language: 'fr' } },
+      }));
+
+      render(<VisualSettings />);
+
+      expect(screen.getByTestId('book-language-select')).toHaveTextContent('French (fr)');
+    });
+  });
+
   it('renders layout options', () => {
     render(<VisualSettings />);
     expect(screen.getByText('Paginated')).toBeInTheDocument();
