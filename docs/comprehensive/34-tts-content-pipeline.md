@@ -492,7 +492,7 @@ Evidence is tried from strongest to weakest and never mixed:
 
 **The end is checked as well** (`closesSection`), because a section may continue after its notes with a response, study questions or a sidebar. What follows the last entry must lie in the element that holds the notes and not the text above them (`ownContainer`); on a page without one, the last note may run only as long as the longest note before it. A short line that may open a new part (`mayOpenPart`: "Response", "Appendix 1") with more text below it disqualifies the tail. The same is checked between two entries (`afterInterruptions`): where a paragraph refers to a later note, or a heading stands over a paragraph, the block starts after it. Text counts as text in every script; only a line without letters or digits, or a plain "Back to text", is passed over.
 
-Three kinds of text imitate notes and are kept out on purpose. *Numbered lists* (study questions, steps) lose to the last list carrying the same labels, since notes come last. *Scripture* opens its verses with numbers that look exactly like labels; unlinked entries therefore have to answer the references in counting order, which verse numbers do not. *Navigation* is a row of numbers in one paragraph (chapters, questions, verses) or numbered sections that a road map points to: notes are cited from many paragraphs, and seldom run longer than two. Links into another file are ignored, since their notes are elsewhere, and a link whose target id appears in a CFI must land on the entry it is matched with.
+Four kinds of text imitate notes and are kept out on purpose. *Numbered paragraphs* (rules, statutes, church documents) point forward to one another: when the entry numbered one less stands just above the block, the count began in the text itself and the model decides. *Numbered lists* (study questions, steps) lose to the last list carrying the same labels, since notes come last. *Scripture* opens its verses with numbers that look exactly like labels; unlinked entries therefore have to answer the references in counting order, which verse numbers do not. *Navigation* is a row of numbers in one paragraph (chapters, questions, verses) or numbered sections that a road map points to: notes are cited from many paragraphs, and seldom run longer than two. Links into another file are ignored, since their notes are elsewhere, and a link whose target id appears in a CFI must land on the entry it is matched with.
 
 ```typescript
 export function hasNoteTraces(groups, markers, sectionId): boolean
@@ -543,7 +543,7 @@ export function collectReferenceTailIndices(
 ): Set<number>
 ```
 
-The stored CFI records where the group's spoken text began, so it can change when a book is extracted again. A CFI that matches no group is traced to the group now standing in the same place.
+The stored CFI records where the group's spoken text began, so it can change when a book is extracted again. A CFI that matches no group is traced to the group now standing in the same place, but only if that group still ends at the same point. If the file was replaced by another edition, a paragraph of the chapter may stand there instead, and the stored answer is ignored.
 
 Collects `segment.sourceIndices` from that group and all subsequent groups and returns the union as a `Set<number>`. This set is passed to `QueueModel.applySkippedMask()`.
 
