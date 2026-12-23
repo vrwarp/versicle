@@ -119,9 +119,10 @@ export class WorkspaceService {
       logger.info(`Pre-migration checkpoint created: #${backupId}`);
 
       // Step 3: Download — a pure read into a temp doc. A synchronous
-      // connect failure rejects (routed to the non-destructive catch
-      // below); a timeout resolves with whatever synced
-      // (downloadWorkspaceState's default).
+      // connect failure rejects, and so does a timeout (both routed to the
+      // non-destructive catch below). Resolving on timeout "with whatever
+      // synced" staged a PARTIAL library on a slow connection, and the
+      // switch then committed to it as if it were the whole workspace.
       logger.info('Downloading remote workspace state...');
       events.emit({ type: 'switch', phase: 'downloading' });
 
@@ -131,6 +132,7 @@ export class WorkspaceService {
         maxUpdatesThreshold: this.deps.maxUpdatesThreshold(),
         timeoutMs: 15000,
         onAttachError: 'reject',
+        onTimeout: 'reject',
       });
 
       // Step 4: Verify on a scratch doc — quarantine layer 1 for the

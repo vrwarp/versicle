@@ -366,6 +366,33 @@ describe('WorkspaceService.switch — commit and abort', () => {
     expect(h.events.at(-1)).toEqual({ type: 'switch', phase: 'failed-aborted' });
   });
 
+  describe('regression: a download that never finishes aborts the switch', () => {
+    it('does not stage whatever partial state arrived before the timeout', async () => {
+      vi.useFakeTimers();
+      try {
+        const h = makeHarness();
+        const backend = makeBackend({
+          // Some of the library arrives, then the connection stalls: no 'synced'.
+          connect: (doc) => {
+            Y.applyUpdate(doc, buildUpdate(SCHEMA_VERSION));
+            return { on: () => undefined, off: () => undefined, destroy: () => undefined };
+          },
+        });
+
+        const attempt = h.service.switch(backend, 'ws_target');
+        const outcome = expect(attempt).rejects.toThrow(/timed out/);
+        await vi.advanceTimersByTimeAsync(16_000);
+        await outcome;
+
+        expect(h.calls.some((c) => c.startsWith('setStaged'))).toBe(false);
+        expect(h.activeWorkspaceId()).toBe('ws_before');
+        expect(reloadSpy).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it('logs the failure with the underlying error attached', async () => {
     const h = makeHarness();
     const boom = new Error('network down');
