@@ -349,6 +349,23 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
     e.stopPropagation();
     setDragActive(false);
 
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 1) {
+      // Several files dropped at once: batch-import all of them (the same
+      // path the empty-library uploader takes). Taking only files[0]
+      // silently discarded the rest.
+      const dropped = Array.from(e.dataTransfer.files);
+      const supported = dropped.filter((f) => /\.(epub|zip)$/i.test(f.name));
+      if (supported.length < dropped.length) {
+        showToast(`Skipped ${dropped.length - supported.length} unsupported file(s)`, "error");
+      }
+      if (supported.length > 0) {
+        controller.importFiles(supported).catch((err) => {
+          showToast(`Import failed: ${presentError(err)}`, "error");
+        });
+      }
+      return;
+    }
+
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       const file = e.dataTransfer.files[0];
       if (!file.name.toLowerCase().endsWith('.epub')) {

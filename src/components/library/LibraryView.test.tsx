@@ -57,7 +57,8 @@ vi.mock('@store/useToastStore', () => ({
 }));
 
 // Import/restore/offload workflows live on the shared controller — mock it.
-const { mockImportFile, mockRestoreBook } = vi.hoisted(() => ({
+const { mockImportFile, mockImportFiles, mockRestoreBook } = vi.hoisted(() => ({
+    mockImportFiles: vi.fn().mockResolvedValue({}),
     mockImportFile: vi.fn().mockResolvedValue({ status: 'imported', bookId: 'x' }),
     mockRestoreBook: vi.fn().mockResolvedValue(undefined),
 }));
@@ -65,7 +66,7 @@ vi.mock('@app/library/useImportController', () => {
     const controller = {
         importFile: mockImportFile,
         replaceFile: vi.fn(),
-        importFiles: vi.fn(),
+        importFiles: mockImportFiles,
         restoreBook: mockRestoreBook,
         removeBook: vi.fn(),
         offloadBook: vi.fn(),
@@ -292,6 +293,26 @@ describe('LibraryView', () => {
                 expect(cards).toHaveLength(1);
                 expect(cards[0]).toHaveTextContent('The Great Gatsby');
             });
+        });
+    });
+
+    describe('regression: dropping several books imports all of them', () => {
+        it('hands every supported file to the batch import, not just the first', async () => {
+            mockImportFile.mockClear();
+            mockImportFiles.mockClear();
+            render(
+                <MemoryRouter>
+                    <LibraryView />
+                </MemoryRouter>
+            );
+            const a = new File(['a'], 'a.epub');
+            const b = new File(['b'], 'b.EPUB');
+            const c = new File(['c'], 'notes.txt');
+
+            fireEvent.drop(screen.getByTestId('library-view'), { dataTransfer: { files: [a, b, c] } });
+
+            await waitFor(() => expect(mockImportFiles).toHaveBeenCalledWith([a, b]));
+            expect(mockImportFile).not.toHaveBeenCalled();
         });
     });
 
