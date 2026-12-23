@@ -35,7 +35,8 @@ export type DestinationId =
   | 'hf-piper-models'
   | 'drive'
   | 'google-oauth'
-  | 'firebase';
+  | 'firebase'
+  | 'app-updates';
 
 /**
  * What kind of data flows to the destination (privacy report taxonomy):
@@ -44,8 +45,9 @@ export type DestinationId =
  *  - 'metadata'      titles/filenames/listings, no book text
  *  - 'binary-asset'  opaque binaries (voice models, the user's own files)
  *  - 'auth'          OAuth flows / tokens
- *  - 'remote-code'   executable code (NONE — onnxruntime is vendored and
- *                    served same-origin)
+ *  - 'remote-code'   executable code. One entry, 'app-updates': the app's
+ *                    own signed web build, on Android only. Nothing else:
+ *                    onnxruntime is vendored and served same-origin.
  */
 type EgressDataClass =
   | 'book-content'
@@ -114,7 +116,8 @@ export interface EgressDestination {
 
 /**
  * The verified egress matrix. onnxruntime and the piper worker assets are
- * vendored (`/piper/**` is same-origin), so there is no remote-code entry.
+ * vendored (`/piper/**` is same-origin), so the only remote-code entry is the
+ * app's own update channel ('app-updates').
  *
  * The TTS provider call sites (google-tts/openai-tts/lemonfox-tts/hf-*) in
  * src/lib/tts/providers/** route through egress(); the lint ban carries zero
@@ -233,6 +236,17 @@ export const EGRESS_DESTINATIONS: readonly EgressDestination[] = [
     dataClass: 'book-derived',
     consent: 'oauth',
     timeoutMs: null,
+    offline: 'fail',
+  },
+  {
+    id: 'app-updates',
+    hosts: ['versicle-latest.vrwarp.com'],
+    via: 'gateway',
+    purpose:
+      "Over-the-air web updates for the Android app: the update manifest published with the hosted site (through the gateway) and the signed bundle it names (downloaded by @capawesome/capacitor-live-update on the native side). Sends no user data; the app runs a bundle only if its signature matches the key built into the APK",
+    dataClass: 'remote-code',
+    consent: 'none',
+    timeoutMs: 30_000,
     offline: 'fail',
   },
 ];

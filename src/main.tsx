@@ -10,6 +10,7 @@ import { useTTSPlaybackStore } from './store/useTTSPlaybackStore';
 import { useAnnotationStore } from './store/useAnnotationStore';
 import { useReaderUIStore } from './store/useReaderUIStore';
 import { markStandalonePlatform } from './app/boot/standaloneChrome';
+import { startLiveUpdates } from './app/update/agent';
 
 declare global {
   interface Window {
@@ -35,6 +36,12 @@ declare global {
 // Home-screen display hints BEFORE the first render: src/index.css keys the
 // iPad status-bar clearance on the attribute this sets (no layout jump).
 markStandalonePlatform();
+
+// Over-the-air web updates (Android only; a no-op elsewhere). Started here,
+// ahead of React and the boot sequence: a downloaded build must report in as
+// soon as its entry script runs, and the update channel has to stay open when
+// boot fails, because that is how a broken build gets replaced.
+startLiveUpdates();
 
 // Typed E2E test API (window.__versicleTest, src/test-api.ts).
 // DEV + E2E builds only (Dockerfile.verification sets VITE_E2E=true); the

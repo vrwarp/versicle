@@ -39,6 +39,7 @@ production fetch against it (raw fetch is lint-banned outside
 | `drive` | www.googleapis.com | gateway | binary-asset | oauth |
 | `google-oauth` | accounts.google.com | sdk | auth | oauth |
 | `firebase` | firestore.googleapis.com, identitytoolkit.googleapis.com, securetoken.googleapis.com, www.googleapis.com, firebasestorage.googleapis.com, *.firebaseio.com | sdk | book-derived | oauth |
+| `app-updates` | versicle-latest.vrwarp.com | gateway | remote-code | none |
 
 Full per-destination detail (timeouts, offline policy, purpose strings)
 lives in the registry module itself and in `architecture.md` §6.

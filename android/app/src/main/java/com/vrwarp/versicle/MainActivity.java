@@ -30,6 +30,8 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     private static final String WEBVIEW_PREFS = "versicle.webview";
     /** Last `PackageInfo.lastUpdateTime` the debug WebView-store reset ran for. */
     private static final String KEY_STORE_RESET_FOR_UPDATE = "storeResetForUpdateTime";
+    /** Last `PackageInfo.lastUpdateTime` the downloaded-web-build reset ran for. */
+    static final String KEY_WEB_BUILD_RESET_FOR_UPDATE = "webBuildResetForUpdateTime";
 
     /**
      * Chromium's `app_webview` stores (LevelDB + cache files) are opened once per PROCESS and stay
@@ -135,6 +137,49 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     }
 
     /**
+     * Installing an APK puts that APK's own web build back in charge.
+     *
+     * The web app can be replaced over the air: the live-update plugin downloads a newer build
+     * and stores its directory in Capacitor's WebView preferences, and the bridge serves from
+     * there on every later start (src/app/update, docs/comprehensive/62-capacitor-native.md).
+     * Capacitor forgets that directory by itself only when the versionCode or versionName
+     * changes. This project's stay the same from one build to the next, so without this an
+     * APK installed over an app that had downloaded a build would keep showing the downloaded
+     * one: the build just installed would never run, which is wrong for a release and baffling
+     * for a build made to test a change.
+     *
+     * `PackageInfo.lastUpdateTime` moves on every install, so it is the signal. This has to run
+     * before the bridge is built, because that is when the directory is read. A newer published
+     * build is simply downloaded again afterwards.
+     *
+     * @return whether a downloaded build was dropped
+     */
+    static boolean serveOwnWebBuildIfReinstalled(Context context) {
+        try {
+            long lastUpdateTime = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).lastUpdateTime;
+            SharedPreferences prefs = context.getSharedPreferences(WEBVIEW_PREFS, Context.MODE_PRIVATE);
+            if (prefs.getLong(KEY_WEB_BUILD_RESET_FOR_UPDATE, -1L) == lastUpdateTime) return false;
+
+            SharedPreferences capacitorPrefs = context.getSharedPreferences(
+                com.getcapacitor.plugin.WebView.WEBVIEW_PREFS_NAME, Context.MODE_PRIVATE);
+            String downloaded = capacitorPrefs.getString(com.getcapacitor.plugin.WebView.CAP_SERVER_PATH, "");
+            boolean dropped = downloaded != null && !downloaded.isEmpty();
+            if (dropped) {
+                Log.i(TAG, "APK changed (lastUpdateTime=" + lastUpdateTime + "); serving its own web build"
+                        + " instead of the downloaded one at " + downloaded);
+                // commit(), not apply(): the bridge reads this a few lines further into onCreate.
+                capacitorPrefs.edit().putString(com.getcapacitor.plugin.WebView.CAP_SERVER_PATH, "").commit();
+            }
+            prefs.edit().putLong(KEY_WEB_BUILD_RESET_FOR_UPDATE, lastUpdateTime).apply();
+            return dropped;
+        } catch (Exception e) {
+            // Never fatal: at worst the app starts on the downloaded build once more.
+            Log.e(TAG, "Failed to check for a reinstalled APK", e);
+            return false;
+        }
+    }
+
+    /**
      * Keeps a WebView renderer death from taking the whole app down.
      *
      * `WebViewClient.onRenderProcessGone` must return true or the framework terminates the app
@@ -210,6 +255,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
             resetWebViewStoresIfReinstalled();
         }
         webViewInitializedInProcess = true;
+        serveOwnWebBuildIfReinstalled(this);
 
         // Registered on the builder rather than the bridge: BridgeActivity builds the Bridge (and
         // with it the WebView) inside super.onCreate() and copies the builder's listener list in

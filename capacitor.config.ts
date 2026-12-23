@@ -1,4 +1,5 @@
 import type { CapacitorConfig } from '@capacitor/cli';
+import otaConfig from './src/app/update/ota.config.json';
 
 const config: CapacitorConfig = {
   appId: 'com.vrwarp.versicle',
@@ -25,6 +26,22 @@ const config: CapacitorConfig = {
   plugins: {
     MediaSession: {
       foregroundService: "always"
+    },
+    // Over-the-air web updates (src/app/update, docs/comprehensive/62-capacitor-native.md).
+    LiveUpdate: {
+      // A downloaded web build that has not reported in within this time is
+      // dropped and the APK's own build served again. The page reports in as
+      // soon as its entry script runs, so this only has to outlast a slow
+      // cold start, never a long boot or a data migration.
+      readyTimeout: 30000,
+      // A build that was dropped that way is not downloaded again.
+      autoBlockRolledBackBundles: true,
+      // Keep only the build in use (each is ~85 MB unpacked).
+      autoDeleteBundles: true,
+      // The key downloaded builds must be signed with. Without one the plugin
+      // would accept an unsigned build, so the app does not look for updates
+      // at all until it is set (src/app/update/agent.ts).
+      ...(otaConfig.publicKey ? { publicKey: otaConfig.publicKey } : {}),
     },
     SafeArea: {
       "detectViewportFitCoverChanges": false,

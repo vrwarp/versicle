@@ -123,6 +123,23 @@ describe('regression: sw.ts update-flow source contract (prep risk #1)', () => {
     expect(swSource).toContain('cleanupOutdatedCaches()');
   });
 
+  it('precaches the app shell on the web only: the native app serves it from the device', () => {
+    // In the native app a precache would answer before the app shell and keep
+    // serving the previous build after an over-the-air update (src/app/update).
+    const codeOnly = swSource
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+    // vite-plugin-pwa injects the manifest at exactly one reference.
+    expect(codeOnly.match(/self\.__WB_MANIFEST/g)).toHaveLength(1);
+    expect(codeOnly.match(/precacheAndRoute\(/g)).toHaveLength(1);
+    const gate = codeOnly.indexOf('if (servedFromDevice(self.location))');
+    const precache = codeOnly.indexOf('precacheAndRoute(appShell)');
+    expect(gate).toBeGreaterThanOrEqual(0);
+    expect(precache).toBeGreaterThan(codeOnly.indexOf('} else {', gate));
+    // The precache an earlier worker filled is dropped there.
+    expect(codeOnly.slice(gate, precache)).toContain("name.startsWith('workbox-precache')");
+  });
+
   it('keeps the cover fetch handler (P3 sw-contract)', () => {
     expect(swSource).toContain('parseCoverPath');
     expect(swSource).toContain('createCoverResponse');

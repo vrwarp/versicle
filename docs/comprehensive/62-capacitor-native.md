@@ -263,6 +263,7 @@ cache path.
 | `@capawesome-team/capacitor-android-battery-optimization` | `BatteryOptimization` | Battery optimisation prompt |
 | `@capacitor/filesystem` | `Filesystem` | File read/write in Cache/Data directories |
 | `@capacitor/share` | `Share` | Share-sheet for file export |
+| `@capawesome/capacitor-live-update` | `LiveUpdate` | Over-the-air web updates (§6.8) |
 
 ### 6.2 `@jofr/capacitor-media-session`
 
@@ -439,6 +440,88 @@ The `Directory.Cache` location requires no runtime permission on modern Android;
 it is visible to the FileProvider because `file_paths.xml` exposes `cache-path`.
 
 ---
+
+### 6.8 Over-the-air web updates — `@capawesome/capacitor-live-update`
+
+The APK carries a copy of the web app, and by default that copy is what runs until the
+next APK is installed. Over-the-air updates let an installed app pick up a newer **web**
+build without one. Native code (Java, plugins, the manifest) still needs a new APK.
+
+**Where a build comes from.** Every deploy of the hosted site
+([deploy.yml](../../.github/workflows/deploy.yml)) also runs
+[scripts/build-ota-bundle.mjs](../../scripts/build-ota-bundle.mjs), which zips the build
+(without source maps) and writes `ota/latest.json` beside it. The manifest names the
+zip, its SHA-256 and signature, the Android `versionCode` at that commit, and the
+commits the build descends from. The script's header documents every field.
+
+**What the app does** ([src/app/update](../../src/app/update)):
+
+1. `startLiveUpdates()` runs from `main.tsx`, ahead of React and the boot sequence. It
+   first tells the plugin that the web build now running has started (`ready()`).
+2. Twenty seconds later, and on each resume at most once an hour, it fetches the
+   manifest through the network gateway (destination `app-updates`) and decides
+   whether to download (`decideUpdate` in `manifest.ts`).
+3. The plugin downloads the zip, verifies its signature, unpacks it into the app's
+   files directory and records it as the build to serve next. The app shows the same
+   "new version" toast the web app uses; the build loads on the next start, or at once
+   if the user taps Reload.
+
+**When the app does not update.** Each of these blocks a download on its own:
+
+| Reason | Meaning |
+|---|---|
+| `local-build` | The running build has uncommitted changes or no build stamp. |
+| `off-release-line` | The running build's commit is not one the published build descends from: a branch build, or one older than the manifest's history (1000 commits). |
+| `native-too-old` | The published build was made at a higher `versionCode` than the installed APK. |
+| `unsigned` | The deploy had no signing key. |
+| `blocked` | This bundle already failed to start on this device. |
+| `metered` | Mobile data or data saver. The bundle is about 32 MB. |
+
+So a build installed to test a branch is never replaced by the published one, and a web
+build that needs something new from the native side waits for the APK that has it.
+**Raise `versionCode` in `android/app/build.gradle` in the same change that makes the
+web code depend on a new plugin or plugin method**; that is the whole compatibility
+contract.
+
+**Signing.** Updates are off until a key is configured. `ota.config.json` holds the
+public key; it feeds both the plugin (`capacitor.config.ts`, which then refuses any
+bundle whose signature does not verify) and the app (which does not look for updates
+without it). The deploy signs the zip when the `OTA_SIGNING_PRIVATE_KEY` repository
+secret exists. To turn updates on:
+
+```bash
+openssl genrsa -out ota-private.pem 2048
+openssl rsa -in ota-private.pem -pubout -out ota-public.pem
+```
+
+Store the contents of `ota-private.pem` as the `OTA_SIGNING_PRIVATE_KEY` secret, put
+the contents of `ota-public.pem` (on one line, newlines removed) in `publicKey` in
+[ota.config.json](../../src/app/update/ota.config.json), and install an APK built
+after that. The hosted site is then only the transport: the app runs nothing from it
+that the key's owner did not sign. The plugin reads the key from the APK, so changing
+it takes a new APK, and apps installed before then accept only the old key.
+
+**If a downloaded build does not start.** The plugin waits 30 s (`readyTimeout`) for
+`ready()`. The call is made as soon as the entry script runs, so the timeout only has
+to outlast a slow cold start, never a boot or a data migration. Without it the plugin
+goes back to the APK's own build and the bundle is not downloaded again. This covers a
+build that cannot load at all. A build that loads and then fails during boot is **not**
+rolled back, because data migrations only go forward; the update check keeps running
+there, which is how the fix arrives.
+
+**Installing an APK always starts from that APK's web build.** Capacitor forgets a
+downloaded build only when `versionCode` or `versionName` changes, and this project's
+do not change from build to build. `MainActivity.serveOwnWebBuildIfReinstalled` drops
+the downloaded build whenever the install time moves, before the bridge is built.
+
+**The service worker stays out of the way.** On the web the service worker precaches
+the app shell. In the native app the files are already on the device and the app shell
+decides which copy is served, so `sw.ts` skips the precache there (`servedFromDevice`);
+otherwise the page that runs after an update would be the previous build. For the same
+reason `SWUpdatePrompt` no longer reloads the native app when a new service worker
+takes control: the page is already the current build. The runtime caches for `/dict/`,
+`/fonts/` and `/piper/` are unchanged, which means a new web build cannot change those
+files for a device that has already cached them.
 
 ## 7. Platform abstraction design
 

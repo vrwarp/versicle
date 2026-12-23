@@ -310,10 +310,16 @@ The complete registry as of the current branch:
 | `drive` | `www.googleapis.com` | binary-asset | oauth | unbounded |
 | `google-oauth` | `accounts.google.com` | auth | oauth | unbounded (SDK) |
 | `firebase` | `firestore.googleapis.com`, `identitytoolkit.googleapis.com`, `securetoken.googleapis.com`, `www.googleapis.com`, `firebasestorage.googleapis.com`, `*.firebaseio.com` | book-derived | oauth | unbounded (SDK) |
+| `app-updates` | `versicle-latest.vrwarp.com` | remote-code | none | 30 s |
 
-Note that `remote-code` no longer appears in the registry. Phase 5a vendored onnxruntime into
-`/public/piper/` (same-origin), eliminating the previous cdnjs dependency that imported remote
-JavaScript into the Piper web worker.
+`remote-code` has exactly one entry. Phase 5a vendored onnxruntime into `/public/piper/`
+(same-origin), eliminating the previous cdnjs dependency that imported remote JavaScript into
+the Piper web worker. `app-updates` is the Android app's over-the-air update channel
+([Capacitor native §6.8](62-capacitor-native.md)): the app fetches a manifest from the hosted
+site and may download the web build it names. It sends no user data. The download is the app's
+own code, and it runs only if its signature verifies against the public key built into the APK;
+until such a key is configured the app does not look for updates at all. The site, its CDN and
+its domain are transport, not something the app trusts.
 
 **No new destinations for embeddings or the Artifact Lane.** Semantic-search embedding reuses
 the existing `gemini` destination: the new `EmbeddingClient`
@@ -1207,5 +1213,5 @@ classDiagram
 7. **Firestore workspace isolation holds even after workspace deletion** — enforced by the
    Firestore tombstone rules deployed server-side.
 8. **No remote code is executed from third-party CDNs** — onnxruntime is vendored
-   (`/public/piper/`); the `remote-code` data class has no entries in the registry (pinned
-   by `csp.test.ts`).
+   (`/public/piper/`). The `remote-code` data class has one entry in the registry, the
+   Android app's own signed update channel, and `csp.test.ts` pins it at exactly that.

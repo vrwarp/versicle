@@ -56,8 +56,14 @@ describe('registry==CSP invariant', () => {
     }
   });
 
-  it('documents that no remote-code destination exists at HEAD (5a vendored onnxruntime)', () => {
-    expect(EGRESS_DESTINATIONS.filter((d) => d.dataClass === 'remote-code')).toEqual([]);
+  it("the only remote-code destination is the app's own update channel (5a vendored onnxruntime)", () => {
+    // Executable code from the network is the highest-risk data class. The one
+    // entry is the Android app's over-the-air web build, which the app runs
+    // only when its signature matches the key built into the APK
+    // (src/app/update). Any other entry here needs the same scrutiny.
+    expect(EGRESS_DESTINATIONS.filter((d) => d.dataClass === 'remote-code').map((d) => d.id)).toEqual([
+      'app-updates',
+    ]);
   });
 
   describe('regression: the strict flip holds (Phase 8 §H)', () => {
