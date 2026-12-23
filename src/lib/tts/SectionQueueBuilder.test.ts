@@ -92,6 +92,28 @@ describe('regression: AudioContentPipeline.test (loadSection queue building)', (
     });
 });
 
+describe('regression: chapter announcement speaks the book language', () => {
+    it('is Chinese, with a character-based estimate, in a Chinese book', () => {
+        const { queue } = buildSectionQueue(
+            [{ text: '你好。', cfi: 'cfi1' }],
+            { ...SETTINGS, language: 'zh-TW' },
+            { ...OPTIONS, prerollEnabled: true, sectionTitle: '第一回', characterCount: 3000, speed: 1 },
+        );
+
+        expect(queue[0].isPreroll).toBe(true);
+        expect(queue[0].text).toBe('第一回。預計朗讀時間：10 分鐘。');
+    });
+
+    it('is unchanged for an English book (audio cache keys are content-addressed)', () => {
+        const { queue } = buildSectionQueue(
+            [{ text: 'Hello', cfi: 'cfi1' }],
+            { ...SETTINGS, language: 'en' },
+            { ...OPTIONS, prerollEnabled: true, sectionTitle: 'One', characterCount: 900, speed: 1 },
+        );
+        expect(queue[0].text).toBe('One. Estimated reading time: 1 minute.');
+    });
+});
+
 describe('empty-section filler is deterministic and language-keyed (5c-PR2; i18n ADR)', () => {
     it('same inputs → same message (no randomization, no cache fragmentation)', () => {
         const a = buildSectionQueue([], SETTINGS, OPTIONS).queue[0].text;
