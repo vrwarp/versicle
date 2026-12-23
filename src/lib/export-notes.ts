@@ -1,5 +1,6 @@
 import type { UserAnnotation } from '~types/user-data';
 import { formatDate, formatDateTime } from '@kernel/locale/format';
+import { exportFile } from './export';
 
 /** Markdown blockquote; every line needs the `>` prefix or a multi-line highlight breaks out of the quote. */
 const toBlockquote = (text: string): string => `> ${text.replace(/\r?\n/g, '\n> ')}`;
@@ -13,7 +14,7 @@ export const notesFilename = (bookTitle: string): string => {
     return `${slug || 'book'}_notes.md`;
 };
 
-export const exportNotesToMarkdown = (bookTitle: string, annotations: UserAnnotation[]) => {
+export const exportNotesToMarkdown = async (bookTitle: string, annotations: UserAnnotation[]): Promise<void> => {
     let md = `# Notes from ${bookTitle}\n\n`;
     md += `*Exported from Versicle on ${formatDate(Date.now())}*\n\n---\n\n`;
 
@@ -25,15 +26,14 @@ export const exportNotesToMarkdown = (bookTitle: string, annotations: UserAnnota
         md += `*${formatDateTime(ann.created)}*\n\n---\n\n`;
     });
 
-    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = notesFilename(bookTitle);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    // Through the shared exporter: a browser download on the web, and the
+    // write-then-share flow in the native app — where the anchor-download
+    // used here before saved nothing.
+    await exportFile({
+        filename: notesFilename(bookTitle),
+        data: new Blob([md], { type: 'text/markdown;charset=utf-8;' }),
+        mimeType: 'text/markdown',
+    });
 };
 
 export const copyAnnotationAsMarkdown = async (ann: UserAnnotation) => {
