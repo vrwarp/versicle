@@ -86,6 +86,36 @@ describe('KeyboardShortcutService', () => {
   });
 
   describe('built-in policies (absorbed from the two deleted registries)', () => {
+    describe('regression: arrows that belong to someone else do not turn the page', () => {
+      it.each([
+        ['Alt+ArrowLeft (browser Back)', 'ArrowLeft', { altKey: true }],
+        ['Shift+ArrowRight (extend selection)', 'ArrowRight', { shiftKey: true }],
+        ['Ctrl+ArrowRight', 'ArrowRight', { ctrlKey: true }],
+        ['Meta+ArrowLeft', 'ArrowLeft', { metaKey: true }],
+      ])('%s', (_name, key, init) => {
+        const handler = vi.fn();
+        service.register({ id: 'turn', key, scope: 'reader', handler });
+        service.handleKeyEvent(makeKeyEvent(key, init));
+        expect(handler).not.toHaveBeenCalled();
+      });
+
+      it('leaves the arrows to a focused slider', () => {
+        const handler = vi.fn();
+        service.register({ id: 'turn', key: 'ArrowRight', scope: 'reader', handler });
+        const thumb = document.createElement('span');
+        thumb.setAttribute('role', 'slider');
+        service.handleKeyEvent(makeKeyEvent('ArrowRight', { target: thumb }));
+        expect(handler).not.toHaveBeenCalled();
+      });
+
+      it('still fires a shifted character shortcut', () => {
+        const handler = vi.fn();
+        service.register({ id: 'help', key: '?', scope: 'global', handler });
+        service.handleKeyEvent(makeKeyEvent('?', { shiftKey: true }));
+        expect(handler).toHaveBeenCalledTimes(1);
+      });
+    });
+
     it('ignores key auto-repeat', () => {
       const handler = vi.fn();
       service.register({ id: 'rep', key: 'ArrowRight', scope: 'reader', handler });

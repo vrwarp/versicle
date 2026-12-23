@@ -67,6 +67,10 @@ export type Unregister = () => void;
  */
 const INTERACTIVE_TARGET_SELECTOR = 'button, a[href], select, summary, [role="button"]';
 
+/** Focused widgets whose own keyboard model uses the arrow keys. */
+const ARROW_TARGET_SELECTOR =
+  'select, [role="slider"], [role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"]';
+
 /**
  * An open overlay (Radix dialog/sheet/menu/popover) owns Escape: it
  * dismisses the overlay, and stopping playback at the same time would
@@ -145,6 +149,23 @@ export class KeyboardShortcutService {
 
     // Typing wins over every shortcut (Search/Notes inputs, note editor).
     if (isTypingTarget(event.target)) return;
+
+    // Ctrl/Alt/Meta chords belong to the browser and OS (Alt+Left is Back,
+    // Ctrl+F is find): no shortcut here is a chord. Shift is left alone for
+    // shifted characters ('?'), except on the arrows, where it extends a
+    // text selection.
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.shiftKey && event.key.startsWith('Arrow')) return;
+
+    // Arrows stay with a focused control that steps on them (the font-size
+    // slider, tabs, menus, radio groups, selects) instead of turning the page.
+    if (
+      event.key.startsWith('Arrow') &&
+      event.target instanceof Element &&
+      event.target.closest(ARROW_TARGET_SELECTOR)
+    ) {
+      return;
+    }
 
     // Space stays with a focused interactive control.
     if (
