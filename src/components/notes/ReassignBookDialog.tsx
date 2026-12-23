@@ -35,7 +35,7 @@ export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
     }
 
     const filteredBooks = useMemo(() => {
-        const query = debouncedSearchQuery.toLowerCase();
+        const query = debouncedSearchQuery.trim().toLowerCase();
         return books
             .filter((book) => {
                 const titleMatch = (book.title || 'Untitled').toLowerCase().includes(query);

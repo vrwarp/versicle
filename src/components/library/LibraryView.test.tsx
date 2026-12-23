@@ -270,6 +270,31 @@ describe('LibraryView', () => {
         });
     });
 
+    describe('regression: surrounding whitespace in the search query', () => {
+        it('still matches when the query has leading/trailing spaces (mobile autocomplete appends one)', async () => {
+            useBookStore.setState({
+                books: {
+                    '1': { bookId: '1', title: 'The Great Gatsby', author: 'F. Scott Fitzgerald', addedAt: 100, lastInteraction: 100, tags: [], status: 'unread' as const },
+                    '2': { bookId: '2', title: 'Jane Eyre', author: 'Charlotte Brontë', addedAt: 100, lastInteraction: 100, tags: [], status: 'unread' as const }
+                }
+            });
+
+            render(
+                <MemoryRouter>
+                    <LibraryView />
+                </MemoryRouter>
+            );
+
+            fireEvent.change(screen.getByTestId('library-search-input'), { target: { value: '  gatsby ' } });
+
+            await waitFor(() => {
+                const cards = screen.getAllByTestId('book-card');
+                expect(cards).toHaveLength(1);
+                expect(cards[0]).toHaveTextContent('The Great Gatsby');
+            });
+        });
+    });
+
     it('handles drag and drop import', async () => {
         mockImportFile.mockResolvedValue({ status: 'imported', bookId: 'x' });
 

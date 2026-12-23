@@ -400,7 +400,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
   const filteredAndSortedBooks = useMemo(() => {
     if (context !== 'library') return books;
     // BOLT OPTIMIZATION: Use debounced search query to prevent filtering/sorting on every keystroke
-    const query = debouncedSearchQuery.toLowerCase();
+    const query = debouncedSearchQuery.trim().toLowerCase();
     const isDownloadedFilter = libraryFilterMode === 'downloaded';
 
     // 1 & 2. Mapless single-pass filter to prevent intermediate array allocations and GC thrashing
