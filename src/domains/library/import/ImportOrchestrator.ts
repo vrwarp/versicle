@@ -44,6 +44,10 @@ import { computeContentHash, matchesLegacyFingerprint } from './identity';
 
 const logger = createLogger('ImportOrchestrator');
 
+/** What extract.ts substitutes when an EPUB declares no title / creator. */
+const PLACEHOLDER_TITLE = 'Untitled';
+const PLACEHOLDER_AUTHOR = 'Unknown Author';
+
 export type ImportJobKind = 'import' | 'restore' | 'reprocess' | 'reingest';
 
 export interface ImportPolicy {
@@ -341,6 +345,28 @@ export class ImportOrchestrator {
       // policy: filename duplicate (inventory first — synchronous, races
       // with recent adds excluded — then the DB index backstop).
       const existingId = this.findExistingBookIdByFilename(file.name);
+      if (
+        existingId &&
+        policy.onDuplicate === 'skip' &&
+        policy.adoptGhosts &&
+        !this.deps.projection.staticIds().has(existingId)
+      ) {
+        // The library knows this book (same file name) but THIS device has
+        // no content for it — a book that arrived by sync. The file being
+        // imported is its missing file, not a duplicate: skipping it made a
+        // second device pass over every synced book it was handed. (Only
+        // the silent 'skip' policy needs this: 'ask' offers Replace, which
+        // supplies the file too.)
+        logger.info(`"${file.name}" supplies the missing file for synced book ${existingId}; linking.`);
+        this.deps.projection.importProgress(0, 'Linking to existing entry...');
+        const extraction = await this.extract(file, {
+          depth: 'full',
+          extraction: this.deps.extractionOptions(),
+          onProgress: (p, m) => this.deps.projection.importProgress(p, m),
+        });
+        await this.registerWithExistingId(existingId, extraction, 'ghost', file.name);
+        return { status: 'imported', bookId: existingId, adoptedGhost: true };
+      }
       if (existingId) {
         if (policy.onDuplicate === 'ask') return { status: 'duplicate', existingBookId: existingId };
         if (policy.onDuplicate === 'skip') return { status: 'skipped', filename: file.name };
@@ -522,6 +548,11 @@ export class ImportOrchestrator {
     const title = probe.title.trim();
     const author = probe.author.trim();
     if (!title || !author) return undefined;
+    // The extractor's stand-ins for MISSING metadata are not an identity:
+    // every book without a title and author is "Untitled" by "Unknown
+    // Author", and matching on that handed one such book another's notes
+    // and progress.
+    if (title === PLACEHOLDER_TITLE || author === PLACEHOLDER_AUTHOR) return undefined;
 
     for (const key in books) {
       if (!Object.prototype.hasOwnProperty.call(books, key)) continue;
