@@ -153,10 +153,26 @@ const DataPanel: React.FC = () => {
           // list, re-deriving status and stamping lastUpdated = now. The
           // imported row is the authority for those (and for the rating);
           // its percentage yields to the local position when there is one.
+          //
+          // It is MERGED onto the entry already here, not swapped in: a row
+          // from an older export knows nothing of a finish made since, and
+          // replacing the entry with it erased the Read mark and finish
+          // date. A finish on this device stands unless the row brings a
+          // finish DATE of its own.
+          const existingEntry = useReadingListStore.getState().entries[entry.filename];
+          const row = Object.fromEntries(
+            Object.entries(entry).filter(([, value]) => value !== undefined),
+          ) as typeof entry;
+          const keepsLocalFinish =
+            existingEntry?.status === 'read' &&
+            existingEntry.finishedAt !== undefined &&
+            !row.finishedAt;
           store.upsertEntry({
-            ...entry,
+            ...existingEntry,
+            ...row,
             ...(bookId ? { bookId } : {}),
             ...(hasLocalPosition ? { percentage: current.percentage } : {}),
+            ...(keepsLocalFinish ? { status: 'read' as const, finishedAt: existingEntry.finishedAt } : {}),
           });
         }
 

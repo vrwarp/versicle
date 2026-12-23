@@ -115,6 +115,15 @@ describe('CSV Util', () => {
             expect(csv).toContain('2023-03-03');
         });
 
+        it('keeps a Read row with no Date Read as finished, date unknown — and exports it without a date', () => {
+            const [entry] = parseReadingListCSV('Title,Author,Exclusive Shelf,Date Read\nA,B,read,');
+            expect(entry.status).toBe('read');
+            expect(entry.finishedAt).toBe(0);
+
+            const csv = exportReadingListToCSV([entry]);
+            expect(csv.split('\n')[1]).toMatch(/,read,,/);
+        });
+
         it('gives no finish date to a row that is not Read', () => {
             const [entry] = parseReadingListCSV('Title,Author,Exclusive Shelf,Date Read\nA,B,currently-reading,2024-01-15');
             expect(entry.finishedAt).toBeUndefined();

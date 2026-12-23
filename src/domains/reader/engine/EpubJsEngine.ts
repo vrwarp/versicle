@@ -15,6 +15,7 @@
  * declarations; the untyped internals come from `./epubjsInternals` — see
  * its header for the decision record.
  */
+import { markNavigationJump } from '../session/navigationIntent';
 import ePub, { type Book, type Contents, type Rendition, type Location } from 'epubjs';
 import { createLogger } from '@lib/logger';
 import { CfiComparator, tryParseCfiPoint, type ParsedCfiPoint } from '@kernel/cfi';
@@ -171,6 +172,9 @@ export class EpubJsEngine implements ReaderEngine {
   // --- navigation & position -------------------------------------------
 
   display(target: string): Promise<void> {
+    // Every display() is a jump to a place (contents, search, restore, …);
+    // reading moves through next()/prev() and scrolling instead.
+    markNavigationJump();
     return Promise.resolve(this.deps.rendition.display(this.resolveTarget(target)));
   }
 

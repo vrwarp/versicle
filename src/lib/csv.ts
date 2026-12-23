@@ -214,8 +214,10 @@ export function parseReadingListCSV(csv: string): ReadingListEntry[] {
             isbn,
             percentage,
             lastUpdated: Number.isNaN(parsedDate) ? Date.now() : parsedDate,
-            // A Read row's Date Read is its finish date.
-            ...(status === 'read' && !Number.isNaN(parsedDate) ? { finishedAt: parsedDate } : {}),
+            // A Read row's Date Read is its finish date; a Read row WITHOUT
+            // one is still a finished book (0 = date unknown), or it would
+            // be un-marked the first time the book is opened.
+            ...(status === 'read' ? { finishedAt: Number.isNaN(parsedDate) ? 0 : parsedDate } : {}),
             status,
             rating: Number.isNaN(parsedRating) ? undefined : parsedRating
         });

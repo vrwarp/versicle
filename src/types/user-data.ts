@@ -262,6 +262,9 @@ export interface ReadingListEntry {
    * left alone: reopening a finished book moves `lastUpdated`, not this.
    * Its presence is also what makes a Read status stick (a "Read" without
    * it is provisional: a jump to the last page that may be undone).
+   * `0` means FINISHED, DATE UNKNOWN — a book imported or marked as Read
+   * with no date to go with it: it sticks like any finish, and shows and
+   * exports as having no date.
    * OPTIONAL: born at CRDT v10 (`src/app/migrations.finishDates.ts`
    * backfills it from `lastUpdated` for entries already Read; the bump
    * quarantines older clients, whose whole-entry rebuilds would drop it).

@@ -50,6 +50,7 @@ import { createSearchNavigator, type SearchNavigator } from '@app/reader/searchN
 import { ColdOpenResumeGuard } from '@app/reader/coldOpenResumeGuard';
 import { isYjsSyncSettled, flushYjsPersistence } from '@store/yjs-provider';
 import { getActiveReaderEngine } from '@domains/reader/engine/activeEngineRegistry';
+import { arrivedByJump, markNavigationJump } from '@domains/reader/session/navigationIntent';
 import { CURRENT_BOOK_VERSION } from '@lib/constants';
 import { createLogger } from '@lib/logger';
 
@@ -417,6 +418,9 @@ export function useReaderController(
         title,
         viewMode: readerViewMode,
         at: Date.now(),
+        // Audio carrying the page along is reading, even though it moves the
+        // page with display() like a jump does.
+        byJump: arrivedByJump() && !useTTSPlaybackStore.getState().isPlaying,
       });
       if (recorded === false) return;
 
@@ -472,6 +476,12 @@ export function useReaderController(
       // Indexing is deferred until search is opened
     },
     onClick: (e: MouseEvent) => {
+      // A tap on a link in the book is a jump (to another chapter, or to an
+      // endnote at the end of this one); epub.js follows it without going
+      // through the engine's display().
+      if ((e.target as { closest?: (s: string) => Element | null } | null)?.closest?.('a[href]')) {
+        markNavigationJump();
+      }
       // External links. epub.js gives them target="_blank", which the book
       // iframe's sandbox (no allow-popups, deliberately) drops — so tapping
       // an https link did nothing. Open it from the app instead, leaving the
@@ -718,9 +728,9 @@ export function useReaderController(
         // Both writers are choked while the cold-open guard has the store
         // quarantined: nothing may commit over a position that may still be
         // loading — including flushSync's unmount drain and final segment.
-        updateReadingSession: (id, cfi, pct, updates) => {
+        updateReadingSession: (id, cfi, pct, updates, arrival) => {
           if (coldOpenGuard.writesBlocked) return;
-          useReadingStateStore.getState().updateReadingSession(id, cfi, pct, updates);
+          useReadingStateStore.getState().updateReadingSession(id, cfi, pct, updates, arrival);
         },
         addCompletedRange: (id, range, type, label) => {
           if (coldOpenGuard.writesBlocked) return;

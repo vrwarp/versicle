@@ -790,6 +790,37 @@ describe('useReadingStateStore - Per-Device Progress', () => {
             expect(entry().lastUpdated).toBeGreaterThan(1);
         });
 
+        describe('regression: finishing is judged by HOW the reader got to the end', () => {
+            const move = (percentage: number, byJump: boolean) =>
+                useReadingStateStore.getState().updateReadingSession(
+                    'kept', `epubcfi(/6/${Math.round(percentage * 100)})`, percentage, [], { byJump },
+                );
+
+            it('a link to an endnote from 80% does not finish the book', async () => {
+                const entry = await seed({ percentage: 0.8 });
+                move(0.99, true);
+                expect(entry().status).toBe('read'); // while the last page is open
+                expect(entry().finishedAt).toBeUndefined();
+                move(0.8, true); // back to the text
+                expect(entry().status).toBe('currently-reading');
+            });
+
+            it('reading into the end finishes it, however far the last step was', async () => {
+                const entry = await seed({ percentage: 0.3 });
+                move(0.99, false); // e.g. audio carried the page there
+                expect(entry().status).toBe('read');
+                expect(entry().finishedAt).toBeTypeOf('number');
+            });
+        });
+
+        describe('regression: a Read with no known date is still a finish', () => {
+            it('keeps the mark when a book imported as Read (no Date Read) is opened and read', async () => {
+                const entry = await seed({ status: 'read', percentage: 1, finishedAt: 0 });
+                turnPageTo(0.02);
+                expect(entry()).toMatchObject({ status: 'read', finishedAt: 0, percentage: 0.02 });
+            });
+        });
+
         it('still keeps a Read the user set by hand', async () => {
             const entry = await seed({ status: 'read', percentage: 0.1 });
             turnPageTo(0.2);

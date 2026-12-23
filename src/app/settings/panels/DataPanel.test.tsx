@@ -78,6 +78,40 @@ describe('DataPanel', () => {
     });
   });
 
+  describe('regression: an older CSV does not undo a finish made since', () => {
+    it('keeps the Read mark, the finish date and the rating the row does not have', async () => {
+      const finishedAt = new Date(2025, 2, 3).getTime();
+      useBookStore.setState({ books: {} });
+      useReadingStateStore.getState().reset();
+      useReadingListStore.setState({
+        entries: {
+          'old.epub': {
+            filename: 'old.epub', title: 'Old', author: 'A', percentage: 1,
+            lastUpdated: finishedAt, status: 'read', finishedAt, rating: 5,
+          },
+        },
+      });
+      // The export predates the finish: still "currently reading", no rating.
+      csvFixture.text = exportReadingListToCSV([
+        { filename: 'old.epub', title: 'Old', author: 'A', percentage: 0.4, lastUpdated: 1, status: 'currently-reading' },
+      ]);
+
+      render(
+        <MemoryRouter>
+          <DataPanel />
+        </MemoryRouter>,
+      );
+      fireEvent.click(screen.getByText('import-fixture-csv'));
+      await waitFor(() => expect(screen.getByText('Successfully imported 1 entries.')).toBeTruthy(), {
+        timeout: 4000,
+      });
+
+      expect(useReadingListStore.getState().entries['old.epub']).toMatchObject({
+        status: 'read', finishedAt, rating: 5,
+      });
+    });
+  });
+
   describe('regression: an older CSV never moves a book this device is reading', () => {
     it('keeps the local position and percentage when the file says 30% and the reader is at 80%', async () => {
       const entry: ReadingListEntry = {

@@ -78,7 +78,7 @@ const READ_THRESHOLD = 0.98;
 /** The largest step into the end that still counts as reading there (a short book's last page turn). */
 const FINISHING_STEP_MAX = 0.25;
 
-function syncReadingListEntry(bookId: string, percentage: number, now: number): void {
+function syncReadingListEntry(bookId: string, percentage: number, now: number, byJump?: boolean): void {
     const book = useBookStore.getState().books?.[bookId];
     if (!book || !book.sourceFilename) return;
 
@@ -94,15 +94,22 @@ function syncReadingListEntry(bookId: string, percentage: number, now: number): 
     // instead of rebuilding it from the book: a rebuild erased them on the
     // next page turn.
     const finished = percentage > READ_THRESHOLD;
-    // A finish is REAL — and gets a finish date — when the reader CROSSES
-    // into the end by reading: the previous position was short of it and
-    // within a page-turn's reach, not a jump there from the middle of the
-    // book. A jump still shows Read while the last page is open, but without
-    // a finish date, so going back un-marks it: a peek at the ending must
-    // not mark a book Read for good.
+    // A finish is REAL — and gets a finish date — when the reader got to the
+    // end BY READING: turning pages, scrolling, or audio carrying the page
+    // along. A jump there (contents, search, a link to an endnote, opening
+    // the book) still shows Read while the last page is open, but gets no
+    // finish date, so going back un-marks it: a peek at the ending must not
+    // mark a book Read for good.
+    //
+    // The reader says which it was (`byJump`). Callers that cannot say (a
+    // bare location update) are judged by distance instead: crossing into
+    // the end from within a page-turn's reach.
     const previous = existing?.percentage;
+    const crossedIntoEnd = previous !== undefined && previous <= READ_THRESHOLD;
     const arrivedByReading =
-        previous !== undefined && previous <= READ_THRESHOLD && percentage - previous <= FINISHING_STEP_MAX;
+        byJump === undefined
+            ? crossedIntoEnd && percentage - (previous ?? 0) <= FINISHING_STEP_MAX
+            : !byJump;
     const finishedAt = existing?.finishedAt ?? (finished && arrivedByReading ? now : undefined);
     // A Read with a finish date sticks, however the reader moves afterwards
     // (reopening a finished book at page one keeps both the mark and the
@@ -197,7 +204,9 @@ interface ReadingState {
         bookId: string,
         currentCfi: string,
         percentage: number,
-        updates: SessionUpdate[]
+        updates: SessionUpdate[],
+        /** How the position was reached, when the caller knows (see syncReadingListEntry). */
+        arrival?: { byJump?: boolean }
     ) => void;
 
     /**
@@ -388,7 +397,7 @@ export const useReadingStateStore = create<ReadingState>()(
                 });
             },
 
-            updateReadingSession: (bookId, currentCfi, percentage, updates) => {
+            updateReadingSession: (bookId, currentCfi, percentage, updates, arrival) => {
                 const deviceId = getDeviceId();
                 const now = Date.now();
                 useLocalHistoryStore.getState().setLastReadBookId(bookId);
@@ -481,7 +490,7 @@ export const useReadingStateStore = create<ReadingState>()(
                     };
                 });
 
-                syncReadingListEntry(bookId, percentage, now);
+                syncReadingListEntry(bookId, percentage, now, arrival?.byJump);
             },
 
             updatePlaybackPosition: (bookId, lastPlayedCfi) => {
