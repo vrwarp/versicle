@@ -133,12 +133,22 @@ const DataPanel: React.FC = () => {
         }
 
         for (const entry of entries) {
-          store.upsertEntry(entry);
-          if (entry.percentage !== undefined) {
-            const bookId = filenameToBookId[entry.filename];
-            const targetId = bookId || entry.filename;
+          const bookId = filenameToBookId[entry.filename];
+          const targetId = bookId || entry.filename;
+          // A CSV row carries a percentage but no position. When it agrees
+          // with what this device already has (compared at the precision
+          // the export serializes), there is nothing to move — and writing
+          // would blank the book's exact CFI.
+          const current = rsStore.getProgress(targetId);
+          const unchanged =
+            current != null && current.percentage.toFixed(4) === entry.percentage.toFixed(4);
+          if (!unchanged) {
             rsStore.updateLocation(targetId, '', entry.percentage);
           }
+          // Entry LAST: updateLocation mirrors progress into the reading
+          // list, re-deriving status and stamping lastUpdated = now. The
+          // imported row is the authority for those (and for the rating).
+          store.upsertEntry(bookId ? { ...entry, bookId } : entry);
         }
 
         setCsvImportMessage(`Successfully imported ${entries.length} entries.`);
