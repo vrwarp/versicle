@@ -1,12 +1,17 @@
 /**
- * Cover backfill — the one-time recovery of covers for books imported
- * before the malformed-EPUB hardening (plan/epub-toc-cover-hardening.md §5,
- * decision §9.3).
+ * Cover backfill — the one-time recovery of covers for books that an earlier
+ * build stored without one.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { StaticManifestRow } from '@data/rows/static';
 import { bookContent } from '@data/repos/bookContent';
-import { COVER_BACKFILL_FLAG, coverBackfillTask, runCoverBackfill, type CoverBackfillDeps } from './coverBackfill';
+import { bookRepository } from '@app/repositories/BookRepository';
+import { COVER_BACKFILL_FLAG, coverBackfillTask, rescanCovers, runCoverBackfill, type CoverBackfillDeps } from './coverBackfill';
+
+// The live pass loads the import preamble, which needs a real browser to decode images.
+vi.mock('@domains/library/import/extract', () => ({
+  extractPreamble: async () => ({ coverBlob: new Blob([new Uint8Array([1, 2, 3])]), coverPalette: [7] }),
+}));
 
 const row = (bookId: string, coverBlob?: Blob | ArrayBuffer): StaticManifestRow =>
   ({ bookId, title: bookId, author: 'a', fileHash: 'h', fileSize: 1, totalChars: 1, schemaVersion: 1, coverBlob }) as StaticManifestRow;
@@ -80,6 +85,34 @@ describe('runCoverBackfill', () => {
   });
 });
 
+describe('regression: the pass overlaps with others that write the same rows', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** Rescan one coverless book whose stored row reads `current` by the time its cover is saved. */
+  async function rescanWhile(current: StaticManifestRow | undefined): Promise<StaticManifestRow[]> {
+    vi.spyOn(bookContent, 'listManifests').mockResolvedValue([row('b1')]);
+    vi.spyOn(bookContent, 'getBookFile').mockResolvedValue(new Blob(['b1']));
+    vi.spyOn(bookContent, 'getManifest').mockResolvedValue(current);
+    vi.spyOn(bookRepository, 'getBookMetadata').mockResolvedValue(undefined);
+    const put = vi.spyOn(bookContent, 'putManifests').mockResolvedValue();
+    expect(await rescanCovers()).toMatchObject({ scanned: 1, failed: 0 });
+    return put.mock.calls.flatMap(([rows]) => rows);
+  }
+
+  it('keeps what was written to the row since it was listed', async () => {
+    const [saved, ...more] = await rescanWhile({ ...row('b1'), title: 'Upgraded meanwhile', totalChars: 9 });
+    expect(more).toEqual([]);
+    expect(saved).toMatchObject({ bookId: 'b1', title: 'Upgraded meanwhile', totalChars: 9 });
+    expect(saved.coverPalette).toEqual([7]);
+    expect((saved.coverBlob as ArrayBuffer).byteLength).toBe(3);
+  });
+
+  it('writes nothing to a book that was deleted or got its cover meanwhile', async () => {
+    expect(await rescanWhile(undefined)).toEqual([]);
+    expect(await rescanWhile(row('b1', cover))).toEqual([]);
+  });
+});
+
 describe('coverBackfillTask', () => {
   const ctx = () => {
     const cleanups: Array<() => void> = [];
@@ -119,6 +152,17 @@ describe('coverBackfillTask', () => {
     coverBackfillTask.run(c as never);
     expect(cleanups).toHaveLength(0);
     expect(list).not.toHaveBeenCalled();
+  });
+
+  describe('regression: devices that finished an earlier pass', () => {
+    it('run once more, for covers the resolver has since learned to find', async () => {
+      localStorage.setItem('versicle.coverBackfill.v1', '1');
+      const list = vi.spyOn(bookContent, 'listManifests').mockResolvedValue([]);
+      coverBackfillTask.run(ctx().ctx as never);
+      await vi.waitFor(() => expect(localStorage.getItem(COVER_BACKFILL_FLAG)).toBe('1'));
+      expect(list).toHaveBeenCalledTimes(1);
+      localStorage.removeItem('versicle.coverBackfill.v1');
+    });
   });
 
   it('a teardown before idle cancels the pass and leaves the flag unset', async () => {

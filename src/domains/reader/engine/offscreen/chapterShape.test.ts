@@ -1,15 +1,15 @@
 /**
- * `chapterShape` — spine normalization, the chapter-title fallback chain
+ * `chapterShape` — spine normalization, how a chapter is named
  * and the extraction loop's yield rule.
  */
 import { describe, it, expect } from 'vitest';
 import {
   collectSpineItems,
-  deriveChapterTitle,
+  deriveChapterHeading,
   shouldYieldToMainThread,
-  MAX_CHAPTER_TITLE_LENGTH,
   YIELD_AFTER_MS,
 } from './chapterShape';
+import { MAX_HEADING_LENGTH } from '@lib/epub/structure/headings';
 
 const docFrom = (html: string): Document =>
   new DOMParser().parseFromString(`<html><body>${html}</body></html>`, 'text/html');
@@ -54,70 +54,85 @@ describe('collectSpineItems', () => {
   });
 });
 
-describe('deriveChapterTitle — the fallback chain', () => {
-  it('prefers the FIRST heading, whatever its level', () => {
-    const doc = docFrom('<h2>Second Level</h2><h1>Later Top Level</h1><p>Body</p>');
+describe('deriveChapterHeading', () => {
+  const PROSE = `<p>${'The road ran on past the mill and nobody spoke. '.repeat(6)}</p>`;
 
-    expect(deriveChapterTitle(doc, 'body text', 0)).toBe('Second Level');
+  it('reads the heading at the top of the page, whatever its level', () => {
+    const doc = docFrom(`<h2>The Salt Road</h2>${PROSE}<h1>A Later Section</h1>`);
+
+    expect(deriveChapterHeading(doc, 'body text', 0).title).toBe('The Salt Road');
   });
 
-  it('falls through a blank heading to the first paragraph', () => {
-    const doc = docFrom('<h1>   </h1><p>The opening line.</p>');
+  it('joins a chapter number with the title set under it', () => {
+    const doc = docFrom(`<p class="cn">CHAPTER 7</p><p class="chapter-title">The Salt Road</p>${PROSE}`);
 
-    expect(deriveChapterTitle(doc, 'body text', 0)).toBe('The opening line.');
-  });
-
-  it('falls through a blank paragraph to the whole chapter text', () => {
-    const doc = docFrom('<h1></h1><p>  </p>');
-
-    expect(deriveChapterTitle(doc, 'everything in the body', 0)).toBe('everything in the body');
-  });
-
-  it('uses the chapter text directly when there is no heading and no paragraph', () => {
-    const doc = docFrom('<div>not a paragraph</div>');
-
-    expect(deriveChapterTitle(doc, 'body says this', 3)).toBe('body says this');
-  });
-
-  it('falls back to a 1-BASED positional name when the document is empty', () => {
-    expect(deriveChapterTitle(docFrom(''), '', 0)).toBe('Chapter 1');
-    expect(deriveChapterTitle(docFrom(''), '   ', 4)).toBe('Chapter 5');
+    expect(deriveChapterHeading(doc, 'body text', 6).title).toBe('Chapter 7: The Salt Road');
   });
 
   it('collapses every run of whitespace, newlines included', () => {
-    const doc = docFrom('<h1>  A \n\t  long   title  </h1>');
+    const doc = docFrom(`<h1>  A \n\t  long   title  </h1>${PROSE}`);
 
-    expect(deriveChapterTitle(doc, '', 0)).toBe('A long title');
+    expect(deriveChapterHeading(doc, '', 0).title).toBe('A long title');
   });
 
-  it('truncates an over-long title and marks it with an ellipsis', () => {
-    const long = 'x'.repeat(MAX_CHAPTER_TITLE_LENGTH + 20);
-    const doc = docFrom(`<h1>${long}</h1>`);
+  it('shortens an over-long heading at a word, never mid-word', () => {
+    const doc = docFrom(`<h1>${'seventeen '.repeat(20)}</h1>${PROSE}`);
 
-    const title = deriveChapterTitle(doc, '', 0);
+    const { title } = deriveChapterHeading(doc, '', 0);
 
-    expect(title).toBe('x'.repeat(MAX_CHAPTER_TITLE_LENGTH) + '...');
-    expect(title).toHaveLength(MAX_CHAPTER_TITLE_LENGTH + 3);
+    expect(title.length).toBeLessThanOrEqual(MAX_HEADING_LENGTH + 1);
+    expect(title).toMatch(/seventeen…$/);
   });
 
-  it('leaves a title of exactly the limit untouched', () => {
-    const exact = 'y'.repeat(MAX_CHAPTER_TITLE_LENGTH);
-    const doc = docFrom(`<h1>${exact}</h1>`);
+  it('quotes the opening words of a chapter with no heading, so they cannot pass for a title', () => {
+    const doc = docFrom(PROSE);
 
-    expect(deriveChapterTitle(doc, '', 0)).toBe(exact);
+    expect(deriveChapterHeading(doc, 'body text', 3).title).toBe('“The road ran on past the mill and nobody spoke…”');
   });
 
-  it('truncates AFTER collapsing whitespace, not before', () => {
-    const doc = docFrom(`<h1>${'a '.repeat(50)}</h1>`);
+  it('names a copyright page that has no heading', () => {
+    const doc = docFrom('<p>Copyright © 2001 by An Author</p><p>All rights reserved.</p>');
 
-    // 100 chars of "a " collapse to 99 ("a a a ... a"), still over the limit.
-    const title = deriveChapterTitle(doc, '', 0);
-    expect(title.endsWith('...')).toBe(true);
-    expect(title).not.toContain('  ');
+    expect(deriveChapterHeading(doc, 'Copyright © 2001 by An Author All rights reserved.', 2).title).toBe('Copyright');
   });
 
-  it('collapses the body-text fallback too', () => {
-    expect(deriveChapterTitle(docFrom(''), '  spread \n out  ', 0)).toBe('spread out');
+  it('takes the page name from the document title when the page shows none', () => {
+    const doc = new DOMParser().parseFromString(
+      '<html><head><title>Dedication</title></head><body><p>A. and B., always</p></body></html>',
+      'text/html',
+    );
+
+    expect(deriveChapterHeading(doc, 'A. and B., always', 2).title).toBe('Dedication');
+  });
+
+  it('calls a picture-only first page the cover', () => {
+    const doc = docFrom('<div><img src="a.jpg" alt=""/></div>');
+
+    expect(deriveChapterHeading(doc, '', 0).title).toBe('Cover');
+  });
+
+  it('gives an empty page a 1-BASED positional name that does not claim to be a chapter', () => {
+    expect(deriveChapterHeading(docFrom(''), '', 0).title).toBe('Section 1');
+    expect(deriveChapterHeading(docFrom(''), '   ', 4).title).toBe('Section 5');
+    expect(deriveChapterHeading(docFrom('<img src="plate.jpg"/>'), '', 7).title).toBe('Section 8');
+  });
+
+  it('says what kind of title it found', () => {
+    const kindOf = (html: string, text = 'body text', index = 3) => deriveChapterHeading(docFrom(html), text, index).kind;
+
+    expect(kindOf(`<h1>“If Only …”</h1>${PROSE}`)).toBe('heading');
+    expect(kindOf(`<h1>Dedication</h1>${PROSE}`)).toBe('matter');
+    expect(kindOf(PROSE)).toBe('opening');
+    expect(kindOf('', '')).toBe('none');
+    expect(kindOf('<img src="a.jpg"/>', '', 0)).toBe('matter');
+  });
+
+  it('passes the title of the book and the position of the file on', () => {
+    const titleAt = (index: number, bookTitle?: string) => deriveChapterHeading(docFrom('<p>To Paradise</p>'), 'To Paradise', index, bookTitle).title;
+
+    expect(titleAt(2)).toBe('Dedication');
+    expect(titleAt(2, 'To Paradise: A Novel')).toBe('“To Paradise…”');
+    expect(titleAt(40)).toBe('“To Paradise…”');
   });
 });
 

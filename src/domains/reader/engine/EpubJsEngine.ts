@@ -27,7 +27,9 @@ import { parseMarkup } from '@lib/epub/structure/markup';
 import { parseNcxDocument } from '@lib/epub/structure/navParser';
 import { chooseTocSource } from '@lib/epub/structure/tocLabels';
 import { resolveToc, resolveTocHref } from '@lib/epub/structure/tocResolver';
+import { collectTextBlocks } from '@lib/epub/structure/textBlocks';
 import { HighlightLayerManager, type AnnotatingRendition } from './HighlightLayerManager';
+import { tolerateBadFiles } from './bookFiles';
 import { markProgrammaticSelection } from './selectionBridge';
 import type {
   ContentView,
@@ -50,6 +52,22 @@ function flattenToc(items: NavigationItem[], out: NavigationItem[] = []): Naviga
   return out;
 }
 
+/** The element a `#fragment` names, by id or by an old-style `<a name>`; the fragment may be percent-encoded. */
+function findAnchor(doc: Document, fragment: string): Element | null {
+  let decoded = fragment;
+  try {
+    decoded = decodeURIComponent(fragment);
+  } catch {
+    // Not percent-encoded: a literal "%" in the id.
+  }
+  return (
+    doc.getElementById(fragment) ??
+    doc.getElementById(decoded) ??
+    Array.from(doc.getElementsByTagName('a')).find((a) => a.getAttribute('name') === decoded) ??
+    null
+  );
+}
+
 /**
  * The ONE runtime entry into epub.js book construction. The reader lifecycle
  * hook calls this instead of importing `epubjs` itself.
@@ -57,7 +75,7 @@ function flattenToc(items: NavigationItem[], out: NavigationItem[] = []): Naviga
 export function createEpubJsBook(data: ArrayBuffer | Blob | File): Book {
   // Upstream types ePub() as (string | ArrayBuffer) but the runtime openEpub
   // path accepts Blob/File equally — one documented widening.
-  return ePub(data as ArrayBuffer);
+  return tolerateBadFiles(ePub(data as ArrayBuffer));
 }
 
 export interface EpubJsEngineDeps {
@@ -441,9 +459,14 @@ export class EpubJsEngine implements ReaderEngine {
     return spinePos >= 0 ? `Chapter ${spinePos + 1}` : null;
   }
 
-  /** Loads a section's text content without rendering it (used by useSmartTOC). */
+  /**
+   * How a section reads from its start, or from the anchor in `href`, without
+   * rendering it (used by useSmartTOC): enough lines to tell what it is, not
+   * necessarily its whole text.
+   */
   async loadSectionText(href: string): Promise<string> {
-    const contentOrDoc: unknown = await this.deps.book.load(this.resolveTarget(href).split('#')[0]);
+    const [file, fragment] = splitFragment(this.resolveTarget(href));
+    const contentOrDoc: unknown = await this.deps.book.load(file);
     let doc: Document | null = null;
 
     if (typeof contentOrDoc === 'string') {
@@ -452,16 +475,16 @@ export class EpubJsEngine implements ReaderEngine {
       doc = contentOrDoc as Document;
     }
 
-    if (!doc) return '';
-    // Try innerText first (browser), then textContent (standard) — the
-    // textContent fallback was always the documented intent of this logic
-    // (and is what jsdom exercises; browsers resolve innerText first).
-    const content =
-      doc.body?.innerText ||
-      doc.documentElement?.innerText ||
-      doc.body?.textContent ||
-      '';
-    return typeof content === 'string' ? content : '';
+    const root = doc?.body ?? doc?.documentElement;
+    if (!doc || !root) return '';
+    const anchor = fragment ? findAnchor(doc, fragment) : null;
+    const plain = root.textContent ?? '';
+    // innerText keeps line breaks only for a laid-out document. A section the
+    // book merely parsed runs its heading into the first paragraph, so its
+    // opening blocks are read one per line instead.
+    const laidOut = root.innerText;
+    if (!anchor && laidOut && laidOut !== plain) return laidOut;
+    return collectTextBlocks(root, { from: anchor }).map((block) => block.text).filter(Boolean).join('\n') || plain;
   }
 
   // --- metadata ------------------------------------------------------------

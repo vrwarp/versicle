@@ -4,9 +4,12 @@
  *
  * Both are pure functions of a rendered document, separated from
  * `offscreen-renderer` so they can be exercised against a plain DOM: the
- * title chain in particular is a cascade of fallbacks that only shows up in
- * the library UI, where a wrong answer is quietly wrong rather than loud.
+ * title in particular only shows up in the library UI, where a wrong answer
+ * is quietly wrong rather than loud.
  */
+
+import { findHeading, type ChapterHeading } from '@lib/epub/structure/headings';
+import { collectTextBlocks, computedStyleReader } from '@lib/epub/structure/textBlocks';
 
 /** The subset of an epub.js spine item this pipeline reads. */
 export interface SpineItemLike {
@@ -33,39 +36,29 @@ export function collectSpineItems<T = SpineItemLike>(spine: unknown): T[] {
   return items;
 }
 
-/** Longer titles are truncated (with an ellipsis) for the library list. */
-export const MAX_CHAPTER_TITLE_LENGTH = 60;
-
 /**
- * Name a chapter from its rendered document, in descending order of
- * trustworthiness: the first heading → the first paragraph → the chapter's
- * whole text → a positional fallback. Whitespace is collapsed and the
- * result truncated; a chapter whose document is empty still gets a name.
+ * Name a chapter from its rendered document.
  *
- * `index` is 0-based; the positional fallback is 1-based ("Chapter 1").
+ * The heading the page shows wins — tagged or merely styled, a number and a
+ * title set apart joined ("Chapter 7: The Long Road"); then the kind of page
+ * it is ("Copyright", "Dedication"); then its opening words in quotation
+ * marks. A page with no text at all is the cover when it opens the book, and
+ * otherwise gets a positional name that does not claim to be a chapter. Which
+ * of these it was is the heading's `kind`.
+ *
+ * `index` is 0-based; the positional name is 1-based ("Section 1").
  */
-export function deriveChapterTitle(doc: ParentNode, bodyText: string, index: number): string {
-  let title = '';
-
-  const headings = doc.querySelectorAll('h1, h2, h3');
-  if (headings.length > 0) {
-    title = headings[0].textContent || '';
-  }
-  if (!title.trim()) {
-    const p = doc.querySelector('p');
-    if (p && p.textContent) title = p.textContent;
-  }
-  if (!title.trim()) {
-    title = bodyText;
-  }
-
-  title = title.replace(/\s+/g, ' ').trim();
-  if (title.length > MAX_CHAPTER_TITLE_LENGTH) {
-    title = title.substring(0, MAX_CHAPTER_TITLE_LENGTH) + '...';
-  }
-  if (!title) title = `Chapter ${index + 1}`;
-
-  return title;
+export function deriveChapterHeading(doc: ParentNode, bodyText: string, index: number, bookTitle?: string): ChapterHeading {
+  const document = doc as Partial<Document>;
+  const root = document.body ?? doc.querySelector('body') ?? doc.firstElementChild;
+  const blocks = root
+    ? collectTextBlocks(root, { styleOf: document.defaultView ? computedStyleReader(doc as Document) : undefined })
+    : [];
+  const heading = findHeading(blocks, { docTitle: document.title, bookTitle, index }, bodyText);
+  if (heading.title) return heading;
+  return index === 0 && blocks.some((block) => block.image !== null)
+    ? { kind: 'matter', title: 'Cover' }
+    : { kind: 'none', title: `Section ${index + 1}` };
 }
 
 /**

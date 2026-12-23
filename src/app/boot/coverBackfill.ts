@@ -1,11 +1,10 @@
 /**
- * `coverBackfillTask` — one-time recovery of covers for books imported
- * before the malformed-EPUB hardening (plan/epub-toc-cover-hardening.md §5,
- * decision §9.3: automatic, once, after the update).
+ * `coverBackfillTask` — one-time recovery of covers for books that an
+ * earlier build stored without one.
  *
- * Books imported before that hardening got a cover only through epub.js's two
- * OPF markers, so a book whose cover lived in a cover page (or was declared
- * any other non-standard way) was stored with NO cover and shows the "Aa"
+ * Earlier builds found fewer covers (at first only through epub.js's two OPF
+ * markers), so a book whose cover lives in a cover page, or is declared in
+ * some other non-standard way, was stored with NO cover and shows the "Aa"
  * placeholder forever — reprocessing never rewrites the cover. This pass
  * re-runs just the cover step of the import preamble for every local book
  * without one, on idle, once per device (localStorage flag). The Data settings
@@ -25,8 +24,13 @@ import { createLogger } from '@lib/logger';
 
 const logger = createLogger('CoverBackfill');
 
-/** Bump to re-run the automatic pass on every device (e.g. after resolver improvements). */
-export const COVER_BACKFILL_FLAG = 'versicle.coverBackfill.v1';
+/**
+ * Bump to re-run the automatic pass on every device, when the resolver has
+ * learned to find covers it used to miss. The second pass is for covers
+ * behind SVG wrappers, CSS backgrounds, `<object>` elements and wrong media
+ * types. Only books without a stored cover are examined.
+ */
+export const COVER_BACKFILL_FLAG = 'versicle.coverBackfill.v2';
 
 interface ExtractedCover {
   coverBlob?: Blob;
@@ -110,12 +114,18 @@ function liveDeps(shouldContinue: () => boolean): CoverBackfillDeps {
       return { coverBlob, coverPalette, perceptualPalette };
     },
     saveCover: async (row, cover) => {
+      const coverBlob = await cover.coverBlob.arrayBuffer();
+      // The pass takes a while and others write manifests meanwhile (an
+      // import, the metadata backfill, a deletion): add the cover to the row
+      // as it is now, not as it was listed.
+      const current = await bookContent.getManifest(row.bookId);
+      if (!current || hasStoredCover(current)) return;
       await bookContent.putManifests([
         {
-          ...row,
-          coverBlob: await cover.coverBlob.arrayBuffer(),
-          coverPalette: cover.coverPalette ?? row.coverPalette,
-          perceptualPalette: cover.perceptualPalette ?? row.perceptualPalette,
+          ...current,
+          coverBlob,
+          coverPalette: cover.coverPalette ?? current.coverPalette,
+          perceptualPalette: cover.perceptualPalette ?? current.perceptualPalette,
         },
       ]);
       // The palette is synced inventory (same write reprocess makes).

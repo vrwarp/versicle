@@ -1,12 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import type { NavigationItem } from '~types/book';
+import { headingOfTitle, type ChapterHeading } from './headings';
 import { chooseTocSource, isLowQualityLabel, junkLabelRate, repairTocLabels, tocDepth } from './tocLabels';
+
+/** What each page calls itself, from `[href, title]` rows. */
+const headingsOf = (rows: readonly (readonly [string, string])[]): Map<string, ChapterHeading> =>
+  new Map(rows.map(([href, title]) => [href, headingOfTitle(title)]));
 
 describe('isLowQualityLabel', () => {
   it.each([
     '',
     '   ',
-    '*FIX_When I Don’t Desire God.543173.int',
+    '*FIX_When the River Rises.000001.int',
     'Untitled',
     'ch01.xhtml',
     'part0003_split_001.html',
@@ -15,6 +20,9 @@ describe('isLowQualityLabel', () => {
     'Ch. 12',
     'CHAPTER XII',
     'Part II',
+    'Part One',
+    'CHAPTER TWENTY-ONE',
+    '第三章',
     '7',
     'XIV',
     '---',
@@ -23,8 +31,8 @@ describe('isLowQualityLabel', () => {
   });
 
   it.each([
-    'Chapter 1 Why I Wrote This Book',
-    'Part One',
+    'Chapter 1 How the Mill Was Built',
+    'Part One: The Shore',
     'Epilogue',
     'Mix', // a word made of roman-numeral letters is still a word
     'I, Robot',
@@ -53,14 +61,14 @@ describe('repairTocLabels', () => {
     expect(out.map((i) => i.label)).toEqual(['The Beginning', 'The Middle', 'Chapter 3', 'Real Title']);
   });
 
-  it('uses derived chapter titles last, never truncated prose or junk', () => {
-    const titles = new Map([
+  it('uses what the page calls itself last, never its opening words or a bare number', () => {
+    const headings = headingsOf([
       ['c.xhtml', 'The Long Road'],
-      ['a.xhtml', 'It was a dark and stormy night and the rain fell in torrents...'],
+      ['a.xhtml', '“It was late and the rain fell in torrents…”'],
       ['d.xhtml', 'Chapter 4'],
     ]);
-    const out = repairTocLabels(toc, [], titles);
-    expect(out.map((i) => i.label)).toEqual(['Chapter 1', 'Chapter 2', 'The Long Road', 'Real Title']);
+    const out = repairTocLabels(toc, [], headings);
+    expect(out.map((i) => i.label)).toEqual(['Chapter 1', 'Chapter 2', 'Chapter 3: The Long Road', 'Real Title']);
   });
 
   it('never takes a fragment entry’s label from a different anchor of the same file', () => {
@@ -203,10 +211,10 @@ describe('regression: label repair never duplicates a neighbour into the same fi
   it('trusts an exact-anchor match even when a sibling shows the same label', () => {
     const sameLabels: NavigationItem[] = [
       { id: 'a', href: 'chap03.html#chp12', label: 'Chapter 7' },
-      { id: 'b', href: 'chap03.html#chp17', label: 'Evangelical Assessment' },
+      { id: 'b', href: 'chap03.html#chp17', label: 'A Bridge in Winter' },
     ];
-    const out = repairTocLabels(sameLabels, [[{ id: 'n', href: 'chap03.html#chp12', label: 'Evangelical Assessment' }]]);
-    expect(out.map((i) => i.label)).toEqual(['Evangelical Assessment', 'Evangelical Assessment']);
+    const out = repairTocLabels(sameLabels, [[{ id: 'n', href: 'chap03.html#chp12', label: 'A Bridge in Winter' }]]);
+    expect(out.map((i) => i.label)).toEqual(['A Bridge in Winter', 'A Bridge in Winter']);
   });
 
   it('still repairs two junk entries into one file with the same real title', () => {
@@ -218,5 +226,167 @@ describe('regression: label repair never duplicates a neighbour into the same fi
     ];
     const out = repairTocLabels(twoJunk, [[{ id: 'n', href: 'c.xhtml', label: 'The Long Road' }]]);
     expect(out.map((i) => i.label)).toEqual(['The Long Road', 'The Long Road']);
+  });
+});
+
+describe('regression: numbers written as words and entries that point into a file', () => {
+  const titles = headingsOf([
+    ['c1.xhtml', 'CHAPTER ONE: THE HARBOUR'],
+    ['c2.xhtml', 'Two: The Mill'],
+    ['c3.xhtml', 'Chapter 4: The Ford'],
+  ]);
+
+  it('gives an anchored entry the file’s heading only when it carries the same number', () => {
+    const toc: NavigationItem[] = [
+      { id: 'a', href: 'c1.xhtml#start', label: 'Chapter One' },
+      { id: 'b', href: 'c2.xhtml#start', label: 'Chapter 2' },
+      { id: 'c', href: 'c3.xhtml#start', label: 'Chapter 3' },
+    ];
+    expect(repairTocLabels(toc, [], titles).map((i) => i.label)).toEqual([
+      'CHAPTER ONE: THE HARBOUR',
+      'Two: The Mill',
+      'Chapter 3',
+    ]);
+  });
+
+  it('believes the page where the TOC counts something else, but not for an anchor inside it', () => {
+    expect(repairTocLabels([{ id: 'c', href: 'c3.xhtml', label: 'Chapter 3' }], [], titles)[0].label).toBe('Chapter 4: The Ford');
+  });
+
+  it('never gives a group the title of the chapter whose page it borrowed', () => {
+    const toc: NavigationItem[] = [
+      { id: 'p', href: 'c1.xhtml', label: 'Part One', subitems: [{ id: 'a', href: 'c1.xhtml', label: 'Chapter One' }] },
+    ];
+    const [part] = repairTocLabels(toc, [], titles);
+    expect(part.label).toBe('Part One');
+    expect(part.subitems?.[0].label).toBe('CHAPTER ONE: THE HARBOUR');
+  });
+});
+
+describe('regression: derived titles that are not titles', () => {
+  const numbered: NavigationItem[] = [1, 2, 3].map((n) => ({ id: `${n}`, href: `c${n}.xhtml`, label: `Chapter ${n}` }));
+  const labels = (titles: [string, string][], toc = numbered, bookTitle?: string) =>
+    repairTocLabels(toc, [], headingsOf(titles), bookTitle).map((i) => i.label);
+  const one = (label: string, title: string, bookTitle?: string) =>
+    labels([['c.xhtml', title]], [{ id: 'c', href: 'c.xhtml', label }], bookTitle)[0];
+
+  it('keeps "Chapter N" for a novel whose chapters have no titles', () => {
+    expect(labels([['c1.xhtml', '1'], ['c2.xhtml', '“It was late…”'], ['c3.xhtml', 'Three']])).toEqual([
+      'Chapter 1',
+      'Chapter 2',
+      'Chapter 3',
+    ]);
+  });
+
+  it('ignores a running head, whole or under the number', () => {
+    expect(labels([1, 2, 3].map((n) => [`c${n}.xhtml`, 'The Book of Roads']))).toEqual(['Chapter 1', 'Chapter 2', 'Chapter 3']);
+    expect(labels([1, 2, 3].map((n) => [`c${n}.xhtml`, `${n}. The Book of Roads`]))).toEqual(['Chapter 1', 'Chapter 2', 'Chapter 3']);
+  });
+
+  it('gives a label that says nothing whatever the page offers', () => {
+    const toc: NavigationItem[] = [
+      { id: 'a', href: 'c1.xhtml', label: '.' },
+      { id: 'b', href: 'c2.xhtml', label: 'ch02.xhtml' },
+    ];
+    expect(labels([['c1.xhtml', '“It was late…”'], ['c2.xhtml', 'Dedication']], toc)).toEqual(['“It was late…”', 'Dedication']);
+  });
+
+  it('leaves "Contents" alone', () => {
+    expect(isLowQualityLabel('Contents')).toBe(false);
+  });
+
+  it.each([
+    ['2', '第二章 遠行', '第二章 遠行'],
+    ['Chapter 12', '第十二章 遠行', '第十二章 遠行'],
+    ['5', 'Lesson 5: The Mill', 'Lesson 5: The Mill'],
+    ['II', 'Part II: The Mill', 'Part II: The Mill'],
+  ])('knows the number of %j in %j', (label, title, repaired) => {
+    expect(one(label, title)).toBe(repaired);
+  });
+
+  it('does not take "Chapter 5" for "Part 5", nor "I" for the file’s own "Lesson One"', () => {
+    expect(one('Chapter 5', 'Part 5: The Mill')).toBe('Chapter 5');
+    expect(one('1', 'Part One: The Mill')).toBe('1');
+    const toc: NavigationItem[] = [{ id: 'a', href: 'c.xhtml#s1', label: 'I' }];
+    expect(labels([['c.xhtml', 'Lesson One: The Mill']], toc)).toEqual(['I']);
+  });
+
+  it.each([
+    ['Day One', 'London, 1914', 'Day One: London, 1914'],
+    ['Ten', 'The Tenth Man', 'Ten: The Tenth Man'],
+    ['Chapter 7', 'Rain', 'Chapter 7: Rain'],
+    ['7', '7 Forgotten Ruins', '7 Forgotten Ruins'],
+  ])('keeps the number of %j when the page shows only %j', (label, title, repaired) => {
+    expect(one(label, title)).toBe(repaired);
+  });
+
+  it('refuses a page that shows only the book’s title, unless it is the title of that one chapter', () => {
+    expect(one('Chapter 1', 'The Book of Roads', 'The Book of Roads')).toBe('Chapter 1');
+    expect(one('Chapter 1', 'Chapter 1: The Book of Roads', 'The Book of Roads')).toBe('Chapter 1: The Book of Roads');
+  });
+
+  it('refuses a page name it had to guess, and a heading too long to stand without its number', () => {
+    const guessed = new Map<string, ChapterHeading>([['c.xhtml', { kind: 'matter', title: 'Dedication' }]]);
+    expect(repairTocLabels([{ id: 'c', href: 'c.xhtml', label: 'Chapter 7' }], [], guessed)[0].label).toBe('Chapter 7');
+    expect(one('Chapter 7', 'Dedication')).toBe('Dedication');
+    expect(one('Chapter 7', `In which ${'the company goes on and '.repeat(6)}rests`)).toBe('Chapter 7');
+  });
+
+  it('goes by what kind of title it is, not by its punctuation', () => {
+    const toc: NavigationItem[] = [{ id: 'c', href: 'c.xhtml', label: 'Chapter 7' }];
+    const repaired = (heading: ChapterHeading) => repairTocLabels(toc, [], new Map([['c.xhtml', heading]]))[0].label;
+    expect(repaired({ kind: 'heading', title: '“If Only …”', name: '“If Only …”' })).toBe('Chapter 7: “If Only …”');
+    expect(repaired({ kind: 'opening', title: '“If only it had rained…”' })).toBe('Chapter 7');
+  });
+});
+
+describe('regression: labels that contradict the page', () => {
+  const toc = (...labels: string[]): NavigationItem[] => labels.map((label, i) => ({ id: `${i}`, href: `c${i}.xhtml`, label }));
+  const repaired = (labels: string[], titles: string[], bookTitle?: string) =>
+    repairTocLabels(toc(...labels), [], headingsOf(titles.map((title, i) => [`c${i}.xhtml`, title])), bookTitle).map((i) => i.label);
+
+  it('never shows two numbers: the printed heading wins over a count of files', () => {
+    expect(repaired(['Chapter 1', 'Chapter 2', 'Chapter 3', '7'], ['Prologue', '1 Rain', '2 Snow', '8 Forgotten Ruins'])).toEqual([
+      'Prologue',
+      '1 Rain',
+      '2 Snow',
+      '8 Forgotten Ruins',
+    ]);
+    expect(repaired(['Chapter 2', 'Chapter 3'], ['1. Rain', 'Two: Snow'])).toEqual(['1. Rain', 'Two: Snow']);
+    expect(repaired(['Chapter 1'], ['Introduction: Why Trees Lean'])).toEqual(['Introduction: Why Trees Lean']);
+  });
+
+  it('keeps the names of a novel told by two people in turn', () => {
+    const numbers = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven'].map((n) => `Chapter ${n}`);
+    const titles = numbers.map((number, i) => `${number}: ${i % 2 ? 'Ben' : 'Anna'}`);
+    expect(repaired(numbers, titles, 'The Mill')).toEqual(titles);
+  });
+
+  it('names no chapter after the series printed on every page, nor any other after a misprint of it', () => {
+    const titles = ['River Chronicles', 'River Chronicles', 'River Chornicles', 'River Chronicles', 'Epilogue'];
+    const numbers = ['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4', 'Chapter 5'];
+    expect(repaired(numbers, titles)).toEqual(['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4', 'Epilogue']);
+  });
+
+  it('names either all or none of the chapters headed by whoever tells them', () => {
+    const numbers = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `Chapter ${n}`);
+    expect(repaired(numbers, ['Anna', 'Ben', 'Anna', 'Ben', 'Cy', 'Ben', 'Anna', 'Ben', 'Anna'])).toEqual(numbers);
+  });
+
+  it('gives two numbers for one file its heading only when it is theirs', () => {
+    const items = (file: string): NavigationItem[] => [
+      { id: 'a', href: file, label: 'Chapter 1' },
+      { id: 'b', href: file, label: 'Chapter 2' },
+    ];
+    const both = (title: string) => repairTocLabels(items('c.xhtml'), [], headingsOf([['c.xhtml', title]])).map((i) => i.label);
+    expect(both('Chapter 1: Rain')).toEqual(['Chapter 1: Rain', 'Chapter 2']);
+    expect(both('Rain')).toEqual(['Chapter 1', 'Chapter 2']);
+  });
+
+  it('leaves the letters of a glossary alone, also those that are Roman numerals', () => {
+    const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+    const entries = letters.map((letter) => (letter === 'A' ? 'A' : `${letter}. ${letter}ulper`));
+    expect(repaired(letters, entries)).toEqual(letters);
+    expect(repaired(['I', 'V', 'X'], ['I. Rain', 'V. Snow', 'X. Fog'])).toEqual(['I. Rain', 'V. Snow', 'X. Fog']);
   });
 });

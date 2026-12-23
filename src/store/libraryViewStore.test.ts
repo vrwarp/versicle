@@ -284,6 +284,38 @@ describe('selectors', () => {
    * must still emit the SW route — it reads `hasCover`, not the presence of
    * the bytes.
    */
+  describe('regression: the reading-list join survives a changed title/author derivation', () => {
+    const joined = (book: Partial<UserInventoryItem>, statics: { title: string; author: string } | null, listed: { title: string; author: string; bookId?: string }) => {
+      seedBooks({ b1: makeInventoryItem({ bookId: 'b1', sourceFilename: undefined, ...book }) });
+      act(() => {
+        useLibraryStore.setState({ staticMetadata: statics ? { b1: makeBookMetadata({ id: 'b1', ...statics }) } : {} });
+      });
+      seedEntries({ 'listed.epub': entry({ filename: 'listed.epub', percentage: 0.4, ...listed }) });
+      const { result: all } = renderHook(() => useAllBooks());
+      const { result: one } = renderHook(() => useBook('b1'));
+      // The library card and the reader must agree.
+      expect(one.current?.progress).toBe(all.current[0].progress);
+      return all.current[0].progress;
+    };
+    const before = { title: 'The Tide', author: 'Marsh, Ada' };
+    const after = { title: 'The Tide', author: 'Ada Marsh and Bo Quill' };
+
+    it('an entry with the old strings joins a book showing the new ones, and the reverse', () => {
+      expect(joined(after, after, before)).toBe(0.4);
+      expect(joined(before, null, after)).toBe(0.4);
+    });
+
+    it('the synced snapshot still matches when this device derives another title', () => {
+      const old = { title: 'Harbor', author: 'Ada Marsh' };
+      expect(joined(old, { title: 'Harbor: Neap', author: 'Ada Marsh' }, old)).toBe(0.4);
+    });
+
+    it('joins neither another author nor an entry that belongs to another book', () => {
+      expect(joined(after, after, { title: 'The Tide', author: 'Bo Quill' })).toBe(0);
+      expect(joined(after, after, { ...before, bookId: 'b2' })).toBe(0);
+    });
+  });
+
   describe('regression: the cover route survives without the cover bytes', () => {
     it('emits coverUrl from hasCover alone, holding no blob', () => {
       seedBooks({ b1: makeInventoryItem({ bookId: 'b1' }) });

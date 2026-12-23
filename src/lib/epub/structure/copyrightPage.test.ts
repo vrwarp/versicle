@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { isPlaceholderTitle, pageLines, parseCopyrightLines } from './copyrightPage';
+import { isPlaceholderTitle, resolveLanguage, resolveTitleAndAuthor } from './copyrightPage';
 import { parseMarkup } from './markup';
-import { readBookStructure, resolveStructureCopyright, type ArchivePort } from './bookStructure';
+import { PackageIndex } from './packageIndex';
+import { parsePackageDocument } from './packageModel';
 
 const xhtml = (body: string) => `<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
@@ -10,144 +11,453 @@ const xhtml = (body: string) => `<?xml version="1.0" encoding="utf-8"?>
 <body>${body}</body>
 </html>`;
 
-const lines = (body: string) => pageLines(parseMarkup(xhtml(body), 'application/xhtml+xml'));
+/** A package of `pages` (in spine order) with the given metadata, and the reads it caused. */
+function book(metadata: string, pages: Record<string, string> = {}, extra: { ncx?: string; guide?: string } = {}) {
+  const names = Object.keys(pages);
+  const opf = `<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">${metadata}</metadata>
+    <manifest>${names.map((n, i) => `<item id="p${i}" href="${n}" media-type="application/xhtml+xml"/>`).join('')}
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>
+    <spine toc="ncx">${names.map((_, i) => `<itemref idref="p${i}"/>`).join('')}</spine>${extra.guide ?? ''}</package>`;
+  const reads: string[] = [];
+  const index = new PackageIndex(parsePackageDocument(parseMarkup(opf), 'content.opf'));
+  const readText = async (path: string) => {
+    reads.push(path);
+    return path === 'toc.ncx' ? extra.ncx : pages[path] && xhtml(pages[path]);
+  };
+  return { index, readText, reads };
+}
+const p = (...texts: string[]) => texts.map((t) => `<p>${t}</p>`).join('');
+const TITLE = '<dc:title>The Tide</dc:title>';
+const PUBLISHER = '<dc:creator>Lantern Press</dc:creator><dc:publisher>Lantern Press</dc:publisher>';
 
-/** The InDesign → Sigil copyright page that motivated the fallback (abridged). */
-const CROSSWAY_PAGE = `
+const authorOf = async (metadata: string, pages: Record<string, string>) => (await resolveTitleAndAuthor(book(metadata, pages))).author;
+/** What a package without any metadata gets from a page of these lines. */
+const fromPage = (...lines: string[]) => resolveTitleAndAuthor(book('', { 'copy.xhtml': p(...lines) }));
+/** Who a title page of these lines says the book is by, below its title. */
+const byTitlePage = (...lines: string[]) => authorOf(TITLE, { 'title.xhtml': p('The Tide', ...lines) });
+
+/** A whole copyright page, as page-layout programs export it. */
+const COPYRIGHT_PAGE = `
   <div>
-    <p class="copyright"><span class="i">Reasonable Faith: Christian Truth and Apologetics</span></p>
-    <p class="copyright">Copyright © 1984, 1994, 2008 by William Lane Craig</p>
-    <p class="copyright">Published by Crossway<br/>1300 Crescent Street<br/>Wheaton, Illinois 60187</p>
-    <p class="copyright">Scripture quotations marked esv are from the ESV® Bible, copyright © 2001 by Crossway, a publishing ministry of Good News Publishers.</p>
+    <p class="copyright"><span class="i">Harbor Lights: Coastal Signals and Their Keepers</span></p>
+    <p class="copyright">Copyright © 1984, 1994, 2008 by Ada Bell Marsh</p>
+    <p class="copyright">Published by Lantern<br/>1300 Harbor Street<br/>Port Quill, Illinois 60000</p>
+    <p class="copyright">Quotations marked TT are from the Tide Tables®, copyright © 2001 by Lantern, a publishing ministry of Harbor Publishers.</p>
     <p class="copyright">Library of Congress Cataloging-in-Publication Data</p>
-    <p class="copyright">Craig, William Lane.</p>
-    <p class="copyright"> Reasonable faith : Christian truth and apologetics / William Lane Craig.—3rd ed.</p>
+    <p class="copyright">Marsh, Ada Bell.</p>
+    <p class="copyright"> Harbor lights : coastal signals and their keepers / Ada Bell Marsh.—3rd ed.</p>
     <p class="copyright">  p. cm.</p>
-    <p class="copyright"> ISBN 978-1-4335-0115-9 (tpb)</p>
+    <p class="copyright"> ISBN 978-0-0000-0000-0 (tpb)</p>
   </div>`;
 
-describe('pageLines', () => {
-  it('breaks on block elements and <br>, collapsing whitespace', () => {
-    expect(lines('<p>One\n  two</p><div>Three<br/>Four</div><span>Five</span>')).toEqual([
-      'One two',
-      'Three',
-      'Four',
-      'Five',
-    ]);
-  });
-});
-
-describe('parseCopyrightLines', () => {
-  it('reads the CIP block, keeping the page casing of the title', () => {
-    expect(parseCopyrightLines(lines(CROSSWAY_PAGE))).toEqual({
-      title: 'Reasonable Faith: Christian Truth and Apologetics',
-      author: 'William Lane Craig',
-    });
-  });
-
-  it('falls back to the CIP main entry when the statement names no person', () => {
-    expect(
-      parseCopyrightLines([
-        'Copyright © 2010 Example Press',
-        'Library of Congress Cataloging-in-Publication Data',
-        'Doe, Jane, 1949-',
-        'A book : a subtitle / edited by Somebody Else.',
-      ]),
-    ).toEqual({ title: 'A book: a subtitle', author: 'Jane Doe' });
-  });
-
-  it('takes a personal copyright holder and the line above the notice as title', () => {
-    expect(parseCopyrightLines(['The Long Road', 'Copyright © 2015, 2019 by Jane Q. Public. All rights reserved.'])).toEqual({
-      title: 'The Long Road',
-      author: 'Jane Q. Public',
-    });
-  });
-
-  it('skips a bare "Copyright" heading when locating the notice', () => {
-    expect(parseCopyrightLines(['Copyright', '© 2020 John Smith'])).toEqual({ author: 'John Smith' });
-  });
-
-  it('rejects organizations and one-word imprints as authors', () => {
-    expect(parseCopyrightLines(['Copyright © 2008 Penguin Random House LLC'])).toEqual({});
-    expect(parseCopyrightLines(['© 2008 Crossway'])).toEqual({});
-    expect(parseCopyrightLines(['Copyright © 2001 The Estate of John Smith'])).toEqual({});
-  });
-
-  it('finds nothing on a page without a copyright notice', () => {
-    expect(parseCopyrightLines(['Dedication', 'For my parents'])).toEqual({});
-  });
-});
-
 describe('isPlaceholderTitle', () => {
-  it.each(['', '   ', 'Untitled', 'Reasonable Faith.501159.int', 'Book_Interior_v3', 'chapter01.xhtml', 'Mybook.indd'])(
+  it.each(['', '   ', 'Untitled', 'The Tide.501159.int', 'Book_Interior_v3', 'chapter01.xhtml', 'Mybook.indd'])(
     'flags %j',
     (t) => expect(isPlaceholderTitle(t)).toBe(true),
   );
 
-  it.each(['Reasonable Faith', 'Mr. Smith Goes to Washington', 'Catch-22', 'The 4-Hour Workweek'])('keeps %j', (t) =>
+  it.each(['The Tide', 'Mr. Smith Goes to Washington', 'Catch-22', 'The 4-Hour Workweek'])('keeps %j', (t) =>
     expect(isPlaceholderTitle(t)).toBe(false),
   );
 
   it('flags a missing title', () => expect(isPlaceholderTitle(undefined)).toBe(true));
 });
 
-describe('resolveStructureCopyright', () => {
-  const OPF = (guide = '') => `<?xml version="1.0" encoding="utf-8"?>
-<package version="3.0" xmlns="http://www.idpf.org/2007/opf">
-  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Junk.123456.int</dc:title></metadata>
-  <manifest>
-    <item id="t" href="title.xhtml" media-type="application/xhtml+xml"/>
-    <item id="c" href="copy.xhtml" media-type="application/xhtml+xml"/>
-    <item id="b" href="body.xhtml" media-type="application/xhtml+xml"/>
-  </manifest>
-  <spine><itemref idref="t"/><itemref idref="b"/><itemref idref="c"/></spine>${guide}
-</package>`;
-
-  const archiveOf = (files: Record<string, string>): ArchivePort & { reads: string[] } => {
-    const reads: string[] = [];
-    return {
-      reads,
-      readText: async (p) => {
-        reads.push(p);
-        return files[p];
-      },
-      readBlob: async () => undefined,
-    };
+describe('resolveTitleAndAuthor — which pages are read', () => {
+  const FOUND = { title: 'Harbor Lights: Coastal Signals and Their Keepers', author: 'Ada Bell Marsh' };
+  const JUNK = '<dc:title>Junk.123456.int</dc:title>';
+  const pages = {
+    'title.xhtml': p('The Book', 'a novel'),
+    'body.xhtml': p('A character says copyright is theft.'),
+    'copy.xhtml': COPYRIGHT_PAGE,
   };
 
-  const files = (guide?: string) => ({
-    'OEBPS/content.opf': OPF(guide),
-    'OEBPS/title.xhtml': xhtml('<p>The Book</p><p>a novel</p>'),
-    'OEBPS/body.xhtml': xhtml('<p>A character says copyright is theft.</p>'),
-    'OEBPS/copy.xhtml': xhtml(CROSSWAY_PAGE),
+  it('finds the notice among the first documents', async () => {
+    expect(await resolveTitleAndAuthor(book(JUNK, pages))).toEqual(FOUND);
   });
 
-  it('scans front-matter spine documents for the notice', async () => {
-    const archive = archiveOf(files());
-    const structure = (await readBookStructure(archive, 'OEBPS/content.opf'))!;
-    await expect(resolveStructureCopyright(structure, archive)).resolves.toEqual({
-      title: 'Reasonable Faith: Christian Truth and Apologetics',
-      author: 'William Lane Craig',
+  it('starts with a declared copyright page (guide, or a contents label)', async () => {
+    const guided = book(JUNK, pages, { guide: '<guide><reference type="copyright-page" href="copy.xhtml"/></guide>' });
+    expect(await resolveTitleAndAuthor(guided)).toEqual(FOUND);
+    expect(guided.reads[0]).toBe('copy.xhtml');
+
+    const listed = book(JUNK, pages);
+    expect(await resolveTitleAndAuthor({ ...listed, toc: [{ id: '1', href: 'copy.xhtml', label: 'Copyright' }] })).toEqual(FOUND);
+    expect(listed.reads[0]).toBe('copy.xhtml');
+  });
+
+  it('keeps the file name when no page says more', async () => {
+    const found = await resolveTitleAndAuthor(book(JUNK, { ...pages, 'copy.xhtml': p('Dedication') }));
+    expect(found).toEqual({ title: 'Junk.123456.int', author: undefined });
+  });
+
+  it('opens no page when the package says it all', async () => {
+    const source = book(`${TITLE}<dc:creator>Marsh, Ada</dc:creator><dc:rights>© 2015 by Ada B. Marsh</dc:rights>`, {
+      'copy.xhtml': p('Copyright © 2015 by Bo Quill'),
+    });
+    expect(await resolveTitleAndAuthor(source)).toEqual({ title: 'The Tide', author: 'Ada Marsh' });
+    expect(source.reads).toEqual([]);
+  });
+
+  it('completes a cut-off title from the NCX', async () => {
+    const source = book('<dc:title>Neap (Harbor Light</dc:title><dc:creator>Ada Marsh</dc:creator>', {}, {
+      ncx: '<ncx><docTitle><text>Neap (Harbor Light Novella 1)</text></docTitle></ncx>',
+    });
+    expect((await resolveTitleAndAuthor(source)).title).toBe('Neap (Harbor Light Novella 1)');
+    expect(source.reads).toEqual(['toc.ncx']);
+  });
+});
+
+describe('resolveTitleAndAuthor — the copyright notice', () => {
+  it.each(['9780000000002.pdf', 'tide interior final.pdf', 'book.epub'])('regression: replaces the file name "%s"', async (title) => {
+    const metadata = `<dc:title>${title}</dc:title><dc:creator>Ada Marsh</dc:creator>`;
+    const { title: found } = await resolveTitleAndAuthor(book(metadata, { 'copy.xhtml': p('The Tide', 'Copyright © 2015 by Ada Marsh') }));
+    expect(found).toBe('The Tide');
+    expect((await resolveTitleAndAuthor(book(metadata))).title).toBe(title.replace(/\.\w+$/, ''));
+  });
+
+  it.each([
+    'Copyright der deutschsprachigen Ausgabe © 2015 by Lantern Verlag, München',
+    'Copyright für die deutsche Übersetzung © 2015 Lantern Verlag',
+    'Copyright in the Introduction © Lantern Press, 2015',
+  ])('regression: what the notice covers is not its holder: %s', async (line) => {
+    expect((await fromPage(line)).author).toBeUndefined();
+  });
+
+  it('takes a personal holder, and the line above the notice as the title', async () => {
+    expect(await fromPage('The Long Road', 'Copyright © 2015, 2019 by Jane Q. Public. All rights reserved.')).toEqual({
+      title: 'The Long Road',
+      author: 'Jane Q. Public',
     });
   });
 
-  it('reads a declared copyright page first (guide / TOC label)', async () => {
-    const archive = archiveOf(files('\n  <guide><reference type="copyright-page" href="copy.xhtml"/></guide>'));
-    const structure = (await readBookStructure(archive, 'OEBPS/content.opf'))!;
-    archive.reads.length = 0;
-    await resolveStructureCopyright(structure, archive);
-    expect(archive.reads).toEqual(['OEBPS/copy.xhtml']);
-
-    const viaToc = archiveOf(files());
-    const s2 = (await readBookStructure(viaToc, 'OEBPS/content.opf'))!;
-    viaToc.reads.length = 0;
-    await resolveStructureCopyright(s2, viaToc, [{ id: '1', href: 'copy.xhtml', label: 'Copyright' }]);
-    expect(viaToc.reads).toEqual(['OEBPS/copy.xhtml']);
+  it.each([
+    ['Copyright © 2015 by Ada Q. Marsh. Published by Lantern Press.', 'Ada Q. Marsh'],
+    ['Text copyright © 2015, 2019 by ADA MARSH', 'Ada Marsh'],
+    ['Cover art copyright © 2015 by Cy Reed. Copyright © 2015 by Ada Marsh', 'Ada Marsh'],
+    ['Copyright © 2015 by Ada B. House', 'Ada B. House'],
+    ['Copyright © 2015 by Ada London', 'Ada London'],
+    ['Copyright © 2015 by Ada Marsh; Bo Quill', 'Ada Marsh and Bo Quill'],
+    ['Copyright © 2015 by Ada Marsh; maps by Cy Reed', 'Ada Marsh'],
+    ['Copyright © 2008 Lantern Harbor House LLC', undefined],
+    ['© 2008 Lantern', undefined],
+    ['Copyright © 2001 The Estate of John Marsh', undefined],
+    ['Copyright © 1950, 1978 by A. B. Marsh Pte. Ltd.', undefined],
+    ['Illustrations copyright © 2015 by Cy Reed', undefined],
+  ])('%s', async (line, author) => {
+    expect((await fromPage(line)).author).toBe(author);
   });
 
-  it('returns nothing when no page carries a notice', async () => {
-    const archive = archiveOf({ ...files(), 'OEBPS/copy.xhtml': xhtml('<p>Dedication</p>') });
-    const structure = (await readBookStructure(archive, 'OEBPS/content.opf'))!;
-    await expect(resolveStructureCopyright(structure, archive)).resolves.toEqual({});
+  it.each([
+    'Ada Marsh, Port Quill, Illinois', 'Ada Marsh, Bo Quill', 'Marsh, Ada', 'Ada Marsh and the Tide Collective', 'The Rev. Ada Marsh',
+    'Marsh Photography', 'Marsh, Quill, and Stone', 'Lantern, Grand Rapids, Michigan', 'Lantern, Colorado Springs',
+  ])('regression: "%s" is neither split, turned around nor dropped', async (holder) => {
+    expect((await fromPage(`Copyright © 2015 by ${holder}`)).author).toBe(holder);
+    // A certain name found elsewhere, or a declared publisher, comes first.
+    const pages = { 'copy.xhtml': p(`Copyright © 2015 by ${holder}`), 'title.xhtml': p('The Tide', 'by Cy Reed') };
+    expect(await authorOf(TITLE, pages)).toBe('Cy Reed');
+    expect(await authorOf(TITLE + PUBLISHER, { 'copy.xhtml': pages['copy.xhtml'] })).toBe('Lantern Press');
+  });
+
+  it('skips a bare "Copyright" heading, and takes no page heading for the title', async () => {
+    expect(await fromPage('Copyright', '© 2020 John Marsh')).toEqual({ author: 'John Marsh' });
+    expect(await fromPage('About the Author', '© 2015 Lantern Press')).toEqual({});
+    expect(await fromPage('Dedication', 'For my parents')).toEqual({});
+  });
+
+  it('regression: takes the notice of the book itself, not of its cover', async () => {
+    const found = await fromPage('Cover image: Harbor © Reed/Stock', 'Copyright © 2015 by Ada Marsh. All rights reserved.');
+    expect(found.author).toBe('Ada Marsh');
+  });
+
+  it('reads the holder out of dc:rights too, and only a person', async () => {
+    const rights = (text: string) => authorOf(`${TITLE}<dc:rights>${text}</dc:rights>`, {});
+    expect(await rights('Copyright © 2015 by Ada Marsh. All rights reserved.')).toBe('Ada Marsh');
+    expect(await rights('Copyright © 2015 Lantern Press')).toBeUndefined();
+    expect(await rights('Ada Marsh')).toBeUndefined();
+  });
+});
+
+describe('resolveTitleAndAuthor — the catalog block', () => {
+  const cip = (...block: string[]) => fromPage('Copyright © 2010 Lantern Press', 'Library of Congress Cataloging-in-Publication Data', ...block);
+
+  it('falls back to the main entry when the statement names no author', async () => {
+    expect(await cip('Doe, Jane, 1949-', 'A book : a subtitle / edited by Somebody Else.')).toEqual({ title: 'A book: a subtitle', author: 'Jane Doe' });
+  });
+
+  it('reads the labeled form, authors before editors', async () => {
+    expect((await cip('Names: Marsh, Ada, 1970– author. | Quill, Bo, editor.', 'Title: The tide : its causes.')).author).toBe('Ada Marsh');
+    expect((await cip('Names: Marsh, Ada, 1970- author. | Quill, Bo, 1981 May 2- author.')).author).toBe('Ada Marsh and Bo Quill');
+    expect((await cip('Names: Quill, Bo, editor.', 'Title: The tide : its causes.')).author).toBe('Bo Quill');
+    expect((await cip('Names: Marsh, Ada B. (Ada Bell), author.')).author).toBe('Ada B. Marsh');
+  });
+
+  it('follows a statement wrapped onto the next line', async () => {
+    expect(await cip('Marsh, Ada B.', 'The tide : its causes / Ada B.', 'Marsh ; foreword by Bo Quill. - 2nd ed.')).toEqual({
+      title: 'The tide: its causes',
+      author: 'Ada B. Marsh',
+    });
+  });
+
+  it('leaves out the full stop after a name', async () => {
+    expect((await cip('The tide : its causes / Ada Orr.')).author).toBe('Ada Orr');
+    expect((await cip('The tide : its causes / Ada Um.')).author).toBe('Ada Um');
+    expect((await cip('The tide : its causes / Ada Marsh, Jr.')).author).toBe('Ada Marsh Jr.');
+  });
+
+  it.each([
+    ['Homer ; translated by Ada Marsh.', 'Homer'],
+    ['by Homer.', 'Homer'],
+    ['Ada Marsh, PhD.', 'Ada Marsh, PhD'],
+    ['Ada Marsh, Ph.D.', 'Ada Marsh, Ph.D.'],
+    ['Ada Marsh, Bo Quill, Cy Reed.', 'Ada Marsh, Bo Quill, Cy Reed'],
+    ['Ada Marsh ... [et al.].', 'Ada Marsh'],
+    ['Ada Marsh, with a foreword by Bo Quill.', 'Ada Marsh, with a foreword by Bo Quill'],
+    ['translated by Ada Marsh.', undefined],
+    ['Lantern Press.', undefined],
+  ])('regression: shows a statement it cannot read with certainty as written: %s', async (statement, author) => {
+    expect((await cip(`The tide : its causes / ${statement}`)).author).toBe(author);
+  });
+
+  it('regression: comes before the copyright holder, who may be the translator', async () => {
+    const block = ['Copyright © 2010 by Cy Reed', 'Library of Congress Cataloging-in-Publication Data', 'The tide : its causes / Homer ; translated by Cy Reed.'];
+    expect((await fromPage(...block)).author).toBe('Homer');
+    // A declared publisher gives way to a certain name only.
+    expect(await authorOf(TITLE + PUBLISHER, { 'copy.xhtml': p(...block) })).toBe('Lantern Press');
+  });
+
+  it('regression: reads an entry with a compound surname, or a city for a surname', async () => {
+    expect((await cip('Names: Marsh Quill, Ada Bell, 1950-2001, author.')).author).toBe('Ada Bell Marsh Quill');
+    expect((await cip('Marsh Quill, Ada Bell, Jr.', 'The tide : its causes.')).author).toBe('Ada Bell Marsh Quill Jr.');
+    expect((await cip('York, Bo, 1950-')).author).toBe('Bo York');
+  });
+
+  it('regression: the writer of a foreword is no author', async () => {
+    const title = 'Title: The tide : a story of the coast';
+    expect((await cip('Names: Marsh, Ada, 1970- author. | Quill, Bo, writer of foreword.', title)).author).toBe('Ada Marsh');
+    expect((await cip('Names: Quill, Bo, writer of introduction. | Reed, Cy, translator.', title)).author).toBeUndefined();
+  });
+});
+
+describe('resolveTitleAndAuthor — the cover and the title page', () => {
+  it.each([
+    ['The Tide by Ada Marsh', 'Ada Marsh'],
+    ['Cover: The Tide by A. B. Marsh', 'A. B. Marsh'],
+    ['The Tide, by Ada Marsh, illustrated by Cy Reed', 'Ada Marsh'],
+    ['Book Title, The Tide, Subtitle, Its Causes, Author, Ada Marsh, Imprint, Lantern', 'Ada Marsh'],
+    ['The Tide: a novel by Ada Marsh', 'Ada Marsh'],
+    ['cover', undefined],
+    ['Cover design by Bo Quill', undefined],
+    ['Illustration by Bo Quill', undefined],
+    ['Map by Bo Quill', undefined],
+    ['The Tide, cover by Bo Quill', undefined],
+    ['The Tide, translated by Bo Quill', undefined],
+    ['Praise for The Tide by Bo Quill', undefined],
+    ['A lighthouse by the sea', undefined],
+    ['The Tide by New York Times Bestselling Author Ada Marsh', undefined],
+  ])('the alt text "%s"', async (alt, author) => {
+    expect(await authorOf(TITLE, { 'cover.xhtml': `<img src="c.jpg" alt="${alt}"/>` })).toBe(author);
+  });
+
+  it('regression: whoever drew a picture does not replace the holder of the copyright, or the publisher', async () => {
+    const pages = {
+      'cover.xhtml': '<img src="c.jpg" alt="Cover design by Bo Quill"/>',
+      'title.xhtml': p('The Tide', 'Ada Marsh'),
+      'copy.xhtml': p('The Tide', 'Copyright © 2015 by Ada Marsh'),
+      'plate.xhtml': '<img src="p.jpg" alt="Illustration by Bo Quill"/>',
+    };
+    expect(await authorOf(TITLE, pages)).toBe('Ada Marsh');
+    expect(await authorOf(TITLE + PUBLISHER, pages)).toBe('Lantern Press');
+  });
+
+  it('knows the title in an alt text when only the copyright page has it', async () => {
+    const pages = { 'cover.xhtml': '<img src="c.jpg" alt="The Tide by Ada Marsh"/>', 'copy.xhtml': p('The Tide', 'Copyright © 2015 Lantern Press') };
+    expect(await authorOf('<dc:title>tide_interior.indd</dc:title>', pages)).toBe('Ada Marsh');
+  });
+
+  it.each(['Based on the novel', 'With commentary', 'Music', 'Poems selected'])(
+    'regression: a "by" below "%s" does not outweigh the holder on the same page',
+    async (line) => {
+      const pages = { 'title.xhtml': p('The Tide', line, 'by Bo Quill', 'Ada Marsh'), 'copy.xhtml': p('Copyright © 2015 by Ada Marsh') };
+      expect(await authorOf(TITLE, pages)).toBe('Ada Marsh');
+      expect(await authorOf(TITLE, { ...pages, 'title.xhtml': p('The Tide', 'by Bo Quill') })).toBe('Bo Quill');
+    },
+  );
+
+  it('credits whom a byline names, not the lines below it', async () => {
+    expect(await byTitlePage('by Ada Marsh')).toBe('Ada Marsh');
+    expect(await byTitlePage('A Novel', 'by', 'ADA MARSH', 'Colorado Springs')).toBe('Ada Marsh');
+    expect(await byTitlePage('Edited by', 'Bo Quill', 'Colorado Springs')).toBe('Bo Quill');
+    expect(await byTitlePage('Bo Quill', 'Cy Reed', 'Editors', 'Colorado Springs')).toBe('Bo Quill and Cy Reed');
+    expect(await byTitlePage('Editors:', 'Bo Quill', 'Cy Reed')).toBe('Bo Quill and Cy Reed');
+  });
+
+  it('reads editors from a page of their own', async () => {
+    const pages = { 'eds.xhtml': p('Editors', 'Ada Marsh', 'Bo Quill Jr.', 'Cy Reed'), 'title.xhtml': p('The Tide') };
+    expect(await authorOf(TITLE, pages)).toBe('Ada Marsh, Bo Quill Jr., and Cy Reed');
+  });
+
+  it('does not credit illustrators, series editors or blurbs for the book', async () => {
+    for (const lines of [['Illustrated', 'by Cy Reed'], ['Foreword by Cy Reed'], ['Bo Quill', 'Series Editor'], ['How the Coast Was Won']]) {
+      expect(await byTitlePage(...lines)).toBeUndefined();
+    }
+  });
+
+  it('replaces a publisher given as the creator by the person the pages credit', async () => {
+    expect(await authorOf(TITLE + PUBLISHER, { 'title.xhtml': p('The Tide', 'by Ada Marsh') })).toBe('Ada Marsh');
+    expect(await authorOf(TITLE + PUBLISHER, { 'cover.xhtml': '<img src="c.jpg" alt="The Tide by Ada Marsh"/>' })).toBe('Ada Marsh');
+  });
+
+  it('keeps the publisher when only the copyright notice names someone, or nobody does', async () => {
+    for (const holder of ['Lantern Press', 'Harper Quill']) {
+      expect(await authorOf(TITLE + PUBLISHER, { 'copy.xhtml': p(`Copyright © 2015 by ${holder}`) })).toBe('Lantern Press');
+    }
+  });
+
+  describe('regression: a line that names nobody', () => {
+    it.each([
+      'Grand Rapids, Michigan', 'Nashville, Tennessee', 'Carol Stream, IL', 'Colorado Springs', 'Large Print', 'Student Workbook',
+      'Leader Guide', 'New Testament', 'First Corinthians', 'Uncorrected Proof', 'Bestselling Author', 'Vintage Classics', 'Harbor Perennial',
+    ])('"%s" does not replace the publisher', async (line) => {
+      const pages = { 'title.xhtml': p('The Tide', 'Lantern Press', line), 'copy.xhtml': p(`Copyright © 2015 Lantern Press, ${line}`) };
+      expect(await authorOf(TITLE + PUBLISHER, pages)).toBe('Lantern Press');
+      expect(await authorOf(TITLE, pages)).toBeUndefined();
+    });
+
+    it.each<[string, Record<string, string>]>([
+      ['a subtitle the cover repeats', {
+        'cover.xhtml': '<img src="c.jpg" alt="The Tide: Finding Hope"/>',
+        'title.xhtml': p('The Tide', 'Finding Hope', 'Lantern Press'),
+      }],
+      ['an award after "by"', { 'title.xhtml': p('The Tide', 'by', 'New York Times Bestselling Author', 'Ada Marsh') }],
+      ['a publisher below "Published" and "by"', { 'title.xhtml': p('The Tide', 'Ada Marsh', 'Published', 'by', 'Harper Quill') }],
+    ])('%s', async (_, pages) => {
+      expect(await authorOf(TITLE + PUBLISHER, pages)).toBe('Lantern Press');
+      expect(await authorOf(TITLE, pages)).toBeUndefined();
+    });
+  });
+});
+
+describe('resolveTitleAndAuthor — a declared creator the copyright notice contradicts', () => {
+  const RIGHTS = '<dc:rights>Copyright © 2015 by Ada Marsh</dc:rights>';
+  const declared = `${TITLE}<dc:creator>Bo Quill</dc:creator>${RIGHTS}`;
+  const CATALOG = ['Copyright © 2015 by Ada Marsh', 'Library of Congress Cataloging-in-Publication Data', 'Names: Marsh, Ada, 1970- author.'];
+
+  it('is corrected when the catalog and the title page name the holder, and nothing the creator', async () => {
+    expect(await authorOf(declared, { 'title.xhtml': p('The Tide', 'Ada Marsh'), 'copy.xhtml': p(...CATALOG) })).toBe('Ada Marsh');
+  });
+
+  it('stands when only one of the two names the holder', async () => {
+    expect(await authorOf(declared, {})).toBe('Bo Quill');
+    expect(await authorOf(declared, { 'title.xhtml': p('The Tide', 'by Ada Marsh'), 'copy.xhtml': p(CATALOG[0]) })).toBe('Bo Quill');
+    expect(await authorOf(declared, { 'title.xhtml': p('The Tide'), 'copy.xhtml': p(...CATALOG) })).toBe('Bo Quill');
+  });
+
+  describe('regression: stands when anything in the book names it, whoever else is credited', () => {
+    /** All the evidence there can be for the holder. */
+    const holder = { 'half.xhtml': p('The Tide', 'by Ada Marsh'), 'copy.xhtml': p(...CATALOG) };
+    it.each<[string, Record<string, string>]>([
+      ['a bare name', { 'title.xhtml': p('The Tide', 'Bo Quill') }],
+      ['a byline', { 'title.xhtml': p('The Tide', 'by Bo Quill') }],
+      ['a title page that words the title differently', { 'title.xhtml': p('Tides and Harbors', 'Bo Quill') }],
+      ['a name inside a line', { 'title.xhtml': p('The Tide', 'A Harbor Mystery by Bo Quill') }],
+      ['a name set on two lines', { 'title.xhtml': p('The Tide', 'BO', 'QUILL') }],
+      ['a list of his other books', { 'also.xhtml': p('Also by Bo Quill', 'The Ebb') }],
+      ['the legal text', { 'legal.xhtml': p('The right of Bo Quill to be identified as the author of this work has been asserted.') }],
+      ['the cover, without "by"', { 'cover.xhtml': '<img src="c.jpg" alt="Cover: The Tide - Bo Quill"/>' }],
+      ['a series credit', { 'title.xhtml': p('The Tide', 'Bo Quill', 'Series Editor') }],
+    ])('%s', async (_, pages) => {
+      expect(await authorOf(declared, { ...pages, ...holder })).toBe('Bo Quill');
+    });
+
+    it('its surname in the title', async () => {
+      for (const title of ['The Essential Quill', "Quill's Tide"]) {
+        const pages = { 'title.xhtml': p(title, 'A Modern Abridgment', 'by Ada Marsh'), 'copy.xhtml': p(...CATALOG) };
+        expect(await authorOf(`<dc:title>${title}</dc:title><dc:creator>Bo Quill</dc:creator>${RIGHTS}`, pages)).toBe('Bo Quill');
+      }
+    });
+
+    it('its name in a script without spaces', async () => {
+      const pages = { 'title.xhtml': p('The Tide', 'Ada Marsh', '作者林小雨著'), 'copy.xhtml': p(...CATALOG) };
+      expect(await authorOf(`${TITLE}<dc:creator>林小雨</dc:creator>${RIGHTS}`, pages)).toBe('林小雨');
+    });
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ['a title page that names only the editor', { 'title.xhtml': p('The Tide', 'Edited by Ada Marsh') }],
+    ['a title page that is a picture', { 'title.xhtml': '<img src="t.jpg" alt="Title page"/>', 'copy.xhtml': p(...CATALOG) }],
+    ['an editor in the catalog', { 'title.xhtml': p('The Tide', 'Edited by Ada Marsh'), 'copy.xhtml': p(...CATALOG.slice(0, 2), 'Names: Marsh, Ada, editor.') }],
+  ])('regression: "Edited by" and the rights prove nothing against it: %s', async (_, pages) => {
+    expect(await authorOf(declared, pages)).toBe('Bo Quill');
+  });
+
+  it('regression: stands without a look at the pages when its role says author', async () => {
+    const stated = declared.replace('<dc:creator>', '<dc:creator xmlns:opf="http://www.idpf.org/2007/opf" opf:role="aut">');
+    const source = book(stated, { 'title.xhtml': p('The Tide', 'by Ada Marsh'), 'copy.xhtml': p(...CATALOG) });
+    expect((await resolveTitleAndAuthor(source)).author).toBe('Bo Quill');
+    expect(source.reads).toEqual([]);
+  });
+});
+
+describe('resolveTitleAndAuthor — a creator that may be a sort form or two names', () => {
+  const declared = (name: string) => `${TITLE}<dc:creator>${name}</dc:creator>`;
+
+  it('is turned around when a page shows it that way', async () => {
+    const shown = { 'title.xhtml': p('The Tide', 'Bo Ellis Quill') };
+    expect(await authorOf(declared('Quill, Bo Ellis'), shown)).toBe('Bo Ellis Quill');
+    expect(await authorOf(declared('Quill Marsh, Bo'), { 'title.xhtml': p('The Tide', 'BO QUILL MARSH') })).toBe('Bo Quill Marsh');
+  });
+
+  it.each(['Homer, John Roe', 'Voltaire, Ada Marsh'])('regression: "%s" is a classic and its translator', async (name) => {
+    const pages = { 'title.xhtml': p('The Tide', name.split(', ')[0], 'Translated by', name.split(', ')[1]) };
+    expect(await authorOf(declared(name), pages)).toBe(name);
+    expect(await authorOf(declared(name), {})).toBe(name);
+  });
+});
+
+describe('regression: hostile pages are read in no time', () => {
+  it.each<[string, string]>([
+    ['spaces and marks', `Copyright © 2015 ${', :;'.repeat(10_000)}x`],
+    ['parentheses', `Copyright © 2015 by ${'('.repeat(30_000)}`],
+    ['years', `Copyright © ${'2015, '.repeat(8_000)}x`],
+    ['initials', `Copyright © 2015 by ${'A. '.repeat(15_000)}`],
+    ['conjunctions', `The tide / ${'Ada and '.repeat(8_000)}`],
+  ])('%s', async (_, line) => {
+    const alt = line.replace(/"/g, '');
+    const pages = { 'cover.xhtml': `<img src="c.jpg" alt="Book Title, ${alt} by ${alt}"/>`, 'copy.xhtml': p(line, 'Library of Congress Cataloging-in-Publication Data', line, `Names: ${line}`) };
+    const started = performance.now();
+    await resolveTitleAndAuthor(book(`${TITLE}<dc:rights>${line}</dc:rights>`, pages));
+    expect(performance.now() - started).toBeLessThan(1_500);
+  });
+});
+
+describe('resolveLanguage', () => {
+  const ENGLISH = p('The boat was in the harbor and the men who had come with it were not at all sure that they would leave. '.repeat(20));
+  const pages = { 'half.xhtml': p('The Tide'), 'a.xhtml': ENGLISH, 'b.xhtml': p('Part Two'), 'c.xhtml': ENGLISH };
+  const resolve = (declared: string | undefined, files: Record<string, string> = pages) => resolveLanguage(book('', files), declared);
+
+  it('decides from the text when nothing usable is declared', async () => {
+    expect(await resolve(undefined)).toBe('en');
+    expect(await resolve('und')).toBe('en');
+    expect(await resolve('UND')).toBe('en');
+    expect(await resolve(' ')).toBe('en');
+    expect(await resolve('und', { 'a.xhtml': p('x') })).toBeUndefined();
+  });
+
+  it('overrules a declaration the text plainly contradicts, and nothing less', async () => {
+    expect(await resolve('fr-FR')).toBe('en');
+    expect(await resolve('en-GB')).toBe('en-GB');
+    expect(await resolve('eng')).toBe('eng');
+    // Languages it knows nothing about are taken at their word.
+    expect(await resolve('cy')).toBe('cy');
+    expect(await resolve('fr', { 'a.xhtml': p('Trop court.') })).toBe('fr');
+  });
+
+  it('regression: a course in another script stays in the language it teaches in', async () => {
+    const course = (kana: number) =>
+      p(`The boat was in the harbor and the men who had come with it were not at all sure that they would leave. ${'しおがみちてきた '.repeat(kana)}`.repeat(20));
+    for (const kana of [2, 4, 6, 12]) expect(await resolve('en', { 'a.xhtml': course(kana) })).toBe('en');
+    const japanese = p('その日、潮は二度満ちて、港の人々はどうすればよいのか分からなかった。The end. '.repeat(60));
+    expect(await resolve('en', { 'a.xhtml': japanese })).toBe('ja');
   });
 });

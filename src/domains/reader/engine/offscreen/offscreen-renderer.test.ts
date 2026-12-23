@@ -182,6 +182,21 @@ describe('extractContentOffscreen', () => {
     expect(mockRendition.display).toHaveBeenCalledTimes(3);
   });
 
+  it('regression: fails when a page cannot be displayed instead of waiting for it', async () => {
+    // epub.js reports the failure as an event only; its promise stays pending.
+    let report: ((cause: unknown) => void) | undefined;
+    mockRendition.on = vi.fn((event: string, listener: (cause: unknown) => void) => {
+      if (event === 'displayerror') report = listener;
+    });
+    mockRendition.display = vi.fn(() => new Promise((_, reject) => {
+      mockRendition.displaying = { reject };
+      report?.(new Error('Cannot display'));
+    }));
+
+    await expect(extractContentOffscreen(new Blob(['x']))).rejects.toThrow('Cannot display');
+    expect(mockBook.destroy).toHaveBeenCalled();
+  });
+
   it('renders through a scrolled single-column flow (no columnization)', async () => {
     mockRendition.getContents.mockReturnValue([]);
 

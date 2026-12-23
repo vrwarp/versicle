@@ -40,6 +40,7 @@ import {
 import { attachSelectionBridge } from '@domains/reader/engine/selectionBridge';
 import { initializeLocations } from '@domains/reader/engine/locations';
 import { internals } from '@domains/reader/engine/epubjsInternals';
+import { whenBookReady } from '@domains/library/import/epubArchive';
 import { runCancellable, CancellationError } from '@lib/cancellable-task-runner';
 import { createLogger } from '@lib/logger';
 import { measureSince } from '@lib/perf';
@@ -280,11 +281,11 @@ export function useEpubReader(
         // Disable spreads
         newRendition.spread('none');
 
-        // Load navigation
-        // The runner resumes the generator with the awaited yield value; the
-        // navigation shape is asserted where it is received.
-        // Awaited for its side effect: book.navigation is set when it resolves.
-        yield newBook.loaded.navigation;
+        // Opened the way the import opens it, so what imports also opens here:
+        // a missing navigation document leaves an empty one, and a file that
+        // cannot be opened is an error rather than an endless wait. Nothing
+        // may be awaited between creating the book and this.
+        yield whenBookReady(newBook);
         // The engine resolves the publisher TOC's hrefs onto the spine (a nav
         // document outside the OPF folder otherwise yields dead links), and
         // junk labels (`*FIX_…`, bare "Chapter N") borrow a real one from the
@@ -371,8 +372,6 @@ export function useEpubReader(
             }
           },
         });
-
-        yield newBook.ready;
 
         // Event Listeners. Selection is deliberately NOT consumed from the
         // engine's 'selected' event: the selectionBridge mouseup pipeline

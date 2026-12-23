@@ -88,13 +88,13 @@ export async function reprocessBookContent(
     if (preamble.perceptualPalette) manifest.perceptualPalette = preamble.perceptualPalette;
   }
 
-  // Lazy: the TOC label resolver stays off the eager import graph.
-  const { repairTocLabels } = await import('@lib/epub/structure/tocLabels');
+  // Lazy: the TOC resolver stays off the eager import graph.
+  const { buildStoredToc } = await import('@lib/epub/structure/storedToc');
   await bookContent.replaceDerivedContent(bookId, {
     manifest,
     structure: {
       bookId,
-      toc: preamble.toc.length > 0 ? repairTocLabels(preamble.toc, [], mapping.chapterTitles) : mapping.syntheticToc,
+      toc: buildStoredToc(preamble.toc, mapping, preamble.title),
       spineItems: mapping.sections.map((s) => ({
         id: s.sectionId,
         characterCount: s.characterCount,
