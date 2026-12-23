@@ -10,6 +10,7 @@
  * With sync off there is nothing to do and `runWithRestoreFork` is a plain
  * pass-through.
  */
+import { useSyncStore } from '@store/useSyncStore';
 import { getSyncOrchestratorAsync, isSyncEnabled } from './createSync';
 
 /** `Restored 2026-12-23` — what the new cloud library is called. */
@@ -42,6 +43,11 @@ export async function restoreWillUseNewCloudLibrary(): Promise<boolean> {
 export async function runWithRestoreFork(restore: () => Promise<void>): Promise<string | null> {
   if (!isSyncEnabled()) {
     await restore();
+    // Sync is off, but a cloud library id may still be saved from when it
+    // was on. Left there, turning sync back on would reconnect the restored
+    // library to that cloud library, whose deletions and edits undo the
+    // restore. Forget it: the next sign-in asks which library to use.
+    forgetSavedCloudLibrary();
     return null;
   }
 
@@ -60,4 +66,14 @@ export async function runWithRestoreFork(restore: () => Promise<void>): Promise<
     throw error;
   }
   return fork.name;
+}
+
+function forgetSavedCloudLibrary(): void {
+  if (useSyncStore.getState().activeWorkspaceId === null) return;
+  useSyncStore.getState().setActiveWorkspaceId(null);
+  try {
+    localStorage.removeItem('versicle-active-workspace-owner');
+  } catch {
+    // Unowned ties are adopted by whoever signs in next; the id is gone either way.
+  }
 }

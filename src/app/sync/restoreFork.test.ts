@@ -15,6 +15,7 @@ vi.mock('./createSync', () => ({
 }));
 
 import { restoreWillUseNewCloudLibrary, runWithRestoreFork } from './restoreFork';
+import { useSyncStore } from '@store/useSyncStore';
 
 const makeFork = (order: string[]) => ({
   workspaceId: 'ws_new',
@@ -41,6 +42,31 @@ describe('regression: a restore with sync on goes into a new cloud library', () 
     expect(restore).toHaveBeenCalledTimes(1);
     expect(mocks.prepareRestoreFork).not.toHaveBeenCalled();
     await expect(restoreWillUseNewCloudLibrary()).resolves.toBe(false);
+  });
+
+  it('with sync off, forgets a saved cloud library so re-enabling sync cannot undo the restore', async () => {
+    mocks.enabled = false;
+    useSyncStore.setState({ activeWorkspaceId: 'ws_from_when_sync_was_on' });
+    localStorage.setItem('versicle-active-workspace-owner', 'uid-1');
+
+    await runWithRestoreFork(async () => undefined);
+
+    expect(useSyncStore.getState().activeWorkspaceId).toBeNull();
+    expect(localStorage.getItem('versicle-active-workspace-owner')).toBeNull();
+  });
+
+  it('with sync off, keeps the saved cloud library when the restore itself fails', async () => {
+    mocks.enabled = false;
+    useSyncStore.setState({ activeWorkspaceId: 'ws_keep' });
+
+    await expect(
+      runWithRestoreFork(async () => {
+        throw new Error('bad backup');
+      }),
+    ).rejects.toThrow('bad backup');
+
+    expect(useSyncStore.getState().activeWorkspaceId).toBe('ws_keep');
+    useSyncStore.setState({ activeWorkspaceId: null });
   });
 
   it('just runs the restore when no cloud library is tied to the device', async () => {
