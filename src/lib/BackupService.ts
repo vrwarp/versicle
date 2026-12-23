@@ -465,7 +465,15 @@ export class BackupService {
         // while Play has nothing to read. Marking it as an old processing
         // version sends its first open through the existing reprocess step,
         // which rebuilds them. Books already here keep their caches.
-        return existing ? clean : { ...clean, schemaVersion: 0 };
+        //
+        // A book that IS here keeps the lower of the two versions: the local
+        // row may itself be a not-yet-reprocessed restore (version 0), and
+        // taking the backup's current version over it — a second restore
+        // before the book was ever opened — cancelled the pending rebuild.
+        if (!existing) return { ...clean, schemaVersion: 0 };
+        const local = (existing as { schemaVersion?: number }).schemaVersion ?? 0;
+        const incoming = (clean as { schemaVersion?: number }).schemaVersion ?? 0;
+        return { ...clean, schemaVersion: Math.min(local, incoming) };
       });
 
       await bookContent.putManifests(sanitized as unknown as StaticManifestRow[]);

@@ -761,6 +761,27 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
     });
   });
 
+  describe('regression: a second restore does not cancel a pending rebuild', () => {
+    it('keeps a restored-but-never-opened book marked for reprocessing', async () => {
+      vi.mocked(bookContent.listManifests).mockResolvedValue([
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        { bookId: 'b', title: 'B', schemaVersion: 7 } as any,
+      ]);
+      await service.createLightBackup();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data } = (exportFile as any).mock.calls[0][0];
+
+      // The device after a FIRST restore: the row is there at version 0.
+      vi.mocked(bookContent.listManifests).mockResolvedValue([
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        { bookId: 'b', title: 'B', schemaVersion: 0 } as any,
+      ]);
+      await service.restoreBackup(new File([data as string], 'backup.json'));
+
+      expect(manifestPutRows().find(r => r.bookId === 'b').schemaVersion).toBe(0);
+    });
+  });
+
   describe('regression: cover blob corruption (backup manifest v3)', () => {
     it('exports v3 with covers base64-encoded so JSON round-trips are lossless', async () => {
       const coverBytes = new Uint8Array([1, 2, 3, 250, 255]);
