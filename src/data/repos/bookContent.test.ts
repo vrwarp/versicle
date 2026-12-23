@@ -301,6 +301,37 @@ describe('data/repos/bookContent', () => {
       expect((await bookContent.getManifestBundle(id))?.manifest.title).toBe('Overwritten');
     });
 
+    describe('regression: overwriting a book drops what was derived from the old file', () => {
+      it('clears the location registry, the saved audio queue and sections the new edition lacks', async () => {
+        const id = 'ingest-rt-edition';
+        const first = makeExtractionData(id);
+        first.ttsContentBatches.push({
+          id: `${id}-gone.html`,
+          bookId: id,
+          sectionId: 'gone.html',
+          sentences: [{ text: 'Only in the first edition.', cfi: 'epubcfi(/6/8!/4/2/1:0)' }],
+        });
+        await bookContent.ingest(first, 'add');
+        await bookContent.saveLocations(id, 'old-edition-locations');
+        const db = await getConnection();
+        await db.put('cache_session_state', {
+          bookId: id,
+          playbackQueue: [{ text: 'Old sentence.', cfi: 'old' }],
+          updatedAt: 1,
+        } as never);
+        await idbWriteLockIdle();
+
+        await bookContent.ingest(makeExtractionData(id, 'Second Edition'), 'overwrite');
+
+        expect(await bookContent.getLocations(id)).toBeUndefined();
+        expect(await db.get('cache_session_state', id)).toBeUndefined();
+        expect(await bookContent.getTTSPreparation(id, 'gone.html')).toBeUndefined();
+        // …while the new edition's own rows are there.
+        expect((await bookContent.getTTSPreparation(id, 'ch1.html'))?.sentences).toHaveLength(1);
+        expect(await bookContent.getTableImages(id)).toHaveLength(1);
+      });
+    });
+
     it('offload deletes the binary resource; restore writes the new bytes back', async () => {
       const id = 'ingest-rt-off';
       await bookContent.ingest(makeExtractionData(id), 'add');

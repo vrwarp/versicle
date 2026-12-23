@@ -521,10 +521,35 @@ class BookContentRepo {
         }))
       );
 
+      // Overwrite replaces the BOOK, possibly with a different edition, so
+      // everything derived from the old file must go with it: section rows
+      // the new file no longer has, the location registry (percentages) and
+      // the saved audio queue. Left behind, Play read the old edition's
+      // sentences and percentages were measured against the old text.
+      // Index keys are read outside the gate (as in replaceDerivedContent).
+      const bookId = data.manifest.bookId;
+      let stalePrepKeys: string[] = [];
+      let staleTableKeys: string[] = [];
+      if (mode === 'overwrite') {
+        const db = await getConnection();
+        stalePrepKeys = await db.getAllKeysFromIndex('cache_tts_preparation', 'by_bookId', bookId);
+        staleTableKeys = await db.getAllKeysFromIndex('cache_table_images', 'by_bookId', bookId);
+      }
+
       await write([
         'static_manifests', 'static_resources', 'static_structure',
-        'cache_tts_preparation', 'cache_table_images', 'cache_book_index'
+        'cache_tts_preparation', 'cache_table_images', 'cache_book_index',
+        'cache_render_metrics', 'cache_session_state'
       ], (tx) => {
+        if (mode === 'overwrite') {
+          tx.objectStore('cache_render_metrics').delete(bookId);
+          tx.objectStore('cache_session_state').delete(bookId);
+          const prep = tx.objectStore('cache_tts_preparation');
+          for (const key of stalePrepKeys) prep.delete(key);
+          const tables = tx.objectStore('cache_table_images');
+          for (const key of staleTableKeys) tables.delete(key);
+        }
+
         // populate is SYNCHRONOUS: requests are issued and their promises
         // deliberately silenced — a failed request (e.g. ConstraintError on
         // a duplicate 'add') aborts the transaction, and write() surfaces
