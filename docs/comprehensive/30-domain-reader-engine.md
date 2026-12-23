@@ -43,6 +43,7 @@ All source files live under [`src/domains/reader/engine/`](../../src/domains/rea
 | [`epubTheming.ts`](../../src/domains/reader/engine/epubTheming.ts) | Presentation pipeline: theme, font normalization, flow |
 | [`locations.ts`](../../src/domains/reader/engine/locations.ts) | CFI↔percentage registry: load-from-IDB or background generate |
 | [`epubjsInternals.ts`](../../src/domains/reader/engine/epubjsInternals.ts) | Typed widenings for epub.js undeclared internals |
+| [`bookFiles.ts`](../../src/domains/reader/engine/bookFiles.ts) | `tolerateBadFiles`: corrects how epub.js loads pages and pictures, so that a missing, damaged or oddly named file never blocks a book. |
 | [`offscreen/offscreen-renderer.ts`](../../src/domains/reader/engine/offscreen/offscreen-renderer.ts) | Ingestion-time hidden rendition for sentence CFI extraction |
 
 The CFI algebra kernel lives at [`src/kernel/cfi/`](../../src/kernel/cfi/) — a separate domain that `EpubJsEngine` implements as a `CfiRangeResolver`.
@@ -233,11 +234,25 @@ The `locationsReady` promise is passed in as an external dependency: `useEpubRea
 
 ```typescript
 export function createEpubJsBook(data: ArrayBuffer | Blob | File): Book {
-  return ePub(data as ArrayBuffer);
+  return tolerateBadFiles(ePub(data as ArrayBuffer));
 }
 ```
 
 This thin factory is the ONE call site where `ePub()` is invoked. It exists so that `useEpubReader` never imports `epubjs` directly — it calls `createEpubJsBook` and receives an opaque `Book` that it hands to `EpubJsEngine`. (In practice, `useEpubReader` still imports `Book`/`Rendition` types from `epubjs` for typing its `useRef` values, but no runtime code other than `EpubJsEngine.ts` and `createEpubJsBook` touches epub.js at runtime.)
+
+`tolerateBadFiles()` ([bookFiles.ts](../../src/domains/reader/engine/bookFiles.ts)) makes sure that every page of the spine yields a document. epub.js picks the parser by file extension and expects the file to be there and to parse; a page that breaks either rule is waited for without end, so the import never finishes and the reader never opens. The offscreen extraction renderer applies the same corrections to its own book.
+
+| Page | What is shown |
+|---|---|
+| Named `.html`, with a self-closed `<title/>` (or `script`, `style`, `textarea`, `iframe`) | Its text. HTML rules would count the rest of the page as part of the title, so the tag is written out as a pair first. |
+| XHTML with an error in it, such as `<br>` or `&nbsp;` | All of it, read by HTML rules. The XML parser stops at the error and prints a message. |
+| An unknown extension (`.XHTML`, `.xhtm`, none) | Its content, read as XHTML or, failing that, as HTML. |
+| An SVG or image file | The drawing or picture, put on a page of its own. |
+| Missing or damaged | A blank page, so that the pages around it still open. |
+
+A damaged picture or font counts as an empty file, because epub.js waits for all of them before it shows the first page.
+
+Every other page is parsed exactly as before, so stored CFIs stay valid. If a page cannot be displayed for any other reason, the import fails with an error; epub.js by itself would only emit `displayerror` and leave the caller waiting.
 
 ### 4.3 Event Wiring
 
@@ -376,7 +391,7 @@ sequenceDiagram
     EE->>EE: "wireRenditionEvents()"
     Hook->>AER: "setActiveReaderEngine(engine)"
     Hook->>Hook: "rendition.spread('none')"
-    Hook->>Hook: "book.loaded.navigation → setToc()"
+    Hook->>Hook: "whenBookReady(book), then setToc()"
     Hook->>ETh: "registerBaseThemes(rendition)"
     Hook->>Hook: "rendition.display(initialLocation)"
     Hook->>Loc: "initializeLocations({book, bookId, isCurrent, onReady})"

@@ -456,7 +456,7 @@ EPUB import, inventory management, and the re-ingest driver.
 | [`ports.ts`](../../src/domains/library/ports.ts) | `InventoryPort`, `ReadingListPort`, `StaticContentPort` — the store seams injected by `app/library/createLibrary.ts`. |
 | [`mutex.ts`](../../src/domains/library/mutex.ts) | Per-key async mutex (one concurrent operation per book). |
 | [`reingest.ts`](../../src/domains/library/reingest.ts) | Reprocesses existing books (re-extracts sentences after format upgrades). |
-| `import/` | `ImportOrchestrator` job queue + extraction helpers. |
+| `import/` | `ImportOrchestrator` job queue + extraction helpers. `epubContainer.ts` repairs badly packed files before anything reads them; `epubArchive.ts` holds `whenBookReady`, the one way to open an epub.js book. |
 | [`index.ts`](../../src/domains/library/index.ts) | Public barrel (cross-domain door). |
 
 ### src/domains/sync/
@@ -536,6 +536,20 @@ Full-text (regex) search fused with semantic (embedding) ranking, both over the 
 Business logic that predates the overhaul's vertical-domain geography and was rebuilt **in place** rather than relocated. Moving it would be pure motion with no behavioral payoff (explicitly noted in `plan/overhaul/README.md`). Every boundary rule still applies here by path-specific lint and depcruise rules. The `lib-not-to-store` ratchet (19 frozen edges) is this directory's debt meter.
 
 The audio domain is here: `lib/tts/` contains the complete TTS architecture because it was rebuilt during Phase 5 in place. See [Domain: audio / TTS engine](32-domain-audio-tts-engine.md) for full detail.
+
+### src/lib/epub/ — reading EPUB packages
+
+Pure code: no epub.js, no zip library, no stores. Import, the live reader and the Drive preview share it, so a book looks the same in all three. [Domain: library](37-domain-library.md) explains the rules.
+
+| File | Purpose |
+|---|---|
+| [`remoteEpub.ts`](../../src/lib/epub/remoteEpub.ts) | Reads a book's title, author, cover and structure from a few byte ranges (Drive preview, backfills). |
+| [`structure/bookStructure.ts`](../../src/lib/epub/structure/bookStructure.ts) | Entry point: reads the package's structure, resolves its cover and TOC. |
+| [`structure/packageModel.ts`](../../src/lib/epub/structure/packageModel.ts), [`packageIndex.ts`](../../src/lib/epub/structure/packageIndex.ts), [`navParser.ts`](../../src/lib/epub/structure/navParser.ts), [`markup.ts`](../../src/lib/epub/structure/markup.ts), [`paths.ts`](../../src/lib/epub/structure/paths.ts) | Lenient parsing of the OPF, navigation document and NCX, and matching of references to manifest files. |
+| [`structure/packageMetadata.ts`](../../src/lib/epub/structure/packageMetadata.ts), [`copyrightPage.ts`](../../src/lib/epub/structure/copyrightPage.ts) | Title, author and language: from the package, and from the book's own front matter. |
+| [`structure/coverResolver.ts`](../../src/lib/epub/structure/coverResolver.ts), [`imageProbe.ts`](../../src/lib/epub/structure/imageProbe.ts) | Finding the cover. |
+| [`structure/textBlocks.ts`](../../src/lib/epub/structure/textBlocks.ts), [`headings.ts`](../../src/lib/epub/structure/headings.ts) | Naming a chapter from the top of its page. |
+| [`structure/tocResolver.ts`](../../src/lib/epub/structure/tocResolver.ts), [`tocLabels.ts`](../../src/lib/epub/structure/tocLabels.ts), [`storedToc.ts`](../../src/lib/epub/structure/storedToc.ts), [`titleRequests.ts`](../../src/lib/epub/structure/titleRequests.ts) | The TOC: links onto the spine, label repair, the TOC a book is stored with, and what "Enhance Titles with AI" asks for. |
 
 ### src/lib/tts/ — the TTS engine (the audio domain)
 
@@ -626,6 +640,7 @@ Text processing before synthesis.
 | [`SectionQueueBuilder.ts`](../../src/lib/tts/SectionQueueBuilder.ts) | Pure `{queue, title}` builder from content + CFI groups. |
 | [`SectionAnalysisDriver.ts`](../../src/lib/tts/SectionAnalysisDriver.ts) | Strategy: deterministic or GenAI with deterministic shadow. |
 | [`ReferenceSectionDetector.ts`](../../src/lib/tts/ReferenceSectionDetector.ts) | Heuristic + GenAI detection of reference/bibliography sections. |
+| [`noteTail.ts`](../../src/lib/tts/noteTail.ts) | Finds where a chapter's closing notes or bibliography begin, from the text, its links and its headings alone. |
 | [`TTSCache.ts`](../../src/lib/tts/TTSCache.ts) | Synthesized-audio cache over `@data/repos/audioCache`. SHA-256 key of `text|voiceId`. Speed-free (P0 policy). |
 | [`LexiconEngine.ts`](../../src/lib/tts/LexiconEngine.ts) | Compiles `CompiledLexicon` value objects. Trie-based. |
 | [`LexiconService.ts`](../../src/lib/tts/LexiconService.ts) | Main-thread CRUD facade over `LexiconEngine`. |

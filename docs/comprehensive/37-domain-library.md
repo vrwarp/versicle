@@ -371,7 +371,15 @@ flowchart TD
 
 **Duplicate detection** runs synchronously against the in-memory Yjs inventory (`inventory.all()`) by `sourceFilename`, then falls back to `persistence.getBookIdByFilename(filename)` (the IDB index) to catch books whose inventory entry hasn't synced yet.
 
-**Ghost probe** performs a `depth: 'metadata'` extraction (opens epubjs once, fetches cover, computes both palettes and hashes, reads publisher TOC) and matches against inventory items that have no entry in `projection.staticIds()`. The match is exact-trim on `title` and `author`; if either is empty the probe is skipped. A ghost match triggers `registerWithExistingId` with `flavor: 'ghost'`, which persists under the existing UUID and backfills the reading-list `bookId` FK if absent.
+**Container repair** runs next, before anything reads or hashes the file: `repairEpubContainer` rewrites a zip that holds an EPUB but does not open as one (see [Container repair](#container-repair)). Everything after this point sees only the conforming file.
+
+**Ghost probe** performs a `depth: 'metadata'` extraction (opens epubjs once, finds the cover, computes both palettes and hashes, resolves the TOC, title and author) and matches against inventory items that have no entry in `projection.staticIds()`. Matches are ranked by certainty:
+
+1. the title and author this build derives;
+2. the package's own first title and author, because that is what earlier builds stored, here or on another device;
+3. the same title with the same first author, however the name is written (`primaryAuthorKey` in [entity-resolution.ts](../../src/lib/entity-resolution.ts)).
+
+Titles that identify no book (`Untitled`, `Unknown`, `Title`, or none) never match, and file names that name different volumes ("Book 1", "Book 2") keep identically labelled volumes apart. A ghost match triggers `registerWithExistingId` with `flavor: 'ghost'`, which persists under the existing UUID and backfills the reading-list `bookId` FK if absent.
 
 **The preamble reuse optimization**: when a probe was already performed, the full `extract()` call receives it as `preamble`. The extractor skips the ZIP-signature check, epubjs open, cover fetch, compression, palette extraction, and hash computation entirely — the second epubjs open goes straight to the offscreen chapter loop. This eliminates the double-extraction cost that affected every non-ghost import in the pre-P7 codebase (debt D2).
 
@@ -389,6 +397,25 @@ This is a direct fix for debt D1: the old batch path bypassed duplicate detectio
 
 ---
 
+## Container Repair
+
+[src/domains/library/import/epubContainer.ts](../../src/domains/library/import/epubContainer.ts) — `repairEpubContainer(file)`
+
+epub.js, the reader and the service worker all expect the package document where the EPUB container format puts it. Some files hold a sound book that is packed differently. The import boundary rewrites such a file once, and the stored binary and its hashes are those of the rewritten copy:
+
+| What is wrong | What the rewrite does |
+|---|---|
+| The unpacked folder was zipped from outside, so everything sits one level down | Moves every entry up |
+| `META-INF/container.xml` is missing, or names the package in another case or with backslashes | Writes a container file that names the package found in the archive |
+| The package's path really contains `%20` or a bare `%` | Escapes the `%` in the container file, because epub.js decodes the path |
+| The package or container file has a bare `&`, which no XML parser accepts | Escapes it (`escapeStrayAmpersands`), if that is all that keeps the file from parsing |
+
+Compressed data is copied untouched. The rewrite is deterministic, so the user's original file is still recognised when a book is restored: `restore()` repairs what it is given, compares both the repaired and the original file with the recorded hash, and stores the one that matches. A file epub.js can already open is returned as the same `File` object, whatever else is odd about it.
+
+Encrypted archives and archives that need ZIP64 are not repaired.
+
+---
+
 ## The Extraction Pipeline
 
 [src/domains/library/import/extract.ts](../../src/domains/library/import/extract.ts) is the single extraction pipeline, replacing three copies that previously lived in `src/lib/ingestion.ts`.
@@ -397,12 +424,61 @@ This is a direct fix for debt D1: the old batch path bypassed duplicate detectio
 
 Opens epubjs once to produce the shared metadata/cover/palette/TOC result:
 
-1. Lazy-imports `epubjs` (Phase 8 §A first-use splitting — keeps it out of the entry chunk).
-2. Awaits `book.ready`, reads `book.loaded.metadata` for raw title/author/description/language.
-3. Fetches the cover via `book.coverUrl()` + `localFetch`, then optionally compresses it with `browser-image-compression` (maxSizeMB 0.1, maxWidthOrHeight 600, webp) for `cover: 'thumbnail'` mode; import uses thumbnail, reprocess uses `cover: 'raw'` for palette parity with the legacy implementation.
+1. Lazy-imports `epubjs` (keeps it out of the entry chunk).
+2. Waits with `whenBookReady` ([epubArchive.ts](../../src/domains/library/import/epubArchive.ts)), then reads the package's structure — OPF, navigation document and NCX — through the zip epub.js already holds (`readBookStructure`).
+3. Finds the cover (see [Finding the cover](#finding-the-cover)), then optionally compresses it with `browser-image-compression` (maxSizeMB 0.1, maxWidthOrHeight 600, webp) for `cover: 'thumbnail'` mode; import uses thumbnail, reprocess uses `cover: 'raw'`.
 4. Extracts two palettes from the thumbnail (or raw cover): `coverPalette` (5×16-bit packed K-means) and `perceptualPalette` (CIELAB 50×50 grid). Palette failure is non-fatal — the field is omitted.
-5. Reads `book.loaded.navigation.toc` for the publisher TOC.
-6. Destroys the epubjs instance.
+5. Chooses the better of the navigation document and the NCX (`resolveStructureToc`), and falls back to epub.js's own parse when neither yields entries.
+6. Derives the display title, author and language (see [Title, author and language](#title-author-and-language)). The raw OPF strings are kept beside them, because the legacy fingerprint hashes those.
+7. Destroys the epubjs instance (`disposeBook`).
+
+#### Opening a book
+
+`book.ready` of epub.js never rejects: a missing package is reported only through an event, and a navigation document that the package names but the archive lacks leaves it waiting forever. `whenBookReady(book)` is therefore how import, offscreen extraction and the reader (`useEpubReader`) all open a book. It must be called before anything else is awaited. If the navigation document is missing or damaged it lets epub.js go on with the NCX, or with an empty table of contents; if the package cannot be opened, or takes over 60 seconds, it throws `INGEST_INVALID_FILE`, which the reader shows as an error instead of loading forever.
+
+#### Title, author and language
+
+[copyrightPage.ts](../../src/lib/epub/structure/copyrightPage.ts) and [packageMetadata.ts](../../src/lib/epub/structure/packageMetadata.ts) turn what the package declares into what the library shows. The same code serves the Drive preview, so a book looks the same before and after its download.
+
+- **Names.** Only certain readings are rewritten: `Doe, Jane` becomes `Jane Doe`, `Smith, Jr., John` becomes `John Smith Jr.`, and role text at the start or end of a name (`Edited by …`, `, eds.`) is removed. `Doe, Two Words` is turned round only when a page of the book shows the name that way. Commas alone never separate people, so a job title, a place or a degree stays with the name. Everything else is shown as declared.
+- **Several authors** are joined when each has an author role. Behind an author, a creator without a role is left out, as it may be the translator, a genre or a program. Translators, editors and the like are left out when there is an author.
+- **A missing author.** When the package names nobody, a placeholder or only the publisher, the book's own front matter is read, in this order of trust: the library catalog block; the cover's alt text (`Title by Author`, with nothing but the title before the `by`) or a byline on the title page; the catalog's statement as it is written; the copyright holder; `dc:rights`; the editors; the copyright notice as it is written. A byline gives way to a copyright holder whom the title page shows as well. A declared publisher gives way only to a catalog author, a byline or named editors.
+- **A declared author** with an author role is never replaced. One without a role is replaced only when `dc:rights` names someone else, the catalog block and the title page both name that person, and nothing that was read mentions the declared surname.
+- **A title** that is a placeholder or a file name is replaced from the same pages; a subtitle the package declares separately is added.
+- **Language.** The text decides only when the declared code is missing or clearly wrong. A text counts as Japanese when kana exceed 20 % of its letters and Japanese script exceeds half, so an English textbook of Japanese stays English.
+
+Books stored by earlier builds are upgraded once per device by [metadataBackfill.ts](../../src/app/boot/metadataBackfill.ts), which replaces only values that are placeholders or equal what the file declares. Language is not backfilled.
+
+#### Finding the cover
+
+`resolveStructureCover` ([bookStructure.ts](../../src/lib/epub/structure/bookStructure.ts)) asks a `CoverSearch` ([coverResolver.ts](../../src/lib/epub/structure/coverResolver.ts)) for candidates stage by stage and stops at the first image that holds up. The weaker the evidence, the more the image itself must look like a front cover, because a wrong picture is worse than the generated placeholder.
+
+| Stage | Where it looks |
+|---|---|
+| `declared()` | The two OPF markers. A well-formed book stops here without opening a document |
+| `referenced()` | The pages or images that `<guide>` and the landmarks call the cover |
+| `openingCover()` | The first page that shows anything, if its markup or its name says it is the cover |
+| `conventional()` | Other cover pages up front; a file named exactly like a cover, or by the book's own ISBN; the picture that opens the book |
+| `coverPages()` | Cover pages with a doubtful name, or further back |
+| `likelyNames()` | Files with a cover word as part of their name |
+| `behindText()` | A page with nothing but a picture behind a short notice |
+| `unused()` | An image that no document, SVG or stylesheet mentions, if it is the only one shaped like a cover |
+
+| What speaks for the image | What it must be |
+|---|---|
+| The package names the file itself | At least 48 px per side, any shape |
+| A page or a file name says "cover" | At least 150×200 px, width to height 0.4–1.1; a wider picture (up to 2.6) is provisional |
+| It stands alone on the first page | At least 150×200 px, 0.4–1.1 |
+| Anything weaker | At least 200×300 px, 0.5–0.9 |
+
+- **Replacing a declared cover.** A declared cover under 60,000 pixels is provisional. It gives way only to an image from `referenced()` or `openingCover()` that is also marked as the cover and has the same proportions. A title page the guide calls the cover, and the first volume of a boxed set, never replace it.
+- **Names.** Words such as `back`, `title`, `logo` or `map`, and a number next to a cover word (`cover_4`, `4e_couverture`, `cover_c4`), say that a picture is not the front. The Spanish `cubierta` and `portada` count alike; whichever comes first in the book is taken.
+- **Order on a page.** Pictures called the cover come first, then the others as they stand, then plain title art and logos, and SVGs after rasters.
+- **SVG.** A browser does not load the files an SVG links when it is shown as an image. A linked picture is therefore offered in place of its wrapper. If the SVG paints something itself, the picture must fill at least half of its width; otherwise it is a seal or a sticker, and the SVG is the cover.
+- **Backgrounds.** A CSS background counts on a page without text. One that repeats, or that a shared stylesheet gives to the whole page, is a texture.
+- **Where an image is used** is decided by searching for its file name in every document, SVG and stylesheet. If one of these files cannot be read, only a single file with a clear cover name can still be found by name.
+
+The Drive preview runs the same search over range requests with a budget of six documents and three images, so in a longer book it cannot tell where images are used, and an import may find a cover that the preview does not show. [coverBackfill.ts](../../src/app/boot/coverBackfill.ts) repeats the search once per device for local books stored without a cover; it never replaces a stored cover.
 
 ### `validateZipSignature(file)`
 
@@ -435,7 +511,8 @@ Overloaded: `depth: 'metadata'` returns `BookMetadataExtraction`, `depth: 'full'
 ```typescript
 export function mapChapters(bookId: string, chapters: ProcessedChapter[]): ChapterMapping {
   // For each chapter:
-  //  - synthetic TOC entry (fallback when publisher TOC is absent)
+  //  - synthetic TOC entry, one per file, labelled with the title read from the page
+  //  - what the page calls itself (chapterTitles: Map<href, ChapterHeading>)
   //  - SectionMetadata (characterCount, playOrder, title, id)
   //  - CacheTtsPreparation (sentences + CFIs)
   //  - TableImage batches
@@ -445,6 +522,16 @@ export function mapChapters(bookId: string, chapters: ProcessedChapter[]): Chapt
 ```
 
 The `id` for each section, TTS prep batch, and table image follows the convention `${bookId}-${chapter.href}`. When `retargetExtraction` rewrites a UUID later (ghost adopt, replace, synced restore), it replaces the old bookId prefix in all these IDs.
+
+### The stored table of contents
+
+`buildStoredToc(publisherToc, mapping, bookTitle)` ([storedToc.ts](../../src/lib/epub/structure/storedToc.ts)) decides, after every chapter has been rendered, which table of contents a book is stored with. Import and reprocess share it.
+
+- **A publisher's TOC keeps its entries.** Only a junk label (`Chapter 7`, a bare number, a file name) takes the heading printed on its page, so that `Chapter 7` becomes `Chapter 7: The Long Road`. No rows are added or removed.
+- **A book without a TOC** gets one built from its pages. Blank pages, plates and files that merely continue a chapter are left out, and chapters nest under their part, book or volume.
+- **Headings** are read by `findHeading` ([headings.ts](../../src/lib/epub/structure/headings.ts)) from tags, type size and chapter-title classes. The line under a number is its name only as an `h1`–`h3`, in clearly larger type, or with such a class. Section numbers (`1.1 Overview`), stock headings (`Learning Objectives`), dialogue, sentences and ornaments are refused; the entry then keeps its plain number.
+- **Running heads**, meaning the book title or a heading repeated through the book, are never used as labels. The single letters of an A–Z list are not junk labels.
+- **A page without a heading** is named by its opening words in quotation marks.
 
 ### `FullBookExtraction` Shape
 
@@ -461,7 +548,7 @@ interface FullBookExtraction {
   perceptualPalette?: PerceptualPalette; // CIELAB
   contentHash: string;       // SHA-256 hex
   legacyFingerprint: string; // legacy fileHash
-  toc: NavigationItem[];     // publisher TOC (may be [])
+  toc: NavigationItem[];     // the stored TOC (see above)
   manifest: StaticBookManifest;
   resource: StaticResource;  // { bookId, epubBlob }
   structure: { bookId, toc, spineItems };
