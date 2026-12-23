@@ -125,7 +125,7 @@ test('Journey Bible Lexicon Test', async ({ page }) => {
 
   // 6. Verify Bible Preference Buttons (Auto / On / Off)
   console.log('Verifying Preference Buttons...');
-  await expect(page.getByTestId('lexicon-pref-default')).toHaveText('Auto');
+  await expect(page.getByTestId('lexicon-pref-default')).toContainText('Auto');
   await expect(page.getByTestId('lexicon-pref-on')).toBeVisible();
   await expect(page.getByTestId('lexicon-pref-off')).toBeVisible();
 
@@ -135,6 +135,8 @@ test('Journey Bible Lexicon Test', async ({ page }) => {
   const status = page.getByTestId('lexicon-pref-status');
   await expect(page.getByTestId('lexicon-pref-default')).toHaveAttribute('aria-pressed', 'true');
   await expect(status).toHaveText('Auto: off — no scripture references found in this book.');
+  // The Auto button itself carries what it resolves to for this book.
+  await expect(page.getByTestId('lexicon-pref-default')).toHaveText('Auto · Off');
   await utils.captureScreenshot(page, 'bible_lexicon_book_auto_off');
 
   await processWithAllRules(page, 'Gen. 1:1');
@@ -143,7 +145,7 @@ test('Journey Bible Lexicon Test', async ({ page }) => {
   // 8. Explicit OFF
   console.log('Testing Bible Lexicon OFF replacement...');
   await page.getByTestId('lexicon-pref-off').click();
-  await expect(status).toHaveText('Off for this book.');
+  await expect(status).toHaveText('Off for this book. Auto would be off — no scripture references found in this book.');
 
   // Expect NO replacement (Matt. -> Matt.) because Lexicon is OFF
   await processWithAllRules(page, 'Matt. 5:15');
@@ -152,7 +154,15 @@ test('Journey Bible Lexicon Test', async ({ page }) => {
   // 9. Explicit ON overrides the scan
   console.log('Testing Bible Lexicon ON replacement...');
   await page.getByTestId('lexicon-pref-on').click();
-  await expect(status).toHaveText('On for this book.');
+  await expect(status).toHaveText('On for this book. Auto would be off — no scripture references found in this book.');
+  // ...and the Auto button still says what the scan decided.
+  await expect(page.getByTestId('lexicon-pref-default')).toHaveText('Auto · Off');
+  // Let the control's colour transitions finish, so the screenshot shows the
+  // settled state rather than Off still fading from red.
+  await page
+    .getByRole('group', { name: 'Bible Lexicon Preference' })
+    .evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+  await utils.captureScreenshot(page, 'bible_lexicon_book_forced_on');
 
   // Expect replacement (Matt. -> Matthew) because Lexicon is ON
   await page.getByTestId('lexicon-test-all-btn').click();
@@ -187,6 +197,7 @@ test('Bible lexicon switches itself on for a book that cites scripture', async (
   await expect(page.getByTestId('lexicon-pref-status')).toHaveText(
     'Auto: on — 9 scripture references found in this book.',
   );
+  await expect(page.getByTestId('lexicon-pref-default')).toHaveText('Auto · On');
   await utils.captureScreenshot(page, 'bible_lexicon_book_auto_on');
 
   // 4. ...and the Bible rules really are part of this book's lexicon.

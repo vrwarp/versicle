@@ -353,7 +353,7 @@ export function resolveBiblePreference(perBook: BiblePreference | undefined, glo
 }
 ```
 
-An explicit per-book preference (`'on'` | `'off'`) always wins. `'default'` is the AUTOMATIC state (labelled "Auto" in the UI): the Bible lexicon applies when the global setting is on **and** the book's text cites scripture. A book that could not be scanned (`citesScripture === undefined`) follows the global setting alone. This replaced two independent computations in the legacy `AudioContentPipeline` and `LexiconService` that could diverge.
+An explicit per-book preference (`'on'` | `'off'`) always wins. `'default'` is the AUTOMATIC state (labelled "Auto" in the UI): the Bible lexicon applies when the global setting is on **and** the book's text cites scripture. A book that could not be scanned (`citesScripture === undefined`) follows the global setting alone. The per-book control (`LexiconManager`, "This Book" scope) always shows what Auto resolves to — the Auto button reads "Auto · On" or "Auto · Off", and the status line reports the scan's finding even when an explicit On/Off overrides it. This replaced two independent computations in the legacy `AudioContentPipeline` and `LexiconService` that could diverge.
 
 Step 1 runs on the main thread, which owns the lexicon store and the scan: `LexiconAssembler` applies it when assembling a book's rules, and `LexiconService.getEffectiveBiblePreference` serves it to the engine through the lexicon port. Step 2 runs where the global flag is at hand — the system-lexicon provider and the queue-building path — so the rules and the abbreviation list always agree for a book.
 
