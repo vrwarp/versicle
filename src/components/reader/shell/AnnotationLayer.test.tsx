@@ -35,6 +35,36 @@ describe('AnnotationLayer', () => {
     useAnnotationStore.setState({ annotations: { a1: base }, loadAnnotations: vi.fn() });
   });
 
+  describe('regression: deleting one of two highlights on the same passage keeps the other', () => {
+    it('redraws the surviving highlight', () => {
+      const { manager, attached, add } = fakeHighlights();
+      const twin: UserAnnotation = { ...base, id: 'a2', color: 'yellow' };
+      useAnnotationStore.setState({ annotations: { a1: base, a2: twin } });
+
+      render(
+        <AnnotationLayer
+          bookId="b1"
+          engine={{} as ReaderEngine}
+          highlights={manager}
+          isReady
+          containerNode={null}
+          viewerRef={createRef<HTMLDivElement>()}
+          measureDeps={[]}
+        />,
+      );
+      expect(attached.has(CFI)).toBe(true);
+      const drawsBefore = add.mock.calls.length;
+
+      act(() => {
+        useAnnotationStore.setState({ annotations: { a2: twin } });
+      });
+
+      // The shared drawing was removed with a1 — and put back for a2.
+      expect(attached.has(CFI)).toBe(true);
+      expect(add.mock.calls.length).toBeGreaterThan(drawsBefore);
+    });
+  });
+
   describe('regression: tapping a highlight opens its CURRENT note', () => {
     it('dispatches the store copy, not the one captured when the highlight was drawn', () => {
       const { manager, attached, add } = fakeHighlights();

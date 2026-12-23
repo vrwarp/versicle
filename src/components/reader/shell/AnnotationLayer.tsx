@@ -108,6 +108,16 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
         }
       });
 
+      // 1b. The highlight layer holds ONE drawing per passage. When two
+      // annotations share a passage, removing one (above, or the recolor
+      // path below) takes the shared drawing with it — while the other is
+      // still marked as drawn here and would stay invisible until the book
+      // was reopened. Forget any annotation whose drawing is gone, so step 2
+      // draws it again.
+      addedAnnotations.current.forEach((handle, id) => {
+        if (!highlights.has('annotation', handle.cfi)) addedAnnotations.current.delete(id);
+      });
+
       // 2. Add new annotations (and re-draw any whose color or range changed)
       annotationList.forEach(annotation => {
         const className = annotation.type === 'audio-bookmark'
