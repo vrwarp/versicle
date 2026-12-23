@@ -77,6 +77,14 @@ export class PlaybackController implements TtsEngine {
     private platformIntegration: MediaPlatform;
 
     private status: TTSStatus = 'stopped';
+    /**
+     * Where a PAUSED session stood in each section it was browsed away from
+     * (section index → queue index). While audio is not playing the queue
+     * follows the page, and every such load starts at sentence 1 — so pausing
+     * mid-chapter, glancing at the next chapter and coming back lost the
+     * place. Forgotten as soon as playback starts or the book changes.
+     */
+    private pausedPositions = new Map<number, number>();
     private listeners: SnapshotListener[] = [];
     /** Monotonic snapshot sequence (the single outbound channel). */
     private seq = 0;
@@ -366,6 +374,7 @@ export class PlaybackController implements TtsEngine {
      */
     setBookId(bookId: string | null): Promise<void> {
         if (this.currentBookId === bookId) return Promise.resolve();
+        this.pausedPositions.clear();
 
         this.taskSequencer.bumpEpoch('setBookId');
 
@@ -470,7 +479,12 @@ export class PlaybackController implements TtsEngine {
                 if (state && state.queue && state.queue.length > 0) {
                     await this.stopInternal();
 
-                    const currentIndex = progress?.currentQueueIndex || 0;
+                    // `progress` can be ANOTHER device's (getProgress falls back
+                    // to the most recent device when this one has none), while
+                    // the queue is this device's saved session. An index past
+                    // the end of that queue left Play with nothing to speak.
+                    const savedIndex = progress?.currentQueueIndex || 0;
+                    const currentIndex = savedIndex >= 0 && savedIndex < state.queue.length ? savedIndex : 0;
                     const sectionIndex = progress?.currentSectionIndex ?? -1;
 
                     // Detect stale isSkipped flags persisted from a prior session
@@ -769,6 +783,7 @@ export class PlaybackController implements TtsEngine {
     }
 
     private async playInternal(force: boolean = false): Promise<void> {
+        this.pausedPositions.clear();
         if (this.status === 'paused' && !force) {
             return this.resumeInternal();
         }
@@ -1232,6 +1247,11 @@ export class PlaybackController implements TtsEngine {
 
         const section = this.playlist[sectionIndex];
         const bookId = this.currentBookId;
+        // Captured before the load below stops the session.
+        const leftPausedAt =
+            !autoPlay && this.status === 'paused' && this.stateManager.currentSectionIndex !== sectionIndex
+                ? { section: this.stateManager.currentSectionIndex, index: this.stateManager.currentIndex }
+                : null;
 
         // --- Host orchestration of the PURE SectionQueueBuilder: fetch content,
         // resolve the title, build — then the HOST writes the reader UI. The
@@ -1299,7 +1319,14 @@ export class PlaybackController implements TtsEngine {
                 await this.stopInternal();
             }
 
-            this.stateManager.setQueue(newQueue, 0, sectionIndex);
+            if (leftPausedAt && leftPausedAt.section >= 0 && leftPausedAt.index > 0) {
+                this.pausedPositions.set(leftPausedAt.section, leftPausedAt.index);
+            }
+            const remembered = autoPlay ? undefined : this.pausedPositions.get(sectionIndex);
+            this.pausedPositions.delete(sectionIndex);
+            const startIndex = remembered !== undefined && remembered < newQueue.length ? remembered : 0;
+
+            this.stateManager.setQueue(newQueue, startIndex, sectionIndex);
             // Automatic persist and notify (the state-manager subscription).
 
             if (autoPlay) {
