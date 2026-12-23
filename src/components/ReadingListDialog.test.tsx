@@ -2,6 +2,7 @@ import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { ReadingListDialog } from './ReadingListDialog';
+import { parseReadingListCSV } from '@lib/csv';
 
 // Mock Radix UI Modal
 vi.mock('./ui/Modal', () => {
@@ -13,6 +14,9 @@ vi.mock('./ui/Modal', () => {
         ModalDescription: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
     };
 });
+
+const mockExportFile = vi.hoisted(() => vi.fn());
+vi.mock('@lib/export', () => ({ exportFile: mockExportFile }));
 
 // Mock dependencies
 vi.mock('./EditReadingListEntryDialog', () => ({
@@ -163,6 +167,27 @@ describe('ReadingListDialog', () => {
         fireEvent.click(selectAll);
         expect(selectAll).not.toBeChecked();
         expect(screen.getByRole('checkbox', { name: /Select Book A/i })).not.toBeChecked();
+    });
+
+    describe('regression: the dialog exports a CSV that Import CSV reads back', () => {
+        it('round-trips filename, progress, status and rating', async () => {
+            render(<ReadingListDialog open={true} onOpenChange={vi.fn()} />);
+
+            fireEvent.click(screen.getByRole('checkbox', { name: /Select Book C/i }));
+            fireEvent.click(screen.getByText('Export CSV'));
+
+            await vi.waitFor(() => expect(mockExportFile).toHaveBeenCalled());
+            const blob: Blob = mockExportFile.mock.calls[0][0].data;
+            const [entry, ...rest] = parseReadingListCSV(await blob.text());
+
+            expect(rest).toHaveLength(0);
+            expect(entry).toMatchObject({
+                filename: 'book3.epub',
+                percentage: 0.5,
+                status: 'currently-reading',
+                rating: 4,
+            });
+        });
     });
 
     it('has accessible table headers', () => {
