@@ -716,6 +716,33 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
     });
   });
 
+  describe('regression: restored books rebuild their speech text before Play', () => {
+    it('marks books new to this device for reprocessing and leaves existing ones alone', async () => {
+      vi.mocked(bookContent.listManifests).mockResolvedValue([
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        { bookId: 'here', title: 'Here', schemaVersion: 7 } as any,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        { bookId: 'new', title: 'New', schemaVersion: 7 } as any,
+      ]);
+      await service.createLightBackup();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data } = (exportFile as any).mock.calls[0][0];
+
+      // Restore onto a device that only has `here` (with its caches).
+      vi.mocked(bookContent.listManifests).mockResolvedValue([
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        { bookId: 'here', title: 'Here', schemaVersion: 7 } as any,
+      ]);
+      await service.restoreBackup(new File([data as string], 'backup.json'));
+
+      const putRows = manifestPutRows();
+      // The backup has the file and metadata but not the derived caches, so
+      // the first open must go through the reprocess gate (version < current).
+      expect(putRows.find(r => r.bookId === 'new').schemaVersion).toBe(0);
+      expect(putRows.find(r => r.bookId === 'here').schemaVersion).toBe(7);
+    });
+  });
+
   describe('regression: cover blob corruption (backup manifest v3)', () => {
     it('exports v3 with covers base64-encoded so JSON round-trips are lossless', async () => {
       const coverBytes = new Uint8Array([1, 2, 3, 250, 255]);

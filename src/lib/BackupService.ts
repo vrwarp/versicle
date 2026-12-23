@@ -446,9 +446,17 @@ export class BackupService {
       // writer is a synchronous gated transaction).
       const existingRows = ((await bookContent.listManifests()) ?? []) as unknown as BackupManifestRow[];
       const existingByBookId = new Map(existingRows.map(row => [row.bookId, row]));
-      const sanitized = incomingManifests.map(row =>
-        this.sanitizeManifestRow(row, existingByBookId.get(row.bookId))
-      );
+      const sanitized = incomingManifests.map(row => {
+        const existing = existingByBookId.get(row.bookId);
+        const clean = this.sanitizeManifestRow(row, existing);
+        // A backup carries the book file and its metadata, NOT the derived
+        // caches (the prepared speech text, the search corpus). A book that
+        // is new to this device therefore arrives looking fully processed
+        // while Play has nothing to read. Marking it as an old processing
+        // version sends its first open through the existing reprocess step,
+        // which rebuilds them. Books already here keep their caches.
+        return existing ? clean : { ...clean, schemaVersion: 0 };
+      });
 
       await bookContent.putManifests(sanitized as unknown as StaticManifestRow[]);
     }
