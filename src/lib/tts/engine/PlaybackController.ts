@@ -1284,6 +1284,7 @@ export class PlaybackController implements TtsEngine {
                 minSentenceLength: settings.profiles[language]?.minSentenceLength
                     ?? this.ctx.config.getDefaultMinSentenceLength(language),
                 language,
+                sanitize: settings.sanitizationEnabled,
             }, {
                 sectionTitle: title,
                 sectionIndex,

@@ -92,6 +92,34 @@ describe('regression: AudioContentPipeline.test (loadSection queue building)', (
     });
 });
 
+describe('regression: Skip URLs & Citations applies to books already imported', () => {
+    const stored = [
+        { text: 'See https://www.example.com/a/b?c=d for details [12].', cfi: 'cfi1' },
+        { text: 'A plain sentence.', cfi: 'cfi2' },
+    ];
+
+    it('cleans stored sentences at play time when the setting is on', () => {
+        const { queue } = buildSectionQueue(stored, { ...SETTINGS, sanitize: true }, OPTIONS);
+        const text = queue.map((q) => q.text).join(' ');
+        expect(text).not.toContain('https://');
+        expect(text).not.toContain('[12]');
+        expect(text).toContain('A plain sentence.');
+    });
+
+    it('leaves them as stored when it is off, and is idempotent when on', () => {
+        const off = buildSectionQueue(stored, SETTINGS, OPTIONS).queue.map((q) => q.text).join(' ');
+        expect(off).toContain('https://www.example.com/a/b?c=d');
+
+        const once = buildSectionQueue(stored, { ...SETTINGS, sanitize: true }, OPTIONS).queue;
+        const twice = buildSectionQueue(
+            once.map((q) => ({ text: q.text, cfi: q.cfi as string })),
+            { ...SETTINGS, sanitize: true },
+            OPTIONS,
+        ).queue;
+        expect(twice.map((q) => q.text)).toEqual(once.map((q) => q.text));
+    });
+});
+
 describe('regression: chapter announcement speaks the book language', () => {
     it('is Chinese, with a character-based estimate, in a Chinese book', () => {
         const { queue } = buildSectionQueue(

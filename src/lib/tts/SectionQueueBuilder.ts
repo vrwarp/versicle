@@ -11,6 +11,7 @@ import { TextSegmenter } from './TextSegmenter';
 import type { SentenceNode } from '~types/tts-content';
 import type { TTSQueueItem } from '~types/tts';
 import { emptySectionMessage } from './emptySectionMessages';
+import { Sanitizer } from './processors/Sanitizer';
 
 export interface QueueBuildSettings {
     /** Merged custom + (when enabled) Bible abbreviations — see AbbreviationMerger. */
@@ -20,6 +21,8 @@ export interface QueueBuildSettings {
     minSentenceLength: number;
     /** Book language (BCP-47 or bare code) — drives segmentation + filler locale. */
     language: string;
+    /** The "Skip URLs & Citations" setting (default off = sentences as stored). */
+    sanitize?: boolean;
 }
 
 export interface QueueBuildOptions {
@@ -51,6 +54,20 @@ export function buildSectionQueue(
 ): SectionQueue {
     const title = options.sectionTitle || `Section ${options.sectionIndex + 1}`;
     const queue: TTSQueueItem[] = [];
+
+    // "Skip URLs & Citations", applied at PLAY time as well as at import.
+    // Import bakes the setting into the stored sentences, so switching it on
+    // later did nothing for books already in the library. Sanitizing is
+    // idempotent, so sentences that were cleaned at import pass unchanged.
+    // (Switching it OFF still needs a re-import: removed text is not stored.)
+    if (settings.sanitize) {
+        sentences = sentences
+            .map((s) => {
+                const text = Sanitizer.sanitize(s.text);
+                return text === s.text ? s : { ...s, text };
+            })
+            .filter((s) => s.text.trim().length > 0);
+    }
 
     if (sentences.length > 0) {
         // Dynamic Refinement: merge segments based on current settings.
