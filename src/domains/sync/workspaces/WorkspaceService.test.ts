@@ -262,6 +262,42 @@ describe('regression: a restore goes into a NEW workspace (the old one would und
     expect(h.calls.at(-1)).toBe('reconnect:uid-42');
   });
 
+  describe('regression: an offline restore is refused, not left waiting', () => {
+    it('does not even try to create a workspace when the server cannot be read', async () => {
+      const h = makeHarness();
+      const createWorkspace = vi.fn();
+      const backend = makeBackend({
+        listWorkspaces: async (opts) => {
+          if (opts?.authoritative) throw new Error('unavailable');
+          return [];
+        },
+        createWorkspace,
+      });
+
+      await expect(h.service.prepareRestoreFork(backend, 'uid-42', 'Restored')).rejects.toThrow('unavailable');
+      expect(createWorkspace).not.toHaveBeenCalled();
+      expect(h.activeWorkspaceId()).toBe('ws_before');
+    });
+
+    it('gives up after the time limit when the create never comes back (a queued offline write)', async () => {
+      vi.useFakeTimers();
+      try {
+        const h = makeHarness();
+        const backend = makeBackend({ createWorkspace: () => new Promise<void>(() => undefined) });
+
+        const attempt = h.service.prepareRestoreFork(backend, 'uid-42', 'Restored');
+        const outcome = expect(attempt).rejects.toThrow(/restore was not started/);
+        await vi.advanceTimersByTimeAsync(16_000);
+        await outcome;
+
+        expect(h.calls).toEqual([]);
+        expect(h.activeWorkspaceId()).toBe('ws_before');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it('rejects, touching nothing, when the new workspace cannot be created (offline)', async () => {
     const h = makeHarness();
     const backend = makeBackend({
