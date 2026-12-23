@@ -80,10 +80,10 @@ const BOOKS: BookShape[] = [
 ];
 
 const PARAGRAPHS = [
-  'It was a bright cold day in April, and the clocks were striking thirteen as the wind came in.',
-  'The hallway smelt of boiled cabbage and old rag mats, and at one end a coloured poster was tacked.',
-  'Outside, even through the shut window-pane, the world looked cold, and little eddies of wind whirled dust.',
-  'Behind the back of the building a distant voice was still babbling away about pig-iron and the plan.',
+  'The ferry left the quay a little after seven, while the gulls were still quarrelling over the catch.',
+  'Marta kept the ledger on the high shelf and the key to it in the pocket of her grey working coat.',
+  'By noon the fog had lifted from the lower fields, and the road to the mill lay white and empty.',
+  'Nobody in the village could say who had planted the row of pear trees along the churchyard wall.',
 ];
 
 function chapter(n: number, shape: BookShape): string {
