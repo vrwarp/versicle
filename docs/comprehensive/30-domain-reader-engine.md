@@ -849,7 +849,17 @@ A book measured at 20px gets `html { font-size: 80% !important }` at a 100% pref
 
 For the root lever to reach every size a book declares, `injectContentExtras` rewrites absolute `font-size`/`line-height` values (stylesheet rules and inline styles) to rem via `normalizeAbsoluteToRem`. The conversion is CSS's own — `16px = 12pt = 1pc = medium = 1rem` — so the rewrite is an identity at the default root and a book's internal proportions (an absolute heading over inherited body text) are untouched.
 
-**Line height is not normalized against the book.** The preference is published as a unitless `!important` value on `p`/`body`, which replaces the book's own leading; a unitless line height is a multiple of the font size, which the scale has already made the same for every book. The import pass still records `baseLineHeight`, but it is informational.
+**Line height is not normalized against the book.** The preference is published as a unitless `!important` value, which replaces the book's own leading; a unitless line height is a multiple of the font size, which the scale has already made the same for every book. The import pass still records `baseLineHeight`, but it is informational.
+
+It is published on `body` and on the block containers running text sits in — `p, div, li, dd, dt, blockquote, td, th` (`LINE_HEIGHT_SELECTOR`) — so a book that sets its own leading on a list, an index or `<div>` paragraphs follows the dial like any other, and the pinyin floor (1.8) reaches that text too. The exclusions are deliberate and each reflects what real books do:
+
+| Left alone | Why |
+|---|---|
+| Headings (`h1`–`h6`) | Display type; the book sets their leading on purpose |
+| Inline elements (`span`, `a`, `sup`, `sub`, …) | An inline box shorter than its line does not move the line, and books zero the line height of superscripts and note references so they cannot push lines apart |
+| Drop caps, floated chapter numerals | `<span>`s sized with `line-height: 0`/`100%`; they would grow if they followed the dial |
+
+(The forced-font block is `html body *` and flattens all of these — that is what "Force Theme" means.)
 
 Three invariants, each of which was once broken and produced books at different sizes on the same setting (pinned by `verification/test_journey_font_normalization.spec.ts`):
 

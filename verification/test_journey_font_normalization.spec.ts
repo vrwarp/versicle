@@ -14,11 +14,13 @@ import { resetApp, captureScreenshot, getReaderFrame, waitForReaderReady } from 
  * disagree with what the reader then scaled (the rendered size at a 100%
  * setting is noted per book; all of them should have been 16px).
  *
- * Two of them also set their own leading, one generous and one tight. The
- * line-height setting replaces a book's leading rather than scaling it, so
- * it has to come out the same for every book too — it used to be divided by
- * the book's own leading, which squeezed the generous book and loosened the
- * tight one.
+ * Four of them also set their own leading: generous and tight on
+ * paragraphs, and on the two things that are not `<p>` at all — `<div>`
+ * paragraphs and list items. The line-height setting replaces a book's
+ * leading rather than scaling it, so it has to come out the same for every
+ * book too. (It used to be divided by the book's own leading, which
+ * squeezed the generous book and loosened the tight one, and it used to
+ * reach `<p>` only, so the `<div>` and list books kept their own.)
  */
 interface BookShape {
   /** Also the book's title, so the library card can be found by it. */
@@ -57,12 +59,21 @@ const BOOKS: BookShape[] = [
     open: (id) => `<p><span class="t"${id}>`,
     close: '</span></p>',
   },
-  // No <p> at all (rendered 15px: nothing was measured, so nothing was scaled).
+  // No <p> at all (rendered 15px: nothing was measured, so nothing was
+  // scaled), with the book's own 1.3 leading on the <div>s.
   {
     title: 'Size Div Blocks',
-    css: 'div.para { font-size: 20px; margin: 1em 0; }',
+    css: 'div.para { font-size: 20px; line-height: 1.3; margin: 1em 0; }',
     open: (id) => `<div class="para"${id}>`,
     close: '</div>',
+  },
+  // Running text in list items, set smaller and tighter than a paragraph —
+  // how real books mark up bulleted passages and whole indexes.
+  {
+    title: 'Size List Items',
+    css: 'li { font-size: 0.9em; line-height: 1.2; }',
+    open: (id) => `<ul><li${id}>`,
+    close: '</li></ul>',
   },
   // Inherited body text under an ABSOLUTE heading: the heading is 2x the text.
   { title: 'Size Fixed Heading', css: 'h1 { font-size: 32px; }', ...plainParagraph },
@@ -224,7 +235,7 @@ const everyBookAt = (expected: BodyText) =>
   Object.fromEntries(BOOKS.map((shape) => [shape.title, expected]));
 
 test('font size normalization journey', async ({ page }) => {
-  // Eight imports and two passes over the library.
+  // Nine imports and two passes over the library.
   test.setTimeout(180000);
   await resetApp(page);
 

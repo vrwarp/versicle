@@ -77,6 +77,24 @@ const makeRendition = (
   return { rendition, themes, flows, displayed, contents };
 };
 
+/** The line-height rule `applyReaderTheme` published: on which elements, and what. */
+const publishedLineHeightRule = (r: RenditionSpy): { selectors: string[]; value: string } => {
+  for (const rules of r.themes.defaults) {
+    if (typeof rules !== 'object' || rules === null) continue;
+    for (const [selector, declarations] of Object.entries(
+      rules as Record<string, Record<string, string>>
+    )) {
+      if (declarations && 'line-height' in declarations) {
+        return {
+          selectors: selector.split(',').map((one) => one.trim()),
+          value: declarations['line-height'],
+        };
+      }
+    }
+  }
+  throw new Error('applyReaderTheme published no line-height rule');
+};
+
 /**
  * Sections are real iframes at runtime; jsdom only builds a live
  * `styleSheets` collection for a document with a browsing context, so the
@@ -211,11 +229,9 @@ describe('applyReaderTheme — what reaches epub.js', () => {
 
     applyReaderTheme(r.rendition, spec({ lineHeight: 1.75 }), { flowModeChanged: false });
 
-    const lineHeightRules = r.themes.defaults.find(
-      (d) => typeof d === 'object' && d !== null && 'p' in (d as object)
-    ) as { p: Record<string, string>; body: Record<string, string> };
-    expect(lineHeightRules.p['line-height']).toBe('1.75 !important');
-    expect(lineHeightRules.body['line-height']).toBe(lineHeightRules.p['line-height']);
+    const rule = publishedLineHeightRule(r);
+    expect(rule.value).toBe('1.75 !important');
+    expect(rule.selectors).toEqual(expect.arrayContaining(['p', 'body']));
   });
 
   it('does NOT reflow when only colours or typography changed (D5)', () => {
@@ -403,11 +419,7 @@ describe('regression: the line-height preference is what the page gets', () => {
   const publishedLineHeight = (over: Partial<ReaderThemeSpec>): string => {
     const r = makeRendition();
     applyReaderTheme(r.rendition, spec(over), { flowModeChanged: false });
-    const rules = r.themes.defaults.find(
-      (d) => typeof d === 'object' && d !== null && 'p' in (d as object)
-    ) as { p: Record<string, string>; body: Record<string, string> };
-    expect(rules.body['line-height']).toBe(rules.p['line-height']);
-    return rules.p['line-height'];
+    return publishedLineHeightRule(r).value;
   };
 
   it.each([12, 16, 20, 25.6])('is the same for a %spx book as for any other', (baseFontSize) => {
@@ -422,9 +434,7 @@ describe('regression: the line-height preference is what the page gets', () => {
       flowModeChanged: false,
     });
 
-    const published = (r.themes.defaults.find(
-      (d) => typeof d === 'object' && d !== null && 'p' in (d as object)
-    ) as { p: Record<string, string> }).p['line-height'];
+    const published = publishedLineHeightRule(r).value;
     const sheet = (contents.document.getElementById('force-theme-style') as HTMLStyleElement).sheet;
     const forced = [...(sheet?.cssRules ?? [])]
       .map((rule) => (rule as CSSStyleRule).style.getPropertyValue('line-height'))
@@ -435,6 +445,74 @@ describe('regression: the line-height preference is what the page gets', () => {
 
   it('still lifts a tight preference to the pinyin floor', () => {
     expect(publishedLineHeight({ lineHeight: 1.2, showPinyin: true })).toBe('1.8 !important');
+  });
+});
+
+/**
+ * The preference used to be published on `p` and `body` only, so any other
+ * element the book had given its own leading kept it: a bulleted list sat at
+ * the book's 1.2 between paragraphs at the dial's 1.5, an index at 1.4, and
+ * a book whose paragraphs are `<div>`s ignored the dial altogether. Pinyin's
+ * floor went the same way, and that one is room the annotation needs.
+ *
+ * The cascade itself is pinned in the real reader by
+ * verification/test_journey_font_normalization.spec.ts; these pin WHICH
+ * elements are claimed, because the exclusions matter as much.
+ */
+describe('regression: the line-height preference reaches every block of running text', () => {
+  const selectorsFor = (over: Partial<ReaderThemeSpec> = {}): string[] => {
+    const r = makeRendition();
+    applyReaderTheme(r.rendition, spec(over), { flowModeChanged: false });
+    return publishedLineHeightRule(r).selectors;
+  };
+
+  it.each(['p', 'div', 'li', 'dd', 'dt', 'blockquote', 'td', 'th'])(
+    'claims <%s>, whatever leading the book gave it',
+    (tag) => {
+      expect(selectorsFor()).toContain(tag);
+    }
+  );
+
+  it('still claims body, which everything else inherits from', () => {
+    expect(selectorsFor()).toContain('body');
+  });
+
+  it.each(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'])(
+    'leaves the heading <%s> on the leading the book chose',
+    (tag) => {
+      expect(selectorsFor()).not.toContain(tag);
+    }
+  );
+
+  /*
+   * Books zero the line height of superscripts and note references so they
+   * cannot push lines apart, and size drop caps and floated chapter numerals
+   * with it. All of those are inline elements; claiming them undoes it.
+   */
+  it.each(['span', 'a', 'sup', 'sub', 'em', 'i', 'b', 'small'])(
+    'leaves the inline <%s> alone',
+    (tag) => {
+      expect(selectorsFor()).not.toContain(tag);
+    }
+  );
+
+  it('is a list of tags — never the universal selector', () => {
+    const selectors = selectorsFor();
+
+    expect(selectors.some((one) => one.includes('*'))).toBe(false);
+    expect(selectors.every((one) => /^[a-z]+$/.test(one))).toBe(true);
+  });
+
+  it('claims the same elements when pinyin lifts the value to its floor', () => {
+    const r = makeRendition();
+
+    applyReaderTheme(r.rendition, spec({ lineHeight: 1.2, showPinyin: true }), {
+      flowModeChanged: false,
+    });
+
+    const rule = publishedLineHeightRule(r);
+    expect(rule.value).toBe('1.8 !important');
+    expect(rule.selectors).toEqual(selectorsFor());
   });
 });
 

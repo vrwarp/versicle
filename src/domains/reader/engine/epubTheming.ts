@@ -48,6 +48,27 @@ export const REFERENCE_ROOT_PX = 16;
 /** Pinyin sits above the line it annotates and needs this much leading to fit. */
 const PINYIN_MIN_LINE_HEIGHT = 1.8;
 
+/**
+ * Where the Line Height preference is published: `body`, for everything that
+ * just inherits it, and the block containers running text sits in. A book
+ * that gives one of those its own leading — a bulleted list set tighter than
+ * the paragraphs around it, an index, paragraphs marked up as `<div>` —
+ * would otherwise keep it, and the dial would do nothing there (the pinyin
+ * floor included, which is the room the annotation needs).
+ *
+ * What is NOT here is as deliberate as what is; each of these is something
+ * real books do:
+ *  - headings — display type, whose leading the book sets on purpose;
+ *  - inline elements — an inline box shorter than its line does not move
+ *    the line, and books put `line-height: 0` on `<sup>`, `<sub>` and note
+ *    references precisely so those cannot push lines apart;
+ *  - drop caps and floated chapter numerals, which are `<span>`s sized with
+ *    `line-height: 0`/`100%` and would grow if they followed the dial.
+ * That is why this is a list of tags and not `*` (the forced-font block,
+ * which IS `*`, flattens all of those by design).
+ */
+const LINE_HEIGHT_SELECTOR = 'body, p, div, li, dd, dt, blockquote, td, th';
+
 /** Owner id of the injected forced-styles sheet (the root scale lives here). */
 const FORCED_STYLE_ID = 'force-theme-style';
 /** Owner id of the injected static-styles sheet. */
@@ -247,13 +268,14 @@ export interface ReaderThemeSpec {
  *
  * The line height is the preference itself. It needs no normalization
  * against the book: it is published as a unitless `!important` value on
- * `p`/`body`, which REPLACES the book's own leading rather than scaling it,
- * and a unitless line height is a multiple of the font size — which the
- * scale above has already made the same for every book. (It used to be
- * multiplied by `1.35 / the book's own leading ratio`, as if it compounded
- * with the book's leading. It does not, so that factor was the whole
- * difference between books — and inverted: a book set generously at 1.8
- * came out at 0.75x the preference, a tightly set one at more than 1x.)
+ * running text ({@link LINE_HEIGHT_SELECTOR}), which REPLACES the book's
+ * own leading rather than scaling it, and a unitless line height is a
+ * multiple of the font size — which the scale above has already made the
+ * same for every book. (It used to be multiplied by `1.35 / the book's own
+ * leading ratio`, as if it compounded with the book's leading. It does not,
+ * so that factor was the whole difference between books — and inverted: a
+ * book set generously at 1.8 came out at 0.75x the preference, a tightly
+ * set one at more than 1x.)
  */
 export function computeFontScale(spec: ReaderThemeSpec): {
   finalFSScalePct: number;
@@ -379,12 +401,9 @@ export function applyReaderTheme(
   const { finalFSScalePct, finalLH } = computeFontScale(spec);
 
   themes.default({
-    p: {
+    [LINE_HEIGHT_SELECTOR]: {
       'line-height': `${finalLH} !important`,
     },
-    body: {
-      'line-height': `${finalLH} !important`
-    }
   });
 
   // Flow — only when the mode actually changed (a colors/typography update
