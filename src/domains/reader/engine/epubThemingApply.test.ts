@@ -391,6 +391,53 @@ describe('applyNeutralPresentation — the state the base size is measured in', 
   });
 });
 
+/**
+ * The published line height used to be the preference times `1.35 / the
+ * book's own leading ratio` — as though it scaled the book's leading. It is
+ * published `!important`, so it REPLACES that leading, and the factor was
+ * simply the difference between books, upside down: measured in the real
+ * app at one 1.8 setting, a book set on generous 28px lines rendered at
+ * 1.48 and a book with no leading declared at 2.43.
+ */
+describe('regression: the line-height preference is what the page gets', () => {
+  const publishedLineHeight = (over: Partial<ReaderThemeSpec>): string => {
+    const r = makeRendition();
+    applyReaderTheme(r.rendition, spec(over), { flowModeChanged: false });
+    const rules = r.themes.defaults.find(
+      (d) => typeof d === 'object' && d !== null && 'p' in (d as object)
+    ) as { p: Record<string, string>; body: Record<string, string> };
+    expect(rules.body['line-height']).toBe(rules.p['line-height']);
+    return rules.p['line-height'];
+  };
+
+  it.each([12, 16, 20, 25.6])('is the same for a %spx book as for any other', (baseFontSize) => {
+    expect(publishedLineHeight({ lineHeight: 1.8, baseFontSize })).toBe('1.8 !important');
+  });
+
+  it('agrees with the forced-font block, which always published it as-is', () => {
+    const contents = makeContents();
+    const r = makeRendition({ contents: [contents] });
+
+    applyReaderTheme(r.rendition, spec({ lineHeight: 1.6, shouldForceFont: true, baseFontSize: 20 }), {
+      flowModeChanged: false,
+    });
+
+    const published = (r.themes.defaults.find(
+      (d) => typeof d === 'object' && d !== null && 'p' in (d as object)
+    ) as { p: Record<string, string> }).p['line-height'];
+    const sheet = (contents.document.getElementById('force-theme-style') as HTMLStyleElement).sheet;
+    const forced = [...(sheet?.cssRules ?? [])]
+      .map((rule) => (rule as CSSStyleRule).style.getPropertyValue('line-height'))
+      .find(Boolean);
+    expect(published).toBe('1.6 !important');
+    expect(forced).toBe('1.6');
+  });
+
+  it('still lifts a tight preference to the pinyin floor', () => {
+    expect(publishedLineHeight({ lineHeight: 1.2, showPinyin: true })).toBe('1.8 !important');
+  });
+});
+
 describe('injectContentExtras — per-section normalization', () => {
   const reapply = () => undefined;
 

@@ -5,7 +5,7 @@ import { resetApp, captureScreenshot, getReaderFrame, waitForReaderReady } from 
 
 /**
  * Journey: books that declare their text size differently read at the SAME
- * size.
+ * size, on the same line spacing.
  *
  * At import the app measures each book's body-text size; in the reader it
  * scales the book so that size lands on the user's setting. The books below
@@ -13,6 +13,12 @@ import { resetApp, captureScreenshot, getReaderFrame, waitForReaderReady } from 
  * one a shape real EPUBs ship in, and each one a way the measurement used to
  * disagree with what the reader then scaled (the rendered size at a 100%
  * setting is noted per book; all of them should have been 16px).
+ *
+ * Two of them also set their own leading, one generous and one tight. The
+ * line-height setting replaces a book's leading rather than scaling it, so
+ * it has to come out the same for every book too — it used to be divided by
+ * the book's own leading, which squeezed the generous book and loosened the
+ * tight one.
  */
 interface BookShape {
   /** Also the book's title, so the library card can be found by it. */
@@ -28,10 +34,12 @@ const plainParagraph = { open: (id: string) => `<p${id}>`, close: '</p>' };
 const BOOKS: BookShape[] = [
   // The reference: nothing declared, the text inherits the default.
   { title: 'Size Inherited', css: '', ...plainParagraph },
-  // Absolute units on the text itself (rendered 12px: rewritten to rem at 75%).
-  { title: 'Size Points', css: 'p { font-size: 12pt; }', ...plainParagraph },
-  // A relative size on <body> (rendered 19.7px: measured, then overridden).
-  { title: 'Size Body Em', css: 'body { font-size: 0.8em; }', ...plainParagraph },
+  // Absolute units on the text itself (rendered 12px: rewritten to rem at
+  // 75%), on generous 1.75 leading.
+  { title: 'Size Points', css: 'p { font-size: 12pt; line-height: 21pt; }', ...plainParagraph },
+  // A relative size on <body> (rendered 19.7px: measured, then overridden),
+  // on tight 1.2 leading.
+  { title: 'Size Body Em', css: 'body { font-size: 0.8em; line-height: 1.2; }', ...plainParagraph },
   // The book's own root size (rendered 18.2px: measured as shipped, but the
   // reader replaces it).
   {
@@ -146,8 +154,17 @@ async function importBook(page: Page, shape: BookShape) {
 const bookCard = (page: Page, shape: BookShape) =>
   page.locator("[data-testid^='book-card-']", { hasText: shape.title }).first();
 
-/** What the reader is actually showing, in CSS px (1dp), or null while it re-renders. */
-async function renderedSizes(page: Page): Promise<{ text: number; heading: number } | null> {
+interface Reading {
+  /** Body-text size, CSS px (1dp). */
+  text: number;
+  /** Heading size, CSS px (1dp). */
+  heading: number;
+  /** Line height as a multiple of the body-text size (2dp) — what the Line Height dial shows. */
+  leading: number;
+}
+
+/** What the reader is actually showing, or null while it re-renders. */
+async function rendered(page: Page): Promise<Reading | null> {
   const frame = getReaderFrame(page);
   if (!frame) return null;
   return frame
@@ -155,8 +172,13 @@ async function renderedSizes(page: Page): Promise<{ text: number; heading: numbe
       const probe = document.getElementById('probe');
       const heading = document.getElementById('heading');
       if (!probe || !heading) return null;
-      const px = (el: Element) => Math.round(parseFloat(getComputedStyle(el).fontSize) * 10) / 10;
-      return { text: px(probe), heading: px(heading) };
+      const px = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
+      const round = (n: number, dp: number) => Math.round(n * 10 ** dp) / 10 ** dp;
+      return {
+        text: round(px(probe), 1),
+        heading: round(px(heading), 1),
+        leading: round(parseFloat(getComputedStyle(probe).lineHeight) / px(probe), 2),
+      };
     })
     .catch(() => null); // The frame was swapped mid-read (the initial theme redisplay).
 }
@@ -172,28 +194,31 @@ async function backToLibrary(page: Page) {
   await page.waitForSelector("[data-testid='library-view']");
 }
 
-/** Opens every book in turn and reads the size its body text renders at. */
-async function sizesAcrossLibrary(page: Page, expectedText: number): Promise<Record<string, number>> {
-  const sizes: Record<string, number> = {};
+type BodyText = Pick<Reading, 'text' | 'leading'>;
+
+/** Opens every book in turn and reads how its body text is set. */
+async function bodyTextAcrossLibrary(page: Page, expected: BodyText): Promise<Record<string, BodyText>> {
+  const readings: Record<string, BodyText> = {};
   for (const shape of BOOKS) {
     await openBook(page, shape);
     // The theme lands after the first paint; poll rather than read once. A
-    // book that settles on the wrong size fails the table below, with every
-    // book's number in the diff, rather than timing out here.
+    // book that settles on the wrong value fails the table the caller
+    // asserts, with every book's numbers in the diff, rather than timing out
+    // here.
+    await expect.poll(() => rendered(page), { timeout: 10000 }).not.toBeNull();
     await expect
-      .poll(async () => (await renderedSizes(page))?.text ?? null, { timeout: 10000 })
-      .not.toBeNull();
-    await expect
-      .poll(async () => (await renderedSizes(page))?.text, { timeout: 5000 })
-      .toBe(expectedText)
+      .poll(async () => (await rendered(page))?.text, { timeout: 5000 })
+      .toBe(expected.text)
       .catch(() => {});
-    sizes[shape.title] = (await renderedSizes(page))?.text ?? NaN;
+    const reading = await rendered(page);
+    readings[shape.title] = { text: reading?.text ?? NaN, leading: reading?.leading ?? NaN };
     await backToLibrary(page);
   }
-  return sizes;
+  return readings;
 }
 
-const everyBookAt = (px: number) => Object.fromEntries(BOOKS.map((shape) => [shape.title, px]));
+const everyBookAt = (expected: BodyText) =>
+  Object.fromEntries(BOOKS.map((shape) => [shape.title, expected]));
 
 test('font size normalization journey', async ({ page }) => {
   // Seven imports and two passes over the library.
@@ -204,16 +229,24 @@ test('font size normalization journey', async ({ page }) => {
     await importBook(page, shape);
   }
   await captureScreenshot(page, 'font_normalization_01_library');
+  // Each import raises a toast that lingers over the page; clear them so the
+  // reader screenshots below show the text they are there to show.
+  const dismissToast = page.getByRole('button', { name: 'Dismiss notification' });
+  while ((await dismissToast.count()) > 0) {
+    await dismissToast.first().click();
+  }
+  await expect(page.getByTestId('toast')).toHaveCount(0);
 
-  // 1. At the default setting, every book's body text is the same size —
-  //    the reference book's, which declares nothing and so shows the default.
+  // 1. At the default settings, every book's body text is the same size on
+  //    the same leading — the reference book's, which declares neither.
   await openBook(page, BOOKS[0]);
-  await expect.poll(async () => (await renderedSizes(page))?.text ?? null).not.toBeNull();
-  const reference = (await renderedSizes(page))!.text;
+  await expect.poll(() => rendered(page)).not.toBeNull();
+  const reference = (await rendered(page))!;
   await captureScreenshot(page, 'font_normalization_02_reference_100');
   await backToLibrary(page);
 
-  expect(await sizesAcrossLibrary(page, reference)).toEqual(everyBookAt(reference));
+  const atDefault: BodyText = { text: reference.text, leading: reference.leading };
+  expect(await bodyTextAcrossLibrary(page, atDefault)).toEqual(everyBookAt(atDefault));
 
   // 2. The book's own proportions survive: an absolute heading over
   //    inherited text is still twice the text.
@@ -221,27 +254,36 @@ test('font size normalization journey', async ({ page }) => {
   await openBook(page, fixedHeading);
   await expect
     .poll(async () => {
-      const sizes = await renderedSizes(page);
-      return sizes ? sizes.heading / sizes.text : null;
+      const reading = await rendered(page);
+      return reading ? reading.heading / reading.text : null;
     })
     .toBe(2);
 
-  // 3. Raise the size preference. It applies ONCE: every book grows by
-  //    exactly the factor on the dial, whatever units it was written in.
+  // 3. The leading every book got is the one the Line Height dial shows.
   await page.getByTestId('reader-visual-settings-button').click();
-  const readout = page.locator("[role='status']:has-text('%')");
-  await expect(readout).toContainText('100%');
+  const lineHeightDial = page.locator("button[aria-label='Decrease line height'] + [role='status']");
+  await expect(lineHeightDial).toHaveText(reference.leading.toFixed(1));
+
+  // 4. Raise the size preference. It applies ONCE: every book grows by
+  //    exactly the factor on the dial, whatever units it was written in —
+  //    and the leading, a multiple of the size, stays where it was.
+  const sizeDial = page.locator("[role='status']:has-text('%')");
+  await expect(sizeDial).toContainText('100%');
   for (const step of ['110%', '120%', '130%']) {
     await page.click("button[aria-label='Increase font size']");
-    await expect(readout).toContainText(step);
+    await expect(sizeDial).toContainText(step);
   }
   await captureScreenshot(page, 'font_normalization_03_setting_130');
   await page.getByTestId('visual-settings-close-button').click();
+  await expect(sizeDial).toBeHidden();
 
-  const enlarged = Math.round(reference * 1.3 * 10) / 10;
-  await expect.poll(async () => (await renderedSizes(page))?.text).toBe(enlarged);
+  const enlarged: BodyText = {
+    text: Math.round(reference.text * 1.3 * 10) / 10,
+    leading: reference.leading,
+  };
+  await expect.poll(async () => (await rendered(page))?.text).toBe(enlarged.text);
   await captureScreenshot(page, 'font_normalization_04_fixed_heading_130');
   await backToLibrary(page);
 
-  expect(await sizesAcrossLibrary(page, enlarged)).toEqual(everyBookAt(enlarged));
+  expect(await bodyTextAcrossLibrary(page, enlarged)).toEqual(everyBookAt(enlarged));
 });

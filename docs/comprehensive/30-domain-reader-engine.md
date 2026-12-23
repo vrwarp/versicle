@@ -814,11 +814,10 @@ export interface ReaderThemeSpec {
   customTheme: { bg: string; fg: string };
   fontFamily: string;
   fontSize: number;       // user preference percentage (pre-normalization)
-  lineHeight: number;
+  lineHeight: number;     // user preference, applied as-is
   shouldForceFont: boolean;
   showPinyin: boolean;    // minimum leading 1.8 when true
   baseFontSize?: number;  // book body-text size: CSS px at a 16px root, neutral presentation
-  baseLineHeight?: number;
 }
 ```
 
@@ -836,15 +835,12 @@ export function computeFontScale(spec: ReaderThemeSpec): {
   finalLH: number;
 } {
   const bookBasePx = spec.baseFontSize || REFERENCE_ROOT_PX;  // REFERENCE_ROOT_PX = 16
-  const bookBaseLH = spec.baseLineHeight || (bookBasePx * TARGET_RATIO);  // TARGET_RATIO = 1.35
-  const bookNativeRatio = bookBaseLH / bookBasePx;
-
   const fsNormalizationFactor = REFERENCE_ROOT_PX / bookBasePx;
-  const lhNormalizationFactor = TARGET_RATIO / bookNativeRatio;
   const finalFSScalePct = Math.round(spec.fontSize * fsNormalizationFactor * 100) / 100;
 
-  const normalizedLH = spec.lineHeight * lhNormalizationFactor;
-  const finalLH = spec.showPinyin ? Math.max(normalizedLH, 1.8) : normalizedLH;
+  const finalLH = spec.showPinyin
+    ? Math.max(spec.lineHeight, PINYIN_MIN_LINE_HEIGHT)  // 1.8
+    : spec.lineHeight;
   return { finalFSScalePct, finalLH };
 }
 ```
@@ -852,6 +848,8 @@ export function computeFontScale(spec: ReaderThemeSpec): {
 A book measured at 20px gets `html { font-size: 80% !important }` at a 100% preference; one measured at 12.8px gets 125%.
 
 For the root lever to reach every size a book declares, `injectContentExtras` rewrites absolute `font-size`/`line-height` values (stylesheet rules and inline styles) to rem via `normalizeAbsoluteToRem`. The conversion is CSS's own — `16px = 12pt = 1pc = medium = 1rem` — so the rewrite is an identity at the default root and a book's internal proportions (an absolute heading over inherited body text) are untouched.
+
+**Line height is not normalized against the book.** The preference is published as a unitless `!important` value on `p`/`body`, which replaces the book's own leading; a unitless line height is a multiple of the font size, which the scale has already made the same for every book. The import pass still records `baseLineHeight`, but it is informational.
 
 Three invariants, each of which was once broken and produced books at different sizes on the same setting (pinned by `verification/test_journey_font_normalization.spec.ts`):
 
@@ -1139,7 +1137,7 @@ The offscreen renderer:
 2. Calls `observeAndPatchSandbox(container)` — same sandbox observer as the live reader.
 3. Renders each chapter at 1000×1000px.
 4. Extracts sentences with CFIs via `contents.cfiFromRange`.
-5. Detects the dominant body-text size (`styleSampling.ts`). After a section's sentences and tables are taken, the section is put into the reader's neutral presentation (`applyNeutralPresentation` — the same absolute→rem rewrite and root rule the live reader applies, at 100%), and the resolved CSS `font-size` of the element each text node sits in is accumulated into a size→characters histogram, recorded relative to the section's root. The size carrying the most characters across the whole book becomes `baseFontSize` (with the mean line height at that size as `baseLineHeight`), stored in the book's metadata and consumed by `epubTheming.computeFontScale`. Ruby annotations and `aside`/`nav`/`footer` content are excluded.
+5. Detects the dominant body-text size (`styleSampling.ts`). After a section's sentences and tables are taken, the section is put into the reader's neutral presentation (`applyNeutralPresentation` — the same absolute→rem rewrite and root rule the live reader applies, at 100%), and the resolved CSS `font-size` of the element each text node sits in is accumulated into a size→characters histogram, recorded relative to the section's root. The size carrying the most characters across the whole book becomes `baseFontSize`, stored in the book's metadata and consumed by `epubTheming.computeFontScale`; the mean line height at that size is stored alongside as `baseLineHeight` (informational — the reader does not consume it). Ruby annotations and `aside`/`nav`/`footer` content are excluded.
 
 ---
 

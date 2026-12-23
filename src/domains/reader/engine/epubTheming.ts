@@ -5,9 +5,9 @@
  * Owns everything that turns preference state into iframe CSS:
  *  - base theme registration (light/dark/sepia),
  *  - the settings effect body (`applyReaderTheme`): custom theme, highlight
- *    CSS from the ONE styles registry, font scale + line-height
- *    normalization against the book's measured baseline, flow mode, forced
- *    styles injection,
+ *    CSS from the ONE styles registry, font scale normalization against the
+ *    book's measured base size, line height, flow mode, forced styles
+ *    injection,
  *  - the per-content-load CSS normalization hook (`injectContentExtras`):
  *    absolute→rem CSSOM rewrite, static styles, the scrolled-mode spacer,
  *  - the NEUTRAL presentation (`applyNeutralPresentation`): the same book-CSS
@@ -45,8 +45,8 @@ const STATIC_READER_STYLES = `
  * percentage of whatever the displaying device's root is.)
  */
 export const REFERENCE_ROOT_PX = 16;
-/** Standard baseline leading ratio. */
-const TARGET_RATIO = 1.35;
+/** Pinyin sits above the line it annotates and needs this much leading to fit. */
+const PINYIN_MIN_LINE_HEIGHT = 1.8;
 
 /** Owner id of the injected forced-styles sheet (the root scale lives here). */
 const FORCED_STYLE_ID = 'force-theme-style';
@@ -222,6 +222,7 @@ export interface ReaderThemeSpec {
   fontFamily: string;
   /** Font size percentage (user preference, pre-normalization). */
   fontSize: number;
+  /** Line height, as a multiple of the font size (user preference, applied as-is). */
   lineHeight: number;
   shouldForceFont: boolean;
   /** Pinyin minimum-leading flag (line-height floor 1.8). */
@@ -232,13 +233,10 @@ export interface ReaderThemeSpec {
    * input).
    */
   baseFontSize?: number;
-  /** Book-measured baseline line height in px (normalization input). */
-  baseLineHeight?: number;
 }
 
 /**
- * The font-scale + line-height normalization math — exported for the unit
- * suite.
+ * The font-scale + line-height math — exported for the unit suite.
  *
  * The scale is the root percentage that lands the book's body text on
  * `fontSize`% of 1rem: a book measured at 20px gets 80% at a 100%
@@ -246,6 +244,16 @@ export interface ReaderThemeSpec {
  * rather than a whole percent — a whole percent is up to half a percent of
  * error, which at the scales small base sizes need is a visibly different
  * size for two books at the same setting.
+ *
+ * The line height is the preference itself. It needs no normalization
+ * against the book: it is published as a unitless `!important` value on
+ * `p`/`body`, which REPLACES the book's own leading rather than scaling it,
+ * and a unitless line height is a multiple of the font size — which the
+ * scale above has already made the same for every book. (It used to be
+ * multiplied by `1.35 / the book's own leading ratio`, as if it compounded
+ * with the book's leading. It does not, so that factor was the whole
+ * difference between books — and inverted: a book set generously at 1.8
+ * came out at 0.75x the preference, a tightly set one at more than 1x.)
  */
 export function computeFontScale(spec: ReaderThemeSpec): {
   finalFSScalePct: number;
@@ -254,19 +262,12 @@ export function computeFontScale(spec: ReaderThemeSpec): {
   // Without a measurement the book is taken to be at the reference already,
   // i.e. a 1.0 multiplier.
   const bookBasePx = spec.baseFontSize || REFERENCE_ROOT_PX;
-  // Calculate book's native ratio (resolved px LH / resolved px FS)
-  const bookBaseLH = spec.baseLineHeight || (bookBasePx * TARGET_RATIO);
-  const bookNativeRatio = bookBaseLH / bookBasePx;
-
-  // Normalization factors
   const fsNormalizationFactor = REFERENCE_ROOT_PX / bookBasePx;
-  const lhNormalizationFactor = TARGET_RATIO / bookNativeRatio;
   const finalFSScalePct = Math.round(spec.fontSize * fsNormalizationFactor * 100) / 100;
 
-  // Apply line height normalization
-  const normalizedLH = spec.lineHeight * lhNormalizationFactor;
-  // Respect Pinyin minimum leading even after normalization
-  const finalLH = spec.showPinyin ? Math.max(normalizedLH, 1.8) : normalizedLH;
+  const finalLH = spec.showPinyin
+    ? Math.max(spec.lineHeight, PINYIN_MIN_LINE_HEIGHT)
+    : spec.lineHeight;
 
   return { finalFSScalePct, finalLH };
 }

@@ -217,8 +217,17 @@ describe('regression: a progress-only metadata change does not re-render the rea
     const before = commits;
 
     // A progress write: a NEW object, same theme-relevant fields.
+    // (baseLineHeight is not one of them: the reader does not normalize
+    // leading against the book, so it rides along here as a no-op too.)
     view.rerender(
-      <MetadataHost metadata={{ ...BASE_METADATA, progress: 0.2, currentCfi: 'epubcfi(/6/6!/4/2)' }} />,
+      <MetadataHost
+        metadata={{
+          ...BASE_METADATA,
+          progress: 0.2,
+          currentCfi: 'epubcfi(/6/6!/4/2)',
+          baseLineHeight: 30,
+        }}
+      />,
     );
     await settle();
 

@@ -86,7 +86,11 @@ export interface StaticBookManifest {
    * reader scales the book by `16 / baseFontSize`.
    */
   baseFontSize?: number;
-  /** The calculated base line height of the book in pixels. */
+  /**
+   * The line height the book's body text is set on, in the same units as
+   * {@link baseFontSize}. Informational: the reader applies the line-height
+   * preference as-is and does not normalize it against the book.
+   */
   baseLineHeight?: number;
   /**
    * How often the book's text cites scripture — what the Bible lexicon's
@@ -219,7 +223,11 @@ interface BookSource {
    * reader scales the book by `16 / baseFontSize`.
    */
   baseFontSize?: number;
-  /** The calculated base line height of the book in pixels. */
+  /**
+   * The line height the book's body text is set on, in the same units as
+   * {@link baseFontSize}. Informational: the reader applies the line-height
+   * preference as-is and does not normalize it against the book.
+   */
   baseLineHeight?: number;
 }
 

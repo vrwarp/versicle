@@ -3,8 +3,8 @@
  * font-scale math.
  *
  * The expected values are the pipeline's arithmetic: CSS's own absolute-unit
- * ratios over a 16px rem, the named-size map, the 16px reference root /
- * TARGET_RATIO=1.35 normalization, the pinyin 1.8 line-height floor, and the
+ * ratios over a 16px rem, the named-size map, the 16px reference root the
+ * font scale normalizes to, the pinyin 1.8 line-height floor, and the
  * forced-styles CSS gate (force-font OR non-light theme). The reflow test
  * pins that flow()/display() fire only when the caller reports a mode
  * change.
@@ -110,7 +110,7 @@ describe('regression: the absolute→rem rewrite is an identity at the default r
   });
 });
 
-describe('computeFontScale (legacy normalization math)', () => {
+describe('computeFontScale (normalization math)', () => {
   it('is a 1.0 multiplier without book baseline metadata', () => {
     const { finalFSScalePct, finalLH } = computeFontScale(baseSpec);
     expect(finalFSScalePct).toBe(100);
@@ -122,14 +122,10 @@ describe('computeFontScale (legacy normalization math)', () => {
     expect(finalFSScalePct).toBe(Math.round(100 * (16 / 20)));
   });
 
-  it('normalizes line height against the book native ratio', () => {
-    // book ratio 1.8 (28.8/16) vs target 1.35 → factor 0.75
-    const { finalLH } = computeFontScale({
-      ...baseSpec,
-      baseFontSize: 16,
-      baseLineHeight: 28.8,
-    });
-    expect(finalLH).toBeCloseTo(1.5 * (1.35 / 1.8), 10);
+  it('applies the line-height preference as-is, whatever the book', () => {
+    for (const baseFontSize of [undefined, 12, 16, 25.6]) {
+      expect(computeFontScale({ ...baseSpec, lineHeight: 1.5, baseFontSize }).finalLH).toBe(1.5);
+    }
   });
 
   it('enforces the pinyin minimum leading of 1.8', () => {

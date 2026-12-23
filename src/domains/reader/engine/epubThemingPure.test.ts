@@ -163,24 +163,20 @@ describe('computeFontScale', () => {
     },
   );
 
-  it('normalizes line height against the book native ratio', () => {
-    // Book ratio 2.0 vs target 1.35 -> factor 0.675
-    const { finalLH } = computeFontScale(spec({ lineHeight: 2, baseFontSize: 16, baseLineHeight: 32 }));
-
-    expect(finalLH).toBeCloseTo(2 * (1.35 / 2), 5);
+  /*
+   * The line height is published as a unitless `!important` value, which
+   * replaces the book's leading instead of compounding with it — so the
+   * preference IS the result, and the book's base size (the only book input
+   * left) must not move it.
+   */
+  it.each([8, 12.8, 16, 20, 32])('applies the line height as-is for a %spx book', (baseFontSize) => {
+    expect(computeFontScale(spec({ lineHeight: 1.5, baseFontSize })).finalLH).toBe(1.5);
+    expect(computeFontScale(spec({ lineHeight: 2, baseFontSize })).finalLH).toBe(2);
   });
 
-  it('derives the book line height from the target ratio when absent', () => {
-    const { finalLH } = computeFontScale(spec({ lineHeight: 1.5, baseFontSize: 16 }));
-
-    expect(finalLH).toBeCloseTo(1.5, 5);
-  });
-
-  /* Pinyin needs room above the line; the floor applies after normalization. */
+  /* Pinyin needs room above the line, whatever the preference says. */
   it('enforces the pinyin line-height floor', () => {
-    const { finalLH } = computeFontScale(
-      spec({ lineHeight: 1.2, showPinyin: true, baseFontSize: 16, baseLineHeight: 32 }),
-    );
+    const { finalLH } = computeFontScale(spec({ lineHeight: 1.2, showPinyin: true, baseFontSize: 16 }));
 
     expect(finalLH).toBe(1.8);
   });
@@ -197,12 +193,10 @@ describe('computeFontScale', () => {
   });
 
   it('treats a zero baseline as missing rather than dividing by zero', () => {
-    const { finalFSScalePct, finalLH } = computeFontScale(
-      spec({ fontSize: 100, baseFontSize: 0, baseLineHeight: 0 }),
-    );
+    const { finalFSScalePct, finalLH } = computeFontScale(spec({ fontSize: 100, baseFontSize: 0 }));
 
     expect(finalFSScalePct).toBe(100);
-    expect(Number.isFinite(finalLH)).toBe(true);
+    expect(finalLH).toBe(1.5);
   });
 });
 
