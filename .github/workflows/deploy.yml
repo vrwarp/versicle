@@ -29,6 +29,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # The OTA bundle lists the commits it descends from, and an installed
+          # app only updates if its own build is among them
+          # (scripts/build-ota-bundle.mjs). A shallow checkout cannot say.
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -50,6 +55,19 @@ jobs:
         run: npm run build
         env:
           VITE_BASE: ${{ vars.VITE_BASE_GITHUB_PAGES || '/' }}
+
+      # Over-the-air updates for the Android app: zips this build and writes
+      # dist/ota/latest.json beside it, so both are published with the site
+      # (scripts/build-ota-bundle.mjs; docs/comprehensive/62-capacitor-native.md
+      # "Over-the-air web updates"). The bundle is signed when the
+      # OTA_SIGNING_PRIVATE_KEY secret exists, and installed apps only accept a
+      # signed one. A failure here must not hold back the website, so the step
+      # is allowed to fail: installed apps then simply find no update.
+      - name: Package the OTA update bundle
+        continue-on-error: true
+        run: node scripts/build-ota-bundle.mjs
+        env:
+          OTA_SIGNING_PRIVATE_KEY: ${{ secrets.OTA_SIGNING_PRIVATE_KEY }}
 
       - name: SPA Redirect
         run: cp dist/index.html dist/404.html

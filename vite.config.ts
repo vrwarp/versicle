@@ -144,9 +144,25 @@ function buildStamp(): { sha: string; dirty: boolean; time: string } {
   };
 }
 
+/**
+ * Writes the build identity to `dist/build.json` as well. The OTA bundle
+ * packager (scripts/build-ota-bundle.mjs) names the bundle after it, so the
+ * name it publishes is by construction the sha the bundle's own JS reports.
+ */
+function buildStampFilePlugin(stamp: ReturnType<typeof buildStamp>): Plugin {
+  return {
+    name: 'versicle-build-stamp-file',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'build.json', source: `${JSON.stringify(stamp)}\n` });
+    },
+  };
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
+  const stamp = buildStamp();
   const useHttps = env.VITE_HTTPS !== 'false';
   // ANALYZE=true vite build → per-module treemaps for the main bundle (stats.html) and the
   // TTS worker bundle (stats-worker.html). Dev-only; normal builds are unaffected.
@@ -154,7 +170,7 @@ export default defineConfig(({ mode }) => {
   return {
     base: env.VITE_BASE || '/',
     define: {
-      __VERSICLE_BUILD__: JSON.stringify(buildStamp()),
+      __VERSICLE_BUILD__: JSON.stringify(stamp),
     },
     resolve: {
       alias: aliases,
@@ -191,6 +207,7 @@ export default defineConfig(({ mode }) => {
       wasm(),
       piperVendorPlugin(),
       cspMetaPlugin(),
+      buildStampFilePlugin(stamp),
       ...(useHttps ? [mkcert()] : []),
       ...(analyze ? [visualizer({ filename: 'stats.html', gzipSize: true, brotliSize: true })] : []),
       react(),
