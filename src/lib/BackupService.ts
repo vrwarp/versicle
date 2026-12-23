@@ -3,6 +3,8 @@ import JSZip from 'jszip';
 // YjsSnapshotService — keep yjs out of this module's runtime graph.
 import type * as Y from 'yjs';
 import { exportFile } from './export';
+import { exportGzipped } from './exportGzipped';
+import { readMaybeGzippedText } from './gzip';
 import { bookContent } from '@data/repos/bookContent';
 import type { StaticManifestRow } from '@data/rows';
 import type { StaticBookManifest } from '~types/book';
@@ -133,7 +135,7 @@ export class BackupService {
   private readonly BACKUP_VERSION = 3;
 
   /**
-   * Quick JSON export: everything except the cover thumbnails. Covers are
+   * Quick JSON export (gzipped to `.json.gz`): everything except the cover thumbnails. Covers are
    * the bulk of the file (base64 inflates them a further 4/3), and a large
    * library pushed this past what Android could hand to the native layer.
    * Each book's `coverPalette` / `perceptualPalette` still ride along, so a
@@ -143,12 +145,11 @@ export class BackupService {
    */
   async createLightBackup(): Promise<void> {
     const manifest = await this.generateManifest({ includeCovers: false });
-    const jsonString = JSON.stringify(manifest, null, 2);
     const filename = `versicle_backup_light_${new Date().toISOString().split('T')[0]}.json`;
 
-    await exportFile({
+    await exportGzipped({
       filename,
-      data: jsonString,
+      data: JSON.stringify(manifest),
       mimeType: 'application/json'
     });
   }
@@ -158,7 +159,10 @@ export class BackupService {
     const manifest = await this.generateManifest();
     const zip = new JSZip();
 
-    zip.file('manifest.json', JSON.stringify(manifest, null, 2));
+    // JSZip stores entries uncompressed unless told otherwise. Only the
+    // manifest asks for DEFLATE: EPUBs are already zips, so deflating them
+    // again costs time for almost no gain.
+    zip.file('manifest.json', JSON.stringify(manifest, null, 2), { compression: 'DEFLATE' });
 
     const filesFolder = zip.folder('files');
     if (!filesFolder) throw new Error('Failed to create zip folder');
@@ -258,12 +262,12 @@ export class BackupService {
   async restoreBackup(file: File, onProgress?: (percent: number, message: string) => void): Promise<void> {
     onProgress?.(0, 'Analyzing file...');
 
-    if (file.name.endsWith('.json')) {
+    if (file.name.endsWith('.json') || file.name.endsWith('.gz')) {
       await this.restoreLightBackup(file, onProgress);
     } else if (file.name.endsWith('.zip') || file.name.endsWith('.vbackup')) {
       await this.restoreFullBackup(file, onProgress);
     } else {
-      throw new Error('Unsupported file format. Please use .json or .zip files.');
+      throw new Error('Unsupported file format. Please use .json, .json.gz or .zip files.');
     }
   }
 
@@ -317,7 +321,7 @@ export class BackupService {
   }
 
   private async restoreLightBackup(file: File, onProgress?: (percent: number, message: string) => void): Promise<void> {
-    const text = await file.text();
+    const text = await readMaybeGzippedText(file);
     const manifest = JSON.parse(text) as BackupManifest;
 
     await this.processManifest(manifest, undefined, onProgress);

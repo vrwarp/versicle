@@ -68,10 +68,8 @@ test('Journey Backup & Restore (Light JSON)', async ({ page }) => {
   await page.click("button:has-text('Quick JSON Export')");
   const download = await downloadPromise;
 
-  let suggestedFilename = download.suggestedFilename();
-  if (!suggestedFilename.endsWith('.json')) {
-    suggestedFilename += '.json';
-  }
+  const suggestedFilename = download.suggestedFilename();
+  expect(suggestedFilename).toMatch(/\.json\.gz$/);
 
   const uniqueId = Math.random().toString(36).substring(2, 10);
   const backupPath = `/tmp/backup_${uniqueId}_${suggestedFilename}`;

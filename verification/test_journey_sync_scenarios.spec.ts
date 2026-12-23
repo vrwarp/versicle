@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { test, expect, openSettings, gotoSettingsTab, closeSettings, waitForReaderReady, currentCfi, waitForCfiChange, currentSectionHref, waitForSectionChange } from "./utils";
 import * as fs from "fs";
 import * as path from "path";
+import { gunzipSync } from "zlib";
 import { fileURLToPath } from "url";
 import type { Frame } from "@playwright/test";
 
@@ -662,11 +663,11 @@ test("data liberation", async ({ browser, baseURL }) => {
   await page.getByRole("button", { name: "Quick JSON Export" }).click({ force: true });
   const download = await downloadPromise;
 
-  const tempPath = path.resolve(__dirname, `export_${Math.random().toString(36).substring(2, 10)}.json`);
+  const tempPath = path.resolve(__dirname, `export_${Math.random().toString(36).substring(2, 10)}.json.gz`);
   await download.saveAs(tempPath);
 
   // Validate JSON
-  const fileContent = fs.readFileSync(tempPath, "utf8");
+  const fileContent = gunzipSync(fs.readFileSync(tempPath)).toString("utf8");
   const data = JSON.parse(fileContent);
 
   // BACKUP_VERSION is 3 (BackupService.ts); the v3 manifest carries yjsSnapshot +

@@ -38,7 +38,7 @@ graph TD
     subgraph "Main Thread"
         TC["TtsController"] -->|"exportDiagnostics()"| WEH["WorkerEngineHandle"]
         TC -->|"listDiagnosticSnapshots()"| DR
-        TC -->|"shareDiagnosticSnapshot()"| EXP["exportFile()"]
+        TC -->|"shareDiagnosticSnapshot()"| EXP["exportGzipped()"]
         WEH -->|"Comlink RPC"| PC
         DT["DiagnosticsTab (React)"] -->|"useAudioCommands()"| TC
     end

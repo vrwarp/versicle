@@ -7,7 +7,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useGenAIStore, DEFAULT_QUOTA_LIMITS } from '@store/useGenAIStore';
 import { useToastStore } from '@store/useToastStore';
 import { contentAnalysisRepository } from '@app/repositories/ContentAnalysisRepository';
-import { exportFile } from '@lib/export';
+import { exportGzipped } from '@lib/exportGzipped';
 import { GenAISettingsTab } from '@components/settings';
 import { useConfirm } from '@components/ui/ConfirmDialog';
 import { createLogger } from '@lib/logger';
@@ -159,7 +159,7 @@ const GenAIPanel: React.FC = () => {
 
     const filename = `genai_logs_${new Date().toISOString()}.txt`;
 
-    await exportFile({
+    await exportGzipped({
       filename,
       data: content,
       mimeType: 'text/plain'
