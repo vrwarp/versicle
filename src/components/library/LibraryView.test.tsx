@@ -476,6 +476,37 @@ describe('LibraryView', () => {
  * libraryViewStore projection — which reads the same map off-render — so the
  * counter that follows can only be the view's own per-book work.
  */
+describe('regression: the On Device filter hides offloaded books', () => {
+    it('drops a book whose file was offloaded even though its metadata row remains', async () => {
+        const item = (id: string, title: string): UserInventoryItem => ({
+            bookId: id, title, author: 'A', addedAt: 1, lastInteraction: 1, tags: [], status: 'unread' as const,
+        });
+        useBookStore.setState({ books: { kept: item('kept', 'Kept Book'), gone: item('gone', 'Offloaded Book') } });
+        useLibraryStore.setState({
+            staticMetadata: {
+                kept: { id: 'kept', title: 'Kept Book', author: 'A', addedAt: 1 },
+                gone: { id: 'gone', title: 'Offloaded Book', author: 'A', addedAt: 1 },
+            },
+            offloadedBookIds: new Set(['gone']),
+        });
+        usePreferencesStore.setState({ libraryFilterMode: 'downloaded', librarySortOrder: 'title' });
+
+        render(
+            <MemoryRouter>
+                <LibraryView />
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            const cards = screen.getAllByTestId('book-card');
+            expect(cards).toHaveLength(1);
+            expect(cards[0]).toHaveTextContent('Kept Book');
+        });
+        usePreferencesStore.setState({ libraryFilterMode: 'all' });
+        useLibraryStore.setState({ staticMetadata: {}, offloadedBookIds: new Set<string>() });
+    });
+});
+
 describe('regression: does not build book items outside the library context', () => {
     const BOOK_COUNT = 50;
 
