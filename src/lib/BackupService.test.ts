@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   },
   checkpointMock: {
     createCheckpoint: vi.fn<(trigger: string) => Promise<number>>(async () => 1),
+    restoreCheckpoint: vi.fn<(id: number) => Promise<void>>(async () => undefined),
   }
 }));
 
@@ -21,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@domains/sync/checkpoints/CheckpointService', () => ({
   CheckpointService: {
     createCheckpoint: (trigger: string) => mocks.checkpointMock.createCheckpoint(trigger),
+    restoreCheckpoint: (id: number) => mocks.checkpointMock.restoreCheckpoint(id),
   },
 }));
 
@@ -672,6 +674,38 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
       const checkpointOrder = mocks.checkpointMock.createCheckpoint.mock.invocationCallOrder[0];
       const clearOrder = mocks.persistenceMock.clearData.mock.invocationCallOrder[0];
       expect(checkpointOrder).toBeLessThan(clearOrder);
+    });
+
+    describe('regression: a restore that fails after the swap is rolled back', () => {
+      const backupFile = () =>
+        new File(
+          [JSON.stringify({
+            version: 2, timestamp: '2023-01-01', yjsSnapshot: makeSnapshotBase64(),
+            staticManifests: [{ bookId: 'b1', title: 'T', author: 'A' }], locations: [],
+          })],
+          'backup.json',
+        );
+
+      it('returns to the pre-restore checkpoint when writing the restored data fails', async () => {
+        mocks.checkpointMock.createCheckpoint.mockResolvedValueOnce(42);
+        mocks.checkpointMock.restoreCheckpoint.mockClear();
+        vi.mocked(bookContent.listManifests).mockResolvedValue([]);
+        vi.mocked(bookContent.putManifests).mockRejectedValueOnce(new Error('QuotaExceededError'));
+
+        await expect(service.restoreBackup(backupFile())).rejects.toThrow(/previous library was put back/);
+
+        expect(mocks.persistenceMock.clearData).toHaveBeenCalled(); // the swap had happened
+        expect(mocks.checkpointMock.restoreCheckpoint).toHaveBeenCalledWith(42);
+      });
+
+      it('says where the checkpoint is when even the rollback fails', async () => {
+        mocks.checkpointMock.createCheckpoint.mockResolvedValueOnce(42);
+        mocks.checkpointMock.restoreCheckpoint.mockRejectedValueOnce(new Error('idb gone'));
+        vi.mocked(bookContent.listManifests).mockResolvedValue([]);
+        vi.mocked(bookContent.putManifests).mockRejectedValueOnce(new Error('QuotaExceededError'));
+
+        await expect(service.restoreBackup(backupFile())).rejects.toThrow(/Settings, Recovery/);
+      });
     });
 
     it('aborts the restore (data untouched) when the pre-restore checkpoint cannot be created', async () => {

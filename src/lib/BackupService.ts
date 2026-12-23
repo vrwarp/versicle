@@ -402,8 +402,9 @@ export class BackupService {
     // Dynamic import to keep CheckpointService (and its sync deps) out of this
     // module's eager import graph, mirroring the semantic-tree import above.
     const { CheckpointService } = await import('@domains/sync/checkpoints/CheckpointService');
+    let checkpointId: number;
     try {
-      const checkpointId = await CheckpointService.createCheckpoint('pre-restore');
+      checkpointId = await CheckpointService.createCheckpoint('pre-restore');
       logger.info(`Created pre-restore checkpoint #${checkpointId}`);
     } catch (e) {
       logger.error('Failed to create pre-restore checkpoint; aborting restore', e);
@@ -411,6 +412,35 @@ export class BackupService {
     }
 
     // === Phase 3: Destructive replacement (only reachable after validation + checkpoint) ===
+    try {
+      await this.applyBackup(manifest, zip, stateUpdate, onProgress);
+    } catch (error) {
+      // The saved library has already been replaced by the time most of
+      // this can fail (storage full while writing book files, say), but the
+      // page still shows the old one and nothing it does would be saved.
+      // Do not leave it half-restored: go back to the checkpoint taken above
+      // (which reloads the page).
+      logger.error('Restore failed after the library was replaced; rolling back to the pre-restore checkpoint', error);
+      const reason = error instanceof Error ? error.message : String(error);
+      try {
+        await CheckpointService.restoreCheckpoint(checkpointId);
+      } catch (rollbackError) {
+        logger.error('Rollback to the pre-restore checkpoint failed', rollbackError);
+        throw new Error(
+          `Restore failed (${reason}) and the automatic rollback failed too. Reload, then restore the "pre-restore" checkpoint from Settings, Recovery.`,
+        );
+      }
+      throw new Error(`Restore failed (${reason}). Your previous library was put back.`);
+    }
+  }
+
+  /** The destructive half of a restore: replace the saved library, then write the static rows and files. */
+  private async applyBackup(
+    manifest: Parameters<BackupService['processManifest']>[0],
+    zip: Parameters<BackupService['processManifest']>[1],
+    stateUpdate: Uint8Array,
+    onProgress?: (percent: number, message: string) => void,
+  ): Promise<void> {
     onProgress?.(10, 'Applying Yjs snapshot...');
 
     // CRDT Issue: If we apply snapshot to current doc, deleted items remain deleted (Delete wins).
