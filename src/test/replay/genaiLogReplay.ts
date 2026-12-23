@@ -22,7 +22,8 @@ import {
   type ReferenceDetectionNode,
 } from '@domains/google/genai/features/referenceDetection';
 import { parseQuotaSignals } from '@domains/google/genai/quotaSignals';
-import { LEADING_MARKER_MIN_POSITION, MAX_GROUPS_FOR_DETERMINISTIC_ONLY } from '@lib/tts/ReferenceSectionDetector';
+import { MAX_GROUPS_FOR_DETERMINISTIC_ONLY } from '@lib/tts/ReferenceSectionDetector';
+import { LINKED_RUN_MIN_POSITION } from '@lib/tts/noteTail';
 import { DEFAULT_QUOTA_LIMITS } from '@store/useGenAIStore';
 import { ptDayString } from '@kernel/quota';
 
@@ -171,7 +172,7 @@ function failureKind(payload: Record<string, unknown>): string {
 function leadingMarkerRunStart(nodes: ReadonlyArray<ReferenceDetectionNode>): number {
   let start = nodes.length;
   while (start > 0 && nodes[start - 1].leadsWithMarker) start--;
-  return start < nodes.length && start >= nodes.length * LEADING_MARKER_MIN_POSITION ? start : -1;
+  return start < nodes.length && start >= nodes.length * LINKED_RUN_MIN_POSITION ? start : -1;
 }
 
 /** Requests of the same prompt within this window with no outcome between are one attempt (rotation). */

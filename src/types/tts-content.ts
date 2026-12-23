@@ -24,7 +24,7 @@ export interface SentenceNode {
 export interface CitationMarker {
     /** Range CFI of the marker element. */
     cfi: string;
-    /** The marker's visible text (e.g. "1", "[2]", "*"). */
+    /** The marker's visible text (e.g. "1", "2.", "[a]", "*"). */
     markerText: string;
     /** Element was superscript/subscript (or CSS-super). */
     super: boolean;
@@ -36,7 +36,7 @@ export interface CitationMarker {
     leading: boolean;
     /** Computed font-size ratio vs parent, when CSS-super detection ran. */
     fontSizeRatio?: number;
-    /** href of the marker's anchor (self or nearest child <a>). */
+    /** href of the marker's anchor (itself, inside it, or around it). */
     targetHref?: string;
 }
 

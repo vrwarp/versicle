@@ -6,13 +6,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
     ReferenceSectionDetector,
-    runDeterministicDetector,
-    runLeadingMarkerDetector,
     findLeadingMarkerRun,
     computeMarkerDropoffIndex,
     collectReferenceTailIndices,
     MAX_GROUPS_FOR_DETERMINISTIC_ONLY,
-    LEADING_MARKER_MIN_POSITION,
 } from './ReferenceSectionDetector';
 import type { DetectionObservation } from './ReferenceSectionDetector';
 import { createGenAILogTelemetry } from './detectionTelemetry';
@@ -32,6 +29,12 @@ const REFERENCE_TAIL_GROUPS: CfiGroup[] = [
     group('epubcfi(/6/4!/4/16,,)', '[1] Smith, A Source.', [7]),
     group('epubcfi(/6/4!/4/18,,)', '[2] Jones, Another Source.', [8]),
     group('epubcfi(/6/4!/4/20,,)', '[3] Brown, A Third Source.', [9]),
+];
+
+/** Seven body paragraphs, the last of which cites: no local answer, so the model is asked. */
+const CITING_BODY: CfiGroup[] = [
+    ...REFERENCE_TAIL_GROUPS.slice(0, 6),
+    group('epubcfi(/6/4!/4/14,,)', 'Smith, A Source (Boston, 1998), 12.', [6]),
 ];
 
 function makeDetector(genAISettings: Record<string, unknown>, telemetry?: { onDetection: (o: DetectionObservation) => void }) {
@@ -118,9 +121,8 @@ describe('ReferenceSectionDetector', () => {
             const { ctx, detector } = makeDetector({});
             ctx.genAIConfigured = true;
             vi.spyOn(ctx.genAI, 'detectContentTypes').mockRejectedValue(new Error('boom'));
-            const bodyOnly = REFERENCE_TAIL_GROUPS.slice(0, 7);
 
-            expect(await detector.detect('b', 's', { groups: bodyOnly, citationMarkers: [] })).toBeNull();
+            expect(await detector.detect('b', 's', { groups: CITING_BODY, citationMarkers: [] })).toBeNull();
         });
 
         it('persists the deterministic shadow as TERMINAL on a validation-rejected response (no retry loop)', async () => {
@@ -152,9 +154,8 @@ describe('ReferenceSectionDetector', () => {
             vi.spyOn(ctx.genAI, 'detectContentTypes').mockRejectedValue(
                 Object.assign(new Error('bad response'), { code: 'GENAI_INVALID_RESPONSE' }),
             );
-            const bodyOnly = REFERENCE_TAIL_GROUPS.slice(0, 7);
 
-            const result = await detector.detect('b', 's', { groups: bodyOnly, citationMarkers: [] });
+            const result = await detector.detect('b', 's', { groups: CITING_BODY, citationMarkers: [] });
 
             expect(result).toBeUndefined();
             expect(ctx.savedReferenceCfis).toEqual([{ bookId: 'b', sectionId: 's', cfi: undefined }]);
@@ -239,7 +240,8 @@ describe('ReferenceSectionDetector', () => {
         it('a 6-group section still goes to the model', async () => {
             const { ctx, detector } = makeDetector({});
             ctx.genAIConfigured = true;
-            const six = REFERENCE_TAIL_GROUPS.slice(0, 6);
+            const six = CITING_BODY.slice(1);
+            expect(six).toHaveLength(6);
             await detector.detect('b', 's', { groups: six, citationMarkers: [] });
             expect(ctx.detectContentTypesCalls).toHaveLength(1);
         });
@@ -314,27 +316,6 @@ describe('ReferenceSectionDetector', () => {
     });
 
     describe('deterministic primitives', () => {
-        it('runDeterministicDetector finds the tail enumerator run start', () => {
-            expect(runDeterministicDetector(REFERENCE_TAIL_GROUPS)).toBe(7);
-        });
-
-        it('runDeterministicDetector rejects runs before 60% of the chapter', () => {
-            const groups = [
-                group('epubcfi(/1,,)', '[1] Early citation.'),
-                group('epubcfi(/2,,)', '[2] Early citation.'),
-                ...Array.from({ length: 8 }, (_, i) => group(`epubcfi(/${i + 3},,)`, `Body ${i}.`)),
-            ];
-            expect(runDeterministicDetector(groups)).toBe(-1);
-        });
-
-        it('runDeterministicDetector requires a run of at least two groups', () => {
-            const groups = [
-                ...Array.from({ length: 9 }, (_, i) => group(`epubcfi(/${i + 1},,)`, `Body ${i}.`)),
-                group('epubcfi(/10,,)', '[1] Lone citation.'),
-            ];
-            expect(runDeterministicDetector(groups)).toBe(-1);
-        });
-
         it('computeMarkerDropoffIndex requires ≥3 superscript markers', () => {
             const markers = [{ cfi: 'x', markerText: '1', super: true, numeric: true, glued: false, leading: false }];
             expect(computeMarkerDropoffIndex(REFERENCE_TAIL_GROUPS, markers, [0])).toBe(-1);
@@ -349,6 +330,42 @@ describe('ReferenceSectionDetector', () => {
             expect(collectReferenceTailIndices(REFERENCE_TAIL_GROUPS, null).size).toBe(0);
             expect(collectReferenceTailIndices(REFERENCE_TAIL_GROUPS, 'epubcfi(/nope,,)').size).toBe(0);
         });
+
+        it('regression: an answer stored before the section was extracted again still finds its place', () => {
+            // "1. Smith" was one text run after an anchor; now the number is a marker and only "Smith" is spoken.
+            const stored = 'epubcfi(/6/14!/4/20[n1],/2/1:0,/1:26)';
+            const now = [
+                group('epubcfi(/6/14!/4/18/1,:0,:30)', 'Body.', [0]),
+                group('epubcfi(/6/14!/4/20[n1]/1,:0,:26)', 'Smith, A Source.', [1]),
+                group('epubcfi(/6/14!/4/22[n2]/1,:0,:26)', 'Jones, Another Source.', [2]),
+            ].map((g) => ({ ...g, segments: g.segments.map((seg) => ({ ...seg, cfi: g.rootCfi })) }));
+            expect([...collectReferenceTailIndices(now, stored)]).toEqual([1, 2]);
+        });
+    });
+});
+
+describe('regression: a section with no trace of notes is settled without the model', () => {
+    const BODY_ONLY = REFERENCE_TAIL_GROUPS.slice(0, 7);
+
+    it('persists the negative, reports it, and sends nothing to the model', async () => {
+        const observations: DetectionObservation[] = [];
+        const { ctx, detector } = makeDetector({}, { onDetection: (o) => observations.push(o) });
+        ctx.genAIConfigured = true;
+
+        const result = await detector.detect('b', 's', { groups: BODY_ONLY, citationMarkers: [] });
+
+        expect(result).toBeUndefined();
+        expect(ctx.detectContentTypesCalls).toHaveLength(0);
+        expect(ctx.savedReferenceCfis).toEqual([{ bookId: 'b', sectionId: 's', cfi: undefined }]);
+        expect(observations).toHaveLength(1);
+        expect(observations[0]).toMatchObject({ source: 'no-traces', noteTail: null, referenceStartIndex: -1, positionFraction: null });
+    });
+
+    it('still asks the model when a closing paragraph cites a source', async () => {
+        const { ctx, detector } = makeDetector({});
+        ctx.genAIConfigured = true;
+        await detector.detect('b', 's', { groups: CITING_BODY, citationMarkers: [] });
+        expect(ctx.detectContentTypesCalls).toHaveLength(1);
     });
 });
 
@@ -398,7 +415,7 @@ describe('regression: a linked note tail is decided locally (Oct 2026 export)', 
         ctx.contentTypeDetections = { classifications: [], justification: 'model ran', agreedWithHeuristic: null };
     };
 
-    it('answers from the trailing run of linked leading markers: no model call, persisted, reported', async () => {
+    it('answers from the notes that link back to the text: no model call, persisted, reported', async () => {
         const observations: DetectionObservation[] = [];
         const { ctx, detector } = makeDetector({}, { onDetection: (o) => observations.push(o) });
         genaiReady(ctx);
@@ -410,17 +427,17 @@ describe('regression: a linked note tail is decided locally (Oct 2026 export)', 
         expect(ctx.savedReferenceCfis).toEqual([{ bookId: 'b', sectionId: 's', cfi: 'epubcfi(/6/4!/4/16,,)' }]);
         expect(observations).toHaveLength(1);
         expect(observations[0]).toMatchObject({
-            source: 'leading-marker',
+            source: 'note-tail',
             referenceStartCfi: 'epubcfi(/6/4!/4/16,,)',
             referenceStartIndex: 7,
             positionFraction: 0.7,
+            noteTail: { start: 7, evidence: 'paired', pairs: 1 },
             leadingMarkerRun: { start: 7, length: 3 },
-            leadingMarkerCandidateIndex: 7,
             enumeratorCandidateIndex: -1,
             agreedWithHeuristic: null,
         });
         expect(observations[0].correlationId).toEqual(expect.any(String));
-        expect(observations[0].justification).toContain('Linked note tail: 3 groups from group 7');
+        expect(observations[0].justification).toContain('Note block from group 7');
     });
 
     it('a leading marker without a link target (a verse number) does not make a note head', async () => {
@@ -434,7 +451,7 @@ describe('regression: a linked note tail is decided locally (Oct 2026 export)', 
         expect(ctx.detectContentTypesCalls[0].hints).toEqual({ enumeratorCandidate: -1, leadingMarkerCandidate: -1 });
     });
 
-    it('a gap before the last group leaves the decision to the model', async () => {
+    it('a last paragraph that may be more than the end of a note leaves the decision to the model', async () => {
         const { ctx, detector } = makeDetector({});
         genaiReady(ctx);
         const lastNoteUnmarked = MARKERS.filter((m) => m.cfi !== cfiAt(9));
@@ -458,8 +475,8 @@ describe('regression: a linked note tail is decided locally (Oct 2026 export)', 
         expect(ctx.detectContentTypesCalls[0].hints).toEqual({ enumeratorCandidate: -1, leadingMarkerCandidate: 2 });
         expect(observations[0]).toMatchObject({
             source: 'model',
+            noteTail: null,
             leadingMarkerRun: { start: 2, length: 8 },
-            leadingMarkerCandidateIndex: -1,
         });
     });
 
@@ -490,7 +507,7 @@ describe('regression: a linked note tail is decided locally (Oct 2026 export)', 
             perGroup: { leadsWithMarker: boolean; leadsWithLinkedMarker: boolean }[];
             markerDetail: { leading: boolean }[];
         };
-        expect(payload).toMatchObject({ source: 'leading-marker', referenceStartIndex: 7, leadingMarkerRun: { start: 7, length: 3 } });
+        expect(payload).toMatchObject({ source: 'note-tail', referenceStartIndex: 7, noteTail: { evidence: 'paired' }, leadingMarkerRun: { start: 7, length: 3 } });
         // The verse number leads but does not link; the note heads do both.
         expect(payload.perGroup[3]).toMatchObject({ leadsWithMarker: true, leadsWithLinkedMarker: false });
         expect(payload.perGroup[7]).toMatchObject({ leadsWithMarker: true, leadsWithLinkedMarker: true });
@@ -510,21 +527,8 @@ describe('regression: a linked note tail is decided locally (Oct 2026 export)', 
             const gap = linkedAt([7, 8], 10);
             expect(findLeadingMarkerRun(gap.groups, gap.markers, gap.markerGroupIndex)).toBeNull();
             expect(findLeadingMarkerRun(groups, [], [])).toBeNull();
-        });
-
-        it('runLeadingMarkerDetector applies the position floor and accepts a lone trailing note', () => {
-            expect(LEADING_MARKER_MIN_POSITION).toBe(0.5);
-            const atFloor = linkedAt([5, 6, 7, 8, 9], 10);
-            expect(runLeadingMarkerDetector(atFloor.groups, atFloor.markers, atFloor.markerGroupIndex)).toBe(5);
-            const belowFloor = linkedAt([4, 5, 6, 7, 8, 9], 10);
-            expect(runLeadingMarkerDetector(belowFloor.groups, belowFloor.markers, belowFloor.markerGroupIndex)).toBe(-1);
-            const lone = linkedAt([9], 10);
-            expect(runLeadingMarkerDetector(lone.groups, lone.markers, lone.markerGroupIndex)).toBe(9);
-        });
-
-        it('orphaned markers (group -1) never count', () => {
-            const { groups, markers } = linkedAt([9], 10);
-            expect(runLeadingMarkerDetector(groups, markers, [-1])).toBe(-1);
+            // A marker no group claims never counts.
+            expect(findLeadingMarkerRun(groups, [marker(9)], [-1])).toBeNull();
         });
     });
 });

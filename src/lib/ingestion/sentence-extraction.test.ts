@@ -188,6 +188,152 @@ describe('citation marker leading flag', () => {
   });
 });
 
+describe('regression: note labels the first detector read aloud or left unlinked', () => {
+  const extract = (html: string, css = '') => {
+    const root = document.createElement('div');
+    root.innerHTML = `<style>${css}</style>${html}`;
+    document.body.appendChild(root);
+    const { sentences, citationMarkers } = extractSentencesFromNode(root, () => 'cfi');
+    root.remove();
+    return {
+      text: sentences.map((s) => s.text).join(' '),
+      markers: citationMarkers.map(({ markerText, leading, targetHref }) => ({ markerText, leading, targetHref })),
+    };
+  };
+
+  it('links that spell out the file name are the two ends of a note when they carry the same label', () => {
+    const { text, markers } = extract(
+      '<p>The bell rang twice.<sup><a id="d1" href="ch3.xhtml#d2">1</a></sup></p>' +
+      '<p><a id="d2" href="ch3.xhtml#d1">1</a> Harbor Records, 12.</p>');
+    expect(text).toBe('The bell rang twice. Harbor Records, 12.');
+    expect(markers).toEqual([
+      { markerText: '1', leading: false, targetHref: 'ch3.xhtml#d2' },
+      { markerText: '1', leading: true, targetHref: 'ch3.xhtml#d1' },
+    ]);
+  });
+
+  it('a note may write its number differently from the reference: "1." for [1], ids on names or empty anchors', () => {
+    const { text, markers } = extract(
+      '<p>The bell rang twice.<a name="r1"></a><a href="#n%201">[1]</a></p>' +
+      '<p id="n 1"><a href="#r1">1.</a> Harbor Records, 12.</p>');
+    expect(text).toBe('The bell rang twice. Harbor Records, 12.');
+    expect(markers.map((m) => m.markerText)).toEqual(['[1]', '1.']);
+  });
+
+  it('bracketed letters are notes when linked to each other', () => {
+    const { text, markers } = extract(
+      '<p>They came by <a id="a1" href="#b1">[a]</a>the north road.</p><p><a id="b1" href="#a1">[a]</a> Or old road.</p>');
+    expect(text).toBe('They came by the north road. Or old road.');
+    expect(markers).toHaveLength(2);
+  });
+
+  it('references into another file count when the id names a note, the link is a symbol, or it is raised', () => {
+    const { text, markers } = extract(
+      '<p>One<a href="app.xhtml#NFIN1">1</a> two<a href="app.xhtml#fn_2">2</a> three<a href="x.xhtml#z3">‡</a> four<a class="r" href="x.xhtml#z4">4</a>.</p>',
+      '.r { vertical-align: super }');
+    expect(text).toBe('One two three four.');
+    expect(markers).toHaveLength(4);
+  });
+
+  it('ids name the note with the part of the book it belongs to, in either direction', () => {
+    for (const id of ['rch1fn1', 'fm1en1', 'bm1en2', 'cap3fn4', 'rconfn7', 'eNote9', 'ch2-note-3', 'NFIN4', 'c4fn1b', 'c06-nts31', 'nota12', 'fnref12', 'note-ref-12']) {
+      const { text, markers } = extract(`<p><a href="book_2.xhtml#${id}">1</a> Harbor Records, 12.</p>`);
+      expect(text, id).toBe('Harbor Records, 12.');
+      expect(markers, id).toHaveLength(1);
+    }
+    for (const id of ['_x0nf79', 'dest_Lamps_8s7Nf9', 'kitchen12', 'page_85']) {
+      expect(extract(`<p>Lamps, <a href="book_2.xhtml#${id}">1</a></p>`).markers, id).toEqual([]);
+    }
+  });
+
+  it('a note after a numbered place is still a note', () => {
+    const { text, markers } = extract(
+      '<p>He left in chapter 3,<a href="#fn4">4</a> and by verse 7 <a href="#fn5">5</a> was gone.</p>');
+    expect(text).toBe('He left in chapter 3, and by verse 7 was gone.');
+    expect(markers).toHaveLength(2);
+    expect(extract('<p>So it is in this chapter <a href="#fn4">4</a> and he said no <a href="#fn7">7</a>, ein Teil <a href="#fn8">8</a>.</p>').text)
+      .toBe('So it is in this chapter and he said no, ein Teil.');
+  });
+
+  it('a note after a colon is not the verse of a chapter', () => {
+    const byId = extract(
+      '<p>He put it this way in 1559:<a href="ch3.xhtml#footnote_b9a54f8c" id="footnote_ref_b9a54f8c">5</a></p>' +
+      '<p>Two readings are possible in James 2:<a href="ch3.xhtml#footnote_c3ab281b">43</a></p>');
+    expect(byId.text).toBe('He put it this way in 1559: Two readings are possible in James 2:');
+    expect(byId.markers.map((m) => m.markerText)).toEqual(['5', '43']);
+    const byBackLink = extract(
+      '<p>He put it this way in 1559:<a href="#d5" id="r5">5</a></p><p id="d5"><a href="#r5">5</a> Harbor Records, 12.</p>');
+    expect(byBackLink.text).toBe('He put it this way in 1559: Harbor Records, 12.');
+  });
+
+  it('a link to a note keeps its number where the sentence speaks of the note', () => {
+    for (const html of [
+      '<p>See notes <a href="#fn12">12</a> and <a href="#fn14">14</a>, or footnote <a href="#fn15">15</a>.</p>',
+      '<p>As said in n. <a href="notes.xhtml#fn3">3</a> and endnotes <a href="notes.xhtml#fn5">5</a>–<a href="notes.xhtml#fn7">7</a>.</p>',
+    ]) {
+      const { text, markers } = extract(html);
+      expect(markers, html).toEqual([]);
+      expect(text).toBe(html.replace(/<[^>]+>/g, ''));
+    }
+  });
+
+  it('a number glued to the sentence is a note, however the link is written', () => {
+    const glued = extract(
+      '<p>“Which lamp went out first, and why did nobody row over?”<a href="part_16.html#a7b1">1</a></p>' +
+      '<p>The people who keep the lamps are moderate on most issues<a href="part_16.html#b2"><b>2</b></a> (as we saw).</p>');
+    expect(glued.text).toBe('“Which lamp went out first, and why did nobody row over?” The people who keep the lamps are moderate on most issues (as we saw).');
+    expect(glued.markers.map((m) => m.markerText)).toEqual(['1', '2']);
+    expect(extract('<p>It ranged from 35 percent in 1990 to 43 percent.<a href="ch9.xhtml#x5">5</a> They agreed.</p>').text)
+      .toBe('It ranged from 35 percent in 1990 to 43 percent. They agreed.');
+    expect(extract('<p>He left the town.<a href="ch9.xhtml#x12">12</a> Then he came back.</p>').text).toBe('He left the town. Then he came back.');
+    for (const html of [
+      '<p>Lamps on the north wall and the lamps along the inner harbor, 12,<a href="ch2.xhtml#d4">85</a>,<a href="ch2.xhtml#d9">91</a></p>',
+      '<p>The Harbor<a href="ch1.xhtml#p1x">12</a></p>',
+      '<p>Harbors of the north, 78, 103; in winter, 111; and the keepers of their lamps,<a href="ch9.xhtml#z127">127</a></p>',
+      '<p>And so it was written long ago by the man who kept the books, John 3:<a href="john.xhtml#d316">16</a>.</p>',
+      '<p>The keeper wrote about this at some length in his second book, vv.<a href="john.xhtml#d316">16</a>.</p>',
+    ]) {
+      expect(extract(html).markers, html).toEqual([]);
+    }
+  });
+
+  it('a superscript inside a link reports where the link goes', () => {
+    expect(extract('<p>Text.<a href="app.xhtml#z1"><sup>1</sup></a></p>').markers[0].targetHref).toBe('app.xhtml#z1');
+  });
+
+  it('keeps every other linked or unlinked number spoken', () => {
+    const spoken = [
+      '<p>See chapter <a href="ch4.xhtml#c4">4</a> and John 3:<a href="john.xhtml#v3016">16</a>.</p>',
+      '<p><a href="#s1">1.</a> Setting out</p><h2 id="s1">1. Setting out</h2>',
+      '<p>1. Wash the rice.</p><p>He [a] said so in 1024.</p>',
+      '<p>Tides, <a href="ch2.xhtml#page_85">85</a>, <a href="ch2.xhtml#page_91">91</a>, <a href="ch2.xhtml#idx_en2pQ">92</a></p>',
+    ];
+    const inPage = [
+      '<p>Harbors, <a href="ch3.xhtml#index_dest_Harbors_x0nf79">27</a>; <a href="ch4.xhtml#index_dest_Lamps_8s7Nf9">131</a></p>',
+      '<p>See chapter <a href="#c4">4</a> and note <a href="#n9">9</a>.</p>',
+      '<p>So also verses <a href="#v27004009">9</a>, <a href="#v27004017">17</a> (cf. <a href="notes.xhtml#page_312">312</a>).</p>',
+      '<h2 id="c7"><a href="toc.xhtml#x7">7</a> The Lamp</h2><p>As he argued in <a href="ch3.xhtml#c7">7</a> above.</p>',
+      '<p>See <a id="t1" href="ch3.xhtml#y1">1944</a>.</p><h2 id="y1"><a href="ch3.xhtml#t1">1944</a> The Siege</h2>',
+      // Every number of a list, in whatever language the place is named.
+      '<p>See chapters <a href="#c3">3</a> and <a href="#c4">4</a>, or sections <a href="#s3">3</a>–<a href="#s5">5</a>.</p>',
+      '<p>Ames, John, <a href="book_Notes.xhtml#gi_index_dest_Ames_John_Wmdc7E">175</a>, <a href="book_Notes.xhtml#gi_index_dest_Ames_John_zKnFTW">180</a></p>',
+      '<p>See Rule <a href="#c4">4</a>, Day <a href="#c5">5</a>, Book <a href="#c6">6</a>, § <a href="#c7">7</a> and hoofdstuk <a href="#c8">8</a>.</p>',
+      `<p>So too in verses ${Array.from({ length: 14 }, (_, i) => `<a href="#d${i}">${i + 21}</a>`).join(', ')}.</p>`,
+      '<p>See chapter <i><a href="#c4">4</a></i> and Matt. 5:<a href="#d3">3</a>, <a href="#d4">4</a>.</p>',
+      '<p>So too (see notes on vv. <a href="studynotes.xhtml#a7">7</a>, <a href="studynotes.xhtml#a13">13</a>).</p>',
+      '<p>Siehe Kapitel <a href="#c4">4</a>, voir chapitre <a href="#c5">5</a>, y el capítulo <a href="#c6">6</a>.</p>',
+      '<p>Смотри главу <a href="#c4">4</a>.</p><p>见第<a href="#c5">5</a>章。</p>',
+      '<p>As in Psalm <a href="#p23">23</a>, Problem <a href="#q7">7</a> and equation (<a href="#e3">3</a>), turn to <a href="#s47">47</a>.</p>',
+    ];
+    for (const html of [...spoken, ...inPage]) {
+      const plain = html.replace(/<\/(p|h2)>/g, ' ').replace(/<[^>]+>/g, '').trim();
+      const { text, markers } = extract(html);
+      expect(markers, html).toEqual([]);
+      expect(text.replace(/\s+/g, ' ')).toBe(plain.replace(/\s+/g, ' ').normalize('NFKD'));
+    }
+  });
+});
+
 describe('regression: NFKD normalization corrupted sentence CFI ranges for non-ASCII text', () => {
   // Segmentation offsets must be computed against the RAW text, since they are mapped
   // onto the raw (un-normalized) DOM text nodes. Computed against NFKD-normalized text,

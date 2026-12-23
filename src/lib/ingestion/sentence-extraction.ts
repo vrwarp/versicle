@@ -41,6 +41,74 @@ const CITATION_FONT_SIZE_RATIO = 0.85;
 const CITATION_TEXT_RE = /^\[?\(?\d{1,3}\)?\]?$|^[*†‡§¶]+$/;
 
 /**
+ * Labels that only a matching link can tell from ordinary text: "12." opens
+ * list items, "1024" is a page or a year, "[a]" may be an interpolation.
+ */
+const LINKED_LABEL_RE = /^[[(]?\d{1,4}[\])]?[.:)]?$|^\[[a-z]{1,2}\]$/i;
+
+/** No label is longer than this; longer text is rejected without being flattened. */
+const MAX_LABEL_LENGTH = 8;
+
+/** What stands before the note word in an id: the way back ("r"), then the part of the book ("ch12", "fm1", "conc"). */
+const NOTE_ID_PREFIX = String.raw`(?:r|ref|rev|back)?(?:(?:c|ch|chap|chapter|cap|app|a|p|part|s|sec|fm|bm|int|intro|pref)\d{1,3}|int|intro|pref|conc?|epi)?`;
+
+/**
+ * An id that names a note: "fn12", "ch2-note-3", "rch4fn1", "bm1en2", "NFIN4".
+ * The word must begin a part of the id: generated ids end in random letters
+ * ("_x0nf79").
+ */
+const NOTE_ID_RE = new RegExp(
+    String.raw`(?:^|[-_.:])${NOTE_ID_PREFIX}e?(?:foot|end|fuss)?(?:f?note|nota|nts?|fn|ftn|fnt|nf|nfin|ntf|en|anm)(?:[-_]?ref)?[-_]?\d{1,9}[a-z]?$`, 'i',
+);
+
+/** An id that says "footnote" in full, whatever follows it ("footnote_1f10bfd7"). */
+const FOOTNOTE_ID_RE = /(?:^|[-_.:])(?:foot|end)[-_]?note(?![a-z])/i;
+
+/** An id that names a page of the print edition, a verse of the Bible or an index entry ("page_85", "v27004009", "gi_index_dest_Ames"). */
+const PLACE_ID_RE = /#(?:(?:.*[-_.:])?(?:(?:page|pg)[-_]?\d{1,5}|v\d{7,9})$|(?:.*[-_.:])?index[-_.:])/i;
+
+/** The words for a note, which a link to one may stand beside: "see note 12". */
+const NOTE_WORDS = '(?:foot|end)?notes?|nn?|fn|anm(?:erkung(?:en)?)?|(?:fu(?:ß|ss)|end)noten?|notas?|прим(?:ечани[еяй])?';
+
+/**
+ * Words that announce a pointer to a numbered place, whose number belongs to
+ * the sentence ("see chapter 4"), in the languages books here are mostly in.
+ */
+const PLACE_WORDS = [
+    NOTE_WORDS,
+    'chapters?|chs?|sections?|secs?|sect|parts?|questions?|figures?|figs?|tables?|pages?|pp?|verses?|vv?|steps?|items?|lines?|lessons?',
+    'exercises?|examples?|problems?|equations?|eqs?|theorems?|appendix|vols?|volumes?|nos?|numbers?|psalms?|pss?|books?|rules?|days?|weeks?',
+    '(?:turn|go|back|return|skip) to|§§?',
+    'kapiteln?|kap|abschnitte?n?|seiten?|abb(?:ildung(?:en)?)?|tabellen?|teil|hoofdstuk(?:ken)?',
+    'chapitres?|parties?|tableaux?',
+    'cap[ií]tulos?|cap|secci[oó]n(?:es)?|p[aá]ginas?|p[aá]gs?|figuras?|tablas?|partes?|capitol[oi]|sezion[ei]|se[cç][aã]o',
+    'глав[аеуыой]{0,2}|гл|раздел[аеу]?|част[ьи]|стр(?:аниц[аеуы])?|рис|табл',
+].join('|');
+
+/** One of these words right before the number, or before a list the number continues: "chapters 3 and", "vv. 7,". */
+function pointerPattern(words: string): RegExp {
+    const listed = String.raw`\d{1,4}(?:\s?[–—-]\s?|[,;]\s+(?:and |or )?|\s+(?:and|or|to|through|und|bis|et|ou|y|o|e|и|&)\s+)`;
+    return new RegExp(String.raw`(?:(?:^|[^\p{L}\p{N}])(?:${words})\.?\s+(?:${listed}){0,40}|第\s*)[(\[]?$`, 'iu');
+}
+const PLACE_POINTER_RE = pointerPattern(PLACE_WORDS);
+const NOTE_POINTER_RE = pointerPattern(NOTE_WORDS);
+
+/** How much text before a link is read for such a word. */
+const POINTER_CONTEXT = 160;
+
+/** "Matt. 5:" before the verse, or "Matt. 5:3, " before the next one. */
+const CHAPTER_AND_VERSE_RE = /\d:\s?(?:\d{1,3}(?:\s?[–—-]\s?|,\s+)){0,20}$/;
+
+/** A sentence of three words or more that has just ended. */
+const ENDED_SENTENCE_RE = /\p{L}\S*\s+\S*\p{L}.*\s\S*\p{L}{2}[.!?…][”’"'»)\]]{0,2}$/u;
+/** A word inside running text, with the punctuation and quotes that follow it. */
+const SENTENCE_WORD_RE = /\p{L}{2}[,;]?[”’"'»)\]]{0,2}$/u;
+/** Shorter text without a full stop is an entry of an index or a contents list, not a sentence. */
+const MIN_SENTENCE_LENGTH = 40;
+/** So is text without a full stop that holds more numbers than this. */
+const MAX_SENTENCE_NUMBERS = 2;
+
+/**
  * Result of citation detection.
  *  - isCitation: element should be suppressed from spoken text.
  *  - marker: full marker metadata, present only when a CFI could be generated.
@@ -77,27 +145,20 @@ function isLeadingInBlock(el: Element): boolean {
     return true;
 }
 
-/**
- * Every character that can survive `trim()` in a string CITATION_TEXT_RE can
- * match: digits and bracket/paren glyphs (alternative 1), the symbol markers
- * (alternative 2), and whitespace (trimmed away at the ends, fatal anywhere
- * else).
- */
+/** Every character a label without letters can hold, plus surrounding whitespace. */
 const CITATION_ALLOWED_TEXT_RE = /^[\s\d()[\]*†‡§¶]*$/;
 
 /**
- * `el.textContent`, or null as soon as a character appears that
- * CITATION_TEXT_RE could never match — such a character is not whitespace, so
- * it survives the trim and the regex is guaranteed to fail. Detection runs on
- * every <sup>/<sub>/<a>/<span> of every chapter, so a <span> wrapping a whole
- * paragraph is rejected without being flattened into a string first.
+ * `el.textContent`, or null as soon as it can no longer be a label. Detection
+ * runs on every <sup>/<sub>/<a>/<span> of every chapter, so a <span> wrapping
+ * a whole paragraph is rejected without being flattened into a string first.
  */
 function citationCandidateText(el: Element): string | null {
     let text = '';
     const visit = (node: Node): boolean => {
         if (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE) {
             const data = node.textContent || '';
-            if (!CITATION_ALLOWED_TEXT_RE.test(data)) return false;
+            if (!CITATION_ALLOWED_TEXT_RE.test(data) && data.trim().length > MAX_LABEL_LENGTH) return false;
             text += data;
             return true;
         }
@@ -109,34 +170,152 @@ function citationCandidateText(el: Element): string | null {
     return visit(el) ? text : null;
 }
 
+type FragmentLookup = (fragment: string) => Element | null;
+
+/**
+ * Resolves link fragments within one extraction run. Ids given as `<a name>`
+ * are indexed once, on first need: looking one up is a full scan, and a
+ * chapter can hold thousands of links.
+ */
+function createFragmentLookup(doc: Document): FragmentLookup {
+    let names: Map<string, Element> | undefined;
+    return (fragment) => {
+        let id = fragment;
+        try {
+            id = decodeURIComponent(fragment);
+        } catch {
+            // Not percent-encoded after all: use it as written.
+        }
+        const byId = doc.getElementById(id);
+        if (byId) return byId;
+        if (!names) {
+            names = new Map();
+            for (const a of doc.querySelectorAll('a[name]')) names.set(a.getAttribute('name') ?? '', a);
+        }
+        return names.get(id) ?? null;
+    };
+}
+
+/** The end of the text that precedes `el` in its block. */
+function textBefore(el: Element, length: number): string {
+    let text = '';
+    for (let from: Element | null = el; from && text.length < length; from = from.parentElement) {
+        if (from !== el && BLOCK_TAGS.has(from.tagName.toUpperCase())) break;
+        for (let node = from.previousSibling; node && text.length < length; node = node.previousSibling) {
+            text = (node.textContent || '') + text;
+        }
+    }
+    return text.slice(-length);
+}
+
+/**
+ * True when the sentence needs the number: "see chapter 4". A link whose id
+ * names a note is needed only where the sentence speaks of notes; after any
+ * other word ("in this chapter ⁴") it is a reference. So is a number after a
+ * colon ("he wrote in 1559:⁵") when the link leads to a note that links back.
+ */
+function namesPlace(el: Element, href: string, label: string, lookup: FragmentLookup): boolean {
+    if (PLACE_ID_RE.test(href)) return true;
+    const before = textBefore(el, POINTER_CONTEXT);
+    const id = href.slice(href.lastIndexOf('#') + 1);
+    if (NOTE_ID_RE.test(id) || FOOTNOTE_ID_RE.test(id)) return NOTE_POINTER_RE.test(before);
+    return PLACE_POINTER_RE.test(before)
+        || (CHAPTER_AND_VERSE_RE.test(before) && !linksToSameLabel(href, label, el, lookup));
+}
+
+/** True for a number set against the end of a sentence without a space, as only references to notes are. */
+function isGluedToSentence(el: Element): boolean {
+    const before = textBefore(el, POINTER_CONTEXT);
+    const isInSentence = before.length >= MIN_SENTENCE_LENGTH && SENTENCE_WORD_RE.test(before)
+        && (before.match(/\d+/g) ?? []).length <= MAX_SENTENCE_NUMBERS;
+    return (isInSentence || ENDED_SENTENCE_RE.test(before)) && !PLACE_POINTER_RE.test(`${before} `);
+}
+
+/** A link into a notes file ("notes.xhtml#x"), or to an id that names a note ("app2.xhtml#fn12"). */
+function isNoteHref(href: string): boolean {
+    return /notes|endnote|footnote/i.test(href) || (href.includes('#') && NOTE_ID_RE.test(href.slice(href.lastIndexOf('#') + 1)));
+}
+
+/** True for a number that opens a heading: the heading's own number, not a note's. */
+function opensHeading(el: Element): boolean {
+    return el.closest('h1, h2, h3, h4, h5, h6') !== null && isLeadingInBlock(el);
+}
+
+/**
+ * True when `href` lands, in this same document, on the same label carried by
+ * another link or superscript: the two ends of a note. This holds however the
+ * publisher spelled the link ("#n1" or "chapter3.xhtml#d12e40") and the label
+ * ("1", "1.", "[1]"). Neither end may be the number of a heading, which a
+ * contents list or a "see chapter 7" shares with the heading's own link.
+ */
+function linksToSameLabel(href: string, label: string, from: Element, lookup: FragmentLookup): boolean {
+    const hash = href.indexOf('#');
+    if (hash < 0 || hash === href.length - 1) return false;
+    const target = lookup(href.slice(hash + 1));
+    if (!target || target.contains(from) || from.contains(target) || opensHeading(from)) return false;
+    // The id may sit on the label, on an empty anchor before it, or on the
+    // block that opens with it: read the first text at or after the target.
+    const doc = target.ownerDocument;
+    const walker = doc.createTreeWalker(doc.documentElement, NodeFilter.SHOW_TEXT);
+    walker.currentNode = target;
+    let node = walker.nextNode();
+    while (node && !(node.textContent || '').trim()) node = walker.nextNode();
+    const holder = node?.parentElement?.closest('a[href], sup');
+    if (!holder || opensHeading(holder)) return false;
+    const bare = (text: string) => text.replace(/[^\p{L}\p{N}*†‡§¶]/gu, '');
+    return bare(holder.textContent || '') === bare(label);
+}
+
+/** True when a stylesheet lifts the element off the baseline. */
+function isRaised(el: Element, doc: Document): boolean {
+    try {
+        return doc.defaultView?.getComputedStyle(el).verticalAlign === 'super';
+    } catch {
+        return false;
+    }
+}
+
 /**
  * Classifies an inline element as a citation marker and captures its metadata.
- * Handles <sup>, <sub>, <a> with note-link semantics, and CSS-superscript <span>.
+ * Handles <sup>, <sub>, <a> with note-link semantics, and CSS superscripts.
  */
-function detectCitationMarkerElement(el: Element, cfiGenerator: (range: Range) => string | null, doc: Document): CitationDetection {
+function detectCitationMarkerElement(
+    el: Element,
+    cfiGenerator: (range: Range) => string | null,
+    doc: Document,
+    lookup: FragmentLookup,
+): CitationDetection {
     const tagName = el.tagName.toUpperCase();
     const candidate = citationCandidateText(el);
     if (candidate === null) return NO_CITATION;
     const text = candidate.trim();
 
-    if (!CITATION_TEXT_RE.test(text)) return NO_CITATION;
+    const isPlainLabel = CITATION_TEXT_RE.test(text);
+    if (!isPlainLabel && !LINKED_LABEL_RE.test(text)) return NO_CITATION;
 
     // Guard: skip if inside MathML (superscript numbers are exponents there)
     if (el.closest && el.closest('math, [role="math"], .MathJax, .MathJax_Preview')) return NO_CITATION;
 
-    const isNumeric = /^\[?\(?\d{1,3}\)?\]?$/.test(text);
+    const isNumeric = /\d/.test(text);
+
+    // The link may be the element itself, inside it, or around it.
+    const anchor = tagName === 'A' ? el : el.querySelector('a[href]') ?? el.closest('a[href]');
+    const href = anchor?.getAttribute('href') || '';
+    const isDeclaredNote = anchor?.getAttribute('epub:type') === 'noteref' || anchor?.getAttribute('role') === 'doc-noteref';
+
+    if (!isPlainLabel && !isDeclaredNote && !linksToSameLabel(href, text, el, lookup)) return NO_CITATION;
 
     let isSuper = tagName === 'SUP' || tagName === 'SUB';
     let fontSizeRatio: number | undefined;
 
     if (!isSuper) {
         if (tagName === 'A') {
-            // Anchor is a citation if it has note-link semantics
-            const href = el.getAttribute('href') || '';
-            const hasEpubType = el.getAttribute('epub:type') === 'noteref';
-            const hasRole = el.getAttribute('role') === 'doc-noteref';
-            const isNoteLink = href.startsWith('#') || /notes|endnote|footnote/i.test(href);
-            if (!hasEpubType && !hasRole && !isNoteLink) return NO_CITATION;
+            if (!isDeclaredNote && isNumeric && namesPlace(el, href, text, lookup) && !isRaised(el, doc)) return NO_CITATION;
+            // Anchor is a citation if it has note-link semantics, or is raised
+            // off the line. A linked symbol is never words to be read.
+            const isNoteLink = isDeclaredNote || !isPlainLabel || href.startsWith('#') || isNoteHref(href)
+                || (href.includes('#') && (!isNumeric || isGluedToSentence(el)));
+            if (!isNoteLink && !linksToSameLabel(href, text, el, lookup) && !isRaised(el, doc)) return NO_CITATION;
             isSuper = true;
         } else {
             // SPAN or other inline: need computed style to confirm superscript.
@@ -181,10 +360,6 @@ function detectCitationMarkerElement(el: Element, cfiGenerator: (range: Range) =
     const glued = prevSibling?.nodeType === Node.TEXT_NODE &&
         !/\s$/.test(prevSibling.textContent || '');
 
-    // Find target href from self or nearest child <a>
-    const anchor = tagName === 'A' ? el : el.querySelector('a');
-    const targetHref = anchor?.getAttribute('href') || undefined;
-
     return {
         isCitation: true,
         marker: {
@@ -195,7 +370,7 @@ function detectCitationMarkerElement(el: Element, cfiGenerator: (range: Range) =
             glued: !!glued,
             leading: isLeadingInBlock(el),
             fontSizeRatio,
-            targetHref,
+            targetHref: href || undefined,
         },
     };
 }
@@ -250,6 +425,7 @@ function createExtractionRun(
     const rawSentences: SentenceNode[] = [];
     const citationMarkers: CitationMarker[] = [];
     const doc = rootNode.ownerDocument || (rootNode as Document);
+    const lookup = createFragmentLookup(doc);
 
     // Default sanitization to true if not specified
     const sanitizationEnabled = options.sanitizationEnabled !== undefined ? options.sanitizationEnabled : true;
@@ -362,9 +538,9 @@ function createExtractionRun(
             }
 
             // Citation detection: capture marker metadata and suppress from spoken text.
-            // Handles <sup>, <sub>, <a> with note-link semantics, and CSS-superscript <span>.
+            // Handles <sup>, <sub>, <a> with note-link semantics, and CSS superscripts.
             if (tagName === 'SUP' || tagName === 'SUB' || tagName === 'A' || tagName === 'SPAN') {
-                const { isCitation, marker } = detectCitationMarkerElement(el, cfiGenerator, doc);
+                const { isCitation, marker } = detectCitationMarkerElement(el, cfiGenerator, doc, lookup);
                 if (isCitation) {
                     if (marker) citationMarkers.push(marker);
                     return; // suppress from spoken text

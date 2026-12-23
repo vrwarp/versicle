@@ -40,8 +40,8 @@ export interface ReferenceDetectionNode {
  * The deterministic hints (each -1 when absent). HINT A is the start of a
  * tail run of text enumerators; HINT B is the start of a trailing run of
  * groups that each open with a linked citation marker — a run the detector
- * did NOT decide locally because it begins before half the section, so the
- * model must say whether the section is all notes or merely linked verses.
+ * did NOT decide locally because nothing in the section refers to it and it
+ * begins before half the section, so the model must say whether the section is all notes or merely linked verses.
  */
 export interface ReferenceDetectionHints {
   enumeratorCandidate: number;
