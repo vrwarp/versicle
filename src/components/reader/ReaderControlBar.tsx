@@ -203,7 +203,14 @@ export const ReaderControlBar: React.FC = () => {
                 }
                 break;
             case 'note':
-                if (payload && currentBookId) {
+                if (currentBookId && selection?.annotationId && !payload?.trim()) {
+                    // Saving an EXISTING note with its text cleared removes the
+                    // note and keeps the highlight. (The empty payload used to
+                    // fall through the guard below, so the save did nothing.)
+                    update(selection.annotationId, { note: '', type: 'highlight' });
+                    showToast("Note removed", "success");
+                    dispatchCompass({ type: 'ACTION_COMMITTED' });
+                } else if (payload && currentBookId) {
                     if (selection?.annotationId) {
                         update(selection.annotationId, { note: payload, type: 'note' });
                     } else {
