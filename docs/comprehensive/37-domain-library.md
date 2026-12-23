@@ -467,11 +467,12 @@ Books stored by earlier builds are upgraded once per device by [metadataBackfill
 | What speaks for the image | What it must be |
 |---|---|
 | The package names the file itself | At least 48 px per side, any shape |
-| A page or a file name says "cover" | At least 150×200 px, width to height 0.4–1.1; a wider picture (up to 2.6) is provisional |
+| A page or a file name says "cover" | At least 150×200 px, width to height 0.4–1.1; a wider picture (up to 2.6), such as an opened-out jacket, is provisional |
 | It stands alone on the first page | At least 150×200 px, 0.4–1.1 |
 | Anything weaker | At least 200×300 px, 0.5–0.9 |
 
 - **Replacing a declared cover.** A declared cover under 60,000 pixels is provisional. It gives way only to an image from `referenced()` or `openingCover()` that is also marked as the cover and has the same proportions. A title page the guide calls the cover, and the first volume of a boxed set, never replace it.
+- **Replacing a wide cover.** A wide picture on a cover page is kept unless `conventional()` finds one of normal shape whose file name also calls it the cover. Pages further back may show the cover of another edition. Wide art on a title page the guide calls the cover is refused.
 - **Names.** Words such as `back`, `title`, `logo` or `map`, and a number next to a cover word (`cover_4`, `4e_couverture`, `cover_c4`), say that a picture is not the front. The Spanish `cubierta` and `portada` count alike; whichever comes first in the book is taken.
 - **Order on a page.** Pictures called the cover come first, then the others as they stand, then plain title art and logos, and SVGs after rasters.
 - **SVG.** A browser does not load the files an SVG links when it is shown as an image. A linked picture is therefore offered in place of its wrapper. If the SVG paints something itself, the picture must fill at least half of its width; otherwise it is a seal or a sticker, and the SVG is the cover.
@@ -527,7 +528,8 @@ The `id` for each section, TTS prep batch, and table image follows the conventio
 
 `buildStoredToc(publisherToc, mapping, bookTitle)` ([storedToc.ts](../../src/lib/epub/structure/storedToc.ts)) decides, after every chapter has been rendered, which table of contents a book is stored with. Import and reprocess share it.
 
-- **A publisher's TOC keeps its entries.** Only a junk label (`Chapter 7`, a bare number, a file name) takes the heading printed on its page, so that `Chapter 7` becomes `Chapter 7: The Long Road`. No rows are added or removed.
+- **A publisher's TOC keeps its entries.** Only a junk label (`Chapter 7`, a bare number, a file name) takes the heading printed on its page, so that `Chapter 7` becomes `Chapter 7: The Long Road`. A label that says nothing at all, such as a file name, is replaced even by a plain `Chapter One`. No rows are added or removed.
+- **One heading, one entry.** When several entries point into the same file, only the one that the heading belongs to takes it. A part that shares a page with its first chapter leaves the heading to the chapter.
 - **A book without a TOC** gets one built from its pages. Blank pages, plates and files that merely continue a chapter are left out, and chapters nest under their part, book or volume.
 - **Headings** are read by `findHeading` ([headings.ts](../../src/lib/epub/structure/headings.ts)) from tags, type size and chapter-title classes. The line under a number is its name only as an `h1`–`h3`, in clearly larger type, or with such a class. Section numbers (`1.1 Overview`), stock headings (`Learning Objectives`), dialogue, sentences and ornaments are refused; the entry then keeps its plain number.
 - **Running heads**, meaning the book title or a heading repeated through the book, are never used as labels. The single letters of an A–Z list are not junk labels.

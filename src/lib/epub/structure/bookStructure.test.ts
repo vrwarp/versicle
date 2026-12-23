@@ -128,6 +128,9 @@ describe('cover validation details', () => {
       const pages = { 'cover.xhtml': page('jacket-scan.png'), ...chapter };
       expect(await coverOf(pages, { 'jacket-scan.png': [880, 600], 'cover.png': [400, 600], ...map })).toBe('cover.png');
       expect(await coverOf(pages, { 'jacket-scan.png': [880, 600], ...map })).toBe('jacket-scan.png');
+      // Nor does the cover of another edition, on a page at the back.
+      const edition = { ...pages, 'ch2.xhtml': page('map.png', PROSE), 'original-cover.xhtml': page('p9.png') };
+      expect(await coverOf(edition, { 'jacket-scan.png': [880, 600], 'p9.png': [400, 600], ...map })).toBe('jacket-scan.png');
       // A portrait nobody calls the cover, such as the author's, does not replace it.
       expect(await coverOf(pages, { 'jacket-scan.png': [880, 600], 'p7.png': [400, 600], ...map })).toBe('jacket-scan.png');
     });

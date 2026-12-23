@@ -104,7 +104,8 @@ export interface CoverResolution extends CoverChoice {
  * A declared thumbnail is kept in hand while stages 2 and 3 look for a better
  * copy of it. The later ones never replace it: their evidence is weaker than
  * the package's word. A picture wider than a cover (an opened-out jacket) that
- * only a page calls the cover is kept in hand to the end.
+ * only a page calls the cover also gives way to a file named like a cover, but
+ * not to another page, which may show the cover of another edition.
  */
 export async function resolveStructureCover(
   structure: BookStructure,
@@ -116,8 +117,9 @@ export async function resolveStructureCover(
   const read = (c: CoverCandidate) => archive.readBlob(index.toZipPath(c.href), c.mediaType);
   const search = new CoverSearch(index, source, { landmarks: nav?.landmarks, identifiers });
   const marked = [() => search.declared(), () => search.referenced(), () => search.openingCover()];
+  const named = () => search.conventional();
   const guessed = [
-    () => search.conventional(),
+    named,
     () => search.coverPages(),
     () => search.likelyNames(),
     () => search.behindText(),
@@ -128,9 +130,10 @@ export async function resolveStructureCover(
   const rejected: CoverChoice['rejected'] = [];
   let pick: CoverChoice['pick'];
   for (const stage of [...marked, ...guessed]) {
-    const isFinal = !pick?.provisional || (pick.candidate.evidence === 'declared' && guessed.includes(stage));
-    if (pick && isFinal) break;
-    const found = await stage();
+    const isWide = pick?.provisional && pick.candidate.evidence !== 'declared';
+    if (pick && !(pick.provisional && marked.includes(stage)) && !(isWide && stage === named)) break;
+    const all = await stage();
+    const found = isWide && stage === named ? all.filter(({ reason }) => reason === 'named-image') : all;
     candidates.push(...found);
     const choice = await chooseCover(found, read, probe, pick);
     rejected.push(...choice.rejected);

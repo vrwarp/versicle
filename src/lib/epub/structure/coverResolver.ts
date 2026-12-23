@@ -1090,8 +1090,9 @@ export async function chooseCover(
     const { width, height } = probed;
     const pick: CoverPick = { candidate, blob, width, height };
     const fit = sizeFit(candidate.evidence, width, height);
-    // Wide art on what may only be the title page is just that.
-    if (fit === 'no' || (fit === 'provisional' && candidate.doubtful)) {
+    // Wide art on a title page the package calls the cover is just that.
+    const isTitleArt = fit === 'provisional' && candidate.doubtful && candidate.reason !== 'cover-document';
+    if (fit === 'no' || isTitleArt) {
       rejected.push({ candidate, why: 'implausible-size' });
       continue;
     }
