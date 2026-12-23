@@ -41,6 +41,26 @@ export interface ComposedSync {
   selection: SyncBackendSelection;
 }
 
+/** localStorage key: the account (uid) the active workspace id belongs to. */
+const ACTIVE_WORKSPACE_OWNER_KEY = 'versicle-active-workspace-owner';
+
+function readActiveWorkspaceOwner(): string | null {
+  try {
+    return localStorage.getItem(ACTIVE_WORKSPACE_OWNER_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeActiveWorkspaceOwner(uid: string | null): void {
+  try {
+    if (uid === null) localStorage.removeItem(ACTIVE_WORKSPACE_OWNER_KEY);
+    else localStorage.setItem(ACTIVE_WORKSPACE_OWNER_KEY, uid);
+  } catch {
+    // Without it the tie simply stays unowned (the pre-existing behaviour).
+  }
+}
+
 export function composeSyncOrchestrator(args: ComposeSyncArgs): ComposedSync {
   const selection: SyncBackendSelection =
     args.selection ?? { factory: (uid) => new FirestoreBackend(uid) };
@@ -59,6 +79,8 @@ export function composeSyncOrchestrator(args: ComposeSyncArgs): ComposedSync {
     syncState: {
       getActiveWorkspaceId: () => useSyncStore.getState().activeWorkspaceId,
       setActiveWorkspaceId: (id) => useSyncStore.getState().setActiveWorkspaceId(id),
+      getActiveWorkspaceOwner: readActiveWorkspaceOwner,
+      setActiveWorkspaceOwner: writeActiveWorkspaceOwner,
       setFirebaseEnabled: (enabled) => useSyncStore.getState().setFirebaseEnabled(enabled),
     },
     checkpoints: {

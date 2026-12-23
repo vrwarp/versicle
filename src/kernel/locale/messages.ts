@@ -124,6 +124,8 @@ export const messages = {
   'sync.saveRejected.maxRetries': 'Sync save failed: Max retries exceeded. Check connection.',
   'sync.persistenceUnavailable': 'Offline sync unavailable (persistence failed)',
   'sync.workspacePurged': 'Remote workspace data purged ({docs}, {blobs}).',
+  'sync.accountChanged':
+    'You signed in with a different account. Sync is paused: choose or create a library for this account in Settings, Sync & Cloud.',
   'sync.epochChanged':
     'Sync storage was rebuilt on another device. Reload the app to pick up the optimized library.',
   'sync.epochChanged.self':

@@ -139,7 +139,29 @@ export class SyncOrchestrator {
       // status/email mirrors ride the `auth` SyncEvent → wireSyncEvents).
       this.deps.syncState.setFirebaseEnabled(true);
 
-      const currentWorkspace = this.getActiveWorkspaceId();
+      let currentWorkspace = this.getActiveWorkspaceId();
+
+      // The saved library belongs to ANOTHER account (a different Google
+      // account signed in, or the Firebase project changed). Its id would
+      // resolve inside THIS account, and connecting would upload the first
+      // account's library into the second. Drop the tie and stop: nothing is
+      // provisioned or connected until the user picks a library for this
+      // account in Sync settings.
+      const owner = this.deps.syncState.getActiveWorkspaceOwner?.() ?? null;
+      if (currentWorkspace && owner && owner !== user.uid) {
+        logger.warn('Signed in with a different account than the active library belongs to; sync is paused until a library is chosen.');
+        this.provider.detach();
+        this.deps.syncState.setActiveWorkspaceId(null);
+        this.deps.syncState.setActiveWorkspaceOwner?.(null);
+        this.setStatus('disconnected');
+        this.deps.events.emit({ type: 'account-changed' });
+        return;
+      }
+      if (currentWorkspace) {
+        // Stamp (or adopt, for a tie saved before owners were recorded).
+        this.deps.syncState.setActiveWorkspaceOwner?.(user.uid);
+      }
+      currentWorkspace = this.getActiveWorkspaceId();
 
       // Smart Routing: Handle unassigned clients
       if (!currentWorkspace) {
@@ -415,7 +437,9 @@ export class SyncOrchestrator {
   async createWorkspace(name: string): Promise<string> {
     const user = this.getCurrentUser();
     if (!user) throw new Error('Must be signed in to create a workspace');
-    return this.workspaces.create(this.getBackend(user.uid), user.uid, name);
+    const workspaceId = await this.workspaces.create(this.getBackend(user.uid), user.uid, name);
+    this.deps.syncState.setActiveWorkspaceOwner?.(user.uid);
+    return workspaceId;
   }
 
   /**
@@ -440,6 +464,8 @@ export class SyncOrchestrator {
   async switchWorkspace(targetWorkspaceId: string): Promise<void> {
     const user = this.getCurrentUser();
     if (!user) throw new Error('Must be signed in to switch workspaces');
+    // Stamped up front: the switch commits by reloading the page.
+    this.deps.syncState.setActiveWorkspaceOwner?.(user.uid);
     return this.workspaces.switch(this.getBackend(user.uid), targetWorkspaceId);
   }
 

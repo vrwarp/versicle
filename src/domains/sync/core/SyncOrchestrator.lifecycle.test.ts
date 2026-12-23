@@ -328,6 +328,56 @@ describe('SyncOrchestrator — auth state changes', () => {
     );
   });
 
+  describe('regression: a saved library is only used by the account it belongs to', () => {
+    /** Harness whose sync state also remembers the library's owner. */
+    const withOwner = (owner: string | null) => {
+      let stored = owner;
+      const h = build({
+        backend: { listWorkspaces: async () => [] },
+        deps: {},
+      });
+      // The harness builds syncState inline; widen it through the orchestrator's deps.
+      const deps = (h.orchestrator as unknown as { deps: SyncOrchestratorDeps }).deps;
+      deps.syncState.getActiveWorkspaceOwner = () => stored;
+      deps.syncState.setActiveWorkspaceOwner = (uid) => {
+        stored = uid;
+      };
+      return { h, owner: () => stored };
+    };
+
+    it('drops the tie and connects NOTHING when a different account signs in', async () => {
+      const { h, owner } = withOwner('uid-first');
+
+      await h.signIn(user('uid-second'));
+
+      expect(h.orchestrator.getActiveWorkspaceId()).toBeNull();
+      expect(owner()).toBeNull();
+      expect(h.calls.some((c) => c.startsWith('connect:'))).toBe(false);
+      // Not even auto-provisioned: this device still holds the FIRST account's library.
+      expect(h.calls).not.toContain('createWorkspace:My Library');
+      expect(h.events).toContainEqual({ type: 'account-changed' });
+      expect(h.orchestrator.getStatus()).toBe('disconnected');
+    });
+
+    it('connects as usual for the same account', async () => {
+      const { h } = withOwner('uid-1');
+
+      await h.signIn(user('uid-1'));
+
+      expect(h.calls).toContain('connect:ws_1');
+      expect(h.events).not.toContainEqual({ type: 'account-changed' });
+    });
+
+    it('adopts a tie saved before owners were recorded', async () => {
+      const { h, owner } = withOwner(null);
+
+      await h.signIn(user('uid-1'));
+
+      expect(h.calls).toContain('connect:ws_1');
+      expect(owner()).toBe('uid-1');
+    });
+  });
+
   describe('regression: sign-in never starts a second library by mistake', () => {
     it('does NOT provision when the library list cannot be read from the server', async () => {
       const asked: unknown[] = [];

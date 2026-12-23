@@ -20,6 +20,15 @@ import type { SyncEventBus } from '../events';
 export interface SyncStatePort {
   getActiveWorkspaceId(): string | null;
   setActiveWorkspaceId(id: string | null): void;
+  /**
+   * The account (uid) the active workspace id belongs to. A workspace id
+   * means nothing outside the account it was made in: used with another
+   * account it names a path in THAT account, and connecting uploads this
+   * device's library there. Optional so narrow test ports stay valid; the
+   * composition root always provides it.
+   */
+  getActiveWorkspaceOwner?(): string | null;
+  setActiveWorkspaceOwner?(uid: string | null): void;
   /** Persisted enablement flag; stamped true on successful sign-in. */
   setFirebaseEnabled(enabled: boolean): void;
 }
