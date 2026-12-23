@@ -147,24 +147,23 @@ describe('initializeLocations without a saved registry', () => {
     expect(onReady).not.toHaveBeenCalled();
   });
 
-  it('does not report ready when the book closes between persist and ready', async () => {
-    getLocations.mockResolvedValue(null);
+  describe('regression: a failed save does not leave the book at 0%', () => {
+    it('reports ready before persisting, so percentages work even when storage is full', async () => {
+      getLocations.mockResolvedValue(null);
+      const calls: string[] = [];
+      saveLocations.mockImplementation(async () => {
+        calls.push('save');
+        throw new Error('QuotaExceededError');
+      });
+      const { book } = makeBook();
+      const onReady = vi.fn(() => calls.push('ready'));
 
-    const calls: string[] = [];
-    let current = true;
+      await initializeLocations({ book, bookId: 'b1', isCurrent: () => true, onReady });
+      await vi.waitFor(() => { expect(calls).toContain('save'); });
 
-    saveLocations.mockImplementation(async () => {
-      calls.push('saved');
-      current = false;
+      expect(calls).toEqual(['ready', 'save']);
+      expect(onReady).toHaveBeenCalledTimes(1);
     });
-
-    const { book } = makeBook();
-    const onReady = vi.fn();
-
-    await initializeLocations({ book, bookId: 'b1', isCurrent: () => current, onReady });
-    await vi.waitFor(() => { expect(calls).toContain('saved'); });
-
-    expect(onReady).not.toHaveBeenCalled();
   });
 
   /* A generation failure must be logged, never left as an unhandled rejection. */
