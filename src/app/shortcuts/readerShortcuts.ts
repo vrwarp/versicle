@@ -65,6 +65,23 @@ function ttsOwnsKeys(): boolean {
 }
 
 /**
+ * The next queue item in `direction` that playback would actually speak, or
+ * -1. Items content skipping has masked (`isSkipped`: tables, footnotes, …)
+ * are stepped over — jumping straight onto one played exactly what the
+ * setting says to leave out.
+ */
+function nearestSpokenIndex(
+  queue: ReadonlyArray<{ isSkipped?: boolean }>,
+  from: number,
+  direction: 1 | -1,
+): number {
+  for (let i = from + direction; i >= 0 && i < queue.length; i += direction) {
+    if (!queue[i].isSkipped) return i;
+  }
+  return -1;
+}
+
+/**
  * TTS playback keys — scope 'tts-active'. While playing|paused these win
  * the arrows from the reader scope (sentence jumps, not page turns);
  * in every other status the `when()` predicate stands down and the keys
@@ -78,8 +95,9 @@ export function useTtsPlaybackShortcuts({ play, pause, stop, jumpTo }: TtsPlayba
     when: ttsOwnsKeys,
     descriptionKey: 'shortcuts.tts.prevSentence',
     handler: () => {
-      const { currentIndex } = useTTSPlaybackStore.getState();
-      if (currentIndex > 0) jumpTo(currentIndex - 1);
+      const { currentIndex, queue } = useTTSPlaybackStore.getState();
+      const target = nearestSpokenIndex(queue, currentIndex, -1);
+      if (target !== -1) jumpTo(target);
     },
   });
   useShortcut({
@@ -90,7 +108,8 @@ export function useTtsPlaybackShortcuts({ play, pause, stop, jumpTo }: TtsPlayba
     descriptionKey: 'shortcuts.tts.nextSentence',
     handler: () => {
       const { currentIndex, queue } = useTTSPlaybackStore.getState();
-      if (currentIndex < queue.length - 1) jumpTo(currentIndex + 1);
+      const target = nearestSpokenIndex(queue, currentIndex, 1);
+      if (target !== -1) jumpTo(target);
     },
   });
   useShortcut({

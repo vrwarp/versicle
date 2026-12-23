@@ -63,6 +63,21 @@ describe('reader keyboard matrix (Phase 8 §E acceptance)', () => {
     },
   );
 
+  describe('regression: sentence keys step over items content skipping left out', () => {
+    it('jumps to the next and previous SPOKEN sentence', () => {
+      const queue = makeTTSQueue(6).map((item, i) => ({ ...item, isSkipped: i === 2 || i === 3 }));
+      seedStore(useTTSPlaybackStore, { status: 'playing', isPlaying: true, queue, currentIndex: 1 });
+      render(<Harness />);
+
+      fireEvent.keyDown(window, { key: 'ArrowRight' });
+      expect(jumpTo).toHaveBeenLastCalledWith(4);
+
+      seedStore(useTTSPlaybackStore, { status: 'playing', isPlaying: true, queue, currentIndex: 4 });
+      fireEvent.keyDown(window, { key: 'ArrowLeft' });
+      expect(jumpTo).toHaveBeenLastCalledWith(1);
+    });
+  });
+
   describe('regression: arrow keys follow the page progression in right-to-left books', () => {
     const RtlHarness: React.FC = () => {
       useReaderPageTurnShortcuts({ handlePrev, handleNext, direction: 'rtl' });
