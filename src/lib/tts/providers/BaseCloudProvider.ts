@@ -150,8 +150,15 @@ export abstract class BaseCloudProvider implements ITTSProvider {
           throw new Error("No audio returned from provider");
         }
 
-        // Write to permanent cache
-        await this.cache.put(cacheKey, await result.audio.arrayBuffer(), result.alignment);
+        // Write to permanent cache. The cache is an optimization: when the
+        // write fails (storage full), the audio that was just synthesized —
+        // and paid for — is still played rather than thrown away with the
+        // error.
+        try {
+          await this.cache.put(cacheKey, await result.audio.arrayBuffer(), result.alignment);
+        } catch (e) {
+          console.warn('Audio cache write failed; playing uncached', e);
+        }
 
         return result;
       } finally {

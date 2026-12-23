@@ -48,6 +48,22 @@ describe('BaseCloudProvider Request Registry', () => {
       vi.clearAllMocks();
   });
 
+  describe('regression: a failed cache write does not discard the synthesized audio', () => {
+    it('returns the audio when storage is full', async () => {
+      const result: SpeechSegment = { audio: new Blob(['audio'], { type: 'audio/mp3' }) };
+      provider.fetchAudioDataMock.mockResolvedValue(result);
+      mockGet.mockResolvedValue(undefined);
+      mockPut.mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError'));
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      await expect(provider.getOrFetchPublic('paid for', { voiceId: 'v1', speed: 1 })).resolves.toBe(result);
+
+      expect(provider.fetchAudioDataMock).toHaveBeenCalledTimes(1);
+      expect(provider.requestRegistrySize).toBe(0);
+      warn.mockRestore();
+    });
+  });
+
   it('should deduplicate concurrent requests for the same text', async () => {
     const text = 'concurrent test';
     const options: TTSOptions = { voiceId: 'v1', speed: 1.0 };
