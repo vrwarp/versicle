@@ -3,6 +3,9 @@ import { LexiconManager } from '../LexiconManager';
 import { LexiconService } from '@lib/tts/LexiconService';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { useLexiconStore } from '@store/useLexiconStore';
+import { LexiconCSV } from '@lib/tts/CsvUtils';
+import type { LexiconRule } from '~types/user-data';
 
 // Mock DB and other dependencies
 vi.mock('@lib/tts/LexiconService', () => {
@@ -10,6 +13,7 @@ vi.mock('@lib/tts/LexiconService', () => {
     getRules: vi.fn().mockResolvedValue([]),
     saveRule: vi.fn().mockResolvedValue(undefined),
     deleteRule: vi.fn().mockResolvedValue(undefined),
+    deleteRules: vi.fn().mockResolvedValue(undefined),
      
     applyLexicon: vi.fn((text, _rules) => text),
     getBibleLexiconPreference: vi.fn().mockResolvedValue('default'),
@@ -50,6 +54,9 @@ vi.mock('../../store/useReaderUIStore', () => ({
   useReaderUIStore: (selector: any) => selector({ currentBookId: 'book1' }),
 }));
 
+const mockConfirm = vi.hoisted(() => vi.fn().mockResolvedValue(true));
+vi.mock('../../ui/ConfirmDialog', () => ({ useConfirm: () => mockConfirm }));
+
 // Mock export
 vi.mock('@lib/export', () => ({
   exportFile: vi.fn(),
@@ -58,6 +65,33 @@ vi.mock('@lib/export', () => ({
 describe('LexiconManager', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  describe('regression: CSV import replaces only the rules the view shows', () => {
+    it('leaves built-in rules and other languages alone under a language filter', async () => {
+      const rule = (id: string, language: string): LexiconRule => ({
+        id, original: id, replacement: 'x', created: 0, order: 0, language,
+      });
+      useLexiconStore.setState({ rules: { 'en-1': rule('en-1', 'en'), 'zh-1': rule('zh-1', 'zh') } });
+      const service = LexiconService.getInstance() as unknown as {
+        getRules: ReturnType<typeof vi.fn>; deleteRules: ReturnType<typeof vi.fn>; saveRule: ReturnType<typeof vi.fn>;
+      };
+      // What the service's compiled set looks like: user rules of every
+      // language plus the shipped Bible rules.
+      service.getRules.mockResolvedValue([rule('en-1', 'en'), rule('zh-1', 'zh'), rule('bible-0', 'en')]);
+
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      const csv = LexiconCSV.generate([rule('new', 'en')]);
+      fireEvent.change(screen.getByTestId('lexicon-import-input'), {
+        target: { files: [new File([csv], 'rules.csv', { type: 'text/csv' })] },
+      });
+
+      await waitFor(() => expect(service.saveRule).toHaveBeenCalledTimes(1));
+      expect(mockConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({ params: { oldCount: 1, newCount: 1 } }),
+      );
+      expect(service.deleteRules).toHaveBeenCalledWith(['en-1']);
+    });
   });
 
   it('should populate test input when initialTerm is provided', async () => {
