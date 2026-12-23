@@ -13,6 +13,7 @@ import { useBookStore } from '@store/useLibraryStore';
 import { maintenanceService } from '@lib/MaintenanceService';
 import { backupService } from '@lib/BackupService';
 import { wipeAllData } from '@data/wipe';
+import { restoreWillUseNewCloudLibrary, runWithRestoreFork } from '@app/sync/restoreFork';
 import { exportReadingListToCSV, parseReadingListCSV } from '@lib/csv';
 import { exportFile } from '@lib/export';
 import { Button } from '@components/ui/Button';
@@ -290,17 +291,32 @@ const DataPanel: React.FC = () => {
   };
 
   const handleRestoreBackupFile = async (file: File) => {
-    if (!(await confirm({ titleKey: 'data.restoreBackup.title', bodyKey: 'data.restoreBackup.body', confirmKey: 'common.continue' }))) {
+    // With sync on the restored library goes into a new cloud library (the
+    // old one would undo the restore on the next sync) — say so up front.
+    let synced = false;
+    try {
+      synced = await restoreWillUseNewCloudLibrary();
+    } catch (error) {
+      logger.warn('Could not read sync state before restore', error);
+    }
+    const bodyKey = synced ? 'data.restoreBackup.bodySynced' : 'data.restoreBackup.body';
+    if (!(await confirm({ titleKey: 'data.restoreBackup.title', bodyKey, confirmKey: 'common.continue' }))) {
       return;
     }
 
     try {
       setBackupStatus('Starting restore...');
-      await backupService.restoreBackup(file, (percent, msg) => {
-        setBackupStatus(`Restore: ${percent}% - ${msg} `);
-      });
-      setBackupStatus('Restore complete! Reloading...');
-      setTimeout(() => window.location.reload(), 500);
+      const newCloudLibrary = await runWithRestoreFork(() =>
+        backupService.restoreBackup(file, (percent, msg) => {
+          setBackupStatus(`Restore: ${percent}% - ${msg} `);
+        }),
+      );
+      setBackupStatus(
+        newCloudLibrary
+          ? `Restore complete! Now syncing to a new cloud library, "${newCloudLibrary}". Reloading...`
+          : 'Restore complete! Reloading...',
+      );
+      setTimeout(() => window.location.reload(), newCloudLibrary ? 2500 : 500);
     } catch (error) {
       logger.error('Restore failed', error);
       setBackupStatus(`Restore failed: ${error instanceof Error ? error.message : 'Unknown error'} `);

@@ -4,6 +4,7 @@ import { FileSearch } from 'lucide-react';
 import { CheckpointService } from '@domains/sync/checkpoints/CheckpointService';
 import { CheckpointInspector, type DiffResult } from '@domains/sync/checkpoints/CheckpointInspector';
 import { stopSyncConnections } from '@app/sync/createSync';
+import { restoreWillUseNewCloudLibrary, runWithRestoreFork } from '@app/sync/restoreFork';
 import { CheckpointDiffView } from './CheckpointDiffView';
 import { backupService } from '@lib/BackupService';
 import type { SyncCheckpoint } from '~types/sync';
@@ -27,6 +28,7 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
     const [isRestoring, setIsRestoring] = useState(false);
     const [status, setStatus] = useState<string | null>(initialStatus);
     const [isRawRecoveryOpen, setIsRawRecoveryOpen] = useState(false);
+    const [usesNewCloudLibrary, setUsesNewCloudLibrary] = useState(false);
 
     const handleInspect = async (checkpoint: SyncCheckpoint) => {
         setStatus("Analyzing checkpoint...");
@@ -35,6 +37,9 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
             const diff = CheckpointInspector.diffCheckpoint(checkpoint.blob);
             setDiffData(diff);
             setInspectingCheckpoint(checkpoint);
+            // Worded into the confirmation; a failure to read sync state only
+            // costs the extra sentence (the restore itself re-checks).
+            restoreWillUseNewCloudLibrary().then(setUsesNewCloudLibrary, () => setUsesNewCloudLibrary(false));
             setStatus(null);
         } catch (error) {
             console.error(error);
@@ -49,9 +54,14 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
         setStatus("Restoring...");
         try {
             // pauseSync: injected handle that severs live cloud sync before the wipe.
-            await CheckpointService.restoreCheckpoint(inspectingCheckpoint.id, {
-                pauseSync: stopSyncConnections,
-            });
+            // With sync on, the restored library goes into a new cloud
+            // library — the current one would undo the restore on next sync.
+            const checkpointId = inspectingCheckpoint.id;
+            await runWithRestoreFork(() =>
+                CheckpointService.restoreCheckpoint(checkpointId, {
+                    pauseSync: stopSyncConnections,
+                }),
+            );
             setStatus("Restore complete. Reloading...");
             setTimeout(() => {
                 window.location.reload();
@@ -86,6 +96,7 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
                 onCancel={handleCancelInspect}
                 onBackup={handleBackup}
                 isRestoring={isRestoring}
+                usesNewCloudLibrary={usesNewCloudLibrary}
             />
         );
     }

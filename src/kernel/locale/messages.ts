@@ -167,6 +167,8 @@ export const messages = {
   'data.restoreBackup.title': 'Restore backup?',
   'data.restoreBackup.body':
     'Restoring a backup replaces the library on this device with what is in the backup. Books, notes and progress that are not in the backup will be removed. A checkpoint of your current library is saved first; you can return to it from Settings, Recovery. Continue?',
+  'data.restoreBackup.bodySynced':
+    'Restoring a backup replaces the library on this device with what is in the backup. Books, notes and progress that are not in the backup will be removed. Because cloud sync is on, the restored library goes into a NEW cloud library; your current one is left as it is, and your other devices keep using it until you switch them in Settings, Sync & Cloud. A checkpoint of your current library is saved first; you can return to it from Settings, Recovery. Continue?',
   'data.downloadRecovery.failed': 'Failed to download data.',
 
   // --- confirms/alerts: settings panels --------------------------------

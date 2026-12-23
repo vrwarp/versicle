@@ -30,7 +30,7 @@ import { uploadMissingState, type UploadMissingStateResult } from './uploadMissi
 import { readDocSchemaVersion, readUpdateSchemaVersion } from './quarantine';
 import { AuthSession, type AuthChangeCallback } from './AuthSession';
 import { ProviderConnection } from './ProviderConnection';
-import { WorkspaceService } from '../workspaces/WorkspaceService';
+import { WorkspaceService, type RestoreFork } from '../workspaces/WorkspaceService';
 import type { SyncBackendSelection, SyncOrchestratorConfig, SyncOrchestratorDeps } from './ports';
 
 const logger = createLogger('SyncOrchestrator');
@@ -386,6 +386,25 @@ export class SyncOrchestrator {
     const user = this.getCurrentUser();
     if (!user) throw new Error('Must be signed in to create a workspace');
     return this.workspaces.create(this.getBackend(user.uid), user.uid, name);
+  }
+
+  /**
+   * The cloud side of a restore: a fresh workspace for the restored library
+   * (WorkspaceService.prepareRestoreFork has the why).
+   *
+   * - `null` when no cloud library is in play (sync off, or none selected):
+   *   the restore proceeds exactly as it does without sync.
+   * - Rejects when a cloud library IS tied to this device but the new one
+   *   cannot be made (signed out, offline) — the caller must not restore,
+   *   or the next sync would undo it.
+   */
+  async prepareRestoreFork(name: string): Promise<RestoreFork | null> {
+    if (!this.deps.isEnabled() || !this.getActiveWorkspaceId()) return null;
+    const user = this.getCurrentUser();
+    if (!user) {
+      throw new Error('Cloud sync is on but you are not signed in. Sign in, or turn sync off, before restoring.');
+    }
+    return this.workspaces.prepareRestoreFork(this.getBackend(user.uid), user.uid, name);
   }
 
   async switchWorkspace(targetWorkspaceId: string): Promise<void> {

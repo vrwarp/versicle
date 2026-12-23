@@ -11,6 +11,8 @@ interface CheckpointDiffViewProps {
   onCancel: () => void;
   onBackup: () => void;
   isRestoring: boolean;
+  /** Sync is on: the restore goes into a new cloud library — say so. */
+  usesNewCloudLibrary?: boolean;
 }
 
 export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
@@ -18,6 +20,7 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
   onConfirm,
   onCancel,
   onBackup,
+  usesNewCloudLibrary = false,
   isRestoring
 }) => {
   const [expandedStores, setExpandedStores] = useState<Set<string>>(new Set());
@@ -99,6 +102,13 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
           <h3 className="text-lg font-semibold">Checkpoint Inspection</h3>
           <p className="text-sm text-muted-foreground">
             Review changes before restoring. This action will overwrite your current library.
+            {usesNewCloudLibrary && (
+              <>
+                {' '}Because cloud sync is on, the restored library goes into a new cloud library. Your
+                current one is left as it is, and your other devices keep using it until you switch them
+                in Sync &amp; Cloud.
+              </>
+            )}
           </p>
         </div>
 

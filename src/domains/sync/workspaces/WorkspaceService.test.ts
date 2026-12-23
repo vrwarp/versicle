@@ -219,6 +219,64 @@ describe('WorkspaceService.create', () => {
   });
 });
 
+describe('regression: a restore goes into a NEW workspace (the old one would undo it)', () => {
+  it('creates the workspace up front but switches nothing until activate()', async () => {
+    const h = makeHarness();
+    const created: unknown[] = [];
+    const backend = makeBackend({
+      createWorkspace: async (meta) => {
+        created.push(meta);
+      },
+    });
+
+    const fork = await h.service.prepareRestoreFork(backend, 'uid-42', 'Restored 2026-12-23');
+
+    expect(fork.workspaceId).toMatch(/^ws/);
+    expect(created).toEqual([
+      expect.objectContaining({ workspaceId: fork.workspaceId, name: 'Restored 2026-12-23', schemaVersion: SCHEMA_VERSION }),
+    ]);
+    expect(h.calls).toEqual([]);
+    expect(h.activeWorkspaceId()).toBe('ws_before');
+
+    fork.activate();
+
+    expect(h.calls).toEqual(['disconnect', `setActiveWorkspaceId:${fork.workspaceId}`]);
+    expect(h.activeWorkspaceId()).toBe(fork.workspaceId);
+  });
+
+  it('abandon() puts the old workspace back, retires the unused one and reconnects', async () => {
+    const h = makeHarness();
+    const tombstoned: string[] = [];
+    const backend = makeBackend({
+      tombstoneWorkspace: async (id) => {
+        tombstoned.push(id);
+      },
+    });
+    const fork = await h.service.prepareRestoreFork(backend, 'uid-42', 'Restored');
+    fork.activate();
+
+    await fork.abandon();
+
+    expect(h.activeWorkspaceId()).toBe('ws_before');
+    expect(tombstoned).toEqual([fork.workspaceId]);
+    expect(h.calls.at(-1)).toBe('reconnect:uid-42');
+  });
+
+  it('rejects, touching nothing, when the new workspace cannot be created (offline)', async () => {
+    const h = makeHarness();
+    const backend = makeBackend({
+      createWorkspace: async () => {
+        throw new Error('offline');
+      },
+    });
+
+    await expect(h.service.prepareRestoreFork(backend, 'uid-42', 'Restored')).rejects.toThrow('offline');
+
+    expect(h.calls).toEqual([]);
+    expect(h.activeWorkspaceId()).toBe('ws_before');
+  });
+});
+
 describe('WorkspaceService.switch — provider option plumbing', () => {
   it('falls back to a 2000ms provider debounce when no test override is armed', async () => {
     const h = makeHarness({ debounceOverrideMs: () => 0, maxUpdatesThreshold: () => 50 });

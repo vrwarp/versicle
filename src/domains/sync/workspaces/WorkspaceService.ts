@@ -46,6 +46,16 @@ export interface WorkspaceServiceDeps {
   reconnect: (uid: string) => Promise<void>;
 }
 
+/** A new workspace prepared for a restore — see {@link WorkspaceService.prepareRestoreFork}. */
+export interface RestoreFork {
+  workspaceId: string;
+  name: string;
+  /** Sever the live connection and tie this device to the new workspace. */
+  activate(): void;
+  /** Undo `activate()` and retire the unused workspace (the restore failed). */
+  abandon(): Promise<void>;
+}
+
 export class WorkspaceService {
   constructor(private readonly deps: WorkspaceServiceDeps) {}
 
@@ -75,6 +85,61 @@ export class WorkspaceService {
     await this.deps.reconnect(uid);
 
     return workspaceId;
+  }
+
+  /**
+   * Prepare a FRESH workspace for a restore (a backup or a checkpoint).
+   *
+   * Restoring an older snapshot into the workspace it came from does not
+   * hold: the restored items are the very CRDT items the cloud already
+   * marked deleted or overwrote, so the first sync re-applies those changes
+   * and the restore is silently undone. A new, empty workspace has no such
+   * history — the restored library becomes its source of truth, and the old
+   * workspace (which the other devices keep using) is left untouched.
+   *
+   * Two-phase so nothing is switched until the caller is committed to the
+   * restore, and a failed restore puts everything back:
+   *  - the workspace is created HERE, and a failure (offline) rejects before
+   *    anything destructive ran — the restore must not go ahead and then
+   *    quietly reconnect to the old workspace;
+   *  - `activate()` severs the live connection and points this device at the
+   *    new workspace (call it right before the restore);
+   *  - `abandon()` reverts the tie, retires the unused workspace and
+   *    reconnects (call it if the restore then fails).
+   */
+  async prepareRestoreFork(backend: SyncBackend, uid: string, name: string): Promise<RestoreFork> {
+    const previousWorkspaceId = this.deps.syncState.getActiveWorkspaceId();
+    const workspaceId = generateSecureId('ws');
+
+    await backend.createWorkspace({
+      workspaceId,
+      name,
+      createdAt: Date.now(),
+      schemaVersion: this.deps.currentSchemaVersion,
+    });
+    logger.info(`Created workspace for restore: ${name} (${workspaceId})`);
+
+    return {
+      workspaceId,
+      name,
+      activate: () => {
+        this.deps.disconnect();
+        this.deps.syncState.setActiveWorkspaceId(workspaceId);
+      },
+      abandon: async () => {
+        this.deps.syncState.setActiveWorkspaceId(previousWorkspaceId);
+        try {
+          await backend.tombstoneWorkspace(workspaceId);
+        } catch (e) {
+          logger.warn(`Could not retire the unused restore workspace ${workspaceId}`, e);
+        }
+        try {
+          await this.deps.reconnect(uid);
+        } catch (e) {
+          logger.warn('Could not reconnect after an abandoned restore', e);
+        }
+      },
+    };
   }
 
   /**
