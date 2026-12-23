@@ -52,3 +52,24 @@ export const getDeviceId = (): string => {
     cachedDeviceId = deviceId;
     return deviceId;
 };
+
+/**
+ * Give THIS install a fresh device ID, replacing the stored one.
+ *
+ * For the one case where the stored ID is known not to be this device's own:
+ * the app's data was copied here from another phone (Android backup or
+ * phone-to-phone transfer), so two devices would otherwise write their
+ * reading places under one ID and overwrite each other. The caller reloads
+ * afterwards — stores bound to the old ID at startup must be rebuilt.
+ */
+export const replaceDeviceId = (): string => {
+    const deviceId = generateDeviceId();
+    try {
+        localStorage.setItem(DEVICE_ID_KEY, deviceId);
+    } catch (e) {
+        logger.warn('Could not persist the replacement device ID', e);
+    }
+    cachedDeviceId = deviceId;
+    logger.info('Replaced device ID:', deviceId);
+    return deviceId;
+};

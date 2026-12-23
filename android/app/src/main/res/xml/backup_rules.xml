@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Auto Backup rules for Android 11 and lower (android:fullBackupContent).
+
+  Everything is backed up EXCEPT the device marker: it is what lets the app
+  tell "my own data" from "data copied here from another phone"
+  (src/app/boot/deviceCopyGuard.ts). If it travelled with the backup, a new
+  phone would keep the old phone's device id and the two would overwrite each
+  other's reading places.
+-->
+<full-backup-content>
+    <exclude domain="file" path="versicle-device-marker.txt" />
+</full-backup-content>
