@@ -22,17 +22,24 @@ import { useShortcut } from './useShortcut';
 export interface ReaderPageTurnHandlers {
   handlePrev: () => void;
   handleNext: () => void;
+  /**
+   * Reading direction. In a right-to-left book the page progression is
+   * mirrored, so ArrowLeft is "next" — the same way the on-screen edge
+   * buttons (PageTurnRails) already behave.
+   */
+  direction?: 'ltr' | 'rtl';
 }
 
 /** ArrowLeft/ArrowRight page turns — scope 'reader'. */
-export function useReaderPageTurnShortcuts({ handlePrev, handleNext }: ReaderPageTurnHandlers): void {
+export function useReaderPageTurnShortcuts({ handlePrev, handleNext, direction = 'ltr' }: ReaderPageTurnHandlers): void {
+  const isRtl = direction === 'rtl';
   useShortcut({
     id: 'reader.prevPage',
     key: 'ArrowLeft',
     scope: 'reader',
     preventDefault: true,
     descriptionKey: 'shortcuts.reader.prevPage',
-    handler: () => handlePrev(),
+    handler: () => (isRtl ? handleNext() : handlePrev()),
   });
   useShortcut({
     id: 'reader.nextPage',
@@ -40,7 +47,7 @@ export function useReaderPageTurnShortcuts({ handlePrev, handleNext }: ReaderPag
     scope: 'reader',
     preventDefault: true,
     descriptionKey: 'shortcuts.reader.nextPage',
-    handler: () => handleNext(),
+    handler: () => (isRtl ? handlePrev() : handleNext()),
   });
 }
 
