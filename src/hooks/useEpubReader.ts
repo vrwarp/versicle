@@ -23,7 +23,7 @@ import { useState, useEffect, useRef } from 'react';
 import type { Book, Contents, Rendition } from 'epubjs';
 import { bookContent } from '@data/repos/bookContent';
 import type { BookMetadata, NavigationItem } from '~types/book';
-import { EpubJsEngine, createEpubJsBook } from '@domains/reader/engine/EpubJsEngine';
+import { EpubJsEngine, createEpubJsBook, destroyEpubJsBook } from '@domains/reader/engine/EpubJsEngine';
 import type { ReaderEngine, EngineLocation } from '@domains/reader/engine/ReaderEngine';
 import { setActiveReaderEngine } from '@domains/reader/engine/activeEngineRegistry';
 import {
@@ -220,7 +220,7 @@ export function useEpubReader(
 
         // Cleanup previous instance
         if (bookRef.current) {
-          bookRef.current.destroy();
+          destroyEpubJsBook(bookRef.current);
         }
 
         const newBook = createEpubJsBook(fileData as ArrayBuffer);
@@ -446,7 +446,7 @@ export function useEpubReader(
           setActiveReaderEngine(null);
         }
         if (bookRef.current) {
-          bookRef.current.destroy();
+          destroyEpubJsBook(bookRef.current);
           bookRef.current = null;
         }
         renditionRef.current = null;

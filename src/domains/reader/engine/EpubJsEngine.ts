@@ -60,6 +60,27 @@ export function createEpubJsBook(data: ArrayBuffer | Blob | File): Book {
   return ePub(data as ArrayBuffer);
 }
 
+/**
+ * Destroy a book made by {@link createEpubJsBook}, releasing the blob URLs it
+ * created. Opening an archived book makes one `blob:` URL per image, font and
+ * stylesheet, and epub.js's own `destroy()` only forgets the list — it never
+ * revokes them — so every open of an illustrated book kept its whole asset
+ * set alive until the tab closed.
+ */
+export function destroyEpubJsBook(book: Book): void {
+  const resources = (book as unknown as { resources?: { replacementUrls?: unknown } }).resources;
+  const urls = Array.isArray(resources?.replacementUrls)
+    ? resources.replacementUrls.filter(
+        (url): url is string => typeof url === 'string' && url.startsWith('blob:'),
+      )
+    : [];
+  try {
+    book.destroy();
+  } finally {
+    for (const url of urls) URL.revokeObjectURL(url);
+  }
+}
+
 export interface EpubJsEngineDeps {
   book: Book;
   rendition: Rendition;

@@ -15,7 +15,7 @@ import type { Book, Contents, Rendition } from 'epubjs';
 import type { ReaderEngineEvent } from './ReaderEngine';
 import type { NavigationItem } from '~types/book';
 import { generateEpubCfi } from '@kernel/cfi';
-import { EpubJsEngine, createEpubJsBook } from './EpubJsEngine';
+import { EpubJsEngine, createEpubJsBook , destroyEpubJsBook } from './EpubJsEngine';
 
 const ePubFactory = vi.fn(() => ({ mocked: true }));
 vi.mock('epubjs', () => ({
@@ -1400,5 +1400,28 @@ describe('regression: anchorAt() tracks the sub-section inside one long chapter'
     expect(engine.anchorAt('c0.xhtml', at('#s2 + p'), ['s1'])).toBeNull();
     expect(engine.anchorAt('chap03.html', at('#s2 + p'), ['nope'])).toBeNull();
     expect(engine.anchorAt('chap03.html', at('#s2 + p'), [])).toBeNull();
+  });
+});
+
+describe('regression: closing a book releases the blob URLs epub.js made for it', () => {
+  it('revokes every blob: replacement URL after destroying the book, and only those', () => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const destroy = vi.fn();
+    const book = {
+      destroy,
+      resources: { replacementUrls: ['blob:http://x/1', 'data:image/png;base64,AAAA', undefined, 'blob:http://x/2'] },
+    };
+
+    destroyEpubJsBook(book as never);
+
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(revoke.mock.calls.map((c) => c[0])).toEqual(['blob:http://x/1', 'blob:http://x/2']);
+    revoke.mockRestore();
+  });
+
+  it('still destroys a book that never loaded its resources', () => {
+    const destroy = vi.fn();
+    expect(() => destroyEpubJsBook({ destroy } as never)).not.toThrow();
+    expect(destroy).toHaveBeenCalledTimes(1);
   });
 });
