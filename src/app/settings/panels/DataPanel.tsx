@@ -274,10 +274,15 @@ const DataPanel: React.FC = () => {
   const handleExportFull = async () => {
     try {
       setBackupStatus('Starting full backup...');
-      await backupService.createFullBackup((percent, msg) => {
+      const { omittedFiles } = await backupService.createFullBackup((percent, msg) => {
         setBackupStatus(`Backup: ${percent}% - ${msg} `);
       });
-      setTimeout(() => setBackupStatus('Full backup complete.'), 2000);
+      // A book whose file is offloaded or unreadable is in the backup as
+      // metadata only. Saying "complete" hid that until a restore.
+      const outcome = omittedFiles > 0
+        ? `Full backup saved, but ${omittedFiles} book file${omittedFiles === 1 ? ' was' : 's were'} not included (offloaded or missing).`
+        : 'Full backup complete.';
+      setTimeout(() => setBackupStatus(outcome), 2000);
     } catch (error) {
       logger.error('Export full failed', error);
       setBackupStatus('Full backup failed. Check console.');

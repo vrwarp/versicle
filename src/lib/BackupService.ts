@@ -153,7 +153,13 @@ export class BackupService {
     });
   }
 
-  async createFullBackup(onProgress?: (percent: number, message: string) => void): Promise<void> {
+  /**
+   * @returns how many of the library's books have NO file in the archive
+   *   (offloaded, missing or unreadable) — the caller must say so rather
+   *   than report an incomplete backup as complete.
+   */
+  async createFullBackup(onProgress?: (percent: number, message: string) => void): Promise<{ omittedFiles: number }> {
+    let omittedFiles = 0;
     onProgress?.(0, 'Preparing manifest...');
     const manifest = await this.generateManifest();
     const zip = new JSZip();
@@ -179,6 +185,7 @@ export class BackupService {
     for (const bookId of bookIds) {
       if (offloadedBookIds.has(bookId)) {
         logger.warn(`Skipping offloaded book ${bookId} in full backup`);
+        omittedFiles++;
         processed++;
         continue;
       }
@@ -189,9 +196,11 @@ export class BackupService {
           filesFolder.file(`${bookId}.epub`, fileData);
         } else {
           logger.error(`Missing file for book ${bookId}`);
+          omittedFiles++;
         }
       } catch (e) {
         logger.error(`Failed to export file for book ${bookId}`, e);
+        omittedFiles++;
       }
 
       processed++;
@@ -214,6 +223,7 @@ export class BackupService {
     });
 
     onProgress?.(100, 'Done!');
+    return { omittedFiles };
   }
 
   /**

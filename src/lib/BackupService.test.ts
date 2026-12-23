@@ -445,6 +445,24 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
     });
   });
 
+  describe('regression: a full backup reports the book files it left out', () => {
+    it('counts books whose file is missing or unreadable', async () => {
+      const booksMap = mockYDoc.getMap('library').get('books');
+      for (const id of ['ok', 'missing', 'broken']) booksMap.set(id, { bookId: id, title: id, author: 'A' });
+      vi.mocked(bookContent.listManifests).mockResolvedValue([]);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (bookContent.getBookFile as any).mockImplementation(async (id: string) => {
+        if (id === 'ok') return new ArrayBuffer(10);
+        if (id === 'broken') throw new Error('unreadable');
+        return undefined;
+      });
+
+      const { omittedFiles } = await service.createFullBackup();
+
+      expect(omittedFiles).toBe(2);
+    });
+  });
+
   describe('restoreBackup', () => {
     it('should restore from v2 light backup with Yjs snapshot', async () => {
       // Create a snapshot from test data using a separate doc
