@@ -55,6 +55,16 @@ import { createLogger } from '@lib/logger';
 
 const logger = createLogger('ReaderController');
 
+/**
+ * The http(s) URL of the link a click landed on, or null. Duck-typed: the
+ * target lives in the book iframe's realm, so `instanceof Element` is false.
+ */
+export function externalLinkHref(target: EventTarget | null): string | null {
+  const element = target as { closest?: (selector: string) => Element | null } | null;
+  const href = element?.closest?.('a[href]')?.getAttribute('href') ?? '';
+  return /^https?:\/\//i.test(href) ? href : null;
+}
+
 /** How long "Play from here" waits for the displayed chapter's queue to load. */
 const PLAY_FROM_HERE_QUEUE_WAIT_MS = 5000;
 
@@ -462,6 +472,16 @@ export function useReaderController(
       // Indexing is deferred until search is opened
     },
     onClick: (e: MouseEvent) => {
+      // External links. epub.js gives them target="_blank", which the book
+      // iframe's sandbox (no allow-popups, deliberately) drops — so tapping
+      // an https link did nothing. Open it from the app instead, leaving the
+      // sandbox as strict as it was.
+      const externalHref = externalLinkHref(e.target);
+      if (externalHref) {
+        e.preventDefault();
+        window.open(externalHref, '_blank', 'noopener,noreferrer');
+        return;
+      }
       const selection = e.view?.getSelection();
       if (!selection || selection.isCollapsed) {
         useReaderUIStore.getState().dispatchCompass({ type: 'OUTSIDE_TAP' });

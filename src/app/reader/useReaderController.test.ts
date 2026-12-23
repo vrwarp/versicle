@@ -236,3 +236,24 @@ describe('regression: Play from here works when audio is on another chapter', ()
     expect(fallback).toContain('setTimeout(stopWaiting, PLAY_FROM_HERE_QUEUE_WAIT_MS)');
   });
 });
+
+describe('regression: external links in a book open from the app', () => {
+  it('recognizes http(s) links, including from a child of the anchor', async () => {
+    const { externalLinkHref } = await import('./useReaderController');
+    document.body.innerHTML =
+      '<a id="ext" href="https://www.gutenberg.org/"><i id="inner">Gutenberg</i></a>' +
+      '<a id="internal" href="chapter2.xhtml#x">next</a><p id="plain">text</p>';
+    expect(externalLinkHref(document.getElementById('inner'))).toBe('https://www.gutenberg.org/');
+    expect(externalLinkHref(document.getElementById('ext'))).toBe('https://www.gutenberg.org/');
+    expect(externalLinkHref(document.getElementById('internal'))).toBeNull();
+    expect(externalLinkHref(document.getElementById('plain'))).toBeNull();
+    expect(externalLinkHref(null)).toBeNull();
+  });
+
+  it('is wired into the reader click handler before the tap-away dismissal', () => {
+    const start = CONTROLLER.indexOf('onClick: (e: MouseEvent) => {');
+    const block = CONTROLLER.slice(start, CONTROLLER.indexOf('onError:', start));
+    expect(block).toContain("window.open(externalHref, '_blank', 'noopener,noreferrer')");
+    expect(block.indexOf('window.open(')).toBeLessThan(block.indexOf('OUTSIDE_TAP'));
+  });
+});
