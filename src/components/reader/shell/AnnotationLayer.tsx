@@ -17,12 +17,24 @@ import {
   AUDIO_BOOKMARK_PENDING_CLASS,
 } from '@domains/reader/engine/highlightStyles';
 import { useAnnotationStore } from '@store/useAnnotationStore';
+import type { UserAnnotation } from '~types/user-data';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useCfiCoordinates } from '@hooks/useCfiCoordinates';
 import { createLogger } from '@lib/logger';
 import { AnnotationMarkerOverlay } from '../AnnotationMarkerOverlay';
 
 const logger = createLogger('AnnotationLayer');
+
+/**
+ * The store's CURRENT copy of a tapped annotation. A highlight's click
+ * handler is attached once and only re-attached when its colour or range
+ * changes, so the object it closed over goes stale as soon as the note text
+ * is edited: tapping then opened the old note, and saving wrote it back over
+ * the newer one.
+ */
+function latestAnnotation(captured: UserAnnotation): UserAnnotation {
+  return useAnnotationStore.getState().annotations[captured.id] ?? captured;
+}
 
 export interface AnnotationLayerProps {
   bookId: string | undefined;
@@ -132,7 +144,7 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
                   // debounced selection emit lands.
                   useReaderUIStore.getState().dispatchCompass({
                     type: 'AUDIO_BOOKMARK_TAPPED',
-                    annotation,
+                    annotation: latestAnnotation(annotation),
                   });
                 }, 50);
               },
@@ -157,7 +169,7 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
                 // tapped annotation as the payload.
                 useReaderUIStore.getState().dispatchCompass({
                   type: 'ANNOTATION_TAPPED',
-                  annotation,
+                  annotation: latestAnnotation(annotation),
                   x,
                   y,
                 });
