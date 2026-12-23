@@ -29,7 +29,11 @@ const logger = createLogger('YjsProvider');
 // as the pre-meta poison-pill tripwire), activeContext Y.Map husk pruning.
 // Fleet-safety reasoning documented on clearHusksAndRetireDualWrite in
 // src/app/migrations.ts.
-export const CURRENT_SCHEMA_VERSION = 9;
+// v10: reading-list finish date (`ReadingListEntry.finishedAt`) — the
+// backfill copies `lastUpdated` for entries already Read; pre-v10 clients
+// would drop the unknown field on their whole-entry rebuilds, so the bump
+// quarantines them (src/app/migrations.finishDates.ts).
+export const CURRENT_SCHEMA_VERSION = 10;
 
 // Singleton Y.Doc - Source of Truth for User Data. Constructed lazily on
 // first access instead of at module scope: importing this module (e.g. for

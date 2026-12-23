@@ -48,6 +48,9 @@ export const EditReadingListEntryDialog: React.FC<EditReadingListEntryDialogProp
             status,
             rating,
             lastUpdated: Date.now(),
+            // Marking a book Read by hand is a finish: date it once. Taking
+            // the mark away takes the date with it.
+            finishedAt: status === 'read' ? (entry.finishedAt ?? Date.now()) : undefined,
         };
         onSave(updatedEntry);
         onOpenChange(false);

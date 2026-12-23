@@ -40,6 +40,7 @@ import { CheckpointService } from '@domains/sync/checkpoints/CheckpointService';
 import { readDocSchemaVersion } from '@domains/sync/core/quarantine';
 import { canonicalizeChar, mergeCanonicalTimestamps } from '@domains/chinese/vocabulary/canonicalize';
 import { linkReadingListEntries } from './migrations.linkReadingList';
+import { backfillFinishDates } from './migrations.finishDates';
 import { AppError } from '~types/errors';
 import { createLogger } from '@lib/logger';
 
@@ -336,8 +337,12 @@ const LAST_DUAL_WRITTEN_SCHEMA_VERSION = 8;
  * a quarantining bump (pre-v8 clients drop unknown fields on whole-entry
  * rebuilds).
  *
- * v8 → v9: the terminal cleanup bump — husk clearing, dual-write
- * retirement, activeContext pruning (docblock above).
+ * v8 → v9: the cleanup bump — husk clearing, dual-write retirement,
+ * activeContext pruning (docblock above).
+ *
+ * v9 → v10: the reading-list finish date — see migrations.finishDates.ts
+ * for the backfill and why the new field needs a quarantining bump (the same
+ * reason `bookId` did at v8). A meta-only bump, like v9.
  */
 export const CRDT_MIGRATIONS: readonly CrdtMigration[] = [
   { from: 1, to: 2, migrate: pruneInvalidReadingSessions },
@@ -348,6 +353,7 @@ export const CRDT_MIGRATIONS: readonly CrdtMigration[] = [
   { from: 6, to: 7, migrate: canonicalizeVocabularyKeys },
   { from: 7, to: 8, migrate: linkReadingListEntries },
   { from: 8, to: 9, migrate: clearHusksAndRetireDualWrite },
+  { from: 9, to: 10, migrate: backfillFinishDates },
 ];
 
 // ─── The runner ──────────────────────────────────────────────────────────────

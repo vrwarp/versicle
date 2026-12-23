@@ -58,6 +58,9 @@ const ReadingListRow = React.memo(({ entry, isSelected, onToggleSelection, onEdi
             <td className="px-4 py-3 text-muted-foreground whitespace-nowrap">
                 {formatDate(entry.lastUpdated)}
             </td>
+            <td className="px-4 py-3 text-muted-foreground whitespace-nowrap">
+                {entry.finishedAt ? formatDate(entry.finishedAt) : <span className="text-muted-foreground">-</span>}
+            </td>
             <td className="px-4 py-3 text-right">
                 <div className="flex items-center justify-end gap-2">
                     <Button
@@ -289,7 +292,8 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
                                             { id: 'status', label: 'Status' },
                                             { id: 'percentage', label: 'Progress' },
                                             { id: 'rating', label: 'Rating' },
-                                            { id: 'lastUpdated', label: 'Last Read' }
+                                            { id: 'lastUpdated', label: 'Last Read' },
+                                            { id: 'finishedAt', label: 'Finished' }
                                         ].map((column) => (
                                             <th
                                                 key={column.id}

@@ -95,8 +95,11 @@ export function exportReadingListToCSV(entries: ReadingListEntry[]): string {
         }
 
         // toISOString() throws RangeError on an invalid (NaN) timestamp.
-        const dateRead = (shelf === 'read' && Number.isFinite(entry.lastUpdated) && entry.lastUpdated)
-            ? formatLocalDate(new Date(entry.lastUpdated))
+        // Date Read is the FINISH date; entries from before finish dates
+        // existed fall back to their last-read stamp.
+        const finished = entry.finishedAt ?? entry.lastUpdated;
+        const dateRead = (shelf === 'read' && Number.isFinite(finished) && finished)
+            ? formatLocalDate(new Date(finished))
             : '';
         const filename = entry.filename || '';
         const percentage = entry.percentage.toFixed(4);
@@ -211,6 +214,8 @@ export function parseReadingListCSV(csv: string): ReadingListEntry[] {
             isbn,
             percentage,
             lastUpdated: Number.isNaN(parsedDate) ? Date.now() : parsedDate,
+            // A Read row's Date Read is its finish date.
+            ...(status === 'read' && !Number.isNaN(parsedDate) ? { finishedAt: parsedDate } : {}),
             status,
             rating: Number.isNaN(parsedRating) ? undefined : parsedRating
         });

@@ -126,7 +126,7 @@ is an internal and may be rewritten at will.
 | Id | Contract | Home | Validation / versioning | Pinned by |
 | --- | --- | --- | --- | --- |
 | C1 | IndexedDB storage schema | `src/data/schema.ts` | zod rows in src/data/rows/; append-only versioned migration registry (DB v32) | `src/data/migrations.test.ts`, `src/data/connection.test.ts`, `src/data/__fixtures__/schema-fixtures.ts` |
-| C2 | CRDT document schema | `src/store/registry.ts`, `src/app/migrations.ts` | syncedKeys whitelist + merge-defaults hydration; coordinator chain at v9; doc-level quarantine on the meta map | `src/store/__tests__/crdt-contract/fixtures-manifest.test.ts`, `src/store/__tests__/crdt-contract/fixtures-hydration.test.ts`, `src/store/__tests__/crdt-contract/migrations.test.ts`, `src/test/fixtures/ydoc/manifest.json` |
+| C2 | CRDT document schema | `src/store/registry.ts`, `src/app/migrations.ts` | syncedKeys whitelist + merge-defaults hydration; coordinator chain at v10; doc-level quarantine on the meta map | `src/store/__tests__/crdt-contract/fixtures-manifest.test.ts`, `src/store/__tests__/crdt-contract/fixtures-hydration.test.ts`, `src/store/__tests__/crdt-contract/migrations.test.ts`, `src/test/fixtures/ydoc/manifest.json` |
 | C3 | Sync transport (SyncBackend) | `src/domains/sync/backend/SyncBackend.ts` | one behavioral spec, two transports (mock on every run, Firestore emulator gated); observe-mode zod on inbound docs | `src/lib/sync/syncBackendContract.ts`, `src/lib/sync/syncBackendContract.mock.test.ts`, `src/lib/sync/syncBackendContract.emulator.test.ts` |
 | C4 | TTS engine RPC | `src/lib/tts/engine/TtsEngine.ts`, `src/lib/tts/engine/WorkerTtsEngine.ts` | single monotonic PlaybackSnapshot{seq} channel; 23 parity scenarios × 2 transports | `src/lib/tts/engine/engineParityScenarios.ts`, `src/lib/tts/engine/engineParity.inprocess.test.ts`, `src/lib/tts/engine/engineParity.worker.test.ts` |
 | C5 | TTS provider plugin interface | `src/lib/tts/providers/types.ts`, `src/lib/tts/providers/registry.ts` | ProviderDescriptor registry (6 providers); reject-only play(), typed ProviderPlaybackError | `src/lib/tts/providers/describeProviderContract.ts` |
@@ -165,7 +165,7 @@ floor `coverage-baseline.json`, bundle budget `bundle-baseline.json`.
 
 ## 4. Persisted formats (the format-change chain)
 
-The CRDT document schema is at **v9** (`CURRENT_SCHEMA_VERSION`,
+The CRDT document schema is at **v10** (`CURRENT_SCHEMA_VERSION`,
 src/store/yjs-provider.ts). The coordinator chain (src/app/migrations.ts —
 checkpoint before, atomic transactional bump, loud-fail to SafeMode):
 
@@ -179,6 +179,7 @@ checkpoint before, atomic transactional bump, loud-fail to SafeMode):
 | v6 → v7 | `canonicalizeVocabularyKeys` |
 | v7 → v8 | `linkReadingListEntries` |
 | v8 → v9 | `clearHusksAndRetireDualWrite` |
+| v9 → v10 | `backfillFinishDates` |
 
 The IndexedDB schema (`EpubLibraryDB`) is at **v32** (`DB_VERSION`,
 src/data/schema.ts). Versioned registry steps past the v24 baseline
@@ -223,7 +224,7 @@ subsystem boot modules). Phases, in order:
 | 2 | `openDB` | open EpubLibraryDB through the versioned migration registry (v32) |
 | 3 | `startYjsPersistence` | y-idb persistence for the workspace Y.Doc (no module-scope boot) |
 | 4 | `whenHydrated` | IDB load + per-store hydration handles; static-metadata projection hydrates |
-| 5 | `migrations` | CRDT migration coordinator — checkpoint, transform, atomic bump (target v9) |
+| 5 | `migrations` | CRDT migration coordinator — checkpoint, transform, atomic bump (target v10) |
 | 6 | `syncInit` | sync orchestration (skipped while a migration awaits user confirmation) |
 | 7 | `deviceRegistration` | TTS engine init + device-mesh registration |
 | 8 | `backgroundTasks` | device heartbeat, Drive auto-scan, audio-cache eviction, re-ingest wave, social login |

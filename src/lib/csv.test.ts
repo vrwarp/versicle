@@ -93,6 +93,34 @@ describe('CSV Util', () => {
         });
     });
 
+    describe('regression: Date Read is the finish date, not the last-read date', () => {
+        it('exports finishedAt and reads it back, leaving lastUpdated out of it', () => {
+            const finishedAt = new Date(2024, 0, 15, 12).getTime();
+            const reopened = new Date(2025, 5, 1, 12).getTime();
+            const csv = exportReadingListToCSV([
+                { filename: 'a.epub', title: 'A', author: 'B', percentage: 0.02, lastUpdated: reopened, finishedAt, status: 'read' },
+            ]);
+            expect(csv).toContain('2024-01-15');
+            expect(csv).not.toContain('2025-06-01');
+
+            const [entry] = parseReadingListCSV(csv);
+            const back = new Date(entry.finishedAt!);
+            expect([back.getFullYear(), back.getMonth(), back.getDate()]).toEqual([2024, 0, 15]);
+        });
+
+        it('falls back to lastUpdated for a Read entry from before finish dates existed', () => {
+            const csv = exportReadingListToCSV([
+                { filename: 'a.epub', title: 'A', author: 'B', percentage: 1, lastUpdated: new Date(2023, 2, 3, 12).getTime(), status: 'read' },
+            ]);
+            expect(csv).toContain('2023-03-03');
+        });
+
+        it('gives no finish date to a row that is not Read', () => {
+            const [entry] = parseReadingListCSV('Title,Author,Exclusive Shelf,Date Read\nA,B,currently-reading,2024-01-15');
+            expect(entry.finishedAt).toBeUndefined();
+        });
+    });
+
     describe('regression: unparseable numeric/date cells never produce NaN', () => {
         const header = 'Title,Author,ISBN,My Rating,Exclusive Shelf,Date Read,Filename,Percentage';
 

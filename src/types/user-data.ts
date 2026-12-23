@@ -254,8 +254,19 @@ export interface ReadingListEntry {
   isbn?: string;
   /** Reading progress as a percentage (0.0 to 1.0). */
   percentage: number;
-  /** Timestamp when the entry was last updated. */
+  /** Timestamp when the entry was last updated — the "Last Read" date; it keeps moving. */
   lastUpdated: number;
+  /**
+   * When the book was FINISHED. Set once — when the reader reads through to
+   * the end, marks the book Read by hand, or imports a Date Read — and then
+   * left alone: reopening a finished book moves `lastUpdated`, not this.
+   * Its presence is also what makes a Read status stick (a "Read" without
+   * it is provisional: a jump to the last page that may be undone).
+   * OPTIONAL: born at CRDT v10 (`src/app/migrations.finishDates.ts`
+   * backfills it from `lastUpdated` for entries already Read; the bump
+   * quarantines older clients, whose whole-entry rebuilds would drop it).
+   */
+  finishedAt?: number;
   /** Reading status derived from percentage or set by user. */
   status?: 'read' | 'currently-reading' | 'to-read';
   /** User rating (1-5). */

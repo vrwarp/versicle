@@ -75,6 +75,8 @@ const sameCfiRanges = (a: string[], b: string[]): boolean =>
  */
 /** Progress beyond which the mirror counts a book as read. */
 const READ_THRESHOLD = 0.98;
+/** The largest step into the end that still counts as reading there (a short book's last page turn). */
+const FINISHING_STEP_MAX = 0.25;
 
 function syncReadingListEntry(bookId: string, percentage: number, now: number): void {
     const book = useBookStore.getState().books?.[bookId];
@@ -92,12 +94,23 @@ function syncReadingListEntry(bookId: string, percentage: number, now: number): 
     // instead of rebuilding it from the book: a rebuild erased them on the
     // next page turn.
     const finished = percentage > READ_THRESHOLD;
-    // A "Read" the user set by hand (the entry says read while its progress
-    // is short of the end) sticks. One this mirror derived from reaching the
-    // end does not: flipping to the last page and back must not leave a
-    // half-read book marked Read.
+    // A finish is REAL — and gets a finish date — when the reader CROSSES
+    // into the end by reading: the previous position was short of it and
+    // within a page-turn's reach, not a jump there from the middle of the
+    // book. A jump still shows Read while the last page is open, but without
+    // a finish date, so going back un-marks it: a peek at the ending must
+    // not mark a book Read for good.
+    const previous = existing?.percentage;
+    const arrivedByReading =
+        previous !== undefined && previous <= READ_THRESHOLD && percentage - previous <= FINISHING_STEP_MAX;
+    const finishedAt = existing?.finishedAt ?? (finished && arrivedByReading ? now : undefined);
+    // A Read with a finish date sticks, however the reader moves afterwards
+    // (reopening a finished book at page one keeps both the mark and the
+    // date). So does one set by hand before finish dates existed (read while
+    // short of the end).
     const markedReadByHand = existing?.status === 'read' && existing.percentage <= READ_THRESHOLD;
-    const status = finished || markedReadByHand ? 'read' : 'currently-reading';
+    const status = finished || finishedAt !== undefined || markedReadByHand ? 'read' : 'currently-reading';
+
     const next: ReadingListEntry = {
         ...existing,
         filename: book.sourceFilename,
@@ -107,7 +120,8 @@ function syncReadingListEntry(bookId: string, percentage: number, now: number): 
         percentage,
         lastUpdated: now,
         status,
-        rating: existing?.rating ?? book.rating
+        rating: existing?.rating ?? book.rating,
+        ...(finishedAt !== undefined ? { finishedAt } : {}),
     };
 
     if (
@@ -120,6 +134,7 @@ function syncReadingListEntry(bookId: string, percentage: number, now: number): 
         existing.author === next.author &&
         existing.status === next.status &&
         existing.rating === next.rating &&
+        existing.finishedAt === next.finishedAt &&
         Math.round(existing.percentage * PERCENTAGE_COMPARE_SCALE) ===
             Math.round(next.percentage * PERCENTAGE_COMPARE_SCALE)
     ) {

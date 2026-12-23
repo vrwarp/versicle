@@ -749,7 +749,14 @@ describe('useReadingStateStore - Per-Device Progress', () => {
                     } as never
                 }
             });
+            (globalThis as { __rl?: unknown }).__rl = useReadingListStore;
             return () => useReadingListStore.getState().entries['kept.epub'];
+        };
+        /** Ages the stored stamp so the next write is observably newer. */
+        const useReadingListStore_setStale = () => {
+            const store = (globalThis as { __rl?: typeof import('./useReadingListStore').useReadingListStore }).__rl!;
+            const current = store.getState().entries['kept.epub'];
+            store.setState({ entries: { 'kept.epub': { ...current, lastUpdated: 1 } } });
         };
         const turnPageTo = (percentage: number) =>
             useReadingStateStore.getState().updateReadingSession('kept', `epubcfi(/6/${Math.round(percentage * 100)})`, percentage, []);
@@ -760,12 +767,27 @@ describe('useReadingStateStore - Per-Device Progress', () => {
             expect(entry()).toMatchObject({ isbn: '9780141439518', title: 'My Title', author: 'My Author', percentage: 0.4 });
         });
 
-        it('un-marks an automatic Read when the reader goes back from the last page', async () => {
+        it('un-marks a Read that came from JUMPING to the last page, and dates nothing', async () => {
             const entry = await seed({});
-            turnPageTo(0.99);
+            turnPageTo(0.99); // from 30%: a peek, not a finish
             expect(entry().status).toBe('read');
+            expect(entry().finishedAt).toBeUndefined();
             turnPageTo(0.3);
             expect(entry().status).toBe('currently-reading');
+        });
+
+        it('dates a finish reached by reading, and keeps mark and date when the book is reopened', async () => {
+            const entry = await seed({ percentage: 0.95 });
+            turnPageTo(0.99);
+            const finishedAt = entry().finishedAt;
+            expect(entry().status).toBe('read');
+            expect(finishedAt).toBeTypeOf('number');
+
+            // Reopen at the start and read on: Last Read moves, the finish stays.
+            useReadingListStore_setStale();
+            turnPageTo(0.02);
+            expect(entry()).toMatchObject({ status: 'read', finishedAt, percentage: 0.02 });
+            expect(entry().lastUpdated).toBeGreaterThan(1);
         });
 
         it('still keeps a Read the user set by hand', async () => {
