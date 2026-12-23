@@ -7,6 +7,7 @@ import { ExpirationPlugin } from 'workbox-expiration'
 import type { WorkboxPlugin } from 'workbox-core/types'
 import { createCoverResponse } from '@data/sw-contract';
 import { parseCoverPath } from '@data/covers';
+import { servedFromDevice } from '@app/update/appShell';
 
 declare const self: ServiceWorkerGlobalScope
 
@@ -45,7 +46,31 @@ if (isCapacitor) {
 }
 clientsClaim()
 
-precacheAndRoute(self.__WB_MANIFEST)
+/**
+ * The app shell (js/css/html) is precached on the web, where it is what makes
+ * the app start offline.
+ *
+ * In the native app the same files are already on the device, and the app
+ * shell decides which copy is served: the APK's, or a web build downloaded
+ * over the air (src/app/update). A precache would be a third copy that
+ * answers first and does not know the other two changed, so the page that
+ * runs after an update would be the previous build. There the files are left
+ * to the app shell, and the precache an earlier service worker filled is
+ * dropped.
+ */
+const appShell = self.__WB_MANIFEST
+
+if (servedFromDevice(self.location)) {
+  self.addEventListener('activate', (event) => {
+    event.waitUntil(
+      caches.keys().then((names) =>
+        Promise.all(names.filter((name) => name.startsWith('workbox-precache')).map((name) => caches.delete(name))),
+      ),
+    )
+  })
+} else {
+  precacheAndRoute(appShell)
+}
 
 /**
  * Never let a CacheFirst route store the SPA app shell.

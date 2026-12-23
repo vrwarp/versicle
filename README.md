@@ -154,6 +154,30 @@ tracking pixels) and additionally blocked by the strict `img-src` — book
 covers and embedded EPUB resources are unaffected (they are local
 blob/data URLs).
 
+#### Over-the-air updates for the Android app
+
+The Android app carries its own copy of the web app, but it can also download a newer
+web build that the hosted site publishes, so most changes reach an installed app
+without a new APK (native code still needs one). Every deploy from `main` packages the
+build and signs it; the app asks before downloading, and only runs a build whose
+signature matches the public key it was built with.
+
+Setting it up takes four steps:
+
+1. Generate a key pair:
+   ```bash
+   openssl genrsa -out ota-private.pem 2048
+   openssl rsa -in ota-private.pem -pubout -out ota-public.pem
+   ```
+2. Save the private key as the repository secret `OTA_SIGNING_PRIVATE_KEY`.
+3. Put the public key, on one line, in `publicKey` in `src/app/update/ota.config.json`.
+4. Merge to `main`, then build an APK from a clean checkout of `main` and install it by
+   hand once.
+
+How it works, how to check that it does, and how to change the key are in
+[docs/comprehensive/62-capacitor-native.md](docs/comprehensive/62-capacitor-native.md),
+section 6.8.
+
 ### Testing
 
 **`TESTING.md` is the canonical testing document** — all commands below and

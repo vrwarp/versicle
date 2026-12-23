@@ -223,11 +223,15 @@ The six known provider types and their data classifications in the registry:
 | `drive` | `binary-asset` | `oauth` | null (unbounded) |
 | `google-oauth` | `auth` | `oauth` | null |
 | `firebase` | `book-derived` | `oauth` | null |
+| `app-updates` | `remote-code` | `none` | 30 000 |
 
-Notice that `remote-code` appears in the `EgressDataClass` union but has no entry in the
-live registry. This is intentional: Phase 5a vendored `onnxruntime` into
-`/public/piper/` as same-origin assets, eliminating the `cdnjs.cloudflare.com`
-`importScripts` that the privacy report flagged as a supply-chain injection vector.
+Notice that `remote-code` has a single entry in the live registry, `app-updates`: the
+Android app's own web build, downloaded over the air and run only when its signature
+verifies against the key built into the APK
+([Capacitor native §6.8](62-capacitor-native.md)). No third-party code is fetched: Phase 5a
+vendored `onnxruntime` into `/public/piper/` as same-origin assets, eliminating the
+`cdnjs.cloudflare.com` `importScripts` that the privacy report flagged as a supply-chain
+injection vector.
 
 ---
 

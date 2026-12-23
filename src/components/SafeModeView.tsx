@@ -8,6 +8,8 @@ interface SafeModeViewProps {
   onReset: () => void;
   /** Callback to retry initialization. */
   onRetry: () => void;
+  /** Further ways out, shown under the buttons. */
+  children?: React.ReactNode;
 }
 
 /**
@@ -17,7 +19,7 @@ interface SafeModeViewProps {
  * @param props - Component props.
  * @returns The Safe Mode UI.
  */
-export const SafeModeView: React.FC<SafeModeViewProps> = ({ error, onReset, onRetry }) => {
+export const SafeModeView: React.FC<SafeModeViewProps> = ({ error, onReset, onRetry, children }) => {
   return (
     <div className="flex flex-col items-center justify-center min-h-screen bg-background text-foreground p-6 text-center">
       <h1 className="text-3xl font-bold text-destructive mb-4">Safe Mode</h1>
@@ -44,6 +46,7 @@ export const SafeModeView: React.FC<SafeModeViewProps> = ({ error, onReset, onRe
           Reset Database (Data Loss)
         </Button>
       </div>
+      {children}
     </div>
   );
 };

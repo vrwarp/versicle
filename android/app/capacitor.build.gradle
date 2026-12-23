@@ -15,6 +15,7 @@ dependencies {
     implementation project(':capacitor-filesystem')
     implementation project(':capacitor-share')
     implementation project(':capawesome-team-capacitor-android-battery-optimization')
+    implementation project(':capawesome-capacitor-live-update')
     implementation project(':capgo-capacitor-social-login')
     implementation project(':jofr-capacitor-media-session')
 

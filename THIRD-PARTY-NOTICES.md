@@ -182,7 +182,7 @@ From `third-party/inventory.json` (authoritative for provenance and modification
 
 ## Bundled npm packages (production dependency tree)
 
-578 packages, grouped by license. The private
+580 packages, grouped by license. The private
 vendored forks `zustand-middleware-yjs` and `y-idb` (both MIT) are
 excluded from the scan and recorded in the inventory section above.
 
@@ -321,7 +321,7 @@ excluded from the scan and recorded in the inventory section above.
 
 ### GPL-3.0-or-later (1)
 
-- `@jofr/capacitor-media-session@4.1.0` — Copyright Jonas — <https://github.com/jofr/capacitor-media-session>
+- `@jofr/capacitor-media-session@4.2.0` — Copyright Jonas — <https://github.com/jofr/capacitor-media-session>
 
 ### ISC (32)
 
@@ -358,7 +358,7 @@ excluded from the scan and recorded in the inventory section above.
 - `yaml@2.9.0` — Copyright Eemeli Aro <eemeli@gmail.com> — <https://github.com/eemeli/yaml>
 - `yargs-parser@21.1.1` — Copyright (c) 2016, Contributors — <https://github.com/yargs/yargs-parser>
 
-### MIT (444)
+### MIT (446)
 
 - `@alloc/quick-lru@5.2.0` — Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com) — <https://github.com/sindresorhus/quick-lru>
 - `@apideck/better-ajv-errors@0.3.6` — Copyright (c) 2021 Apideck — <https://github.com/apideck-libraries/better-ajv-errors>
@@ -460,6 +460,7 @@ excluded from the scan and recorded in the inventory section above.
 - `@capacitor/filesystem@7.1.6` — Copyright (c) 2025 Ionic — <https://github.com/ionic-team/capacitor-filesystem>
 - `@capacitor/share@7.0.3` — Copyright 2020-present Ionic. https://ionic.io — <https://github.com/ionic-team/capacitor-plugins>
 - `@capawesome-team/capacitor-android-battery-optimization@7.0.0` — Copyright (c) 2022 Robin Genz — <https://github.com/capawesome-team/capacitor-plugins>
+- `@capawesome/capacitor-live-update@7.5.2` — Copyright (c) 2022 Robin Genz — <https://github.com/capawesome-team/capacitor-plugins>
 - `@esbuild/linux-x64@0.27.2` — <https://github.com/evanw/esbuild>
 - `@floating-ui/core@1.7.3` — Copyright (c) 2021-present Floating UI contributors — <https://github.com/floating-ui/floating-ui>
 - `@floating-ui/dom@1.7.4` — Copyright (c) 2021-present Floating UI contributors — <https://github.com/floating-ui/floating-ui>
@@ -523,6 +524,7 @@ excluded from the scan and recorded in the inventory section above.
 - `@tailwindcss/oxide-linux-x64-musl@4.1.18` — Copyright (c) Tailwind Labs, Inc. — <https://github.com/tailwindlabs/tailwindcss>
 - `@tailwindcss/oxide@4.1.18` — Copyright (c) Tailwind Labs, Inc. — <https://github.com/tailwindlabs/tailwindcss>
 - `@tailwindcss/postcss@4.1.18` — Copyright (c) Tailwind Labs, Inc. — <https://github.com/tailwindlabs/tailwindcss>
+- `@ternlight/mini@0.1.0` — Copyright (c) 2026 Wenshu Tang — <https://github.com/soycaporal/ternlight>
 - `@types/babel__core@7.20.5` — <https://github.com/DefinitelyTyped/DefinitelyTyped>
 - `@types/babel__generator@7.27.0` — <https://github.com/DefinitelyTyped/DefinitelyTyped>
 - `@types/babel__template@7.4.4` — <https://github.com/DefinitelyTyped/DefinitelyTyped>

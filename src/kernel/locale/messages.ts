@@ -89,6 +89,7 @@ export const messages = {
   'common.delete': 'Delete',
   'common.continue': 'Continue',
   'common.reload': 'Reload',
+  'common.download': 'Download',
   'common.open': 'Open',
   'common.undo': 'Undo',
   'common.reconnect': 'Reconnect',
@@ -137,6 +138,15 @@ export const messages = {
 
   // --- PWA shell ---------------------------------------------------------
   'app.updateReady': 'A new version of Versicle is ready.',
+  // Android over-the-air updates (src/app/update)
+  'app.updateAvailable': 'A new version of Versicle is available ({size}).',
+  'app.updateDownloading': 'Downloading the new version…',
+  'app.updateDownloadFailed': 'The new version could not be downloaded. It will be offered again later.',
+  'app.updateRevert.title': 'Go back to the installed version?',
+  'app.updateRevert.body':
+    'Versicle will reload into the version it was installed with, which is older than the one running now. If the newer version already changed how your library is stored, the older one may not be able to open it until another update arrives. The version you are leaving will not be offered again.',
+  'app.updateRevert.confirm': 'Go back',
+  'app.updateRevert.failed': 'Could not go back to the installed version.',
   'app.swDegraded':
     'Offline features are unavailable in this session — book covers may not display. Reload to retry.',
   'tts.mediaSessionUnavailable':

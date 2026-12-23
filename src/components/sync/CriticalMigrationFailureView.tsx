@@ -8,6 +8,8 @@ const logger = createLogger('CriticalMigrationFailure');
 
 interface CriticalMigrationFailureViewProps {
     backupId?: number;
+    /** Further ways out, shown under the restore action. */
+    children?: React.ReactNode;
 }
 
 /**
@@ -15,7 +17,7 @@ interface CriticalMigrationFailureViewProps {
  * indicating the downloaded remote state is incompatible with the current UI,
  * and by App.tsx when the boot-time CRDT migration throws a MigrationError.
  */
-export const CriticalMigrationFailureView: React.FC<CriticalMigrationFailureViewProps> = ({ backupId }) => {
+export const CriticalMigrationFailureView: React.FC<CriticalMigrationFailureViewProps> = ({ backupId, children }) => {
     const [isRollingBack, setIsRollingBack] = React.useState(false);
 
     const handleRollback = async () => {
@@ -65,6 +67,7 @@ export const CriticalMigrationFailureView: React.FC<CriticalMigrationFailureView
                 <p className="text-xs text-muted-foreground">
                     This will restore your data to the state before the workspace switch.
                 </p>
+                {children}
             </div>
         </div>
     );
