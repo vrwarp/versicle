@@ -24,3 +24,12 @@ describe('copyAnnotationAsMarkdown', () => {
     expect(writeText).toHaveBeenCalledWith('> line one\n> line two\n> line three');
   });
 });
+
+describe('regression: notes export filename keeps non-Latin titles', () => {
+    it('names the file after the title in any script', async () => {
+        const { notesFilename } = await import('./export-notes');
+        expect(notesFilename('红楼梦')).toBe('红楼梦_notes.md');
+        expect(notesFilename('Jane Eyre: An Autobiography')).toBe('jane_eyre_an_autobiography_notes.md');
+        expect(notesFilename('!!!')).toBe('book_notes.md');
+    });
+});

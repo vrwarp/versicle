@@ -4,6 +4,15 @@ import { formatDate, formatDateTime } from '@kernel/locale/format';
 /** Markdown blockquote; every line needs the `>` prefix or a multi-line highlight breaks out of the quote. */
 const toBlockquote = (text: string): string => `> ${text.replace(/\r?\n/g, '\n> ')}`;
 
+/**
+ * `<title>_notes.md`, keeping letters and digits of ANY script: ASCII-only
+ * folding named a Chinese book's export `_____notes.md`.
+ */
+export const notesFilename = (bookTitle: string): string => {
+    const slug = bookTitle.replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').toLowerCase();
+    return `${slug || 'book'}_notes.md`;
+};
+
 export const exportNotesToMarkdown = (bookTitle: string, annotations: UserAnnotation[]) => {
     let md = `# Notes from ${bookTitle}\n\n`;
     md += `*Exported from Versicle on ${formatDate(Date.now())}*\n\n---\n\n`;
@@ -20,7 +29,7 @@ export const exportNotesToMarkdown = (bookTitle: string, annotations: UserAnnota
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${bookTitle.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_notes.md`;
+    link.download = notesFilename(bookTitle);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
