@@ -78,6 +78,41 @@ describe('DataPanel', () => {
     });
   });
 
+  describe('regression: an older CSV never moves a book this device is reading', () => {
+    it('keeps the local position and percentage when the file says 30% and the reader is at 80%', async () => {
+      const entry: ReadingListEntry = {
+        filename: 'mid.epub', bookId: 'mid', title: 'Mid', author: 'A',
+        percentage: 0.3, lastUpdated: 1, status: 'currently-reading', rating: 4,
+      };
+      useBookStore.setState({
+        books: {
+          mid: {
+            bookId: 'mid', title: 'Mid', author: 'A', addedAt: 0, lastInteraction: 0,
+            sourceFilename: 'mid.epub', tags: [], status: 'reading' as const,
+          },
+        },
+      });
+      csvFixture.text = exportReadingListToCSV([entry]);
+      useReadingStateStore.getState().reset();
+      useReadingStateStore.getState().updateLocation('mid', 'epubcfi(/6/40!/4/2/1:0)', 0.8);
+
+      render(
+        <MemoryRouter>
+          <DataPanel />
+        </MemoryRouter>,
+      );
+      fireEvent.click(screen.getByText('import-fixture-csv'));
+      await waitFor(() => expect(screen.getByText('Successfully imported 1 entries.')).toBeTruthy(), {
+        timeout: 4000,
+      });
+
+      const progress = useReadingStateStore.getState().getProgress('mid');
+      expect(progress?.currentCfi).toBe('epubcfi(/6/40!/4/2/1:0)');
+      expect(progress?.percentage).toBe(0.8);
+      expect(useReadingListStore.getState().entries['mid.epub']).toMatchObject({ percentage: 0.8, rating: 4 });
+    });
+  });
+
   describe('regression: reading-list CSV import overlay', () => {
     it('dismisses itself when the picked file is empty instead of hanging forever', async () => {
       render(
