@@ -223,7 +223,12 @@ export async function extractPreamble(file: Blob, options: PreambleOptions): Pro
         thumbnailBlob = await imageCompression(coverBlob as File, {
           maxSizeMB: 0.1,
           maxWidthOrHeight: 600,
-          useWebWorker: true,
+          // Main thread on purpose: the library's worker bootstraps by
+          // importScripts()-ing ITSELF from cdn.jsdelivr.net. The production
+          // CSP blocks that (so the worker only ever failed over to the main
+          // thread anyway), and where it is not blocked it is a third-party
+          // request from a local-first app on every import.
+          useWebWorker: false,
           fileType: 'image/webp',
         });
       } catch (error) {

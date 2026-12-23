@@ -278,7 +278,8 @@ describe('extractPreamble — the cover pipeline', () => {
     expect(mockCompression).toHaveBeenCalledWith(expect.any(Blob), {
       maxSizeMB: 0.1,
       maxWidthOrHeight: 600,
-      useWebWorker: true,
+      // regression: `true` makes the library fetch its worker script from a CDN.
+      useWebWorker: false,
       fileType: 'image/webp',
     });
     expect(preamble.coverBlob?.type).toBe('image/webp');
