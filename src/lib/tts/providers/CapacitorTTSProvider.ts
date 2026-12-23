@@ -8,6 +8,10 @@ import { flightRecorder } from '../TTSFlightRecorder';
 export class CapacitorTTSProvider implements ITTSProvider {
   id = 'local';
   private voiceMap = new Map<string, TTSVoice>();
+  /** voice id → its position in the plugin's voice list (how the plugin selects a voice). */
+  private voiceIndex = new Map<string, number>();
+  /** The book's language (engine → setLocale): what Default speaks in. */
+  private locale: string | null = null;
   private eventListeners: ((event: TTSEvent) => void)[] = [];
   private activeUtteranceId = 0;
   private listenerHandle: PluginListenerHandle | null = null;
@@ -43,6 +47,24 @@ export class CapacitorTTSProvider implements ITTSProvider {
     }
   }
 
+  /** LocaleAware: the active book language, used when no voice is chosen. */
+  setLocale(locale: string): void {
+    this.locale = locale || null;
+  }
+
+  /**
+   * What to ask the plugin for. Sending only the voice's LANGUAGE made every
+   * voice of that language sound the same (the system picked its own), so
+   * switching between two English voices changed nothing; the chosen voice's
+   * list position is sent too. With no voice chosen ("Default") the book's
+   * language is used — it used to be en-US even for a Chinese book.
+   */
+  private speechTarget(voiceId: string): { lang: string; voice?: number } {
+    const voice = this.voiceMap.get(voiceId);
+    if (voice) return { lang: voice.lang, voice: this.voiceIndex.get(voiceId) };
+    return { lang: this.locale ?? 'en-US' };
+  }
+
   async getVoices(): Promise<TTSVoice[]> {
     try {
       const { voices } = await TextToSpeech.getSupportedVoices();
@@ -54,7 +76,12 @@ export class CapacitorTTSProvider implements ITTSProvider {
       }));
 
       this.voiceMap.clear();
-      mappedVoices.forEach(v => this.voiceMap.set(v.id, v));
+      this.voiceIndex.clear();
+      mappedVoices.forEach((v, index) => {
+        this.voiceMap.set(v.id, v);
+        // The plugin selects a voice by its POSITION in this list.
+        this.voiceIndex.set(v.id, index);
+      });
 
       return mappedVoices;
     } catch (e) {
@@ -120,11 +147,7 @@ export class CapacitorTTSProvider implements ITTSProvider {
         // Ignore errors if nothing was playing
     }
 
-    let lang = 'en-US';
-    const voice = this.voiceMap.get(options.voiceId);
-    if (voice) {
-      lang = voice.lang;
-    }
+    const { lang, voice: voiceIndex } = this.speechTarget(options.voiceId);
 
     flightRecorder.record('CAP', 'play.flush', {
         uttId: myId,
@@ -138,6 +161,7 @@ export class CapacitorTTSProvider implements ITTSProvider {
     const speakPromise = TextToSpeech.speak({
         text,
         lang,
+        ...(voiceIndex === undefined ? {} : { voice: voiceIndex }),
         rate: options.speed,
         category: 'playback',
         queueStrategy: 0 // Flush
@@ -168,16 +192,13 @@ export class CapacitorTTSProvider implements ITTSProvider {
           textLen: text.length
       });
 
-      let lang = 'en-US';
-      const voice = this.voiceMap.get(options.voiceId);
-      if (voice) {
-        lang = voice.lang;
-      }
+      const { lang, voice: voiceIndex } = this.speechTarget(options.voiceId);
 
       // Fire and forget native call, but store the promise
       this.nextUtterancePromise = TextToSpeech.speak({
           text,
           lang,
+          ...(voiceIndex === undefined ? {} : { voice: voiceIndex }),
           rate: options.speed,
           category: 'playback',
           queueStrategy: 1 // Add (Queue)

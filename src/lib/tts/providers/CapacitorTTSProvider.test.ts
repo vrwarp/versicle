@@ -32,6 +32,44 @@ describe('CapacitorTTSProvider', () => {
     expect(typeof provider.on).toBe('function');
   });
 
+  describe('regression: the chosen voice is actually sent, and Default follows the book', () => {
+    const twoEnglishVoices = () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (TextToSpeech.getSupportedVoices as any).mockResolvedValue({
+        voices: [
+          { voiceURI: 'en-a', name: 'English A', lang: 'en-US' },
+          { voiceURI: 'en-b', name: 'English B', lang: 'en-US' },
+        ],
+      });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (TextToSpeech.speak as any).mockResolvedValue(undefined);
+    };
+
+    it('sends the voice by its position, so two voices of one language differ', async () => {
+      twoEnglishVoices();
+      await provider.init();
+      await provider.getVoices();
+
+      await provider.play('hello', { voiceId: 'en-b', speed: 1 });
+      expect(TextToSpeech.speak).toHaveBeenLastCalledWith(expect.objectContaining({ lang: 'en-US', voice: 1 }));
+
+      await provider.preload('next', { voiceId: 'en-a', speed: 1 });
+      expect(TextToSpeech.speak).toHaveBeenLastCalledWith(expect.objectContaining({ voice: 0, queueStrategy: 1 }));
+    });
+
+    it('with no voice chosen, speaks in the book language instead of en-US', async () => {
+      twoEnglishVoices();
+      await provider.init();
+      provider.setLocale('zh');
+
+      await provider.play('你好', { voiceId: '', speed: 1 });
+
+      const options = vi.mocked(TextToSpeech.speak).mock.calls.at(-1)![0];
+      expect(options.lang).toBe('zh');
+      expect('voice' in options).toBe(false);
+    });
+  });
+
   it('should use queueStrategy 0 (Flush) for play without preload', async () => {
     // Setup voices
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
