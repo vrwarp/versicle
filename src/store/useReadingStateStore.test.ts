@@ -729,6 +729,52 @@ describe('useReadingStateStore - Per-Device Progress', () => {
         });
     });
 
+    describe('regression: a page turn keeps everything the user put on the entry', () => {
+        const seed = async (entry: Record<string, unknown>) => {
+            const { useBookStore } = await import('./useBookStore');
+            const { useReadingListStore } = await import('./useReadingListStore');
+            useBookStore.setState({
+                books: {
+                    kept: {
+                        bookId: 'kept', title: 'Inventory Title', author: 'Inventory Author', addedAt: 0,
+                        lastInteraction: 0, sourceFilename: 'kept.epub', tags: [], status: 'reading' as const,
+                    }
+                }
+            });
+            useReadingListStore.setState({
+                entries: {
+                    'kept.epub': {
+                        filename: 'kept.epub', bookId: 'kept', title: 'Inventory Title', author: 'Inventory Author',
+                        percentage: 0.3, lastUpdated: 1, status: 'currently-reading', ...entry,
+                    } as never
+                }
+            });
+            return () => useReadingListStore.getState().entries['kept.epub'];
+        };
+        const turnPageTo = (percentage: number) =>
+            useReadingStateStore.getState().updateReadingSession('kept', `epubcfi(/6/${Math.round(percentage * 100)})`, percentage, []);
+
+        it('keeps the ISBN and an edited title and author', async () => {
+            const entry = await seed({ isbn: '9780141439518', title: 'My Title', author: 'My Author' });
+            turnPageTo(0.4);
+            expect(entry()).toMatchObject({ isbn: '9780141439518', title: 'My Title', author: 'My Author', percentage: 0.4 });
+        });
+
+        it('un-marks an automatic Read when the reader goes back from the last page', async () => {
+            const entry = await seed({});
+            turnPageTo(0.99);
+            expect(entry().status).toBe('read');
+            turnPageTo(0.3);
+            expect(entry().status).toBe('currently-reading');
+        });
+
+        it('still keeps a Read the user set by hand', async () => {
+            const entry = await seed({ status: 'read', percentage: 0.1 });
+            turnPageTo(0.2);
+            expect(entry().status).toBe('read');
+        });
+    });
+
     describe('regression: the reading-list mirror skip is bounded in time and precision', () => {
         const BOOK_ID = 'book-reading-list-bounds';
         const FILENAME = 'reading-list-bounds.epub';

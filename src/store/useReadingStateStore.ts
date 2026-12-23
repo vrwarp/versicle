@@ -73,6 +73,9 @@ const sameCfiRanges = (a: string[], b: string[]): boolean =>
  * `useBook` reading-list join off its O(1) FK lookup and back onto the O(M)
  * scans.
  */
+/** Progress beyond which the mirror counts a book as read. */
+const READ_THRESHOLD = 0.98;
+
 function syncReadingListEntry(bookId: string, percentage: number, now: number): void {
     const book = useBookStore.getState().books?.[bookId];
     if (!book || !book.sourceFilename) return;
@@ -82,19 +85,28 @@ function syncReadingListEntry(bookId: string, percentage: number, now: number): 
 
     const existing = useReadingListStore.getState().entries?.[book.sourceFilename];
 
-    // The entry is where the reading list's edit dialog (and a CSV import)
-    // stores the user's rating and a manual "Read" mark — nothing writes them
-    // to the inventory row. The mirror therefore carries them forward instead
-    // of rebuilding them from the book: a rebuild erased both on the next
-    // page turn.
+    // The entry is the ONLY home of what the reading list's edit dialog and a
+    // CSV import put on it — rating, ISBN, an edited title/author, a manual
+    // "Read" mark — nothing writes those to the inventory
+    // row. The mirror therefore updates progress ON TOP of the existing entry
+    // instead of rebuilding it from the book: a rebuild erased them on the
+    // next page turn.
+    const finished = percentage > READ_THRESHOLD;
+    // A "Read" the user set by hand (the entry says read while its progress
+    // is short of the end) sticks. One this mirror derived from reaching the
+    // end does not: flipping to the last page and back must not leave a
+    // half-read book marked Read.
+    const markedReadByHand = existing?.status === 'read' && existing.percentage <= READ_THRESHOLD;
+    const status = finished || markedReadByHand ? 'read' : 'currently-reading';
     const next: ReadingListEntry = {
+        ...existing,
         filename: book.sourceFilename,
         bookId,
-        title: meta?.title || book.title || 'Unknown',
-        author: meta?.author || book.author || 'Unknown',
+        title: existing?.title || meta?.title || book.title || 'Unknown',
+        author: existing?.author || meta?.author || book.author || 'Unknown',
         percentage,
         lastUpdated: now,
-        status: percentage > 0.98 || existing?.status === 'read' ? 'read' : 'currently-reading',
+        status,
         rating: existing?.rating ?? book.rating
     };
 
