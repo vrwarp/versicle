@@ -40,6 +40,9 @@ const BOOKS: BookShape[] = [
   // A relative size on <body> (rendered 19.7px: measured, then overridden),
   // on tight 1.2 leading.
   { title: 'Size Body Em', css: 'body { font-size: 0.8em; line-height: 1.2; }', ...plainParagraph },
+  // A keyword size on the text (13px as shipped). Whole published books are
+  // set this way, body text in `small` under larger headings.
+  { title: 'Size Keyword', css: 'p { font-size: small; }', ...plainParagraph },
   // The book's own root size (rendered 18.2px: measured as shipped, but the
   // reader replaces it).
   {
@@ -221,7 +224,7 @@ const everyBookAt = (expected: BodyText) =>
   Object.fromEntries(BOOKS.map((shape) => [shape.title, expected]));
 
 test('font size normalization journey', async ({ page }) => {
-  // Seven imports and two passes over the library.
+  // Eight imports and two passes over the library.
   test.setTimeout(180000);
   await resetApp(page);
 
