@@ -355,6 +355,10 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
             onClose={() => onOpenChange(false)}
             title="Pronunciation Lexicon"
             description="Define custom pronunciation rules for specific words or names."
+            // The shared Dialog defaults to a confirmation-prompt width (28rem);
+            // a rule list with regex originals and an editing form needs room.
+            // Narrower viewports are unaffected (the dialog is full-width there).
+            className="max-w-3xl"
             footer={
                 <Button data-testid="lexicon-close-btn" variant="ghost" onClick={() => onOpenChange(false)}>Close</Button>
             }
