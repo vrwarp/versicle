@@ -231,6 +231,9 @@ describe('regression: Play from here works when audio is on another chapter', ()
     const fallback = block.slice(block.indexOf('if (bestIndex !== -1) {'));
     expect(fallback).toContain('useTTSPlaybackStore.subscribe(');
     expect(fallback).toContain('audio.loadSectionBySectionId(currentSectionId, false');
+    // The displayed section comes from the reader, not the UI store the audio
+    // engine also writes as it auto-advances.
+    expect(fallback).toContain('currentEngine.resolveSection(shown.sectionHref)');
     expect(fallback).toContain('indexForSelection(state.queue)');
     // The wait is bounded: the subscription is always torn down.
     expect(fallback).toContain('setTimeout(stopWaiting, PLAY_FROM_HERE_QUEUE_WAIT_MS)');

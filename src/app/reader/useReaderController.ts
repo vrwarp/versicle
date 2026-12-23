@@ -897,7 +897,14 @@ export function useReaderController(
       // follows the page while nothing is playing), so nothing matched and
       // the command used to do nothing at all. Bring the displayed chapter's
       // queue in, then jump once it has replicated into the store.
-      const { currentSectionId, currentSectionTitle } = useReaderUIStore.getState();
+      // The section ON SCREEN, asked of the reader itself: the UI store's
+      // currentSectionId is also written by the audio engine as it advances
+      // on its own, so after an auto-advance it names the chapter being read
+      // aloud, not the one the selection is in.
+      const shown = currentEngine.currentLocation();
+      const shownSection = shown ? currentEngine.resolveSection(shown.sectionHref) : null;
+      const currentSectionId = shownSection?.href ?? useReaderUIStore.getState().currentSectionId;
+      const currentSectionTitle = shownSection?.label;
       if (!currentSectionId) return;
       let timer: ReturnType<typeof setTimeout> | null = null;
       const unsubscribe = useTTSPlaybackStore.subscribe((state) => {
