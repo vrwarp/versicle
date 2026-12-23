@@ -82,6 +82,9 @@ interface ApplyLexiconOptions {
     initialisms?: boolean;
 }
 
+/** Id prefix systemLexicon.ts gives every shipped Bible rule. */
+const BIBLE_RULE_ID_PREFIX = 'bible-';
+
 class LexiconApplier {
     // Fast path cache for stable rule arrays (O(1) lookup).
     private compiledRulesCache = new WeakMap<ReadonlyArray<LexiconRule>, CompiledLexiconRule[]>();
@@ -95,7 +98,11 @@ class LexiconApplier {
         let regex: RegExp;
 
         if (effectiveMatchType === 'regex') {
-            regex = new RegExp(normalizedOriginal, 'gi');
+            // System Bible rules match book abbreviations AS WRITTEN (`Is 42`,
+            // `Am 3`): case-insensitively they also rewrote ordinary prose —
+            // "the answer is 42" → "Isaiah 42", "I am 30" → "Amos 30",
+            // "pp. 475" → "Philippians 475". User regex rules keep `i`.
+            regex = new RegExp(normalizedOriginal, rule.id?.startsWith(BIBLE_RULE_ID_PREFIX) ? 'g' : 'gi');
         } else {
             const escapedOriginal = normalizedOriginal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             const startIsWord = /^\w/.test(normalizedOriginal);
