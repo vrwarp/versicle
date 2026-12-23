@@ -339,6 +339,27 @@ describe('ImportOrchestrator.importFile — the duplicate policy', () => {
     expect(h.extract).not.toHaveBeenCalled();
   });
 
+  describe('regression: replacing a book reports it, so analysis of the old text can be dropped', () => {
+    it("fires onContentReplaced for a replace, and not for a ghost adoption", async () => {
+      const replaced: string[] = [];
+      const h = build({ onContentReplaced: (id: string) => replaced.push(id) });
+      h.inventory['existing'] = item();
+      h.statics.set('existing', { id: 'existing' } as BookMetadata);
+
+      await h.orchestrator.importFile(epubFile('book.epub'), { onDuplicate: 'replace' });
+      expect(replaced).toEqual(['existing']);
+
+      h.inventory['ghost'] = item({ bookId: 'ghost', sourceFilename: 'other.epub', title: 'G', author: 'H' });
+      h.extract.mockImplementation(async (_f: File, opts: { depth: string }) =>
+        opts.depth === 'metadata'
+          ? ({ depth: 'metadata', title: 'G', author: 'H' } as BookMetadataExtraction)
+          : extraction()
+      );
+      await h.orchestrator.importFile(epubFile('new-name.epub'));
+      expect(replaced).toEqual(['existing']);
+    });
+  });
+
   it("re-derives under the existing id under 'replace'", async () => {
     const h = withDuplicate();
 

@@ -14,6 +14,7 @@ import type { InventoryPort, ReadingListPort, LibraryProjectionPort } from '@dom
 import { useBookStore } from '@store/useBookStore';
 import { useReadingListStore } from '@store/useReadingListStore';
 import { useLibraryStore } from '@store/useLibraryStore';
+import { useContentAnalysisStore } from '@store/useContentAnalysisStore';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { useGenAIStore } from '@store/useGenAIStore';
 import { bookRepository } from '@app/repositories/BookRepository';
@@ -145,6 +146,8 @@ export function getLibrary(): LibraryComposition {
     extractionOptions: () => ({
       sanitizationEnabled: useTTSSettingsStore.getState().sanitizationEnabled,
     }),
+    // The saved AI analysis describes the OLD file's sections and tables.
+    onContentReplaced: (bookId) => useContentAnalysisStore.getState().deleteBookAnalysis(bookId),
   });
 
   const service = new LibraryService({

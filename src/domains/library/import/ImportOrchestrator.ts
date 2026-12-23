@@ -81,6 +81,14 @@ export interface ImportOrchestratorDeps {
   projection: LibraryProjectionPort;
   persistence: LibraryPersistence;
   extractionOptions: ExtractionOptionsProvider;
+  /**
+   * Called after a book's content was REPLACED by another file (not for a
+   * ghost adoption or a restore of the same file). Whatever was derived
+   * from the old text and lives outside this domain goes stale with it —
+   * the AI content analysis above all: its table descriptions are applied
+   * by position, and after a new edition they were read over ordinary text.
+   */
+  onContentReplaced?: (bookId: string) => void;
   /** Pure-function seams (default real; injected by tests). */
   extract?: typeof realExtractBook;
   /**
@@ -461,6 +469,7 @@ export class ImportOrchestrator {
   ): Promise<void> {
     const retargeted = retargetExtraction(extraction, bookId);
     await this.deps.persistence.ingest(retargeted, { mode: 'overwrite' });
+    if (flavor === 'replace') this.deps.onContentReplaced?.(bookId);
 
     await this.deps.mutex.run(bookId, () => {
       const { inventory, readingList, projection } = this.deps;
