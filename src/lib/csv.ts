@@ -17,6 +17,40 @@ const HEADERS = {
 };
 
 /**
+ * A calendar date in the reader's OWN time zone (`YYYY-MM-DD`). The UTC date
+ * (`toISOString()`) is a different day for part of every day west or east of
+ * Greenwich, so a finish date drifted by one on each export/import round trip.
+ */
+function formatLocalDate(date: Date): string {
+    const pad = (n: number) => n.toString().padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/**
+ * Parses a date cell. A bare `YYYY-MM-DD` is read as a LOCAL calendar date
+ * (`new Date('2024-01-15')` would be UTC midnight — the evening of the 14th
+ * in the Americas); anything else is left to `Date`. NaN when unparseable.
+ */
+function parseDateCell(cell: string): number {
+    const iso = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/.exec(cell);
+    if (iso) return new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])).getTime();
+    return new Date(cell).getTime();
+}
+
+/**
+ * Entry key for a row with neither a Filename nor an ISBN (a Goodreads
+ * export). ASCII-only folding is kept for titles it can represent, so
+ * existing keys stay stable; a title it would erase entirely (红楼梦 → `___`)
+ * keeps its letters instead, otherwise all such books
+ * collapsed into one entry.
+ */
+function fallbackKey(title: string, author: string): string {
+    const raw = `${title}-${author}`;
+    const asciiOnly = /[a-z0-9]/i.test(title);
+    return raw.replace(asciiOnly ? /[^a-z0-9]/gi : /[^\p{L}\p{N}]/gu, '_').toLowerCase();
+}
+
+/**
  * Exports a list of reading entries to a CSV formatted string.
  *
  * The output includes:
@@ -62,7 +96,7 @@ export function exportReadingListToCSV(entries: ReadingListEntry[]): string {
 
         // toISOString() throws RangeError on an invalid (NaN) timestamp.
         const dateRead = (shelf === 'read' && Number.isFinite(entry.lastUpdated) && entry.lastUpdated)
-            ? new Date(entry.lastUpdated).toISOString().split('T')[0]
+            ? formatLocalDate(new Date(entry.lastUpdated))
             : '';
         const filename = entry.filename || '';
         const percentage = entry.percentage.toFixed(4);
@@ -140,7 +174,7 @@ export function parseReadingListCSV(csv: string): ReadingListEntry[] {
         let finalFilename = filename;
         if (!finalFilename) {
              if (isbn) finalFilename = `isbn-${isbn}`;
-             else finalFilename = `${title}-${author}`.replace(/[^a-z0-9]/gi, '_').toLowerCase();
+             else finalFilename = fallbackKey(title, author);
         }
 
         // An unparseable value (e.g. "n/a") is treated like a missing one so NaN never reaches the store.
@@ -167,7 +201,7 @@ export function parseReadingListCSV(csv: string): ReadingListEntry[] {
 
         // Invalid dates / ratings must not leak NaN into the persisted entry (a NaN
         // lastUpdated would also make a later export throw).
-        const parsedDate = dateRead ? new Date(dateRead).getTime() : NaN;
+        const parsedDate = dateRead ? parseDateCell(dateRead) : NaN;
         const parsedRating = ratingStr ? parseInt(ratingStr, 10) : NaN;
 
         entries.push({

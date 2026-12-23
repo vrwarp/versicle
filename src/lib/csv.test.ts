@@ -59,6 +59,34 @@ describe('CSV Util', () => {
         expect(imported[0].filename).toBe('isbn-0812550706');
     });
 
+    describe('regression: non-Latin titles without ISBN or Filename stay distinct', () => {
+        it('keeps three Chinese classics as three entries', () => {
+            const csv = 'Title,Author,ISBN\n红楼梦,曹雪芹,\n西游记,吴承恩,\n水浒传,施耐庵,';
+            const keys = parseReadingListCSV(csv).map((e) => e.filename);
+            expect(new Set(keys).size).toBe(3);
+        });
+
+        it('leaves the key of a Latin title unchanged', () => {
+            const [entry] = parseReadingListCSV('Title,Author\nJane Eyre,Charlotte Brontë');
+            expect(entry.filename).toBe('jane_eyre_charlotte_bront_');
+        });
+    });
+
+    describe('regression: a finish date survives a round trip in the local time zone', () => {
+        it('exports and re-imports the same local calendar day', () => {
+            // 23:30 local: the UTC date is already "tomorrow" west of Greenwich.
+            const finished = new Date(2024, 0, 15, 23, 30).getTime();
+            const csv = exportReadingListToCSV([
+                { filename: 'a.epub', title: 'A', author: 'B', percentage: 1, lastUpdated: finished, status: 'read' },
+            ]);
+            expect(csv).toContain('2024-01-15');
+
+            const [entry] = parseReadingListCSV(csv);
+            const back = new Date(entry.lastUpdated);
+            expect([back.getFullYear(), back.getMonth(), back.getDate()]).toEqual([2024, 0, 15]);
+        });
+    });
+
     describe('regression: unparseable numeric/date cells never produce NaN', () => {
         const header = 'Title,Author,ISBN,My Rating,Exclusive Shelf,Date Read,Filename,Percentage';
 

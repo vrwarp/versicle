@@ -40,7 +40,7 @@ afterEach(() => {
 describe('DataPanel', () => {
   describe('regression: re-importing an exported reading list is lossless', () => {
     it('keeps rating, status, finish date and the exact position of an owned book', async () => {
-      const finished = Date.UTC(2024, 0, 15);
+      const finished = new Date(2024, 0, 15).getTime();
       const entries: Record<string, ReadingListEntry> = {
         'done.epub': {
           filename: 'done.epub', bookId: 'done', title: 'Done', author: 'A',
