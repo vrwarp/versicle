@@ -80,6 +80,13 @@ function syncReadingListEntry(bookId: string, percentage: number, now: number): 
     const { staticMetadata } = useLibraryStore.getState();
     const meta = staticMetadata[bookId];
 
+    const existing = useReadingListStore.getState().entries?.[book.sourceFilename];
+
+    // The entry is where the reading list's edit dialog (and a CSV import)
+    // stores the user's rating and a manual "Read" mark — nothing writes them
+    // to the inventory row. The mirror therefore carries them forward instead
+    // of rebuilding them from the book: a rebuild erased both on the next
+    // page turn.
     const next: ReadingListEntry = {
         filename: book.sourceFilename,
         bookId,
@@ -87,11 +94,10 @@ function syncReadingListEntry(bookId: string, percentage: number, now: number): 
         author: meta?.author || book.author || 'Unknown',
         percentage,
         lastUpdated: now,
-        status: percentage > 0.98 ? 'read' : 'currently-reading',
-        rating: book.rating
+        status: percentage > 0.98 || existing?.status === 'read' ? 'read' : 'currently-reading',
+        rating: existing?.rating ?? book.rating
     };
 
-    const existing = useReadingListStore.getState().entries?.[next.filename];
     if (
         existing &&
         // `lastUpdated` is not compared (it moves on every call by definition),

@@ -697,6 +697,38 @@ describe('useReadingStateStore - Per-Device Progress', () => {
      *    the comparison to whole percents would let the exported column trail
      *    visibly.
      */
+    describe('regression: a page turn must not erase the rating / Read mark set in the reading list', () => {
+        it('keeps the user-set rating and status when progress moves', async () => {
+            const { useBookStore } = await import('./useBookStore');
+            const { useReadingListStore } = await import('./useReadingListStore');
+            useBookStore.setState({
+                books: {
+                    rated: {
+                        bookId: 'rated', title: 'T', author: 'A', addedAt: 0, lastInteraction: 0,
+                        sourceFilename: 'rated.epub', tags: [], status: 'reading' as const,
+                    }
+                }
+            });
+            useReadingListStore.setState({
+                entries: {
+                    'rated.epub': {
+                        filename: 'rated.epub', bookId: 'rated', title: 'T', author: 'A',
+                        percentage: 0.1, lastUpdated: 1, status: 'read', rating: 5,
+                    }
+                }
+            });
+
+            useReadingStateStore.getState().updateReadingSession('rated', 'epubcfi(/6/4)', 0.2, [
+                { range: 'epubcfi(/6/4)', type: 'page' as const },
+            ]);
+
+            const entry = useReadingListStore.getState().entries['rated.epub'];
+            expect(entry.percentage).toBe(0.2);
+            expect(entry.rating).toBe(5);
+            expect(entry.status).toBe('read');
+        });
+    });
+
     describe('regression: the reading-list mirror skip is bounded in time and precision', () => {
         const BOOK_ID = 'book-reading-list-bounds';
         const FILENAME = 'reading-list-bounds.epub';
