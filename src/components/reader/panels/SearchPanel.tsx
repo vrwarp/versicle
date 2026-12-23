@@ -133,9 +133,15 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
 
     const requestCounter = useRef(0);
 
+    // A search submitted while the book is still being indexed runs against
+    // an empty index and reports nothing; remember it so it is repeated once
+    // indexing settles instead of leaving "no results" on screen.
+    const searchedWhileIndexing = useRef(false);
+
     const handleSearch = useCallback(async () => {
         const capturedQuery = searchQuery.trim();
         if (!capturedQuery || !bookId) return;
+        if (isIndexing) searchedWhileIndexing.current = true;
 
         // Always increment to invalidate any currently pending request
         const currentReq = ++requestCounter.current;
@@ -163,7 +169,13 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                 setIsSearching(false);
             }
         }
-    }, [searchQuery, bookId, session, showToast]);
+    }, [searchQuery, bookId, session, showToast, isIndexing]);
+
+    useEffect(() => {
+        if (isIndexing || !searchedWhileIndexing.current) return;
+        searchedWhileIndexing.current = false;
+        void handleSearch();
+    }, [isIndexing, handleSearch]);
 
     return (
         <div data-testid="reader-search-sidebar" className="w-64 shrink-0 bg-surface border-r border-border overflow-y-auto overflow-x-hidden z-50 absolute inset-y-0 left-0 flex flex-col">

@@ -298,6 +298,30 @@ describe('SearchPanel', () => {
         expect(screen.getByText('100% of book text indexed by meaning.')).toBeInTheDocument();
     });
 
+    describe('regression: a search submitted during indexing is repeated when indexing finishes', () => {
+        it('shows the matches instead of staying on an empty result', async () => {
+            let resolveRow: (row: CacheSearchTextRow) => void = () => {};
+            const session = makeSession({
+                getRow: () =>
+                    new Promise((resolve) => {
+                        resolveRow = resolve;
+                    }),
+            });
+
+            renderPanel({ session });
+            await screen.findByText('Indexing book...');
+            await runSearch('second', 'enter');
+
+            await act(async () => {
+                resolveRow(corpusRow);
+            });
+
+            await waitFor(() => {
+                expect(screen.getAllByTestId(/^search-result/)).toHaveLength(1);
+            });
+        });
+    });
+
     describe('regression: avoids stacked button spinner while book indexing bar is visible', () => {
         it('suppresses the Search button spinner while indexing and shows it once indexing finishes', async () => {
             let resolveRow: (row: CacheSearchTextRow) => void = () => {};
