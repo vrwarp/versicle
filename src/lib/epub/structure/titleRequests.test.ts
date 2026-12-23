@@ -103,6 +103,15 @@ describe('applyTitles', () => {
       'Sand',
     ]);
   });
+
+  it('regression: takes a number where the label says nothing', () => {
+    const titles = new Map([['a', 'Chapter One'], ['b', 'Untitled'], ['c', 'Chapter Three']]);
+    const labelsOf = (labels: string[]) =>
+      applyTitles(labels.map((label, i) => ({ id: 'abc'[i], href: `c${i}.xhtml`, label })), titles).map(({ label }) => label);
+    expect(labelsOf(['ch01.xhtml', 'ch02.xhtml', 'ch03.xhtml'])).toEqual(['Chapter One', 'ch02.xhtml', 'Chapter Three']);
+    expect(labelsOf(['The Long Road', 'The Long Road', 'The Long Road'])).toEqual(['Chapter One', 'The Long Road', 'Chapter Three']);
+    expect(labelsOf(['1', '2', 'Wind'])).toEqual(['1', '2', 'Wind']);
+  });
 });
 
 describe('openingExcerpt', () => {

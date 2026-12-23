@@ -11,7 +11,7 @@
 import type { NavigationItem } from '~types/book';
 import { isOpeningWords, numberTitle, parseOrdinal, titleKey } from './headings';
 import { cleanText } from './textBlocks';
-import { isLowQualityLabel, junkEntries } from './tocLabels';
+import { emptyEntries, isLowQualityLabel, isPlaceholderLabel, junkEntries } from './tocLabels';
 
 export interface TitleRequest {
   /** The entry's id, made unique: a TOC may repeat ids. */
@@ -101,10 +101,11 @@ export function openingExcerpt(text: string, bookTitle: string, limit: number): 
  */
 export function applyTitles(toc: readonly NavigationItem[], titles: ReadonlyMap<string, string>): NavigationItem[] {
   const placed = new Map(place(toc).map(({ id, item }) => [item, id]));
+  const empty = emptyEntries([...toc]);
   const walk = (items: readonly NavigationItem[], parent?: string): NavigationItem[] =>
     items.map((item) => {
       const id = placed.get(item) ?? item.id;
-      const next: NavigationItem = { ...item, id, label: mergedLabel(item.label, titles.get(id)) };
+      const next: NavigationItem = { ...item, id, label: mergedLabel(item.label, titles.get(id), empty.has(item)) };
       if (parent !== undefined && item.parent !== undefined) next.parent = parent;
       if (item.subitems) next.subitems = walk(item.subitems, id);
       return next;
@@ -112,9 +113,12 @@ export function applyTitles(toc: readonly NavigationItem[], titles: ReadonlyMap<
   return walk(toc);
 }
 
-function mergedLabel(label: string, generated: string | undefined): string {
+/** `isEmpty`: the present label says nothing, so that even "Chapter One" is better. */
+function mergedLabel(label: string, generated: string | undefined, isEmpty: boolean): string {
   const title = (generated ?? '').replace(/\s+/g, ' ').trim();
-  if (!title || (isLowQualityLabel(title) && label.trim())) return label;
+  if (isPlaceholderLabel(title)) return label;
+  if (isEmpty) return title;
+  if (isLowQualityLabel(title)) return label;
   const number = parseOrdinal(label);
   return number && !number.rest ? numberTitle(number, title) : title;
 }

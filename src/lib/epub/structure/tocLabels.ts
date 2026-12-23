@@ -11,6 +11,7 @@
  */
 import type { NavigationItem } from '~types/book';
 import {
+  isGroupOrdinal,
   mayCountSame,
   numberTitle,
   parseOrdinal,
@@ -34,20 +35,15 @@ const PLACEHOLDER_PATTERNS: RegExp[] = [
 /** A file name rather than a title (`ch01.xhtml`, `part0003_split_001.html`). */
 const FILENAME_PATTERN = /^[\w\-.%]+\.(x?html?|xml|ncx|opf)$/i;
 
-/** True for a label that says nothing at all: blank, a tooling placeholder, a file name. */
-function isPlaceholderLabel(text: string): boolean {
+/** True for a label that says nothing at all: blank, a tooling placeholder, a file name. Even "Chapter One" is better. */
+export function isPlaceholderLabel(label: string): boolean {
+  const text = label.replace(/\s+/g, ' ').trim();
   return !text || PLACEHOLDER_PATTERNS.some((p) => p.test(text)) || FILENAME_PATTERN.test(text);
 }
 
 /** True for a label that carries no title of its own: a placeholder, or only a number ("Chapter 7", "PART TWO", "XII"). */
 export function isLowQualityLabel(label: string | undefined | null): boolean {
-  const text = (label ?? '').replace(/\s+/g, ' ').trim();
-  return isPlaceholderLabel(text) || parseOrdinal(text)?.rest === '';
-}
-
-/** The number a label consists of or begins with. "ch02.xhtml" is a file name, not a chapter number to hold a title to. */
-function labelOrdinal(label: string): Ordinal | null {
-  return isPlaceholderLabel(label.trim()) ? null : parseOrdinal(label);
+  return isPlaceholderLabel(label ?? '') || parseOrdinal(label ?? '')?.rest === '';
 }
 
 function flatten(items: NavigationItem[], out: NavigationItem[] = []): NavigationItem[] {
@@ -65,24 +61,18 @@ function glossaryLetters(items: NavigationItem[]): NavigationItem[] {
   return letters.some(({ label }) => !isLowQualityLabel(label)) ? [...letters, ...nested] : nested;
 }
 
-/**
- * Per-entry label quality for a whole tree: an entry is junk when its label
- * is low quality, or when the tree repeats one label across 3+ entries
- * (an all-identical TOC like the `*FIX_` NCX).
- */
-export function junkEntries(items: NavigationItem[]): Set<NavigationItem> {
+/** The entries whose label says nothing: placeholders, and every entry of a tree of three or more that repeats one label. */
+export function emptyEntries(items: NavigationItem[]): Set<NavigationItem> {
   const flat = flatten(items);
-  const counts = new Map<string, number>();
-  for (const item of flat) {
-    const key = item.label.trim().toLowerCase();
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
+  const isRepeated = flat.length >= 3 && new Set(flat.map(({ label }) => label.trim().toLowerCase())).size === 1;
+  return new Set(isRepeated ? flat : flat.filter(({ label }) => isPlaceholderLabel(label)));
+}
+
+/** The entries whose label carries no title: those that say nothing, and those that are only a number. */
+export function junkEntries(items: NavigationItem[]): Set<NavigationItem> {
   const letters = new Set(glossaryLetters(items));
-  const junk = new Set<NavigationItem>();
-  for (const item of flat) {
-    const repeated = flat.length >= 3 && (counts.get(item.label.trim().toLowerCase()) ?? 0) === flat.length;
-    if (repeated || (isLowQualityLabel(item.label) && !letters.has(item))) junk.add(item);
-  }
+  const junk = emptyEntries(items);
+  for (const item of flatten(items)) if (isLowQualityLabel(item.label) && !letters.has(item)) junk.add(item);
   return junk;
 }
 
@@ -107,11 +97,13 @@ const RUNNING_HEAD_SHARE = 0.2;
 function runningHeadTest(
   headings: ReadonlyMap<string, ChapterHeading>,
   bookTitle: string,
+  isListed: (file: string, name: string) => boolean,
 ): (heading: ChapterHeading, label: Ordinal | null) => boolean {
   const alone = new Map<string, number>();
   const numbered: string[] = [];
-  for (const { ordinal, name } of headings.values()) {
-    if (!name) continue;
+  for (const [file, { ordinal, name }] of headings) {
+    // "Discussion Questions" after every chapter is a page of its own when the TOC lists it.
+    if (!name || isListed(file, name)) continue;
     if (ordinal) numbered.push(titleKey(name));
     else alone.set(titleKey(name), (alone.get(titleKey(name)) ?? 0) + 1);
   }
@@ -137,7 +129,7 @@ const MAX_UNNUMBERED = 60;
  * nothing takes whatever the page offers, down to its opening words.
  */
 function headingFor(own: Ordinal | null, isPart: boolean, { kind, title, ordinal, name }: ChapterHeading): string | undefined {
-  if (!own) return isPart || kind === 'none' || isLowQualityLabel(title) ? undefined : title;
+  if (!own) return isPart || kind === 'none' || isPlaceholderLabel(title) ? undefined : title;
   if (!name) return undefined;
   const number = ordinal ? parseOrdinal(ordinal) : null;
   // "I" inside the file of "Lesson One" numbers something in that lesson.
@@ -153,13 +145,70 @@ function sharesChildHref(item: NavigationItem): boolean {
 }
 
 /**
+ * Is a page's heading about an entry that shares the page with its first
+ * child? "Chapter 2" over the sections 1, 2, 3 of its own file has the
+ * heading; "Part One" over chapters in other files stands on its first
+ * chapter's page, and only a heading with the part's number is about it.
+ */
+function groupOwnsHeading(group: NavigationItem, heading: ChapterHeading): boolean {
+  const own = splitTitle(group.label).ordinal;
+  const file = splitFragment(group.href)[0];
+  const below = flatten(group.subitems ?? []);
+  const number = heading.ordinal ? parseOrdinal(heading.ordinal) : null;
+  if (below.every((child) => splitFragment(child.href)[0] === file)) {
+    if (!own) return true;
+    return number ? sameOrdinal(own, number) : !isGroupOrdinal(own);
+  }
+  if (!own) return false;
+  const isNumbered = (child: NavigationItem) => {
+    const ordinal = splitTitle(child.label).ordinal;
+    return !!ordinal && !!number && sameOrdinal(ordinal, number);
+  };
+  return !!number && sameOrdinal(own, number) && !below.some((child) => child.href === group.href && isNumbered(child));
+}
+
+/** The labels of one source, by what they name. */
+interface LabelIndex {
+  byIdHref: Map<string, string>;
+  byHref: Map<string, string>;
+  groupByHref: Map<string, string>;
+  byFile: Map<string, string>;
+}
+
+/**
+ * Same entry first (a stored copy of this very TOC keeps its ids), then same
+ * target. Leaves are indexed before grouping entries: a group ("Part One")
+ * borrows its first child's href, and must not lend its label to that child,
+ * nor borrow the child's.
+ */
+function indexLabels(alternatives: NavigationItem[][], isUsable: (alt: NavigationItem[]) => (item: NavigationItem) => boolean): LabelIndex {
+  const index: LabelIndex = { byIdHref: new Map(), byHref: new Map(), groupByHref: new Map(), byFile: new Map() };
+  const add = (map: Map<string, string>, key: string, label: string) => {
+    if (!map.has(key)) map.set(key, label);
+  };
+  for (const alt of alternatives) {
+    const usable = flatten(alt).filter((entry) => !entry.unresolved && entry.href).filter(isUsable(alt));
+    for (const entry of [...usable.filter((e) => !e.subitems?.length), ...usable.filter((e) => e.subitems?.length)]) {
+      const label = entry.label.replace(/\s+/g, ' ').trim();
+      add(index.byIdHref, `${entry.id}\u0000${entry.href}`, label);
+      add(index.byHref, entry.href, label);
+      if (entry.subitems?.length) add(index.groupByHref, entry.href, label);
+      add(index.byFile, splitFragment(entry.href)[0], label);
+    }
+  }
+  return index;
+}
+
+/**
  * Replace junk labels with a better label for the same target.
  *
  * Lookup order per junk entry: an alternative-source entry with the same
  * href (file + fragment); for fragment-less entries, an alternative entry
  * on the same file; then `headings` (spine href → what the page calls itself,
- * in spine order), unless the page shows only the book's title. Alternatives
- * are themselves junk-filtered. Returns a new tree.
+ * in spine order), unless the page shows only the book's title. A label that
+ * is only a number gives way to a title; one that says nothing also takes a
+ * number, as printed on the page or else from another source. Returns a new
+ * tree.
  */
 export function repairTocLabels(
   items: NavigationItem[],
@@ -170,28 +219,17 @@ export function repairTocLabels(
   const junk = junkEntries(items);
   if (junk.size === 0) return items;
 
-  // Same entry first (a stored copy of this very TOC keeps its ids), then
-  // same target. Leaves are indexed before grouping entries: a group
-  // ("Part One") borrows its first child's href, and must not lend its
-  // label to that child — nor borrow the child's.
-  const byIdHref = new Map<string, string>();
-  const byHref = new Map<string, string>();
-  const groupByHref = new Map<string, string>();
-  const byFile = new Map<string, string>();
-  for (const alt of alternatives) {
+  const empty = emptyEntries(items);
+  const titles = indexLabels(alternatives, (alt) => {
     const altJunk = junkEntries(alt);
-    const usable = flatten(alt).filter((e) => !e.unresolved && !altJunk.has(e) && e.href);
-    const leavesFirst = [...usable.filter((e) => !e.subitems?.length), ...usable.filter((e) => e.subitems?.length)];
-    for (const entry of leavesFirst) {
-      const label = entry.label.replace(/\s+/g, ' ').trim();
-      const idKey = `${entry.id}\u0000${entry.href}`;
-      if (!byIdHref.has(idKey)) byIdHref.set(idKey, label);
-      if (!byHref.has(entry.href)) byHref.set(entry.href, label);
-      if (entry.subitems?.length && !groupByHref.has(entry.href)) groupByHref.set(entry.href, label);
-      const file = splitFragment(entry.href)[0];
-      if (!byFile.has(file)) byFile.set(file, label);
-    }
-  }
+    return (entry) => !altJunk.has(entry);
+  });
+  const numbers = indexLabels(alternatives, (alt) => {
+    const altEmpty = emptyEntries(alt);
+    return (entry) => !altEmpty.has(entry);
+  });
+  // "ch02.xhtml" is a file name, not a chapter number to hold a title to.
+  const numberOf = (entry: NavigationItem) => (empty.has(entry) ? null : parseOrdinal(entry.label));
 
   // Labels the publisher already shows per spine file. A flat nav that
   // spells a part as three rows ("I" / subtitle / "Part 1: …", all into
@@ -202,50 +240,63 @@ export function repairTocLabels(
   // `file#fragment` names that very anchor and is trusted, and only
   // publisher-written labels block a borrow — two junk entries into one
   // file may still both receive the same real title.
-  const shown = new Map<string, string[]>();
+  const shown = new Map<string, Set<string>>();
+  // "7. The Road" repeats a neighbour that reads "The Road" or "Chapter Seven: The Road".
+  const keysOf = (label: string) => [titleKey(label), titleKey(splitTitle(label).name)].filter(Boolean);
   for (const entry of flatten(items)) {
     if (junk.has(entry) || !entry.href) continue;
     const file = splitFragment(entry.href)[0];
-    shown.set(file, [...(shown.get(file) ?? []), titleKey(entry.label)]);
+    const keys = shown.get(file) ?? new Set();
+    shown.set(file, keys);
+    for (const key of keysOf(entry.label)) keys.add(key);
   }
-  // "7. The Road" repeats a neighbour that reads "The Road".
-  const isShown = (file: string, label: string) => {
-    const keys = [titleKey(label), titleKey(splitTitle(label).name)];
-    return (shown.get(file) ?? []).some((key) => keys.includes(key));
-  };
-  const isRunningHead = headings ? runningHeadTest(headings, bookTitle) : () => false;
+  const isShown = (file: string, label: string) => keysOf(label).some((key) => shown.get(file)?.has(key));
+  const isRunningHead = headings ? runningHeadTest(headings, bookTitle, isShown) : () => false;
   // Where "Chapter 1" and "Chapter 2" both open one file, its heading belongs to one of them.
   const numbersInto = new Map<string, number>();
   for (const entry of junk) {
-    if (labelOrdinal(entry.label) && !sharesChildHref(entry)) numbersInto.set(entry.href, (numbersInto.get(entry.href) ?? 0) + 1);
+    if (numberOf(entry) && !sharesChildHref(entry)) numbersInto.set(entry.href, (numbersInto.get(entry.href) ?? 0) + 1);
   }
+  /** Files whose heading a numbered entry has taken: a chapter's title is not also the title of its section 2. */
+  const taken = new Set<string>();
 
-  const pick = (item: NavigationItem): string | undefined => {
-    if (item.unresolved || !item.href) return undefined;
-    const [file, fragment] = splitFragment(item.href);
-    const fresh = (label: string | undefined) => (label && !isShown(file, label) ? label : undefined);
+  const lookUp = (item: NavigationItem, { byIdHref, byHref, groupByHref, byFile }: LabelIndex): string | undefined => {
     const same = byIdHref.get(`${item.id}\u0000${item.href}`);
     if (same) return same;
     const borrowed = sharesChildHref(item);
     const direct = borrowed ? groupByHref.get(item.href) : byHref.get(item.href);
     if (direct) return direct;
-    const sameFile = fragment || borrowed ? undefined : fresh(byFile.get(file));
-    if (sameFile) return sameFile;
-    const heading = headings?.get(file);
-    const own = labelOrdinal(item.label);
-    const isPart = !!fragment || (!!own && (numbersInto.get(file) ?? 0) > 1);
-    const title = heading && !isRunningHead(heading, own) ? fresh(headingFor(own, isPart, heading)) : undefined;
-    // A group without a page of its own sits on its first chapter's: only a
-    // title that repeats the group's number is about the group.
-    if (!title || !borrowed) return title;
-    const { ordinal } = splitTitle(title);
-    return own && ordinal && sameOrdinal(own, ordinal) ? title : undefined;
+    const [file, fragment] = splitFragment(item.href);
+    const label = fragment || borrowed ? undefined : byFile.get(file);
+    return label && !isShown(file, label) ? label : undefined;
   };
 
-  const walk = (list: NavigationItem[]): NavigationItem[] =>
+  /** The page's own heading, if it is about this entry and not about one of the entries around it. */
+  const pageTitle = (item: NavigationItem, ancestors: readonly NavigationItem[]): string | undefined => {
+    const [file, fragment] = splitFragment(item.href);
+    const heading = headings?.get(file);
+    const own = numberOf(item);
+    if (!heading || isRunningHead(heading, own)) return undefined;
+    if (sharesChildHref(item) && !groupOwnsHeading(item, heading)) return undefined;
+    const isInside = ancestors.some((outer) =>
+      splitFragment(outer.href)[0] === file && (!sharesChildHref(outer) || groupOwnsHeading(outer, heading)));
+    if (own && (isInside || taken.has(file))) return undefined;
+    const isPart = !!fragment || (!!own && (numbersInto.get(file) ?? 0) > 1);
+    const title = headingFor(own, isPart, heading);
+    if (!title || isShown(file, title)) return undefined;
+    if (own) taken.add(file);
+    return title;
+  };
+
+  const pick = (item: NavigationItem, ancestors: readonly NavigationItem[]): string | undefined => {
+    if (item.unresolved || !item.href) return undefined;
+    return lookUp(item, titles) ?? pageTitle(item, ancestors) ?? (empty.has(item) ? lookUp(item, numbers) : undefined);
+  };
+
+  const walk = (list: NavigationItem[], ancestors: readonly NavigationItem[] = []): NavigationItem[] =>
     list.map((item) => {
-      const better = junk.has(item) ? pick(item) : undefined;
-      const subitems = item.subitems ? walk(item.subitems) : undefined;
+      const better = junk.has(item) ? pick(item, ancestors) : undefined;
+      const subitems = item.subitems ? walk(item.subitems, [...ancestors, item]) : undefined;
       if (!better && subitems === item.subitems) return item;
       const next: NavigationItem = { ...item, label: better ?? item.label };
       if (subitems) next.subitems = subitems;
@@ -296,7 +347,10 @@ const FLAT_RESCUE_COVERAGE = 2 / 3;
  *  - the current pick is mostly broken (under half its entries resolve) and
  *    the other resolves a larger share, or
  *  - the current pick fails the label floor (over half junk) while the other
- *    resolves at least as well and has better labels, or
+ *    has better labels, resolves at least as well, reaches as many documents
+ *    and lists (nearly) as many entries: a stub of an NCX must not cost a nav
+ *    its chapters or their sections, and the labels it does have are borrowed
+ *    anyway, or
  *  - the current pick is a flat list while the other is a real tree over
  *    (nearly) the same entries — a nav that encodes its hierarchy only in
  *    CSS classes (`<li class="toch2">` siblings) loses to a nested NCX.
@@ -317,7 +371,11 @@ export function chooseTocSource(candidates: TocSourceCandidate[]): TocChoice {
       other.score.distinctTargets > best.score.distinctTargets ||
       (best.score.resolveRate < 0.5 && other.score.resolveRate > best.score.resolveRate + 1e-9);
     const labelRescue =
-      best.junk > 0.5 && other.junk < best.junk && other.score.resolveRate >= best.score.resolveRate - 1e-9;
+      best.junk > 0.5 &&
+      other.junk < best.junk &&
+      other.score.total >= best.score.total * FLAT_RESCUE_COVERAGE &&
+      other.score.distinctTargets >= best.score.distinctTargets &&
+      other.score.resolveRate >= best.score.resolveRate - 1e-9;
     const structureRescue =
       best.depth === 1 &&
       other.depth > 1 &&
