@@ -209,3 +209,17 @@ describe('regression: missing-file redirect and empty-queue Play from here feedb
     expect(block).toContain("'Preparing audio for this chapter — try again in a moment.'");
   });
 });
+
+describe('regression: a consumed ?cfi= deep link does not pin the reader on reload', () => {
+  it('drops the cfi param (replace, not push) once a relocation has been recorded', () => {
+    const recorded = CONTROLLER.indexOf('if (recorded === false) return;');
+    expect(recorded, 'onLocationChange was restructured — update this gate').toBeGreaterThan(-1);
+    const afterRecord = CONTROLLER.slice(recorded, CONTROLLER.indexOf('setCurrentSection(title, sectionId, anchor);', recorded));
+    expect(afterRecord).toContain('clearCfiDeepLinkRef.current()');
+
+    const clear = CONTROLLER.slice(CONTROLLER.indexOf('clearCfiDeepLinkRef.current = () => {'));
+    const body = clear.slice(0, clear.indexOf('};'));
+    expect(body).toContain("next.delete('cfi')");
+    expect(body).toMatch(/navigate\(\{ search: next\.toString\(\) \}, \{ replace: true \}\)/);
+  });
+});

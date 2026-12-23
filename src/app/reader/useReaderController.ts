@@ -348,6 +348,17 @@ export function useReaderController(
     depsRef.current = deps;
   }, [deps]);
 
+  // Drops a consumed `?cfi=` deep link from the URL (see onLocationChange).
+  const clearCfiDeepLinkRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    clearCfiDeepLinkRef.current = () => {
+      if (!searchParams.has('cfi')) return;
+      const next = new URLSearchParams(searchParams);
+      next.delete('cfi');
+      navigate({ search: next.toString() }, { replace: true });
+    };
+  }, [searchParams, navigate]);
+
   // --- Setup useEpubReader Hook ---
   const readerOptions = useMemo<EpubReaderOptions>(() => ({
     viewMode: readerViewMode,
@@ -395,6 +406,12 @@ export function useReaderController(
         at: Date.now(),
       });
       if (recorded === false) return;
+
+      // The position is now recorded, so a `?cfi=` deep link (opening a
+      // note from the Notes page) has done its job. Left in the URL it
+      // outranks saved progress on every reload, snapping the reader back
+      // to the note however far they have read since.
+      clearCfiDeepLinkRef.current();
 
       setCurrentSection(title, sectionId, anchor);
     },
