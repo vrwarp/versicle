@@ -158,7 +158,9 @@ export class TtsController {
             }
             const voiceId = selectActiveVoiceId(s);
             if (voiceId !== selectActiveVoiceId(prev)) {
-                if (voiceId) void this.engine.setVoice(voiceId);
+                // '' is the engine's "provider default" — pushed explicitly, or
+                // picking Default left the previous voice speaking.
+                void this.engine.setVoice(voiceId ?? '');
                 // Keep the resolved voice object in the playback store current.
                 const voices = useTTSPlaybackStore.getState().voices;
                 useTTSPlaybackStore.setState({ voice: voices.find((v) => v.id === voiceId) ?? null });

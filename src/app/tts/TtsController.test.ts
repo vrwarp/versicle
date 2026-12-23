@@ -245,6 +245,21 @@ describe('TtsController', () => {
             expect(playback().voice).toEqual(VOICE_EN);
         });
 
+        describe('regression: picking the Default voice resets the engine voice', () => {
+            it('pushes the empty (provider-default) voice id when the profile voice is cleared', () => {
+                useTTSPlaybackStore.setState({ voices: [VOICE_EN, VOICE_ZH] });
+                const { engine, raw } = makeFakeEngine();
+                new TtsController(engine).initialize();
+                settings().setVoiceId('v-en');
+                raw.setVoice.mockClear();
+
+                settings().setVoiceId(null);
+
+                expect(raw.setVoice).toHaveBeenCalledWith('');
+                expect(playback().voice).toBeNull();
+            });
+        });
+
         it('pushes language + profile rate/voice when the active language switches', () => {
             useTTSSettingsStore.setState({
                 profiles: {
