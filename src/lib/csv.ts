@@ -39,15 +39,15 @@ function parseDateCell(cell: string): number {
 
 /**
  * Entry key for a row with neither a Filename nor an ISBN (a Goodreads
- * export). ASCII-only folding is kept for titles it can represent, so
- * existing keys stay stable; a title it would erase entirely (红楼梦 → `___`)
- * keeps its letters instead, otherwise all such books
- * collapsed into one entry.
+ * export). ASCII-only folding is kept for Latin-script titles, so existing
+ * keys stay stable. A title with letters of any other script keeps its
+ * letters instead: folded, 红楼梦 is `___`, and 活着1 and 家春1 are both
+ * `__1` — different books collapsing into one entry.
  */
 function fallbackKey(title: string, author: string): string {
     const raw = `${title}-${author}`;
-    const asciiOnly = /[a-z0-9]/i.test(title);
-    return raw.replace(asciiOnly ? /[^a-z0-9]/gi : /[^\p{L}\p{N}]/gu, '_').toLowerCase();
+    const latinOnly = !/[^\p{Script=Latin}\P{L}]/u.test(title);
+    return raw.replace(latinOnly ? /[^a-z0-9]/gi : /[^\p{L}\p{N}]/gu, '_').toLowerCase();
 }
 
 /**

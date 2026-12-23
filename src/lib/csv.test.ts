@@ -66,6 +66,12 @@ describe('CSV Util', () => {
             expect(new Set(keys).size).toBe(3);
         });
 
+        it('keeps titles apart that share only an ASCII digit', () => {
+            const csv = 'Title,Author\n活着1,余华\n家春1,巴金';
+            const keys = parseReadingListCSV(csv).map((e) => e.filename);
+            expect(new Set(keys).size).toBe(2);
+        });
+
         it('leaves the key of a Latin title unchanged', () => {
             const [entry] = parseReadingListCSV('Title,Author\nJane Eyre,Charlotte Brontë');
             expect(entry.filename).toBe('jane_eyre_charlotte_bront_');
