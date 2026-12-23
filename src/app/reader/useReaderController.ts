@@ -690,6 +690,8 @@ export function useReaderController(
       store: {
         getCurrentCfi: () =>
           useReadingStateStore.getState().getProgress(bookId)?.currentCfi,
+        getCurrentPercentage: () =>
+          useReadingStateStore.getState().getProgress(bookId)?.percentage,
         // Both writers are choked while the cold-open guard has the store
         // quarantined: nothing may commit over a position that may still be
         // loading — including flushSync's unmount drain and final segment.

@@ -90,6 +90,8 @@ export interface ReadingSessionRecorderDeps {
   store: {
     /** The book's current saved CFI (the no-op relocation guard). */
     getCurrentCfi(): string | undefined;
+    /** The book's current saved percentage (refreshed when it becomes known). */
+    getCurrentPercentage?(): number | undefined;
     updateReadingSession(
       bookId: string,
       currentCfi: string,
@@ -192,6 +194,28 @@ export class ReadingSessionRecorder {
   }
 
   /**
+   * Same position, newly known percentage. The CFI↔percentage registry of a
+   * freshly imported (or very long) book is generated in the background, so
+   * positions recorded before it finishes carry 0%. When it lands the reader
+   * re-reports the SAME CFI with the real percentage — which the no-op guard
+   * used to drop, leaving the book at 0% until the next page turn.
+   */
+  private refreshPercentage(savedCfi: string, percentage: number): void {
+    if (!(percentage > 0)) return;
+    if (this.pendingCommit) {
+      this.pendingCommit.percentage = percentage;
+      return;
+    }
+    const saved = this.deps.store.getCurrentPercentage?.();
+    if (saved === undefined || Math.abs(saved - percentage) < 1e-4) return;
+    try {
+      this.deps.store.updateReadingSession(this.deps.bookId, savedCfi, percentage, []);
+    } catch (err) {
+      logger.error('Failed to refresh reading percentage', err);
+    }
+  }
+
+  /**
    * Records one relocation: initialize-previous, no-op guard against the
    * saved CFI, async previous-range snapping + atomic session update, then
    * the synchronous previous-location advance.
@@ -212,7 +236,10 @@ export class ReadingSessionRecorder {
     // been committed but not yet written through, so it answers this instead
     // of the store — which keeps the guard equivalent to write-through.
     const savedCfi = this.pendingCommit ? this.pendingCommit.currentCfi : this.deps.store.getCurrentCfi() || '';
-    if (e.location.startCfi === savedCfi) return false;
+    if (e.location.startCfi === savedCfi) {
+      this.refreshPercentage(savedCfi, e.percentage);
+      return false;
+    }
 
     // Capture everything the recording needs AT EVENT TIME (synchronously,
     // before any await): previous segment, its dwell, its label, the live

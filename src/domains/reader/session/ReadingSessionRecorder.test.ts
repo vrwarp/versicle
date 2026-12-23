@@ -433,6 +433,42 @@ describe.each(MODES)('regression: serialized per-book writes (D6 fix, §6) — $
  * These run against the module's OWN default — nothing here passes
  * `commitWindowMs`, exactly as the app does not.
  */
+describe('regression: a percentage that becomes known later replaces the saved 0%', () => {
+  // A long book's CFI↔percentage registry is generated in the background;
+  // when it lands the reader re-reports the SAME CFI with the real value.
+  it('writes the new percentage for the unchanged position', async () => {
+    const { recorder, store } = createRecorder({ commitWindowMs: 0 });
+    store.getCurrentCfi.mockReturnValue(loc(1).startCfi);
+    const withPercentage = store as typeof store & { getCurrentPercentage: () => number };
+    withPercentage.getCurrentPercentage = () => 0;
+
+    const recorded = recorder.onRelocated({
+      location: loc(1),
+      percentage: 0.5,
+      title: 'A',
+      viewMode: 'paginated',
+      at: 100_000,
+    });
+    await settle();
+
+    expect(recorded).toBe(false); // still not a move: no history, no section update
+    expect(store.updateReadingSession).toHaveBeenCalledTimes(1);
+    expect(store.updateReadingSession).toHaveBeenCalledWith(expect.any(String), loc(1).startCfi, 0.5, []);
+  });
+
+  it('writes nothing when the percentage is unchanged or still unknown', async () => {
+    const { recorder, store } = createRecorder({ commitWindowMs: 0 });
+    store.getCurrentCfi.mockReturnValue(loc(1).startCfi);
+    (store as typeof store & { getCurrentPercentage: () => number }).getCurrentPercentage = () => 0.5;
+
+    recorder.onRelocated({ location: loc(1), percentage: 0.5, title: 'A', viewMode: 'paginated', at: 1 });
+    recorder.onRelocated({ location: loc(1), percentage: 0, title: 'A', viewMode: 'paginated', at: 2 });
+    await settle();
+
+    expect(store.updateReadingSession).not.toHaveBeenCalled();
+  });
+});
+
 describe('regression: coalesced CRDT commits', () => {
   /** A recorder with the live production window. */
   const windowed = (overrides: Partial<ReadingSessionRecorderDeps> = {}) => createRecorder(overrides);
