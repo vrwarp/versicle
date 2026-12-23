@@ -91,10 +91,11 @@ export interface UpdateSituation {
   nativeVersionCode: number;
   /** The bundle already downloaded and waiting for the next start, if any. */
   nextBundleId: string | null;
-  /** Bundles that failed to start and were rolled back. */
+  /**
+   * Bundles this device will not take again: ones that failed to start and
+   * were rolled back, and ones the user went back from.
+   */
   blockedBundleIds: readonly string[];
-  /** Whether the connection is metered (mobile data, or data saver on). */
-  metered: boolean;
 }
 
 /**
@@ -108,9 +109,9 @@ export interface UpdateSituation {
  *  - `native-too-old`    the published build needs a newer APK
  *  - `unsigned`          the deploy had no signing key; the app would reject
  *                        the bundle after downloading it
- *  - `blocked`           this bundle already failed to start on this device
+ *  - `blocked`           this bundle already failed to start on this device,
+ *                        or the user went back from it
  *  - `staged`            already downloaded; it loads on the next start
- *  - `metered`           the download waits for an unmetered connection
  */
 export type UpdateSkipReason =
   | 'local-build'
@@ -119,16 +120,20 @@ export type UpdateSkipReason =
   | 'native-too-old'
   | 'unsigned'
   | 'blocked'
-  | 'staged'
-  | 'metered';
+  | 'staged';
 
-export type UpdateDecision = { action: 'download' } | { action: 'none'; reason: UpdateSkipReason };
+/**
+ * `offer`: the published build is one this app should move to. Whether it is
+ * downloaded is then the user's call (./liveUpdate.ts).
+ */
+export type UpdateDecision = { action: 'offer' } | { action: 'none'; reason: UpdateSkipReason };
 
 const skip = (reason: UpdateSkipReason): UpdateDecision => ({ action: 'none', reason });
 
 /**
- * Whether to download the published build. The order matters only for which
- * reason is reported; every listed condition blocks the download on its own.
+ * Whether the published build is one to offer the user. The order matters only
+ * for which reason is reported; every listed condition rules the build out on
+ * its own.
  */
 export function decideUpdate(manifest: UpdateManifest, situation: UpdateSituation): UpdateDecision {
   const { running } = situation;
@@ -139,6 +144,5 @@ export function decideUpdate(manifest: UpdateManifest, situation: UpdateSituatio
   if (manifest.signature === undefined) return skip('unsigned');
   if (situation.blockedBundleIds.includes(manifest.bundleId)) return skip('blocked');
   if (situation.nextBundleId === manifest.bundleId) return skip('staged');
-  if (situation.metered) return skip('metered');
-  return { action: 'download' };
+  return { action: 'offer' };
 }

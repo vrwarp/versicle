@@ -7,6 +7,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckpointService } from '@domains/sync/checkpoints/CheckpointService';
 import { useToastStore } from '@store/useToastStore';
 import { RecoverySettingsTab } from '@components/settings';
+import { DownloadedBuildCard } from '@app/update/DownloadedBuildCard';
 import { createLogger } from '@lib/logger';
 
 const logger = createLogger('RecoveryPanel');
@@ -38,11 +39,15 @@ const RecoveryPanel: React.FC = () => {
   };
 
   return (
-    <RecoverySettingsTab
-      checkpoints={checkpoints}
-      recoveryStatus={null}
-      onCreateCheckpoint={handleCreateCheckpoint}
-    />
+    <>
+      <RecoverySettingsTab
+        checkpoints={checkpoints}
+        recoveryStatus={null}
+        onCreateCheckpoint={handleCreateCheckpoint}
+      />
+      {/* Android only, and only while a downloaded build is running. */}
+      <DownloadedBuildCard className="pt-8 mt-6 border-t" />
+    </>
   );
 };
 

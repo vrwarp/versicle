@@ -22,7 +22,6 @@ const situation = (overrides: Partial<UpdateSituation> = {}): UpdateSituation =>
   nativeVersionCode: 3,
   nextBundleId: null,
   blockedBundleIds: [],
-  metered: false,
   ...overrides,
 });
 
@@ -73,8 +72,8 @@ describe('parseUpdateManifest', () => {
 });
 
 describe('decideUpdate', () => {
-  it('downloads when the installed build is an ancestor of the published one', () => {
-    expect(decideUpdate(manifest(), situation())).toEqual({ action: 'download' });
+  it('offers the published build when the installed one is its ancestor', () => {
+    expect(decideUpdate(manifest(), situation())).toEqual({ action: 'offer' });
   });
 
   it('does nothing when the running build is the published one', () => {
@@ -105,16 +104,16 @@ describe('decideUpdate', () => {
       action: 'none',
       reason: 'native-too-old',
     });
-    expect(decideUpdate(manifest({ minNativeVersionCode: 2 }), situation())).toEqual({ action: 'download' });
+    expect(decideUpdate(manifest({ minNativeVersionCode: 2 }), situation())).toEqual({ action: 'offer' });
   });
 
-  it('does not download an unsigned bundle', () => {
+  it('does not offer an unsigned bundle', () => {
     const unsigned = manifest();
     delete unsigned.signature;
     expect(decideUpdate(unsigned, situation())).toEqual({ action: 'none', reason: 'unsigned' });
   });
 
-  it('does not download a bundle that already failed to start here', () => {
+  it('does not offer a bundle that failed to start here, or that the user went back from', () => {
     expect(decideUpdate(manifest(), situation({ blockedBundleIds: [PUBLISHED] }))).toEqual({
       action: 'none',
       reason: 'blocked',
@@ -128,14 +127,4 @@ describe('decideUpdate', () => {
     });
   });
 
-  it('waits for an unmetered connection', () => {
-    expect(decideUpdate(manifest(), situation({ metered: true }))).toEqual({ action: 'none', reason: 'metered' });
-  });
-
-  it('a waiting bundle is reported even on a metered connection: nothing is left to download', () => {
-    expect(decideUpdate(manifest(), situation({ nextBundleId: PUBLISHED, metered: true }))).toEqual({
-      action: 'none',
-      reason: 'staged',
-    });
-  });
 });

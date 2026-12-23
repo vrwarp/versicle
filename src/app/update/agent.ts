@@ -14,9 +14,17 @@ import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { LiveUpdate } from '@capawesome/capacitor-live-update';
 import { egress } from '@kernel/net';
+import { formatBytes } from '@kernel/locale/format';
 import { createLogger } from '@lib/logger';
 import { useToastStore } from '@store/useToastStore';
-import { checkForUpdate, confirmBundleStarted, createUpdateChecker, isMeteredConnection } from './liveUpdate';
+import {
+  checkForUpdate,
+  confirmBundleStarted,
+  createRejectedBundles,
+  createUpdateChecker,
+  revertToInstalledBuild,
+  type UpdatePrompts,
+} from './liveUpdate';
 import otaConfig from './ota.config.json';
 
 const logger = createLogger('LiveUpdate');
@@ -36,6 +44,51 @@ const breadcrumbs = {
 const FIRST_CHECK_DELAY_MS = 20_000;
 /** The app stays alive for days; each resume may check, but not more often than this. */
 const MIN_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+
+/**
+ * The user is asked before anything is downloaded, whatever the connection,
+ * and again before the downloaded build replaces the running one: a reload
+ * would cut off anything being read aloud.
+ */
+const toastPrompts: UpdatePrompts = {
+  offer: ({ sizeBytes }, accept) => {
+    useToastStore
+      .getState()
+      .showToast({ key: 'app.updateAvailable', params: { size: formatBytes(sizeBytes) } }, 'info', Infinity, {
+        label: 'common.download',
+        onAction: accept,
+      });
+  },
+  downloading: () => {
+    useToastStore.getState().showToast('app.updateDownloading', 'info');
+  },
+  ready: () => {
+    // The same toast the web app shows for a new service worker.
+    useToastStore.getState().showToast('app.updateReady', 'info', Infinity, {
+      label: 'common.reload',
+      onAction: () => {
+        void LiveUpdate.reload();
+      },
+    });
+  },
+  failed: () => {
+    useToastStore.getState().showToast('app.updateDownloadFailed', 'error');
+  },
+};
+
+/**
+ * The downloaded build the app is running, or null when it runs the build it
+ * was installed with (or is not the Android app at all).
+ */
+export async function currentDownloadedBuild(): Promise<string | null> {
+  if (Capacitor.getPlatform() !== 'android') return null;
+  return (await LiveUpdate.getCurrentBundle()).bundleId;
+}
+
+/** Leaves the downloaded build for the installed one and reloads (./liveUpdate.ts). */
+export function goBackToInstalledBuild(): Promise<boolean> {
+  return revertToInstalledBuild(LiveUpdate, createRejectedBundles(localStorage), breadcrumbs);
+}
 
 async function fetchManifest(url: string): Promise<unknown> {
   const response = await egress('app-updates', url, { cache: 'no-store' });
@@ -64,19 +117,10 @@ export function startLiveUpdates(): void {
         manifestUrl: otaConfig.manifestUrl,
         fetchManifest,
         running,
-        isMetered: () => isMeteredConnection(navigator),
+        rejected: createRejectedBundles(localStorage),
         log: breadcrumbs,
       }),
-    onStaged: () => {
-      // The same toast the web app shows for a new service worker. Reloading
-      // is the user's call: it would cut off anything being read aloud.
-      useToastStore.getState().showToast('app.updateReady', 'info', Infinity, {
-        label: 'common.reload',
-        onAction: () => {
-          void LiveUpdate.reload();
-        },
-      });
-    },
+    prompts: toastPrompts,
     now: Date.now,
     minIntervalMs: MIN_CHECK_INTERVAL_MS,
     log: breadcrumbs,

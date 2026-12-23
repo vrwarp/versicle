@@ -89,7 +89,6 @@ describe.skipIf(sha === null)('OTA bundle: packager output read by the app', () 
         nativeVersionCode: manifest.minNativeVersionCode,
         nextBundleId: null,
         blockedBundleIds: [],
-        metered: false,
       }),
     ).toEqual({ action: 'none', reason: 'up-to-date' });
   });

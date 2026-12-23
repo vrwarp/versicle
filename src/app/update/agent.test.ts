@@ -42,7 +42,7 @@ vi.mock('./ota.config.json', () => ({
   },
 }));
 
-import { startLiveUpdates } from './agent';
+import { currentDownloadedBuild, goBackToInstalledBuild, startLiveUpdates } from './agent';
 
 const manifest = {
   schema: 1,
@@ -75,6 +75,7 @@ describe('startLiveUpdates', () => {
     h.egress.mockResolvedValue({ ok: true, status: 200, json: async () => manifest });
     vi.stubGlobal('__VERSICLE_BUILD__', { sha: INSTALLED, dirty: false, time: '2026-12-01T00:00:00.000Z' });
     useToastStore.setState({ toasts: [] });
+    localStorage.clear();
   });
 
   afterEach(() => {
@@ -112,7 +113,9 @@ describe('startLiveUpdates', () => {
     expect(h.plugin.downloadBundle).not.toHaveBeenCalled();
   });
 
-  it('checks 20 s after start, through the gateway, and offers the downloaded build with a Reload action', async () => {
+  const toastWithKey = (key: string) => useToastStore.getState().toasts.find((toast) => toast.key === key);
+
+  it('checks 20 s after start, through the gateway, and asks before downloading', async () => {
     startLiveUpdates();
     await vi.advanceTimersByTimeAsync(19_999);
     expect(h.egress).not.toHaveBeenCalled();
@@ -121,14 +124,44 @@ describe('startLiveUpdates', () => {
     expect(h.egress).toHaveBeenCalledWith('app-updates', 'https://updates.example/ota/latest.json', {
       cache: 'no-store',
     });
+    // Nothing is fetched beyond the manifest until the user says so.
+    expect(h.plugin.downloadBundle).not.toHaveBeenCalled();
+    const offer = toastWithKey('app.updateAvailable');
+    expect(offer?.message).toContain('30.5');
+    expect(offer?.message).toContain('MB');
+    expect(offer?.duration).toBe(Infinity);
+    expect(toastWithKey('app.updateReady')).toBeUndefined();
+  });
+
+  it('downloads when the user taps Download, then offers a Reload', async () => {
+    startLiveUpdates();
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    toastWithKey('app.updateAvailable')?.action?.onAction();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(toastWithKey('app.updateDownloading')).toBeDefined();
     expect(h.plugin.downloadBundle).toHaveBeenCalledWith(expect.objectContaining({ bundleId: PUBLISHED }));
     expect(h.plugin.setNextBundle).toHaveBeenCalledWith({ bundleId: PUBLISHED });
 
-    const [toast] = useToastStore.getState().toasts;
-    expect(toast?.key).toBe('app.updateReady');
+    // Reloading is the user's call too: it would cut off anything being read aloud.
+    const ready = toastWithKey('app.updateReady');
     expect(h.plugin.reload).not.toHaveBeenCalled();
-    toast?.action?.onAction();
+    ready?.action?.onAction();
     expect(h.plugin.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells the user when the download fails', async () => {
+    h.plugin.downloadBundle.mockRejectedValueOnce(new Error('Signature verification failed.'));
+    startLiveUpdates();
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    toastWithKey('app.updateAvailable')?.action?.onAction();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(toastWithKey('app.updateDownloadFailed')?.type).toBe('error');
+    expect(toastWithKey('app.updateReady')).toBeUndefined();
+    expect(h.plugin.setNextBundle).not.toHaveBeenCalled();
   });
 
   it('treats the 404 page of a site with no published bundle as "no update", not as a manifest', async () => {
@@ -153,5 +186,35 @@ describe('startLiveUpdates', () => {
     h.resumeListeners.forEach((listener) => listener());
     await vi.advanceTimersByTimeAsync(0);
     expect(h.egress).toHaveBeenCalledTimes(2);
+  });
+
+  describe('going back to the installed build', () => {
+    it('reports no downloaded build off Android, without asking the plugin', async () => {
+      h.platform = 'web';
+      await expect(currentDownloadedBuild()).resolves.toBeNull();
+      expect(h.plugin.getCurrentBundle).not.toHaveBeenCalled();
+    });
+
+    it('reports the downloaded build the Android app is running', async () => {
+      h.plugin.getCurrentBundle.mockResolvedValue({ bundleId: PUBLISHED });
+      await expect(currentDownloadedBuild()).resolves.toBe(PUBLISHED);
+    });
+
+    it('goes back, reloads, and stops offering the build it left', async () => {
+      h.plugin.getCurrentBundle.mockResolvedValue({ bundleId: PUBLISHED });
+
+      await expect(goBackToInstalledBuild()).resolves.toBe(true);
+
+      expect(h.plugin.setNextBundle).toHaveBeenCalledWith({ bundleId: null });
+      expect(h.plugin.reload).toHaveBeenCalledTimes(1);
+
+      // After the reload the app runs the installed build again, and the
+      // published build is still the one it left: it is not offered.
+      h.plugin.getCurrentBundle.mockResolvedValue({ bundleId: null });
+      startLiveUpdates();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(h.egress).toHaveBeenCalledTimes(1);
+      expect(toastWithKey('app.updateAvailable')).toBeUndefined();
+    });
   });
 });

@@ -9,6 +9,7 @@ import { CriticalMigrationFailureView } from './components/sync/CriticalMigratio
 import { WorkspaceMigrationConfirmModal } from './components/sync/WorkspaceMigrationConfirmModal';
 import { ToastHost } from './components/ToastHost';
 import { SWUpdatePrompt } from './components/SWUpdatePrompt';
+import { DownloadedBuildCard } from './app/update/DownloadedBuildCard';
 import { ConfirmHost, confirmDialog } from './components/ui/ConfirmDialog';
 import { useToastStore } from './store/useToastStore';
 import { wipeAllData } from './data/wipe';
@@ -58,10 +59,21 @@ function App() {
       // A failed CRDT migration carries its pre-migration checkpoint id; the
       // failure view's restore button drives the existing RESTORING_BACKUP
       // checkpoint-restore boot flow (src/app/boot/migrationInterceptor.ts).
+      // Either way: if the build that failed to boot was downloaded over the
+      // air, going back to the installed one is offered right here. Settings
+      // has the same card, but Settings is behind the boot that just failed.
       if (boot.error instanceof MigrationError) {
-        return <CriticalMigrationFailureView backupId={boot.error.checkpointId} />;
+        return (
+          <CriticalMigrationFailureView backupId={boot.error.checkpointId}>
+            <DownloadedBuildCard />
+          </CriticalMigrationFailureView>
+        );
       }
-      return <SafeModeView error={boot.error} onReset={handleReset} onRetry={() => window.location.reload()} />;
+      return (
+        <SafeModeView error={boot.error} onReset={handleReset} onRetry={() => window.location.reload()}>
+          <DownloadedBuildCard className="mt-8 max-w-md" />
+        </SafeModeView>
+      );
     }
 
     // Combined loading screen; 'halted' keeps it visible while a backup
