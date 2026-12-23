@@ -190,6 +190,27 @@ describe('ReadingListDialog', () => {
         });
     });
 
+    describe('regression: text columns sort the way a reader expects', () => {
+        it('does not put lowercase and accented titles after Z', () => {
+            const extra = mockEntries as Record<string, unknown>;
+            extra['x1'] = { filename: 'x1', title: 'apple pie', author: 'A', status: 'to-read', percentage: 0, lastUpdated: 1 };
+            extra['x2'] = { filename: 'x2', title: 'Éclairs', author: 'A', status: 'to-read', percentage: 0, lastUpdated: 1 };
+            extra['x3'] = { filename: 'x3', title: 'Zebra', author: 'A', status: 'to-read', percentage: 0, lastUpdated: 1 };
+            try {
+                render(<ReadingListDialog open={true} onOpenChange={vi.fn()} />);
+                const titles = () => screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[1].textContent);
+                fireEvent.click(screen.getByRole('button', { name: /Sort by Title/i }));
+                if (titles()[0] !== 'apple pie') fireEvent.click(screen.getByRole('button', { name: /Sort by Title/i }));
+
+                expect(titles()).toEqual(['apple pie', 'Book A', 'Book B', 'Book C', 'Éclairs', 'Zebra']);
+            } finally {
+                delete extra['x1'];
+                delete extra['x2'];
+                delete extra['x3'];
+            }
+        });
+    });
+
     it('has accessible table headers', () => {
         render(<ReadingListDialog open={true} onOpenChange={vi.fn()} />);
 

@@ -126,6 +126,13 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
             if (aVal === undefined) return 1;
             if (bVal === undefined) return -1;
 
+            // Text sorts the way a reader expects: `<` on strings is code-unit
+            // order, which put every lowercase or accented title after "Z".
+            if (typeof aVal === 'string' && typeof bVal === 'string') {
+                const order = aVal.localeCompare(bVal, undefined, { sensitivity: 'base', numeric: true });
+                return sortDirection === 'asc' ? order : -order;
+            }
+
             if (aVal < bVal) return sortDirection === 'asc' ? -1 : 1;
             if (aVal > bVal) return sortDirection === 'asc' ? 1 : -1;
             return 0;
