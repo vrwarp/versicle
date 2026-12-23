@@ -31,7 +31,12 @@ export type { SentenceNode, ExtractionResult };
  * NFKD-normalized text and may carry drifted CFIs wherever decomposable
  * characters (é, ﬁ, …) precede a sentence start.
  */
-export const TTS_EXTRACTION_VERSION = 3;
+// v4: raised/lowered numbers that are part of the text (exponents, chemical
+// formulas, units) are spoken instead of being dropped as footnote markers,
+// and ruby annotations (<rt>/<rp>: printed pinyin or furigana) are no longer
+// read after the characters they annotate. Bumped so existing books are
+// prepared again.
+export const TTS_EXTRACTION_VERSION = 4;
 
 // Font-size ratio below which an inline element is treated as superscript/subscript.
 // Used as a fixed diagnostic threshold — not a tuning target.
@@ -109,6 +114,27 @@ function citationCandidateText(el: Element): string | null {
     return visit(el) ? text : null;
 }
 
+/** The element is, contains or sits inside a link, or is marked as a note reference. */
+function isNoteReference(el: Element): boolean {
+    if (el.tagName.toUpperCase() === 'A' || el.querySelector('a') || el.closest('a')) return true;
+    const marked = (node: Element) =>
+        node.getAttribute('epub:type') === 'noteref' || node.getAttribute('role') === 'doc-noteref';
+    return marked(el) || Array.from(el.children).some(marked);
+}
+
+/** Units a raised number commonly follows: m², cm³, km², ft², s⁻¹ … */
+const UNIT_BEFORE_EXPONENT_RE = /(?:^|[\s\d(/·×*])(?:[mcdkµn]?m|km|ft|in|yd|mi|s|g|kg|[mk]?[lL]|[kM]?[WVAJN]|Hz|Pa)$/;
+
+/** True when the text right before `el` ends in a digit, or in a unit that itself follows a number. */
+function followsDigitOrUnit(el: Element): boolean {
+    const previous = el.previousSibling;
+    if (!previous || previous.nodeType !== 3) return false;
+    const before = previous.textContent ?? '';
+    if (before === '' || /\s$/.test(before)) return false;
+    if (/\d$/.test(before)) return true;
+    return UNIT_BEFORE_EXPONENT_RE.test(before) && /\d[\s\u00a0]?[^\s\d]*$/.test(before.slice(-12));
+}
+
 /**
  * Classifies an inline element as a citation marker and captures its metadata.
  * Handles <sup>, <sub>, <a> with note-link semantics, and CSS-superscript <span>.
@@ -126,7 +152,17 @@ function detectCitationMarkerElement(el: Element, cfiGenerator: (range: Range) =
 
     const isNumeric = /^\[?\(?\d{1,3}\)?\]?$/.test(text);
 
-    let isSuper = tagName === 'SUP' || tagName === 'SUB';
+    // LOWERED text is never a note marker: a subscript is part of what the
+    // sentence says (H₂O, x₁). Dropping it read "H2O" as "HO".
+    if (tagName === 'SUB') return NO_CITATION;
+
+    // A RAISED number is a note marker — unless it is an exponent: it follows
+    // a digit ("10⁶") or a unit of measure after a number ("40 m²"), and is
+    // not itself a link or marked as a note. Dropping those read "10⁶ cells"
+    // as "10 cells".
+    if (isNumeric && !isNoteReference(el) && followsDigitOrUnit(el)) return NO_CITATION;
+
+    let isSuper = tagName === 'SUP';
     let fontSizeRatio: number | undefined;
 
     if (!isSuper) {
@@ -146,7 +182,8 @@ function detectCitationMarkerElement(el: Element, cfiGenerator: (range: Range) =
             try {
                 const style = win.getComputedStyle(el);
                 const va = style.verticalAlign;
-                if (va === 'super' || va === 'sub') {
+                if (va === 'sub') return NO_CITATION; // lowered: part of the text (see SUB above)
+                if (va === 'super') {
                     isSuper = true;
                 } else if (el.parentElement) {
                     const parentStyle = win.getComputedStyle(el.parentElement);
@@ -219,6 +256,10 @@ const BLOCK_TAGS = new Set([
 const IGNORED_TAGS = new Set([
     'SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'IMG', 'VIDEO', 'AUDIO', 'IFRAME',
     'OBJECT', 'TITLE', 'META', 'LINK', 'BASE', 'HEAD',
+    // Ruby annotations: the reading printed OVER the characters (pinyin,
+    // furigana) and its fallback parentheses. Spoken, "漢字" came out as
+    // "漢hàn字zì" — every word read twice.
+    'RT', 'RP',
 ]);
 
 /** Cooperative-yield seam for {@link extractSentencesFromNodeAsync}. */
