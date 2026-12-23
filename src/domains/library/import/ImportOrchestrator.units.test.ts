@@ -361,9 +361,18 @@ describe('ImportOrchestrator.importFile — the duplicate policy', () => {
 });
 
 describe('regression: a synced book without its file takes the file, it is not a duplicate', () => {
-  it('links a same-named file to the inventory entry that has no local content', async () => {
+  /** The metadata probe answers with `meta`; the full extraction is the default. */
+  const probing = (h: Harness, meta: { title: string; author: string }) =>
+    h.extract.mockImplementation(async (_f: File, opts: { depth: string }) =>
+      opts.depth === 'metadata'
+        ? ({ depth: 'metadata', ...meta } as BookMetadataExtraction)
+        : extraction()
+    );
+
+  it('links a same-named file of the SAME book to the entry that has no local content', async () => {
     const h = build();
     h.inventory['synced'] = item({ bookId: 'synced', sourceFilename: 'book.epub' });
+    probing(h, { title: ' a title ', author: 'AN AUTHOR' });
 
     await expect(
       h.orchestrator.importFile(epubFile('book.epub'), { onDuplicate: 'skip' })
@@ -375,11 +384,23 @@ describe('regression: a synced book without its file takes the file, it is not a
     const h = build();
     h.inventory['a'] = item({ bookId: 'a', sourceFilename: 'a.epub' });
     h.inventory['b'] = item({ bookId: 'b', sourceFilename: 'b.epub' });
+    probing(h, { title: 'A Title', author: 'An Author' });
 
     const summary = await h.orchestrator.importFiles([epubFile('a.epub'), epubFile('b.epub')]);
 
     expect(summary.skipped).toEqual([]);
     expect(h.calls).toEqual(expect.arrayContaining(['ingest:a:overwrite', 'ingest:b:overwrite']));
+  });
+
+  it('does NOT link a different book that merely shares the file name', async () => {
+    const h = build();
+    h.inventory['synced'] = item({ bookId: 'synced', sourceFilename: 'book.epub' });
+    probing(h, { title: 'Another Book Entirely', author: 'Someone Else' });
+
+    await expect(
+      h.orchestrator.importFile(epubFile('book.epub'), { onDuplicate: 'skip' })
+    ).resolves.toEqual({ status: 'skipped', filename: 'book.epub' });
+    expect(h.calls.some((c) => c.startsWith('ingest:'))).toBe(false);
   });
 });
 

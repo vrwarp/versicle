@@ -357,15 +357,29 @@ export class ImportOrchestrator {
         // second device pass over every synced book it was handed. (Only
         // the silent 'skip' policy needs this: 'ask' offers Replace, which
         // supplies the file too.)
-        logger.info(`"${file.name}" supplies the missing file for synced book ${existingId}; linking.`);
-        this.deps.projection.importProgress(0, 'Linking to existing entry...');
-        const extraction = await this.extract(file, {
-          depth: 'full',
-          extraction: this.deps.extractionOptions(),
-          onProgress: (p, m) => this.deps.projection.importProgress(p, m),
-        });
-        await this.registerWithExistingId(existingId, extraction, 'ghost', file.name);
-        return { status: 'imported', bookId: existingId, adoptedGhost: true };
+        //
+        // A file name alone is not an identity, though ("book.epub"): the
+        // file must also BE that book, or a different book would inherit the
+        // synced one's notes and progress. When title and author do not
+        // match, it stays an ordinary duplicate and is skipped.
+        let sameBook = false;
+        try {
+          const probe = await this.extract(file, { depth: 'metadata' });
+          sameBook = this.isSameBook(this.deps.inventory.get(existingId), probe);
+        } catch (e) {
+          logger.warn(`Could not read "${file.name}" to match it against synced book ${existingId}`, e);
+        }
+        if (sameBook) {
+          logger.info(`"${file.name}" supplies the missing file for synced book ${existingId}; linking.`);
+          this.deps.projection.importProgress(0, 'Linking to existing entry...');
+          const extraction = await this.extract(file, {
+            depth: 'full',
+            extraction: this.deps.extractionOptions(),
+            onProgress: (p, m) => this.deps.projection.importProgress(p, m),
+          });
+          await this.registerWithExistingId(existingId, extraction, 'ghost', file.name);
+          return { status: 'imported', bookId: existingId, adoptedGhost: true };
+        }
       }
       if (existingId) {
         if (policy.onDuplicate === 'ask') return { status: 'duplicate', existingBookId: existingId };
@@ -542,6 +556,16 @@ export class ImportOrchestrator {
   }
 
   /** Ghost = inventory entry with NO local static metadata, matched by trimmed title+author. */
+  /** Title AND author agree (trimmed, case-insensitive), and neither is a placeholder. */
+  private isSameBook(item: UserInventoryItem | undefined, probe: BookMetadataExtraction): boolean {
+    const norm = (value: string | undefined) => (value ?? '').trim().toLowerCase();
+    const title = norm(probe.title);
+    const author = norm(probe.author);
+    if (!item || !title || !author) return false;
+    if (title === PLACEHOLDER_TITLE.toLowerCase() || author === PLACEHOLDER_AUTHOR.toLowerCase()) return false;
+    return norm(item.title) === title && norm(item.author) === author;
+  }
+
   private findGhost(probe: BookMetadataExtraction): UserInventoryItem | undefined {
     const books = this.deps.inventory.all();
     const staticIds = this.deps.projection.staticIds();
