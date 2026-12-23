@@ -166,7 +166,7 @@ export const messages = {
     'This will regenerate all book metadata and content structure from the stored files. This may take a while. Continue?',
   'data.restoreBackup.title': 'Restore backup?',
   'data.restoreBackup.body':
-    'Restoring a backup will merge data into your library. Existing books will be updated. Continue?',
+    'Restoring a backup replaces the library on this device with what is in the backup. Books, notes and progress that are not in the backup will be removed. A checkpoint of your current library is saved first; you can return to it from Settings, Recovery. Continue?',
   'data.downloadRecovery.failed': 'Failed to download data.',
 
   // --- confirms/alerts: settings panels --------------------------------
