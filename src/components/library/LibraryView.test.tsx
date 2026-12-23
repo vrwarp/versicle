@@ -316,6 +316,22 @@ describe('LibraryView', () => {
         });
     });
 
+    describe('regression: a single dropped ZIP is imported like any other archive', () => {
+        it('goes through the batch import instead of being refused', async () => {
+            mockImportFiles.mockClear();
+            render(
+                <MemoryRouter>
+                    <LibraryView />
+                </MemoryRouter>
+            );
+            const archive = new File(['z'], 'books.zip');
+
+            fireEvent.drop(screen.getByTestId('library-view'), { dataTransfer: { files: [archive] } });
+
+            await waitFor(() => expect(mockImportFiles).toHaveBeenCalledWith([archive]));
+        });
+    });
+
     it('handles drag and drop import', async () => {
         mockImportFile.mockResolvedValue({ status: 'imported', bookId: 'x' });
 
@@ -363,7 +379,7 @@ describe('LibraryView', () => {
 
         await waitFor(() => {
             expect(mockImportFile).not.toHaveBeenCalled();
-            expect(mockShowToast).toHaveBeenCalledWith(expect.stringContaining('Only .epub files'), 'error');
+            expect(mockShowToast).toHaveBeenCalledWith(expect.stringContaining('Only .epub and .zip files'), 'error');
         });
     });
 

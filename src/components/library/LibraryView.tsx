@@ -368,8 +368,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
 
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       const file = e.dataTransfer.files[0];
+      if (file.name.toLowerCase().endsWith('.zip')) {
+        // A lone archive takes the same batch path a multi-file drop does;
+        // it used to be refused here while "a .zip plus anything" was accepted.
+        controller.importFiles([file]).catch((err) => {
+          showToast(`Import failed: ${presentError(err)}`, "error");
+        });
+        return;
+      }
       if (!file.name.toLowerCase().endsWith('.epub')) {
-        showToast("Only .epub files are supported", "error");
+        showToast("Only .epub and .zip files are supported", "error");
         return;
       }
 
