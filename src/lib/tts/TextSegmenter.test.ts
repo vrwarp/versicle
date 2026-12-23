@@ -178,6 +178,26 @@ describe('TextSegmenter', () => {
         expect(merged[0].text).not.toContain('. Hello');
     });
 
+    describe('regression: a heading broken across lines is not read with a full stop in it', () => {
+        const node = (text: string) => ({ text, cfi: '', index: 0, length: text.length });
+        const merge = (...parts: string[]) =>
+            TextSegmenter.mergeByLength(parts.map(node), 1000)[0].text;
+
+        it.each([
+            [['Introduction to', 'Systematic Theology'], 'Introduction to Systematic Theology'],
+            [['THE BOOK OF', 'JONAH'], 'THE BOOK OF JONAH'],
+            [['The Doctrine', 'of God'], 'The Doctrine of God'],
+            [['PRIDE', 'and', 'PREJUDICE'], 'PRIDE and PREJUDICE'],
+        ])('%j', (parts, expected) => {
+            expect(merge(...parts)).toBe(expected);
+        });
+
+        it('still separates a heading from the sentence that follows it', () => {
+            expect(merge('Chapter 1', 'It was a dark night.')).toBe('Chapter 1. It was a dark night.');
+            expect(merge('PART 2', 'The Doctrine of God')).toBe('PART 2. The Doctrine of God');
+        });
+    });
+
     describe('regression: no second terminator after a closing quote or bracket', () => {
         const node = (text: string) => ({ text, cfi: '', index: 0, length: text.length });
         const merge = (left: string, right: string, locale = 'en') =>

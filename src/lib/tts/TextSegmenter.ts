@@ -164,6 +164,28 @@ export class TextSegmenter {
         );
     }
 
+    /** Words that cannot end a phrase (left side) or that continue one (right side). */
+    private static readonly CONNECTORS = new Set([
+        'a', 'an', 'the', 'of', 'to', 'in', 'on', 'at', 'by', 'for', 'from', 'with', 'and', 'or', '&',
+    ]);
+
+    /** True when `left` ends, or `right` begins, with a connector word. */
+    private static continuesAcrossBreak(left: string, leftEnd: number, right: string): boolean {
+        let start = leftEnd;
+        while (start >= 0 && !TextScanningTrie.isWhitespace(left.charCodeAt(start))) start--;
+        const lastWord = left.substring(start + 1, leftEnd + 1).toLowerCase();
+        // (`start >= 0`: a connector ending a longer phrase — a lone "A" is a
+        // label or list marker, not a dangling article.)
+        if (start >= 0 && TextSegmenter.CONNECTORS.has(lastWord)) return true;
+
+        const trimmed = right.trimStart();
+        const firstSpace = trimmed.search(/\s/);
+        const firstWord = firstSpace === -1 ? trimmed : trimmed.substring(0, firstSpace);
+        // Lowercase only: a capitalised "The…" / "A…" usually opens a new
+        // sentence or title.
+        return firstWord === firstWord.toLowerCase() && TextSegmenter.CONNECTORS.has(firstWord);
+    }
+
     /**
      * Helper to merge two text strings with appropriate separation.
      * Uses manual scanning to avoid expensive trimEnd() and regex allocations.
@@ -194,6 +216,13 @@ export class TextSegmenter {
                 code === 46 || code === 44 || code === 33 || code === 63 || code === 59 || code === 58 ||
                 code === 12290 || code === 65292 || code === 65281 || code === 65311 || code === 65307 || code === 65306
             ) {
+                separator = ' ';
+            } else if (!isCJK && TextSegmenter.continuesAcrossBreak(left, i, right)) {
+                // One phrase the book broke across lines or elements — a
+                // heading such as "Introduction to / Systematic Theology" or
+                // "The Book of / Jonah". A full stop there was read aloud as
+                // a break ("Introduction to. Systematic Theology") and showed
+                // up in the chapter title.
                 separator = ' ';
             }
             return left.substring(0, i + 1) + separator + right;
