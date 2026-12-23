@@ -223,3 +223,16 @@ describe('regression: a consumed ?cfi= deep link does not pin the reader on relo
     expect(body).toMatch(/navigate\(\{ search: next\.toString\(\) \}, \{ replace: true \}\)/);
   });
 });
+
+describe('regression: Play from here works when audio is on another chapter', () => {
+  it('loads the displayed chapter and jumps once its queue arrives, instead of doing nothing', () => {
+    const start = CONTROLLER.indexOf('const handlePlayFromSelection = useCallback(');
+    const block = CONTROLLER.slice(start, CONTROLLER.indexOf('const commands = useMemo<ReaderCommands>(', start));
+    const fallback = block.slice(block.indexOf('if (bestIndex !== -1) {'));
+    expect(fallback).toContain('useTTSPlaybackStore.subscribe(');
+    expect(fallback).toContain('audio.loadSectionBySectionId(currentSectionId, false');
+    expect(fallback).toContain('indexForSelection(state.queue)');
+    // The wait is bounded: the subscription is always torn down.
+    expect(fallback).toContain('setTimeout(stopWaiting, PLAY_FROM_HERE_QUEUE_WAIT_MS)');
+  });
+});

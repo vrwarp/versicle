@@ -55,6 +55,9 @@ import { createLogger } from '@lib/logger';
 
 const logger = createLogger('ReaderController');
 
+/** How long "Play from here" waits for the displayed chapter's queue to load. */
+const PLAY_FROM_HERE_QUEUE_WAIT_MS = 5000;
+
 const DEFAULT_CUSTOM_THEME = { bg: '#ffffff', fg: '#000000' };
 
 /**
@@ -831,15 +834,18 @@ export function useReaderController(
       return;
     }
 
-    try {
+    // Index of the queue item the selection starts in, or -1 when no item
+    // of `items` resolves in the rendered section (the queue is another
+    // chapter's).
+    const indexForSelection = (items: typeof queue): number => {
       // Get range for selection (sync, rendered-content range — the
       // queue covers the displayed section)
       const selectionRange = currentEngine.getRenderedRange(cfiRange);
-      if (!selectionRange) return;
+      if (!selectionRange) return -1;
 
       let bestIndex = -1;
-      for (let i = 0; i < queue.length; i++) {
-        const item = queue[i];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
         if (!item.cfi) continue;
 
         // Get range for item
@@ -857,10 +863,39 @@ export function useReaderController(
           break;
         }
       }
+      return bestIndex;
+    };
 
+    try {
+      const bestIndex = indexForSelection(queue);
       if (bestIndex !== -1) {
         audio.jumpTo(bestIndex);
+        return;
       }
+
+      // Audio is live on ANOTHER chapter (the idle sync in useTTS only
+      // follows the page while nothing is playing), so nothing matched and
+      // the command used to do nothing at all. Bring the displayed chapter's
+      // queue in, then jump once it has replicated into the store.
+      const { currentSectionId, currentSectionTitle } = useReaderUIStore.getState();
+      if (!currentSectionId) return;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const unsubscribe = useTTSPlaybackStore.subscribe((state) => {
+        if (state.queue === queue || state.queue.length === 0) return;
+        stopWaiting();
+        try {
+          const index = indexForSelection(state.queue);
+          if (index !== -1) audio.jumpTo(index);
+        } catch (e) {
+          logger.error('Error matching CFI for playback', e);
+        }
+      });
+      const stopWaiting = () => {
+        unsubscribe();
+        if (timer !== null) clearTimeout(timer);
+      };
+      timer = setTimeout(stopWaiting, PLAY_FROM_HERE_QUEUE_WAIT_MS);
+      audio.loadSectionBySectionId(currentSectionId, false, currentSectionTitle || undefined);
     } catch (e) {
       logger.error('Error matching CFI for playback', e);
     }
