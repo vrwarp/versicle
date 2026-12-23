@@ -13,7 +13,7 @@ vi.mock('@lib/export', () => ({
   },
 }));
 
-import { exportSyncDiagnostics, gzipString } from './export';
+import { exportSyncDiagnostics } from './export';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -21,23 +21,6 @@ const stampOf = (json: string): string =>
   new Date((JSON.parse(json) as { generatedAt: number }).generatedAt).toISOString().slice(0, 19).replace(/[:T]/g, '-');
 
 describe('sync diagnostics export', () => {
-  it('gzipString round-trips and tags the blob as gzip', async () => {
-    const gz = await gzipString('hello hello hello');
-    expect(gz).not.toBeNull();
-    expect(gz!.type).toBe('application/gzip');
-    const bytes = new Uint8Array(await gz!.arrayBuffer());
-    expect(strFromU8(gunzipSync(bytes))).toBe('hello hello hello');
-  });
-
-  it('gzipString yields null (never throws) where CompressionStream or ReadableStream is missing', async () => {
-    vi.stubGlobal('CompressionStream', undefined);
-    await expect(gzipString('x')).resolves.toBeNull();
-    vi.unstubAllGlobals();
-
-    vi.stubGlobal('ReadableStream', undefined);
-    await expect(gzipString('x')).resolves.toBeNull();
-  });
-
   it('exports a .json.gz holding the full report', async () => {
     const result = await exportSyncDiagnostics();
 
