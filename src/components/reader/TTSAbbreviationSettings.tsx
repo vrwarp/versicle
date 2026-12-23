@@ -290,7 +290,9 @@ export const TTSAbbreviationSettings: React.FC = () => {
                 <div className="space-y-0.5">
                     <label htmlFor="bible-lexicon-toggle" className="text-sm font-medium">Enable Bible Abbreviations & Lexicon</label>
                     <p className="text-xs text-muted-foreground">
-                        Automatically expands 80+ biblical abbreviations (e.g., "Gen. 1:1" → "Genesis 1:1") and prevents pauses.
+                        Expands 80+ biblical abbreviations (e.g., "Gen. 1:1" → "Genesis 1:1") and prevents pauses.
+                        Applies automatically to books that cite scripture. To force it on or off for one book,
+                        open that book's pronunciation rules and use the This Book tab.
                     </p>
                 </div>
                 <div className="flex items-center space-x-2">

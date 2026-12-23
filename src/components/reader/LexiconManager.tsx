@@ -1,7 +1,11 @@
-import { useState, useRef, useMemo } from 'react';
+import { useState, useRef, useMemo, useEffect } from 'react';
 import { LexiconService } from '@lib/tts/LexiconService';
+import { resolveBiblePreference, type BiblePreference } from '@lib/tts/biblePreference';
+import { citesScripture, type ScriptureProfile } from '@lib/tts/scriptureProfile';
 import { useLexiconStore } from '@store/useLexiconStore';
+import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
+import { formatNumber } from '@kernel/locale/format';
 import type { LexiconRule } from '~types/user-data';
 import { Plus, Trash2, Save, X, Download, Upload, ArrowUp, ArrowDown, Play, RefreshCw, CornerDownRight } from 'lucide-react';
 import { Button } from '../ui/Button';
@@ -12,6 +16,29 @@ import { LEXICON_SAMPLE_CSV } from '@lib/tts/lexiconSample';
 import { LexiconCSV } from '@lib/tts/CsvUtils';
 import { exportFile } from '@lib/export';
 import { useConfirm } from '../ui/ConfirmDialog';
+
+/**
+ * One line telling the reader whether the Bible lexicon is active for this
+ * book and why. `profile` is `undefined` while the scan is still being
+ * fetched and `null` when the book could not be scanned.
+ */
+function describeBibleLexiconState(
+    preference: BiblePreference,
+    globalEnabled: boolean,
+    profile: ScriptureProfile | null | undefined,
+): string {
+    if (preference !== 'default') {
+        return resolveBiblePreference(preference, globalEnabled) ? 'On for this book.' : 'Off for this book.';
+    }
+    if (!globalEnabled) return 'Auto: off — Bible abbreviations are turned off in Settings.';
+    if (profile === undefined) return 'Auto: checking this book for scripture references…';
+    if (profile === null) return 'Auto: on — this book could not be checked for scripture references.';
+    const references = `${formatNumber(profile.references)} scripture reference${profile.references === 1 ? '' : 's'}`;
+    if (citesScripture(profile)) return `Auto: on — ${references} found in this book.`;
+    return profile.references === 0
+        ? 'Auto: off — no scripture references found in this book.'
+        : `Auto: off — only ${references} found in this book.`;
+}
 
 interface LexiconManagerProps {
     /** Whether the dialog is open. */
@@ -73,6 +100,20 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
     }, [rulesMap, scope, currentBookId, languageFilter]);
 
     const biblePreference = currentBookId ? (settings[currentBookId]?.bibleLexiconEnabled || 'default') : 'default';
+    const isBibleLexiconEnabled = useTTSSettingsStore(state => state.isBibleLexiconEnabled);
+
+    // The book's scripture scan explains what "Auto" currently means for it.
+    // Tagged with the bookId so a stale answer is never shown for another book.
+    const [scannedBook, setScannedBook] = useState<{ bookId: string; profile: ScriptureProfile | null } | null>(null);
+    useEffect(() => {
+        if (!open || scope !== 'book' || !currentBookId) return;
+        let cancelled = false;
+        void lexiconService.getScriptureProfile(currentBookId).then((profile) => {
+            if (!cancelled) setScannedBook({ bookId: currentBookId, profile: profile ?? null });
+        });
+        return () => { cancelled = true; };
+    }, [open, scope, currentBookId, lexiconService]);
+    const scriptureProfile = scannedBook?.bookId === currentBookId ? scannedBook.profile : undefined;
 
     const [initializedTerm, setInitializedTerm] = useState<string | null>(null);
 
@@ -89,7 +130,7 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
         setInitializedTerm(initialTerm);
     }
 
-    const handleBiblePreferenceChange = async (pref: 'on' | 'off' | 'default') => {
+    const handleBiblePreferenceChange = async (pref: BiblePreference) => {
         if (currentBookId) {
             await lexiconService.setBibleLexiconPreference(currentBookId, pref);
         }
@@ -345,20 +386,23 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
             <div data-testid="lexicon-list-container" className="space-y-4 max-h-[50vh] overflow-y-auto pr-2">
                 {scope === 'book' && currentBookId && (
                     <div className="mb-4 p-3 bg-muted/20 border rounded flex flex-col gap-2">
-                        <div className="flex justify-between items-center">
+                        <div className="flex justify-between items-center gap-3">
                             <div>
                                 <h4 className="text-sm font-semibold">Bible Abbreviations & Lexicon</h4>
-                                <p className="text-xs text-muted-foreground">Override global setting for this book.</p>
+                                <p data-testid="lexicon-pref-status" className="text-xs text-muted-foreground" aria-live="polite">
+                                    {describeBibleLexiconState(biblePreference, isBibleLexiconEnabled, scriptureProfile)}
+                                </p>
                             </div>
-                            <div className="flex bg-muted rounded p-1" role="group" aria-label="Bible Lexicon Preference">
+                            <div className="flex bg-muted rounded p-1 shrink-0" role="group" aria-label="Bible Lexicon Preference">
                                 <button
                                     type="button"
                                     aria-pressed={biblePreference === 'default'}
                                     data-testid="lexicon-pref-default"
                                     onClick={() => handleBiblePreferenceChange('default')}
+                                    title="On when this book cites scripture and Bible abbreviations are enabled in Settings"
                                     className={`px-3 py-1 text-xs rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${biblePreference === 'default' ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/50 text-muted-foreground'}`}
                                 >
-                                    Default
+                                    Auto
                                 </button>
                                 <button
                                     type="button"

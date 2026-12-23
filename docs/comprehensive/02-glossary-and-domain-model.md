@@ -309,7 +309,7 @@ export interface LexiconRule {
 }
 ```
 
-Rules live in the `lexicon` Y.Map (via `useLexiconStore`, keys `rules` and `settings`). The `settings` sub-map holds per-book configuration like `bibleLexiconEnabled: 'on' | 'off' | 'default'`. Global rules have no `bookId`; book-specific rules run before or after globals depending on `applyBeforeGlobal`.
+Rules live in the `lexicon` Y.Map (via `useLexiconStore`, keys `rules` and `settings`). The `settings` sub-map holds per-book configuration like `bibleLexiconEnabled: 'on' | 'off' | 'default'` (`'default'` is the automatic state: on when the global switch is on and the book's text cites scripture — see [TTS Content Pipeline](34-tts-content-pipeline.md)). Global rules have no `bookId`; book-specific rules run before or after globals depending on `applyBeforeGlobal`.
 
 ### 5.6 Vocabulary (Chinese)
 
