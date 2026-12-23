@@ -3,6 +3,7 @@ import {
   basename,
   canonicalKey,
   dirname,
+  entryFinder,
   normalizePath,
   resolveRelative,
   safeDecode,
@@ -57,5 +58,17 @@ describe('paths', () => {
     expect(canonicalKey('./Text\\ch1.xhtml#x')).toBe('text/ch1.xhtml');
     // NFD "é" and NFC "é" collapse to one key.
     expect(canonicalKey('café.xhtml')).toBe(canonicalKey('café.xhtml'));
+  });
+
+  it('entryFinder finds an entry spelled another way, unless two could be meant', () => {
+    const find = entryFinder(['OEBPS/text/ch1.xhtml', 'OEBPS/ch%202.xhtml', 'OEBPS/a b.xhtml', 'OEBPS/cafe\u0301.xhtml', 'OEBPS/P.png', 'OEBPS/p.png']);
+    expect(find('OEBPS/Text/ch1.xhtml')).toBe('OEBPS/text/ch1.xhtml');
+    expect(find('OEBPS/ch%202.xhtml')).toBe('OEBPS/ch%202.xhtml');
+    expect(find('OEBPS/ch 2.xhtml')).toBe('OEBPS/ch%202.xhtml');
+    expect(find('OEBPS/a%20b.xhtml')).toBe('OEBPS/a b.xhtml');
+    expect(find('OEBPS/caf\u00e9.xhtml')).toBe('OEBPS/cafe\u0301.xhtml');
+    expect(find('OEBPS/p.png')).toBe('OEBPS/p.png');
+    expect(find('oebps/P.PNG')).toBeUndefined();
+    expect(find('OEBPS/ch9.xhtml')).toBeUndefined();
   });
 });

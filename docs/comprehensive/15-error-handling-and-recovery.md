@@ -298,6 +298,7 @@ const MESSAGES: Partial<Record<string, string>> = {
   INGEST_DUPLICATE_BOOK: 'This book is already in your library.',
   INGEST_INVALID_FILE: 'That file is not a valid EPUB.',
   INGEST_FILE_MISMATCH: "That file doesn't match this book's original content.",
+  INGEST_PROTECTED_FILE: 'This book is copy-protected and cannot be opened here.',
   INGEST_CANCELLED: 'Import cancelled.',
   INGEST_UNKNOWN: 'Failed to import book.',
   DB_QUOTA_EXCEEDED: 'Device storage full. Please delete some books.',

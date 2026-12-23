@@ -1,6 +1,6 @@
 /** bookFiles unit suite: files epub.js would parse wrongly, or wait for without end. */
 import { describe, it, expect } from 'vitest';
-import { tolerateBadFiles } from './bookFiles';
+import { requireReadablePages, tolerateBadFiles } from './bookFiles';
 
 const NEVER = new Promise<never>(() => {});
 
@@ -101,5 +101,92 @@ describe('tolerateBadFiles', () => {
     expect(drawing.querySelector('body > svg > text')?.textContent).toBe('Plate one');
     const picture = await load('/art/plate%201.JPG', new Error('never read as text'));
     expect(picture.querySelector('body > img')?.getAttribute('src')).toBe('plate%201.JPG');
+  });
+
+  /** A book over a zip: its archive looks names up exactly, after decoding the URL, as epub.js does. */
+  function openZip(entries: Record<string, BlobPart | Error>, spine: string[] = []) {
+    const inflate = async (url: string) => {
+      const content = entries[decodeURIComponent(url.slice(1))];
+      if (content instanceof Error) throw content;
+      return new Uint8Array(await new Response(content as BodyInit).arrayBuffer());
+    };
+    const has = (url: string) => decodeURIComponent(url.slice(1)) in entries;
+    const archive = {
+      zip: { files: entries },
+      getText: (url: string): Promise<string> | undefined => (has(url) ? inflate(url).then((bytes) => new TextDecoder().decode(bytes)) : undefined),
+      getBlob: (url: string, type?: string): Promise<Blob> | undefined => (has(url) ? inflate(url).then((bytes) => new Blob([bytes], { type })) : undefined),
+      handleResponse: (response: unknown) => response,
+      request(url: string): Promise<unknown> {
+        return this.getText(url)?.catch(() => NEVER) ?? Promise.reject(new Error('File not found'));
+      },
+    };
+    return tolerateBadFiles({ archive, spine: { spineItems: spine.map((url) => ({ url })) } });
+  }
+  const read = async (book: ReturnType<typeof openZip>, url: string) => ((await book.archive.request(url)) as Document).body.textContent;
+
+  it('regression: finds files whose names the archive spells differently', async () => {
+    const named = (word: string) => page('<title>t</title>', `<p>${word}</p>`);
+    const book = openZip({
+      'OEBPS/text/ch1.xhtml': named('case'),
+      'OEBPS/e\u0301pi\u0302tre.xhtml': named('accents'),
+      'OEBPS/ch%201.xhtml': named('escapes'),
+      'OEBPS/50%.png': 'pixels',
+      'OEBPS/A.xhtml': named('one'),
+      'OEBPS/a.XHTML': named('two'),
+    }, ['/OEBPS/Text/Ch1.xhtml', '/OEBPS/\u00e9p%C3%AEtre.xhtml', '/OEBPS/ch%201.xhtml', '/OEBPS/a.xhtml']);
+    expect(await read(book, '/OEBPS/Text/Ch1.xhtml')).toBe('case');
+    expect(await read(book, '/OEBPS/\u00e9p%C3%AEtre.xhtml')).toBe('accents');
+    expect(await read(book, '/OEBPS/ch%201.xhtml')).toBe('escapes');
+    expect((await book.archive.getBlob('/OEBPS/50%.png'))?.size).toBe(6);
+    expect(book.archive.getBlob('/OEBPS/70%.png')).toBeUndefined();
+    // Two files differ only in case: neither is certain to be the one meant.
+    expect(await read(book, '/OEBPS/a.xhtml')).toBe('');
+  });
+
+  it('regression: a damaged file that is no page is an error rather than an endless wait', async () => {
+    await expect(openZip({ 'toc.ncx': new Error('Corrupted zip') }).archive.request('/toc.ncx')).rejects.toThrow('Corrupted zip');
+  });
+
+  it('regression: reads a page in the encoding it declares', async () => {
+    const utf16 = (text: string, little: boolean) => {
+      const bytes = new DataView(new ArrayBuffer(text.length * 2));
+      for (let i = 0; i < text.length; i++) bytes.setUint16(i * 2, text.charCodeAt(i), little);
+      return bytes.buffer;
+    };
+    const source = page('<title>t</title>', '<p>caf\u00e9</p>');
+    const latin = `<?xml version="1.0" encoding="windows-1252"?>${source}`;
+    const book = openZip({
+      'little.xhtml': utf16(`\uFEFF${source}`, true),
+      'big.xhtml': utf16(source, false),
+      'latin.xhtml': new Uint8Array(Array.from(latin, (c) => c.charCodeAt(0))),
+      'unknown.xhtml': new Uint8Array(Array.from(latin.replace('windows-1252', 'x-harbor'), (c) => c.charCodeAt(0))),
+    }, ['/little.xhtml', '/big.xhtml', '/latin.xhtml', '/unknown.xhtml']);
+    expect(await read(book, '/little.xhtml')).toBe('caf\u00e9');
+    expect(await read(book, '/big.xhtml')).toBe('caf\u00e9');
+    expect(await read(book, '/latin.xhtml')).toBe('caf\u00e9');
+    expect(await read(book, '/unknown.xhtml')).toBe('caf\uFFFD');
+  });
+
+  it('regression: encrypted pages are blank, and a book made of them is refused', async () => {
+    const noise = () => Uint8Array.from({ length: 2000 }, (_, i) => (i * 7919 + (i >> 3) * 104729) % 251);
+    const spine = ['/1.xhtml', '/2.xhtml', '/3.xhtml'];
+    const open = async (entries: Record<string, BlobPart>) => {
+      const book = openZip(entries, spine);
+      const texts = [];
+      for (const url of spine) texts.push(await read(book, url));
+      return { book, texts };
+    };
+    const sound = page('<title>t</title>', '<p>Sound.</p>');
+    const locked = await open({ '1.xhtml': sound, '2.xhtml': noise(), '3.xhtml': noise() });
+    expect(locked.texts).toEqual(['Sound.', '', '']);
+    expect(() => requireReadablePages(locked.book)).toThrow(expect.objectContaining({ code: 'INGEST_PROTECTED_FILE' }));
+    expect(() => requireReadablePages(openZip({}))).not.toThrow();
+
+    const partly = await open({ '1.xhtml': sound, '2.xhtml': noise() });
+    expect(() => requireReadablePages(partly.book)).not.toThrow();
+    const empty = await open({});
+    expect(() => requireReadablePages(empty.book)).toThrow(expect.objectContaining({ code: 'INGEST_INVALID_FILE' }));
+    const blank = await open({ '1.xhtml': page(''), '2.xhtml': page('', ''), '3.xhtml': page('', '') });
+    expect(() => requireReadablePages(blank.book)).not.toThrow();
   });
 });

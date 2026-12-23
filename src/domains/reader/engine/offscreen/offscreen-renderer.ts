@@ -14,7 +14,7 @@ import { measureTotal } from '@lib/perf';
 import { disposeBook, whenBookReady } from '@domains/library/import/epubArchive';
 import type { ChapterHeading } from '@lib/epub/structure/headings';
 import { internals } from '../epubjsInternals';
-import { tolerateBadFiles } from '../bookFiles';
+import { requireReadablePages, tolerateBadFiles } from '../bookFiles';
 import type { Rendition } from 'epubjs';
 import {
   accumulateChapterStyles,
@@ -484,6 +484,8 @@ export async function extractContentOffscreen(
         lastYieldTime = performance.now();
       }
     }
+
+    requireReadablePages(book);
 
     measureTotal('import:offscreen:display', displayMs);
     measureTotal('import:offscreen:styles', stylesMs);

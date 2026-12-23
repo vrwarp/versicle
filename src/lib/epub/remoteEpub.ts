@@ -289,10 +289,11 @@ async function openRemoteEpub(port: RangeReader): Promise<RemoteEpub> {
   const { entries } = await readZipDirectory(port);
   const byName = new Map(entries.map((entry) => [entry.name, entry]));
   const { CONTAINER_PATH, locatePackage } = await import('./structure/packageModel');
-  const { safeDecode } = await import('./structure/paths');
+  const { entryFinder } = await import('./structure/paths');
+  const find = entryFinder([...byName.keys()]);
 
   const readBytes = async (zipPath: string): Promise<ArrayBuffer | undefined> => {
-    const entry = byName.get(zipPath) ?? byName.get(safeDecode(zipPath));
+    const entry = byName.get(find(zipPath) ?? '');
     return entry && readZipEntry(port, entry);
   };
   const readText = async (zipPath: string): Promise<string | undefined> => {
