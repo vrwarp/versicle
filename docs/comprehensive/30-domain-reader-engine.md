@@ -817,27 +817,31 @@ export interface ReaderThemeSpec {
   lineHeight: number;
   shouldForceFont: boolean;
   showPinyin: boolean;    // minimum leading 1.8 when true
-  baseFontSize?: number;  // from book's ingestion metadata
+  baseFontSize?: number;  // book body-text size: CSS px at a 16px root, neutral presentation
   baseLineHeight?: number;
 }
 ```
 
 ### 10.3 Font Scale Normalization
 
-The normalization math compensates for EPUB books that declare absolute font sizes (e.g. a book that sets `font-size: 12pt` internally) against a 16pt/1rem baseline:
+Every book's body text is brought to the same size: `fontSize`% of 1rem. Two halves have to agree for that to hold, and they are built from the same code so that they do.
+
+**The measurement** (import time, §15). `baseFontSize` is the resolved CSS size of the book's dominant body text, in px at a 16px root, taken with the section in the reader's *neutral presentation* (`applyNeutralPresentation`): the book's CSS after the reader's own transforms, at a 100% root.
+
+**The scale** (read time). The reader has exactly one font-size lever — the root (`html`) percentage in the forced styles:
 
 ```typescript
 export function computeFontScale(spec: ReaderThemeSpec): {
   finalFSScalePct: number;
   finalLH: number;
 } {
-  const bookBasePx = spec.baseFontSize || TARGET_BASE_PX;  // TARGET_BASE_PX = 16
+  const bookBasePx = spec.baseFontSize || REFERENCE_ROOT_PX;  // REFERENCE_ROOT_PX = 16
   const bookBaseLH = spec.baseLineHeight || (bookBasePx * TARGET_RATIO);  // TARGET_RATIO = 1.35
   const bookNativeRatio = bookBaseLH / bookBasePx;
 
-  const fsNormalizationFactor = TARGET_BASE_PX / bookBasePx;
+  const fsNormalizationFactor = REFERENCE_ROOT_PX / bookBasePx;
   const lhNormalizationFactor = TARGET_RATIO / bookNativeRatio;
-  const finalFSScalePct = Math.round(spec.fontSize * fsNormalizationFactor);
+  const finalFSScalePct = Math.round(spec.fontSize * fsNormalizationFactor * 100) / 100;
 
   const normalizedLH = spec.lineHeight * lhNormalizationFactor;
   const finalLH = spec.showPinyin ? Math.max(normalizedLH, 1.8) : normalizedLH;
@@ -845,7 +849,17 @@ export function computeFontScale(spec: ReaderThemeSpec): {
 }
 ```
 
-`baseFontSize` and `baseLineHeight` come from the offscreen ingestion renderer's dominant-font detection — they represent the book's natural rendering scale at 1000×1000px. If a book renders at 12pt by default, `fsNormalizationFactor = 16/12 = 1.33`, so a 100% user preference becomes `133%` to normalize back to 16pt.
+A book measured at 20px gets `html { font-size: 80% !important }` at a 100% preference; one measured at 12.8px gets 125%.
+
+For the root lever to reach every size a book declares, `injectContentExtras` rewrites absolute `font-size`/`line-height` values (stylesheet rules and inline styles) to rem via `normalizeAbsoluteToRem`. The conversion is CSS's own — `16px = 12pt = 1pc = medium = 1rem` — so the rewrite is an identity at the default root and a book's internal proportions (an absolute heading over inherited body text) are untouched.
+
+Three invariants, each of which was once broken and produced books at different sizes on the same setting (pinned by `verification/test_journey_font_normalization.spec.ts`):
+
+| Invariant | What breaking it looks like |
+|---|---|
+| The measurement sees the document the reader scales (neutral presentation) | A book with its own `html`/`body` font-size is measured at one size and displayed at another |
+| The rem rewrite does not move sizes | Absolute sizes shrink against keyword/inherited ones (the old table put 16pt, not 12pt, at 1rem — 75%) |
+| The root scale is the only lever | `themes.fontSize()` writes an inline size on `<body>` that multiplies with the root scale: a 120% preference rendered inherited text at 144% and rem text at 120% |
 
 ### 10.4 D5 Fix: Conditional Reflow
 
@@ -1125,7 +1139,7 @@ The offscreen renderer:
 2. Calls `observeAndPatchSandbox(container)` — same sandbox observer as the live reader.
 3. Renders each chapter at 1000×1000px.
 4. Extracts sentences with CFIs via `contents.cfiFromRange`.
-5. Detects dominant font size via canvas-based measurement (`getCanvasLineHeight`, `getActualInkHeight`), producing `baseFontSize` and `baseLineHeight` stored in the book's metadata and consumed by `epubTheming.computeFontScale`.
+5. Detects the dominant body-text size (`styleSampling.ts`). After a section's sentences and tables are taken, the section is put into the reader's neutral presentation (`applyNeutralPresentation` — the same absolute→rem rewrite and root rule the live reader applies, at 100%), and the resolved CSS `font-size` of the element each text node sits in is accumulated into a size→characters histogram, recorded relative to the section's root. The size carrying the most characters across the whole book becomes `baseFontSize` (with the mean line height at that size as `baseLineHeight`), stored in the book's metadata and consumed by `epubTheming.computeFontScale`. Ruby annotations and `aside`/`nav`/`footer` content are excluded.
 
 ---
 

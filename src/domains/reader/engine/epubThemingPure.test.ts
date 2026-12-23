@@ -43,30 +43,34 @@ describe('normalizeAbsoluteToRem', () => {
     expect(normalizeAbsoluteToRem('X-Large')).toBe('1.5rem');
   });
 
-  /* 16pt = 1rem is the anchor the whole table is derived from. */
+  it('maps xxx-large too, so the largest keyword follows the root like the rest', () => {
+    expect(normalizeAbsoluteToRem('xxx-large')).toBe('3rem');
+  });
+
+  /* 16px = 12pt = 1rem: CSS's own ratios, so the rewrite moves nothing. */
   it.each([
-    ['16pt', '1rem'],
-    ['8pt', '0.5rem'],
-    ['16px', '0.75rem'],
-    ['1in', '4.5rem'],
-    ['1cm', '1.771875rem'],
-    ['1mm', '0.1771875rem'],
-    ['1pc', '0.75rem'],
-    ['1q', '0.04430rem'],
+    ['12pt', '1rem'],
+    ['6pt', '0.5rem'],
+    ['16px', '1rem'],
+    ['1in', '6rem'],
+    ['1cm', '2.36220rem'],
+    ['1mm', '0.23622rem'],
+    ['1pc', '1rem'],
+    ['1q', '0.05906rem'],
   ])('converts %s', (input, expected) => {
     const result = normalizeAbsoluteToRem(input);
 
-    // 1Q rounds to five places; compare numerically to stay readable.
+    // cm/mm/q round to five places; compare numerically to stay readable.
     expect(parseFloat(String(result))).toBeCloseTo(parseFloat(expected), 4);
     expect(result).toMatch(/rem$/);
   });
 
   it('accepts fractional values', () => {
-    expect(normalizeAbsoluteToRem('12.5pt')).toBe('0.78125rem');
+    expect(normalizeAbsoluteToRem('10.5pt')).toBe('0.875rem');
   });
 
   it('is case-insensitive about units', () => {
-    expect(normalizeAbsoluteToRem('16PT')).toBe('1rem');
+    expect(normalizeAbsoluteToRem('12PT')).toBe('1rem');
     expect(normalizeAbsoluteToRem('1Q')).toBe(normalizeAbsoluteToRem('1q'));
   });
 
@@ -75,9 +79,9 @@ describe('normalizeAbsoluteToRem', () => {
    * into the stylesheet.
    */
   it('rounds to five decimal places', () => {
-    const result = normalizeAbsoluteToRem('3px');
+    const result = normalizeAbsoluteToRem('7pt');
 
-    expect(result).toBe('0.14063rem');
+    expect(result).toBe('0.58333rem');
     expect(String(result)).not.toContain('0000000');
   });
 
@@ -136,10 +140,28 @@ describe('computeFontScale', () => {
     expect(computeFontScale(spec({ fontSize: 100, baseFontSize: 8 })).finalFSScalePct).toBe(200);
   });
 
-  it('rounds the scale to a whole percentage', () => {
-    expect(Number.isInteger(computeFontScale(spec({ fontSize: 100, baseFontSize: 15 })).finalFSScalePct))
-      .toBe(true);
+  /*
+   * Two decimals, not a whole percent: the scale multiplies the book's own
+   * size straight back, so whatever is rounded away here is the gap between
+   * two books at the same setting.
+   */
+  it('keeps the scale to two decimals', () => {
+    expect(computeFontScale(spec({ fontSize: 100, baseFontSize: 15 })).finalFSScalePct).toBe(106.67);
+    expect(computeFontScale(spec({ fontSize: 100, baseFontSize: 16 })).finalFSScalePct).toBe(100);
   });
+
+  it.each([11.2, 12.8, 13, 13.33, 14.4, 17.6, 19.2, 20, 22.4])(
+    'lands a %spx book on the target to within a hundredth of a pixel',
+    (baseFontSize) => {
+      for (const fontSize of [50, 100, 120, 200]) {
+        const { finalFSScalePct } = computeFontScale(spec({ fontSize, baseFontSize }));
+        // Root scale × the book's own body size, in px at a 16px root.
+        const renderedPx = (finalFSScalePct / 100) * baseFontSize;
+
+        expect(Math.abs(renderedPx - 16 * (fontSize / 100))).toBeLessThan(0.01);
+      }
+    },
+  );
 
   it('normalizes line height against the book native ratio', () => {
     // Book ratio 2.0 vs target 1.35 -> factor 0.675

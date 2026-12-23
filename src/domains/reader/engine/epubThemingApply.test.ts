@@ -12,6 +12,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Contents, Rendition } from 'epubjs';
 import {
+  applyNeutralPresentation,
   applyReaderTheme,
   injectContentExtras,
   registerBaseThemes,
@@ -195,14 +196,13 @@ describe('applyReaderTheme — what reaches epub.js', () => {
     expect(rules.a).toEqual({ color: '#abcdef !important' });
   });
 
-  it('pushes the font size as a percentage and the NORMALIZED family', () => {
+  it('pushes the NORMALIZED font family', () => {
     const r = makeRendition();
 
     applyReaderTheme(r.rendition, spec({ fontSize: 125, fontFamily: 'PT Sans Narrow' }), {
       flowModeChanged: false,
     });
 
-    expect(r.themes.fontSizes).toEqual(['125%']);
     expect(r.themes.fonts).toEqual(['Versicle Sans Narrow']);
   });
 
@@ -285,6 +285,112 @@ describe('applyReaderTheme — what reaches epub.js', () => {
   });
 });
 
+/**
+ * The size preference used to reach the page twice: once as the root scale
+ * in the forced styles, and again through `themes.fontSize()`, which writes
+ * an inline `font-size` on <body>. Text inheriting from body got both (120%
+ * rendered at 144%), text the rem rewrite had touched got one (120%), and
+ * the inline style also overrode the book's own body size — which the base
+ * measurement had counted.
+ */
+describe('regression: the root scale is the only font-size lever', () => {
+  it('never pushes the size through themes.fontSize()', () => {
+    const r = makeRendition();
+
+    applyReaderTheme(r.rendition, spec({ fontSize: 125 }), { flowModeChanged: false });
+
+    expect(r.themes.fontSizes).toEqual([]);
+  });
+
+  it('carries the whole preference in the root rule of the forced styles', () => {
+    const contents = makeContents();
+    const r = makeRendition({ contents: [contents] });
+
+    applyReaderTheme(r.rendition, spec({ fontSize: 125, baseFontSize: 20 }), {
+      flowModeChanged: false,
+    });
+
+    const sheet = (contents.document.getElementById('force-theme-style') as HTMLStyleElement).sheet;
+    const root = [...(sheet?.cssRules ?? [])].find(
+      (rule) => (rule as CSSStyleRule).selectorText === 'html'
+    ) as CSSStyleRule;
+    // 125% of the 16px target over a 20px book.
+    expect(root.style.getPropertyValue('font-size')).toBe('100%');
+    expect(root.style.getPropertyPriority('font-size')).toBe('important');
+  });
+
+  it('leaves no inline font-size on the section body', () => {
+    const contents = makeContents();
+    const r = makeRendition({ contents: [contents] });
+
+    applyReaderTheme(r.rendition, spec({ fontSize: 150 }), { flowModeChanged: false });
+
+    expect(contents.document.body.style.fontSize).toBe('');
+  });
+});
+
+/**
+ * The import pass measures a book's base font size in this state, so it has
+ * to be the reader's own handling of book CSS and nothing else.
+ */
+describe('applyNeutralPresentation — the state the base size is measured in', () => {
+  const rootRule = (doc: Document): CSSStyleRule => {
+    const sheet = (doc.getElementById('force-theme-style') as HTMLStyleElement).sheet;
+    return sheet?.cssRules[0] as CSSStyleRule;
+  };
+
+  it('pins the root at 100% over whatever root size the book declares', () => {
+    const { document: doc } = makeContents('<style>html { font-size: 62.5%; }</style><p>x</p>');
+
+    applyNeutralPresentation(doc);
+
+    const rule = rootRule(doc);
+    expect(rule.selectorText).toBe('html');
+    expect(rule.style.getPropertyValue('font-size')).toBe('100%');
+    expect(rule.style.getPropertyPriority('font-size')).toBe('important');
+  });
+
+  it('applies the SAME absolute→rem rewrite the reader does, sheet and inline', () => {
+    const html =
+      '<style>p { font-size: 12pt; line-height: 18pt; }</style>' +
+      '<p id="t" style="font-size: 20px">x</p>';
+    const measured = makeContents(html).document;
+    const displayed = makeContents(html);
+
+    applyNeutralPresentation(measured);
+    injectContentExtras(displayed, { viewMode: 'paginated', reapplyForcedStyles: () => undefined });
+
+    const ruleOf = (doc: Document) => (doc.styleSheets[0].cssRules[0] as CSSStyleRule).style;
+    expect(ruleOf(measured).fontSize).toBe('1rem');
+    expect(ruleOf(measured).fontSize).toBe(ruleOf(displayed.document).fontSize);
+    expect(ruleOf(measured).lineHeight).toBe(ruleOf(displayed.document).lineHeight);
+    expect((measured.getElementById('t') as HTMLElement).style.fontSize).toBe('1.25rem');
+    expect((measured.getElementById('t') as HTMLElement).style.fontSize).toBe(
+      (displayed.document.getElementById('t') as HTMLElement).style.fontSize
+    );
+  });
+
+  it('injects the scale under the id the reader re-uses, so the two cannot coexist', () => {
+    const contents = makeContents();
+    const r = makeRendition({ contents: [contents] });
+
+    applyNeutralPresentation(contents.document);
+    applyReaderTheme(r.rendition, spec({ fontSize: 130 }), { flowModeChanged: false });
+
+    expect(contents.document.querySelectorAll('#force-theme-style')).toHaveLength(1);
+    expect(rootRule(contents.document).style.getPropertyValue('font-size')).toBe('130%');
+  });
+
+  it('adds nothing the reader would not: no static styles, no spacer', () => {
+    const { document: doc } = makeContents();
+
+    applyNeutralPresentation(doc);
+
+    expect(doc.getElementById('reader-static-styles')).toBeNull();
+    expect(doc.getElementById('reader-bottom-spacer')).toBeNull();
+  });
+});
+
 describe('injectContentExtras — per-section normalization', () => {
   const reapply = () => undefined;
 
@@ -298,14 +404,14 @@ describe('injectContentExtras — per-section normalization', () => {
   });
 
   it('rewrites absolute INLINE font sizes and line heights to rem', () => {
-    // 1px = 0.046875rem → 24px = 1.125rem, 32px = 1.5rem.
+    // 1px = 1/16rem → 24px = 1.5rem, 32px = 2rem.
     const contents = makeContents('<p id="t" style="font-size: 24px; line-height: 32px">x</p>');
 
     injectContentExtras(contents, { viewMode: 'paginated', reapplyForcedStyles: reapply });
 
     const el = contents.document.getElementById('t') as HTMLElement;
-    expect(el.style.fontSize).toBe('1.125rem');
-    expect(el.style.lineHeight).toBe('1.5rem');
+    expect(el.style.fontSize).toBe('1.5rem');
+    expect(el.style.lineHeight).toBe('2rem');
   });
 
   it('leaves a relative inline unit alone', () => {
@@ -322,8 +428,8 @@ describe('injectContentExtras — per-section normalization', () => {
     injectContentExtras(contents, { viewMode: 'paginated', reapplyForcedStyles: reapply });
 
     const rule = (contents.document.styleSheets[0].cssRules[0] as CSSStyleRule).style;
-    expect(rule.fontSize).toBe('1.5rem');
-    expect(rule.lineHeight).toBe('2.25rem');
+    expect(rule.fontSize).toBe('2rem');
+    expect(rule.lineHeight).toBe('3rem');
   });
 
   it('descends into grouped rules (media queries)', () => {
@@ -334,7 +440,7 @@ describe('injectContentExtras — per-section normalization', () => {
     injectContentExtras(contents, { viewMode: 'paginated', reapplyForcedStyles: reapply });
 
     const media = contents.document.styleSheets[0].cssRules[0] as CSSMediaRule;
-    expect((media.cssRules[0] as CSSStyleRule).style.fontSize).toBe('1.5rem');
+    expect((media.cssRules[0] as CSSStyleRule).style.fontSize).toBe('2rem');
   });
 
   it('re-applies the forced styles for the newly loaded section', () => {
@@ -418,7 +524,7 @@ describe('injectContentExtras — per-section normalization', () => {
       expect(writes).toEqual([]);
       // …while the section's own inline style right beside it IS rewritten.
       expect((contents.document.querySelector('p[style]') as HTMLElement).style.fontSize).toBe(
-        '1.5rem'
+        '2rem'
       );
     }
   );
@@ -429,7 +535,7 @@ describe('injectContentExtras — per-section normalization', () => {
 
     injectContentExtras(contents, { viewMode: 'paginated', reapplyForcedStyles: reapply });
 
-    expect(writes).toEqual(['1.5rem']);
+    expect(writes).toEqual(['2rem']);
   });
 
   it('rewrites a publisher sheet that has no owner element at all', () => {
@@ -438,7 +544,7 @@ describe('injectContentExtras — per-section normalization', () => {
     injectContentExtras(contents, { viewMode: 'paginated', reapplyForcedStyles: reapply });
 
     expect((contents.document.styleSheets[0].cssRules[0] as CSSStyleRule).style.fontSize).toBe(
-      '1.5rem'
+      '2rem'
     );
   });
 });

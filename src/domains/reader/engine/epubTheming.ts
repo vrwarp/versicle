@@ -9,7 +9,16 @@
  *    normalization against the book's measured baseline, flow mode, forced
  *    styles injection,
  *  - the per-content-load CSS normalization hook (`injectContentExtras`):
- *    absolute→rem CSSOM rewrite, static styles, the scrolled-mode spacer.
+ *    absolute→rem CSSOM rewrite, static styles, the scrolled-mode spacer,
+ *  - the NEUTRAL presentation (`applyNeutralPresentation`): the same book-CSS
+ *    transforms at a 100% root, which is the state the import pass measures
+ *    a book's base font size in.
+ *
+ * Font size has exactly ONE lever: the root (`html`) font-size percentage.
+ * The absolute→rem rewrite exists so that lever reaches every size a book
+ * declares, and nothing else in here may scale text — a second lever (the
+ * old `themes.fontSize()` body override) applies the preference twice to
+ * whatever inherits from body and not at all to what was rewritten to rem.
  *
  * `applyReaderTheme` reflows ONLY when the flow mode actually changed —
  * colors/typography-only updates do not call `flow()+display()`, so they do
@@ -27,54 +36,77 @@ import { iframeHighlightThemeCss } from './highlightStyles';
 const STATIC_READER_STYLES = `
 `;
 
-/** The ideal unified size at 100% scale. */
-const TARGET_BASE_PX = 16;
+/**
+ * The root font size, in CSS px, that a book's base measurement is expressed
+ * against — and, because the reader targets body text of exactly 1rem at a
+ * 100% preference, also the size every book's body text is normalized TO.
+ * (The reader never assumes the device's root really is 16px: the import
+ * pass divides by the root it measured, and the scale it produces is a
+ * percentage of whatever the displaying device's root is.)
+ */
+export const REFERENCE_ROOT_PX = 16;
 /** Standard baseline leading ratio. */
 const TARGET_RATIO = 1.35;
 
+/** Owner id of the injected forced-styles sheet (the root scale lives here). */
+const FORCED_STYLE_ID = 'force-theme-style';
+/** Owner id of the injected static-styles sheet. */
+const STATIC_STYLE_ID = 'reader-static-styles';
+
 /**
- * Normalizes absolute CSS lengths to rem units based on a 16pt (1rem) standard.
- * Conversion table assumes:
- * 16pt = 1rem
- * 1px = 0.046875rem
- * 1in = 4.5rem
- * 1cm = 1.771875rem
- * 1mm = 0.1771875rem
- * 1pc = 0.75rem
- * 1Q = 0.044296875rem
+ * CSS absolute keyword sizes, in rem. These are the browser's own table at
+ * the default root (medium = 16px), so the rewrite does not move them — it
+ * only makes them follow the root.
+ */
+const NAMED_SIZE_REM: Record<string, string> = {
+  'xx-small': '0.5625rem',
+  'x-small': '0.625rem',
+  'small': '0.8125rem',
+  'medium': '1rem',
+  'large': '1.125rem',
+  'x-large': '1.5rem',
+  'xx-large': '2rem',
+  'xxx-large': '3rem',
+};
+
+/**
+ * CSS absolute length units, in rem — CSS's own ratios (96px = 72pt = 6pc =
+ * 1in = 2.54cm) over a 16px rem.
+ */
+const ABSOLUTE_UNIT_REM: Record<string, number> = {
+  'px': 1 / 16,
+  'pt': 1 / 12,
+  'pc': 1,
+  'in': 6,
+  'cm': 6 / 2.54,
+  'mm': 0.6 / 2.54,
+  'q': 0.15 / 2.54,
+};
+
+/**
+ * Re-expresses an absolute CSS length (or absolute keyword size) in rem, so
+ * that it follows the root font size the reader scales.
+ *
+ * The conversion is CSS's own, so the rewrite is an IDENTITY at the default
+ * root: `16px`, `12pt` and `medium` all become `1rem`. That is load-bearing.
+ * A book mixes absolute and relative sizes freely (`h1 { font-size: 24px }`
+ * over body text that just inherits), and any other scale would resize the
+ * absolute half against the relative half — the previous table put 16pt, not
+ * 12pt, at 1rem, which shrank every absolute size to 75% while keyword and
+ * inherited sizes stayed put.
  */
 export const normalizeAbsoluteToRem = (cssValue: string): string | null => {
   if (!cssValue) return null;
 
-  const namedMap: Record<string, string> = {
-    'xx-small': '0.5625rem',
-    'x-small': '0.625rem',
-    'small': '0.8125rem',
-    'medium': '1rem',
-    'large': '1.125rem',
-    'x-large': '1.5rem',
-    'xx-large': '2rem'
-  };
-
   const lowerValue = cssValue.toLowerCase().trim();
-  if (namedMap[lowerValue]) return namedMap[lowerValue];
-
-  const unitMap: Record<string, number> = {
-    'pt': 1 / 16,
-    'px': 0.046875,
-    'in': 4.5,
-    'cm': 1.771875,
-    'mm': 0.1771875,
-    'pc': 0.75,
-    'q': 0.044296875
-  };
+  if (NAMED_SIZE_REM[lowerValue]) return NAMED_SIZE_REM[lowerValue];
 
   const match = lowerValue.match(/^([\d.]+)(pt|px|in|cm|mm|pc|q)$/);
   if (match) {
     const val = parseFloat(match[1]);
     const unit = match[2];
-    if (!isNaN(val) && unitMap[unit]) {
-      const remVal = val * unitMap[unit];
+    if (!isNaN(val) && ABSOLUTE_UNIT_REM[unit]) {
+      const remVal = val * ABSOLUTE_UNIT_REM[unit];
       // Round to 5 decimal places to avoid floating point anomalies like 1.5000000000000002rem
       return `${Math.round(remVal * 100000) / 100000}rem`;
     }
@@ -194,7 +226,11 @@ export interface ReaderThemeSpec {
   shouldForceFont: boolean;
   /** Pinyin minimum-leading flag (line-height floor 1.8). */
   showPinyin: boolean;
-  /** Book-measured baseline font size in px (normalization input). */
+  /**
+   * The book's body-text size as the import pass measured it: CSS px in the
+   * neutral presentation, at a {@link REFERENCE_ROOT_PX} root (normalization
+   * input).
+   */
   baseFontSize?: number;
   /** Book-measured baseline line height in px (normalization input). */
   baseLineHeight?: number;
@@ -203,21 +239,29 @@ export interface ReaderThemeSpec {
 /**
  * The font-scale + line-height normalization math — exported for the unit
  * suite.
+ *
+ * The scale is the root percentage that lands the book's body text on
+ * `fontSize`% of 1rem: a book measured at 20px gets 80% at a 100%
+ * preference, one measured at 12.8px gets 125%. It is kept to two decimals
+ * rather than a whole percent — a whole percent is up to half a percent of
+ * error, which at the scales small base sizes need is a visibly different
+ * size for two books at the same setting.
  */
 export function computeFontScale(spec: ReaderThemeSpec): {
   finalFSScalePct: number;
   finalLH: number;
 } {
-  // Fallback to TARGET_BASE_PX if metadata is missing, resulting in a 1.0 multiplier
-  const bookBasePx = spec.baseFontSize || TARGET_BASE_PX;
+  // Without a measurement the book is taken to be at the reference already,
+  // i.e. a 1.0 multiplier.
+  const bookBasePx = spec.baseFontSize || REFERENCE_ROOT_PX;
   // Calculate book's native ratio (resolved px LH / resolved px FS)
   const bookBaseLH = spec.baseLineHeight || (bookBasePx * TARGET_RATIO);
   const bookNativeRatio = bookBaseLH / bookBasePx;
 
   // Normalization factors
-  const fsNormalizationFactor = TARGET_BASE_PX / bookBasePx;
+  const fsNormalizationFactor = REFERENCE_ROOT_PX / bookBasePx;
   const lhNormalizationFactor = TARGET_RATIO / bookNativeRatio;
-  const finalFSScalePct = Math.round(spec.fontSize * fsNormalizationFactor);
+  const finalFSScalePct = Math.round(spec.fontSize * fsNormalizationFactor * 100) / 100;
 
   // Apply line height normalization
   const normalizedLH = spec.lineHeight * lhNormalizationFactor;
@@ -228,6 +272,18 @@ export function computeFontScale(spec: ReaderThemeSpec): {
 }
 
 /**
+ * The root scale rule — the reader's single font-size lever. `!important`
+ * because it must also REPLACE whatever root size the book declares for
+ * itself (`html { font-size: 62.5% }` is a common one): the neutral
+ * presentation the base size was measured in replaced it too.
+ */
+const rootFontScaleCss = (pct: number): string => `
+            html {
+              font-size: ${pct}% !important;
+            }
+          `;
+
+/**
  * Builds the forced-styles CSS block (font scaling always; color/font
  * mapping when forced or in non-light themes) — exported for the unit
  * suite.
@@ -236,11 +292,7 @@ export function buildForcedStylesCss(spec: ReaderThemeSpec, finalFSScalePct: num
   const isDarkOrSepia = spec.currentTheme === 'dark' || spec.currentTheme === 'sepia' || spec.currentTheme === 'custom';
 
   // The scaling part MUST always apply for normalization to work
-  let css = `
-            html {
-              font-size: ${finalFSScalePct}% !important;
-            }
-          `;
+  let css = rootFontScaleCss(finalFSScalePct);
 
   // Only add the "Force Font" and "Theme Colors" mapping if requested or in non-light themes
   if (spec.shouldForceFont || isDarkOrSepia) {
@@ -315,8 +367,12 @@ export function applyReaderTheme(
 
   themes.select(spec.currentTheme);
 
-  // Set the theme font options.
-  themes.fontSize(`${spec.fontSize}%`);
+  // Set the theme font family. The font SIZE is deliberately not pushed
+  // through `themes.fontSize()`: that writes an inline `font-size` on <body>,
+  // which (a) overrides the book's own body size — a size the base
+  // measurement included — and (b) multiplies with the root scale below, so
+  // a 120% preference rendered body-inherited text at 144% and rem-rewritten
+  // text at 120%. The root scale in the forced styles is the only lever.
   themes.font(normalizeFontFamily(spec.fontFamily));
 
   const { finalFSScalePct, finalLH } = computeFontScale(spec);
@@ -353,7 +409,7 @@ export function applyReaderTheme(
     internals(rendition).getContents().forEach((content) => {
       const doc = content.document;
       if (doc) {
-        safeInjectStyles(doc, css, 'force-theme-style');
+        safeInjectStyles(doc, css, FORCED_STYLE_ID);
       }
     });
   };
@@ -363,22 +419,12 @@ export function applyReaderTheme(
 }
 
 /**
- * Per-content-load CSS normalization: absolute→rem rewrite of stylesheet +
- * inline styles, forced styles re-application, static styles, and the
- * scrolled-mode spacer.
+ * Rewrites every absolute font-size / line-height a section declares — in
+ * its stylesheets and in inline `style` attributes — to rem (see
+ * {@link normalizeAbsoluteToRem}), so the root scale reaches them.
  */
-export function injectContentExtras(
-  contents: Contents,
-  opts: {
-    viewMode: 'paginated' | 'scrolled';
-    /** Re-applies the forced styles (the value applyReaderTheme returned). */
-    reapplyForcedStyles: () => void;
-  },
-): void {
-  const doc = contents.document;
-  if (!doc) return;
-
-  // Normalize CSS OM to map absolute units to relative REM based on 16pt=1rem baseline
+function normalizeContentCss(doc: Document): void {
+  // Stylesheets
   try {
     // Duck-typed (NOT instanceof): the rules come from the epub IFRAME's
     // realm, so main-realm constructor checks would always be false.
@@ -405,7 +451,7 @@ export function injectContentExtras(
     for (let i = 0; i < doc.styleSheets.length; i++) {
       const sheet = doc.styleSheets[i];
       // Skip dynamic injected themes
-      if (sheet.ownerNode && 'id' in sheet.ownerNode && ((sheet.ownerNode as Element).id === 'force-theme-style' || (sheet.ownerNode as Element).id === 'reader-static-styles')) continue;
+      if (sheet.ownerNode && 'id' in sheet.ownerNode && ((sheet.ownerNode as Element).id === FORCED_STYLE_ID || (sheet.ownerNode as Element).id === STATIC_STYLE_ID)) continue;
 
       try {
         for (let j = 0; j < sheet.cssRules.length; j++) {
@@ -419,7 +465,7 @@ export function injectContentExtras(
     // General catch
   }
 
-  // Normalize inline styles
+  // Inline styles
   try {
     const styledElements = doc.querySelectorAll<HTMLElement>('[style]');
     styledElements.forEach((el) => {
@@ -435,12 +481,49 @@ export function injectContentExtras(
   } catch {
     // Ignore query conflicts
   }
+}
+
+/**
+ * Puts a section document into the reader's NEUTRAL presentation: the book's
+ * CSS exactly as the live reader transforms it, at a 100% root.
+ *
+ * This is the state a book's base font size has to be measured in, and the
+ * import pass calls it for that. Measuring the untransformed document
+ * instead measures a page the reader never shows — the book's own root size
+ * is still in effect there and the reader replaces it — and every such
+ * difference comes out as a book rendered at the wrong size. Building the
+ * state from the reader's own two transforms, rather than describing them a
+ * second time, is what keeps the measurement and the display from drifting
+ * apart again.
+ */
+export function applyNeutralPresentation(doc: Document): void {
+  normalizeContentCss(doc);
+  safeInjectStyles(doc, rootFontScaleCss(100), FORCED_STYLE_ID);
+}
+
+/**
+ * Per-content-load CSS normalization: absolute→rem rewrite of stylesheet +
+ * inline styles, forced styles re-application, static styles, and the
+ * scrolled-mode spacer.
+ */
+export function injectContentExtras(
+  contents: Contents,
+  opts: {
+    viewMode: 'paginated' | 'scrolled';
+    /** Re-applies the forced styles (the value applyReaderTheme returned). */
+    reapplyForcedStyles: () => void;
+  },
+): void {
+  const doc = contents.document;
+  if (!doc) return;
+
+  normalizeContentCss(doc);
 
   // Re-apply forced styles on content load
   opts.reapplyForcedStyles();
 
   // Inject static styles (e.g. note markers)
-  safeInjectStyles(doc, STATIC_READER_STYLES, 'reader-static-styles');
+  safeInjectStyles(doc, STATIC_READER_STYLES, STATIC_STYLE_ID);
 
   // Inject empty div for scrolling space
   const spacerId = 'reader-bottom-spacer';

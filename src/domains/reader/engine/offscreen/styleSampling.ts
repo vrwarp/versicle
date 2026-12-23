@@ -7,20 +7,43 @@
  * I/O in it, so it lives here where it can be reasoned about (and tested)
  * against a plain document instead of a live rendition.
  *
- * The sampler walks each chapter's paragraphs, measures the real inked
- * height of their text on a canvas (CSS `font-size` lies: publishers ship
- * `62.5%`/`em` cascades and webfonts with wildly different ink boxes), and
- * accumulates a size→volume histogram across the WHOLE book. The dominant
- * style is then the size that carried the most characters — footnotes,
- * captions and front matter lose to the body text by volume, which is
- * exactly the intent.
+ * The reader scales a book by `target / baseFontSize`, so the measurement
+ * is only as good as its agreement with what the reader scales. Three
+ * things follow, and each was a way two books ended up at different sizes
+ * on the same setting:
+ *
+ *  - It measures CSS px — the resolved `font-size`, which already folds in
+ *    every `62.5%`/`em`/`rem` cascade a publisher ships. That is the very
+ *    quantity the root scale multiplies. (It used to measure the canvas ink
+ *    height of each paragraph's own text, which depends on WHICH GLYPHS the
+ *    paragraph happens to contain: at one and the same 16px, a paragraph
+ *    with no descenders read 13, plain prose 16, Chinese 17 and anything
+ *    with an accented capital 18 — in a font that was not the book's, since
+ *    the canvas lives in the host document.)
+ *  - It measures where the text IS: the element each text node sits in, not
+ *    the paragraph around it. Converted books routinely leave `<p>` at the
+ *    default and size the text in a `<span>` inside, and plenty of books
+ *    have no `<p>` at all.
+ *  - It expects the document in the reader's NEUTRAL presentation
+ *    (`applyNeutralPresentation`), and records sizes relative to the root it
+ *    finds there — so the result is a property of the book, not of the
+ *    device's default font size.
+ *
+ * Sizes accumulate into a size→volume histogram across the WHOLE book, and
+ * the dominant style is the size that carried the most characters —
+ * headings, footnotes, captions and front matter lose to the body text by
+ * volume, which is exactly the intent. Nothing is filtered by length or by
+ * tag to get there: a filter that drops short paragraphs drops verse and
+ * dialogue with them, and volume already does the job.
  */
+import { REFERENCE_ROOT_PX } from '../epubTheming';
 
-/** size(px, 1dp) → how much text was set at it. */
-export type StyleAccumulator = Map<
-  number,
-  { count: number; charCount: number; totalLineHeight: number }
->;
+/**
+ * size (CSS px at a {@link REFERENCE_ROOT_PX} root, 2dp) → how much text was
+ * set at it, and the line height that text was set on (summed per
+ * character, so the mean is weighted the same way the size is).
+ */
+export type StyleAccumulator = Map<number, { charCount: number; lineHeightVolume: number }>;
 
 /**
  * Zero-delay macrotask scheduler for epub.js queues (see QueueInternals).
@@ -103,39 +126,32 @@ export function getCanvasLineHeight(
 }
 
 /**
- * The height of the text's actual INK — baseline-relative ascent + descent
- * of the glyphs really present, not the declared font size.
+ * Per-chapter cap on resolved-style reads, the sampler's one real cost. Most
+ * chapters hold fewer text-bearing elements than this and are read in full;
+ * a longer one (a whole book in a single file) is sampled evenly along its
+ * length.
  */
-export function getActualInkHeight(
-  computedStyle: CSSStyleDeclaration,
-  context: CanvasRenderingContext2D | null,
-  textToMeasure = 'M'
-): number {
-  if (!context) return 0;
-
-  // Set the canvas font to match the element exactly
-  context.font = fontStringOf(computedStyle);
-
-  // Measure the exact text
-  const metrics = context.measureText(textToMeasure);
-
-  // actualBoundingBoxAscent: pixels from the baseline to the top of the highest letter
-  // actualBoundingBoxDescent: pixels from the baseline to the bottom of the lowest letter (e.g., 'g', 'j')
-  return metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent;
-}
-
-/** Below this, a "paragraph" is a heading, a caption or ToC furniture. */
-export const MIN_SAMPLE_TEXT_LENGTH = 50;
-/** Per-chapter sampling budget — enough to be representative, cheap to take. */
-export const MAX_SAMPLE_CHARS = 5000;
-/** Containers whose prose is never body text. */
-const NON_BODY_PARENTS = new Set(['aside', 'nav', 'footer']);
-const PARAGRAPH_SELECTOR = 'p, div.paragraph, div.bodytext, div.calibre1';
+export const MAX_SAMPLED_ELEMENTS = 1000;
+/**
+ * Text inside these is never body text, however much of it there is:
+ * metadata containers, and ruby annotations — in a fully annotated book the
+ * readings carry several letters per base character, so by volume the
+ * ANNOTATION size would win and the book would be scaled to it.
+ */
+const NON_BODY_SELECTOR = 'aside, nav, footer, rt, rp';
+/** `line-height: normal` when there is no canvas to ask the font. */
+const FALLBACK_LINE_HEIGHT_RATIO = 1.2;
+/** Fractional part of the golden ratio: `(n * this) % 1` never settles into a short cycle. */
+const GOLDEN_FRACTION = 0.6180339887498949;
+/** Marks an element whose text is not body text (see {@link NON_BODY_SELECTOR}). */
+const NOT_BODY_TEXT = -1;
 
 /**
- * Samples the dominant font size of a single document/chapter and adds it
- * to the global accumulator. Stops early once the chapter's budget is spent
- * — which also keeps end-of-chapter footnotes out of the sample.
+ * Samples the text sizes of a single document/chapter and adds them to the
+ * global accumulator.
+ *
+ * The document must already be in the reader's neutral presentation; see the
+ * module header.
  */
 export function accumulateChapterStyles(
   doc: Document,
@@ -143,59 +159,73 @@ export function accumulateChapterStyles(
   accumulator: StyleAccumulator,
   context: CanvasRenderingContext2D | null = getMeasureContext()
 ): void {
-  const paragraphs = Array.from(doc.querySelectorAll(PARAGRAPH_SELECTOR));
-  if (paragraphs.length === 0) return;
+  if (!doc.body) return;
 
-  let totalSampledChars = 0;
+  // Sizes are recorded relative to the root this document resolved, so a
+  // device whose default font is not 16px records the same book the same.
+  const rootPx = parseFloat(win.getComputedStyle(doc.documentElement).fontSize);
+  if (!(rootPx > 0)) return;
+  const toReference = REFERENCE_ROOT_PX / rootPx;
 
-  for (const p of paragraphs) {
-    if (totalSampledChars >= MAX_SAMPLE_CHARS) break;
+  // Pass 1 — how much text each element holds DIRECTLY, in document order.
+  // No style is read here, so it can afford to cover the whole chapter: a
+  // paragraph broken up by inline markup is several text nodes and still one
+  // entry, and where the text really sits (a <span> inside the <p>) is the
+  // entry that gets it.
+  const volumes = new Map<Element, number>();
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    // Whitespace-only nodes are source indentation, not text.
+    const charCount = (node.nodeValue ?? '').trim().length;
+    if (charCount === 0) continue;
 
-    const text = p.textContent?.trim() || '';
+    const holder = node.parentElement;
+    if (!holder) continue;
 
-    // Filter 1: Ignore short strings (ToC, headings)
-    if (text.length < MIN_SAMPLE_TEXT_LENGTH) continue;
+    let volume = volumes.get(holder);
+    if (volume === undefined) volume = holder.closest(NON_BODY_SELECTOR) ? NOT_BODY_TEXT : 0;
+    volumes.set(holder, volume === NOT_BODY_TEXT ? NOT_BODY_TEXT : volume + charCount);
+  }
+  const holders = [...volumes].filter(([, volume]) => volume !== NOT_BODY_TEXT);
 
-    // Filter 2: Ignore explicit metadata containers
-    const parentTag = p.parentElement?.tagName.toLowerCase();
-    if (parentTag !== undefined && NON_BODY_PARENTS.has(parentTag)) {
-      continue;
-    }
-    // ONE resolved-style read per paragraph, shared by both measurements
-    // (each helper calling getComputedStyle itself would cost two cross-realm
-    // style resolutions per paragraph).
-    const computedStyle = win.getComputedStyle(p as HTMLElement);
-    const fontSize = getActualInkHeight(computedStyle, context, text);
+  // Pass 2 — resolve styles, at most MAX_SAMPLED_ELEMENTS of them. A chapter
+  // over the cap is cut into equal blocks and ONE element is read per block,
+  // so the sample spans the chapter instead of stopping partway (a prefix
+  // of a single-file book is its title page, copyright notice and contents).
+  // The position inside each block walks around rather than staying fixed,
+  // so regular markup — speaker/speech, verse/refrain — cannot fall in step
+  // with the blocks and hide one of its halves.
+  const stride = Math.ceil(holders.length / MAX_SAMPLED_ELEMENTS);
+  for (let start = 0, block = 0; start < holders.length; start += stride, block++) {
+    const offset = Math.floor(((block * GOLDEN_FRACTION) % 1) * stride);
+    const [holder, volume] = holders[Math.min(start + offset, holders.length - 1)];
+
+    const computedStyle = win.getComputedStyle(holder);
+    const fontPx = parseFloat(computedStyle.fontSize);
+    if (!(fontPx > 0)) continue;
+
     let lineHeight = getCanvasLineHeight(computedStyle, context);
+    if (!(lineHeight > 0)) lineHeight = fontPx * FALLBACK_LINE_HEIGHT_RATIO;
 
-    if (isNaN(lineHeight)) {
-      lineHeight = fontSize * 1.2; // Standard browser default fallback
-    }
+    // Two decimals keeps a real difference (13.33 vs 13.5) and still folds
+    // float noise from long em cascades into one bucket.
+    const size = Math.round(fontPx * toReference * 100) / 100;
+    // Each element stands for its whole block, which keeps a sampled chapter
+    // weighing what it would have weighed read in full.
+    const charCount = volume * stride;
 
-    if (!isNaN(fontSize) && fontSize > 0) {
-      // Round to 1 decimal place to prevent floating point fragmentation mapping (e.g., 16.001px vs 16.0px)
-      const roundedSize = Math.round(fontSize * 10) / 10;
-
-      const existing = accumulator.get(roundedSize) || {
-        count: 0,
-        charCount: 0,
-        totalLineHeight: 0,
-      };
-      existing.count += 1;
-      existing.charCount += text.length;
-      existing.totalLineHeight += lineHeight;
-      accumulator.set(roundedSize, existing);
-
-      totalSampledChars += text.length;
-    }
+    const existing = accumulator.get(size) || { charCount: 0, lineHeightVolume: 0 };
+    existing.charCount += charCount;
+    existing.lineHeightVolume += lineHeight * toReference * charCount;
+    accumulator.set(size, existing);
   }
 }
 
 /**
  * Evaluates the global accumulator to find the mathematically dominant
- * style: the size that carried the most CHARACTERS (not the most
- * paragraphs — one long body paragraph outweighs a run of short captions),
- * with the mean line height measured at that size.
+ * style: the size that carried the most CHARACTERS (one long body paragraph
+ * outweighs a run of short captions), with the mean line height that text
+ * was set on.
  */
 export function calculateDominantStyle(
   accumulator: StyleAccumulator
@@ -216,6 +246,6 @@ export function calculateDominantStyle(
 
   return {
     fontSize: dominantSize,
-    lineHeight: dominantData.totalLineHeight / dominantData.count,
+    lineHeight: dominantData.lineHeightVolume / dominantData.charCount,
   };
 }

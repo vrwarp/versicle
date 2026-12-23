@@ -2,11 +2,12 @@
  * epubTheming characterization: pins normalizeAbsoluteToRem and the
  * font-scale math.
  *
- * The expected values are the pipeline's arithmetic: 16pt = 1rem conversion
- * table, named-size map, TARGET_BASE_PX=16 / TARGET_RATIO=1.35 normalization,
- * the pinyin 1.8 line-height floor, and the forced-styles CSS gate
- * (force-font OR non-light theme). The reflow test pins that
- * flow()/display() fire only when the caller reports a mode change.
+ * The expected values are the pipeline's arithmetic: CSS's own absolute-unit
+ * ratios over a 16px rem, the named-size map, the 16px reference root /
+ * TARGET_RATIO=1.35 normalization, the pinyin 1.8 line-height floor, and the
+ * forced-styles CSS gate (force-font OR non-light theme). The reflow test
+ * pins that flow()/display() fire only when the caller reports a mode
+ * change.
  */
 import { describe, it, expect, vi } from 'vitest';
 import type { Rendition } from 'epubjs';
@@ -30,16 +31,17 @@ const baseSpec: ReaderThemeSpec = {
   showPinyin: false,
 };
 
-describe('normalizeAbsoluteToRem (legacy conversion table)', () => {
-  it('converts absolute units on the 16pt = 1rem standard', () => {
-    expect(normalizeAbsoluteToRem('16pt')).toBe('1rem');
-    expect(normalizeAbsoluteToRem('8pt')).toBe('0.5rem');
-    expect(normalizeAbsoluteToRem('16px')).toBe('0.75rem');
-    expect(normalizeAbsoluteToRem('1in')).toBe('4.5rem');
-    expect(normalizeAbsoluteToRem('1cm')).toBe('1.77188rem'); // 1.771875 rounded to 5 places
-    expect(normalizeAbsoluteToRem('1mm')).toBe('0.17719rem'); // 0.1771875 rounded to 5 places
-    expect(normalizeAbsoluteToRem('1pc')).toBe('0.75rem');
-    expect(normalizeAbsoluteToRem('1q')).toBe('0.0443rem');
+describe('normalizeAbsoluteToRem (conversion table)', () => {
+  it('converts absolute units at CSS scale: 16px = 12pt = 1pc = 1rem', () => {
+    expect(normalizeAbsoluteToRem('16px')).toBe('1rem');
+    expect(normalizeAbsoluteToRem('12pt')).toBe('1rem');
+    expect(normalizeAbsoluteToRem('1pc')).toBe('1rem');
+    expect(normalizeAbsoluteToRem('16pt')).toBe('1.33333rem');
+    expect(normalizeAbsoluteToRem('8pt')).toBe('0.66667rem');
+    expect(normalizeAbsoluteToRem('1in')).toBe('6rem');
+    expect(normalizeAbsoluteToRem('1cm')).toBe('2.3622rem'); // 6 / 2.54, rounded to 5 places
+    expect(normalizeAbsoluteToRem('1mm')).toBe('0.23622rem');
+    expect(normalizeAbsoluteToRem('1q')).toBe('0.05906rem');
   });
 
   it('maps named sizes', () => {
@@ -49,9 +51,9 @@ describe('normalizeAbsoluteToRem (legacy conversion table)', () => {
   });
 
   it('rounds away float anomalies (5 decimal places)', () => {
-    // 32px * 0.046875 = 1.5 exactly; 13px exercises the rounding path.
-    expect(normalizeAbsoluteToRem('32px')).toBe('1.5rem');
-    expect(normalizeAbsoluteToRem('13px')).toBe('0.60938rem');
+    // 24px / 16 = 1.5 exactly; 11pt / 12 exercises the rounding path.
+    expect(normalizeAbsoluteToRem('24px')).toBe('1.5rem');
+    expect(normalizeAbsoluteToRem('11pt')).toBe('0.91667rem');
   });
 
   it('returns null for relative/unknown values (left untouched)', () => {
@@ -59,6 +61,52 @@ describe('normalizeAbsoluteToRem (legacy conversion table)', () => {
     expect(normalizeAbsoluteToRem('120%')).toBeNull();
     expect(normalizeAbsoluteToRem('')).toBeNull();
     expect(normalizeAbsoluteToRem('calc(1pt + 2px)')).toBeNull();
+  });
+});
+
+/**
+ * The rewrite's whole job is to make absolute sizes follow the root; it must
+ * not also MOVE them. The table used to put 16pt (not 12pt) at 1rem, so every
+ * absolute size came out at 75% while keyword and inherited sizes — which
+ * the same book mixes freely with them — stayed where they were.
+ */
+describe('regression: the absolute→rem rewrite is an identity at the default root', () => {
+  const ROOT_PX = 16;
+  const remToPx = (value: string | null) => parseFloat(String(value)) * ROOT_PX;
+
+  it.each([
+    ['16px', 16],
+    ['20px', 20],
+    ['12pt', 16],
+    ['9pt', 12],
+    ['1pc', 16],
+    ['0.25in', 24],
+    ['1cm', 37.795],
+    ['10mm', 37.795],
+    ['40q', 37.795],
+  ])('%s still resolves to %spx', (input, px) => {
+    expect(remToPx(normalizeAbsoluteToRem(input))).toBeCloseTo(px, 2);
+  });
+
+  it.each([
+    ['xx-small', 9],
+    ['x-small', 10],
+    ['small', 13],
+    ['medium', 16],
+    ['large', 18],
+    ['x-large', 24],
+    ['xx-large', 32],
+    ['xxx-large', 48],
+  ])('the keyword %s still resolves to %spx', (keyword, px) => {
+    expect(remToPx(normalizeAbsoluteToRem(keyword))).toBe(px);
+  });
+
+  it('keeps an absolute heading in proportion to keyword-sized body text', () => {
+    // h1 { font-size: 32px } over p { font-size: medium } is a 2.0x heading.
+    const h1 = remToPx(normalizeAbsoluteToRem('32px'));
+    const p = remToPx(normalizeAbsoluteToRem('medium'));
+
+    expect(h1 / p).toBe(2);
   });
 });
 
@@ -182,8 +230,9 @@ describe('applyReaderTheme reflow semantics (D5)', () => {
     expect(rendition.display).not.toHaveBeenCalled();
     // …but the presentation itself was applied.
     expect(themes.select).toHaveBeenCalledWith('light');
-    expect(themes.fontSize).toHaveBeenCalledWith('100%');
     expect(themes.font).toHaveBeenCalledWith('serif');
+    // The size travels in the forced styles' root rule, never through here.
+    expect(themes.fontSize).not.toHaveBeenCalled();
   });
 
   it('reflows and restores the location when the mode changed', () => {
