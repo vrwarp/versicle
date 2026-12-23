@@ -23,6 +23,32 @@ import { collectSpineItems, deriveChapterTitle, shouldYieldToMainThread } from '
 
 const logger = createLogger('OffscreenRenderer');
 
+/** How long one chapter may take to render before the import gives up on the book. */
+const CHAPTER_DISPLAY_TIMEOUT_MS = 60_000;
+
+/** Rejects if `display` has not settled within the chapter time limit. */
+export function withinChapterTimeLimit<T>(
+  display: Promise<T>,
+  href: string,
+  timeoutMs: number = CHAPTER_DISPLAY_TIMEOUT_MS,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Chapter "${href}" could not be rendered (no response after ${Math.round(timeoutMs / 1000)}s).`));
+    }, timeoutMs);
+    display.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 /**
  * epub.js 0.3.93 `Archive`/`Resources` internals the asset-scoping pass
  * below drives. All of it is real at runtime and undeclared upstream; these
@@ -347,7 +373,10 @@ export async function extractContentOffscreen(
 
       // Render the chapter
       const displayStart = performance.now();
-      await rendition.display(item.href);
+      // Bounded: a display() that never settles (a spine item whose file is
+      // missing from the archive) would otherwise hold this import forever —
+      // and, since imports run one at a time, every import queued behind it.
+      await withinChapterTimeLimit(rendition.display(item.href), item.href);
       displayMs += performance.now() - displayStart;
 
       // Get the content document
