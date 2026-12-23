@@ -3,6 +3,7 @@ import {
     waitForServiceWorkerController,
     signalServiceWorkerRegistrationFailed,
     resetServiceWorkerRegistrationSignalForTests,
+    updateServiceWorkerNow,
 } from './serviceWorkerUtils';
 
 describe('waitForServiceWorkerController', () => {
@@ -127,4 +128,69 @@ describe('waitForServiceWorkerController', () => {
 
         await expect(waitForServiceWorkerController(window.navigator)).resolves.toBeUndefined();
     });
+});
+
+describe('regression: the Update Required lock can actually update (updateServiceWorkerNow)', () => {
+  const makeNavigator = (registration: unknown) => {
+    const listeners: Record<string, () => void> = {};
+    return {
+      nav: {
+        serviceWorker: {
+          getRegistration: async () => registration,
+          addEventListener: (type: string, cb: () => void) => {
+            listeners[type] = cb;
+          },
+        },
+      } as unknown as Navigator,
+      fire: (type: string) => listeners[type]?.(),
+    };
+  };
+
+  it('tells a WAITING worker to take over and reloads once it controls the page', async () => {
+    const waiting = { postMessage: vi.fn() };
+    const registration = { update: vi.fn().mockResolvedValue(undefined), waiting, installing: null };
+    const { nav, fire } = makeNavigator(registration);
+    const reload = vi.fn();
+
+    await expect(updateServiceWorkerNow(nav, reload)).resolves.toBe('reloading');
+
+    expect(registration.update).toHaveBeenCalled();
+    expect(waiting.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
+    expect(reload).not.toHaveBeenCalled(); // not before the new worker is in control
+    fire('controllerchange');
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a worker that is still installing', async () => {
+    let onState: () => void = () => undefined;
+    const installing = {
+      state: 'installing',
+      postMessage: vi.fn(),
+      addEventListener: (_type: string, cb: () => void) => {
+        onState = cb;
+      },
+    };
+    const registration = { update: vi.fn().mockResolvedValue(undefined), waiting: null, installing };
+    const { nav } = makeNavigator(registration);
+
+    const outcome = updateServiceWorkerNow(nav, vi.fn());
+    await Promise.resolve();
+    await Promise.resolve();
+    installing.state = 'installed';
+    onState();
+
+    await expect(outcome).resolves.toBe('reloading');
+    expect(installing.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
+  });
+
+  it("reports 'none' when the server has nothing newer, even if the check itself fails", async () => {
+    const registration = { update: vi.fn().mockRejectedValue(new Error('offline')), waiting: null, installing: null };
+    const { nav } = makeNavigator(registration);
+    await expect(updateServiceWorkerNow(nav, vi.fn())).resolves.toBe('none');
+  });
+
+  it("reports 'unavailable' with no registration", async () => {
+    const { nav } = makeNavigator(undefined);
+    await expect(updateServiceWorkerNow(nav, vi.fn())).resolves.toBe('unavailable');
+  });
 });

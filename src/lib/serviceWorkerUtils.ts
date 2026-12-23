@@ -79,3 +79,65 @@ export async function waitForServiceWorkerController(
         attempt++;
     }
 }
+
+/** What {@link updateServiceWorkerNow} did. */
+export type ServiceWorkerUpdateOutcome = 'reloading' | 'none' | 'unavailable';
+
+/**
+ * Fetch the newest build's service worker and switch to it NOW.
+ *
+ * A plain reload cannot do this: the page comes back from the worker that is
+ * already in control, and a newer worker that has installed keeps WAITING
+ * (`registerType: 'prompt'`) until it is told to take over. This checks for
+ * an update, waits for it to install, tells it to skip waiting (handled in
+ * src/sw.ts) and reloads once it controls the page.
+ *
+ * Used by the "Update Required" lock, which covers the normal update prompt.
+ *
+ * @returns 'reloading' when a newer worker is taking over; 'none' when the
+ *   server has nothing newer (or it did not install in time); 'unavailable'
+ *   when there is no service worker to update.
+ */
+export async function updateServiceWorkerNow(
+    navigatorArg: Navigator = navigator,
+    reload: () => void = () => window.location.reload(),
+    installTimeoutMs = 30_000,
+): Promise<ServiceWorkerUpdateOutcome> {
+    if (!('serviceWorker' in navigatorArg)) return 'unavailable';
+    const registration = await navigatorArg.serviceWorker.getRegistration();
+    if (!registration) return 'unavailable';
+
+    try {
+        await registration.update();
+    } catch {
+        // Offline or the server refused: fall through to whatever is already waiting.
+    }
+
+    const waiting = registration.waiting ?? (await waitForInstalledWorker(registration, installTimeoutMs));
+    if (!waiting) return 'none';
+
+    navigatorArg.serviceWorker.addEventListener('controllerchange', () => reload(), { once: true });
+    waiting.postMessage({ type: 'SKIP_WAITING' });
+    return 'reloading';
+}
+
+/** The worker currently installing, once it has installed; null if there is none or it takes too long. */
+function waitForInstalledWorker(
+    registration: ServiceWorkerRegistration,
+    timeoutMs: number,
+): Promise<ServiceWorker | null> {
+    const installing = registration.installing;
+    if (!installing) return Promise.resolve(null);
+    return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(registration.waiting ?? null), timeoutMs);
+        installing.addEventListener('statechange', () => {
+            if (installing.state === 'installed') {
+                clearTimeout(timer);
+                resolve(installing);
+            } else if (installing.state === 'redundant') {
+                clearTimeout(timer);
+                resolve(null);
+            }
+        });
+    });
+}

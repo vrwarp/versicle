@@ -97,6 +97,46 @@ async function fetchManifest(url: string): Promise<unknown> {
   return response.json();
 }
 
+/** What {@link updateAndroidAppNow} did. */
+export type AndroidUpdateOutcome = 'reloading' | 'none' | 'unavailable' | 'failed';
+
+/**
+ * Check for, download and switch to the newest over-the-air build without
+ * any further prompt. For the "Update Required" lock: the usual offer is a
+ * toast, and the lock covers it — so a locked device could never accept the
+ * very update that would unlock it.
+ *
+ * @returns 'reloading' when a newer build is being switched to; 'none' when
+ *   there is nothing newer this app can take over the air; 'unavailable'
+ *   off Android or without a signing key; 'failed' when the check or the
+ *   download failed.
+ */
+export async function updateAndroidAppNow(onDownloading?: () => void): Promise<AndroidUpdateOutcome> {
+  if (Capacitor.getPlatform() !== 'android' || !otaConfig.publicKey) return 'unavailable';
+  const running = typeof __VERSICLE_BUILD__ === 'undefined' ? null : __VERSICLE_BUILD__;
+  try {
+    const result = await checkForUpdate({
+      plugin: LiveUpdate,
+      manifestUrl: otaConfig.manifestUrl,
+      fetchManifest,
+      running,
+      rejected: createRejectedBundles(localStorage),
+      log: breadcrumbs,
+    });
+    if (result.status === 'available') {
+      onDownloading?.();
+      await result.download();
+    } else if (result.status !== 'staged') {
+      return 'none';
+    }
+    await LiveUpdate.reload();
+    return 'reloading';
+  } catch (error) {
+    breadcrumbs.warn('Updating from the lock screen failed:', error);
+    return 'failed';
+  }
+}
+
 export function startLiveUpdates(): void {
   if (Capacitor.getPlatform() !== 'android') return;
   const running = typeof __VERSICLE_BUILD__ === 'undefined' ? null : __VERSICLE_BUILD__;

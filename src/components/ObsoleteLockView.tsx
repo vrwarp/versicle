@@ -1,21 +1,67 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { useUIStore } from '@store/useUIStore';
 import { CURRENT_SCHEMA_VERSION } from '@store/yjs-provider';
+import { updateServiceWorkerNow } from '@lib/serviceWorkerUtils';
+import { updateAndroidAppNow } from '@app/update/agent';
 import { Button } from './ui/Button';
+
+type UpdateState = 'idle' | 'checking' | 'downloading' | 'none' | 'failed' | 'store';
+
+/**
+ * Fetch and switch to the newest build, whichever way this install updates.
+ * A plain reload does neither on the web (a newer service worker keeps
+ * waiting) nor in the Android app (an over-the-air build is only downloaded
+ * on request) — and the prompts that normally do it are covered by this lock.
+ */
+async function updateNow(setState: (state: UpdateState) => void): Promise<void> {
+    setState('checking');
+    if (Capacitor.getPlatform() === 'android') {
+        const outcome = await updateAndroidAppNow(() => setState('downloading'));
+        if (outcome === 'reloading') return;
+        setState(outcome === 'failed' ? 'failed' : outcome === 'unavailable' ? 'store' : 'none');
+        return;
+    }
+    try {
+        const outcome = await updateServiceWorkerNow();
+        if (outcome === 'reloading') return;
+        if (outcome === 'unavailable') {
+            // No service worker in the way: a reload fetches the current build.
+            window.location.reload();
+            return;
+        }
+        setState('none');
+    } catch {
+        setState('failed');
+    }
+}
+
+const STATUS_TEXT: Partial<Record<UpdateState, string>> = {
+    checking: 'Checking for the update…',
+    downloading: 'Downloading the update…',
+    none: 'No newer version is available yet. Please try again in a little while.',
+    failed: 'The update could not be downloaded. Check your connection and try again.',
+    store: 'Please install the latest version of the Versicle app, then open it again.',
+};
 
 /**
  * Non-dismissible full-screen overlay when the app detects a newer
  * Yjs schema version from the cloud than it can support.
  *
  * This prevents a stale client from overwriting migrated data.
- * The user must update the app to continue.
+ * The user must update the app to continue — and the button here does the
+ * update itself, because this overlay sits above everything else that could.
  */
 export const ObsoleteLockView: React.FC = () => {
     const obsoleteLock = useUIStore(state => state.obsoleteLock);
+    const [updateState, setUpdateState] = useState<UpdateState>('idle');
     const titleId = React.useId();
     const descriptionId = React.useId();
 
     if (!obsoleteLock) return null;
+
+    const busy = updateState === 'checking' || updateState === 'downloading';
+    const status = STATUS_TEXT[updateState];
 
     return (
         <div
@@ -46,16 +92,23 @@ export const ObsoleteLockView: React.FC = () => {
                     read or write the new format.
                 </p>
                 <p style={{ fontSize: '0.875rem', opacity: 0.6, lineHeight: 1.5 }}>
-                    Please update the app to the latest version, then reload this page.
+                    Update to the latest version to continue.
                     Your data is safe — this lock prevents any accidental overwrites.
                 </p>
                 <Button
-                    onClick={() => window.location.reload()}
+                    onClick={() => void updateNow(setUpdateState)}
+                    disabled={busy}
                     className="mt-8"
                     size="lg"
+                    data-testid="obsolete-lock-update-button"
                 >
-                    Reload After Updating
+                    Update Now
                 </Button>
+                {status && (
+                    <p role="status" style={{ fontSize: '0.875rem', marginTop: '1rem', lineHeight: 1.5 }}>
+                        {status}
+                    </p>
+                )}
             </div>
         </div>
     );
