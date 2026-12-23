@@ -359,6 +359,24 @@ describe('accumulateChapterStyles — line height', () => {
     expect(ctx.fonts).toEqual([]);
   });
 
+  it('asks the canvas for `normal` once per FONT, not once per element', () => {
+    const { doc, win } = makeChapter(
+      `<p>${body(50)}</p><p>${body(50)}</p><p>${body(50)}</p><h2>${body(20)}</h2><h2>${body(20)}</h2>`,
+      byTag({ h2: { fontSize: '24px', fontWeight: '700' } })
+    );
+    const acc: StyleAccumulator = new Map();
+    const ctx = makeContext((font) =>
+      font.startsWith('700') ? { fontBoundingBoxAscent: 22, fontBoundingBoxDescent: 6 } : {}
+    );
+
+    accumulateChapterStyles(doc, win, acc, ctx);
+
+    expect(ctx.fonts).toEqual(['400 16px Times', '700 24px Times']);
+    // …and every element still gets its own font's answer.
+    expect(acc.get(16)).toEqual({ charCount: 150, lineHeightVolume: 16 * 150 });
+    expect(acc.get(24)).toEqual({ charCount: 40, lineHeightVolume: 28 * 40 });
+  });
+
   it('substitutes 1.2x when the resolved line height is unparseable', () => {
     const { doc, win } = makeChapter(
       `<p>${body(50)}</p>`,

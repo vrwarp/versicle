@@ -126,12 +126,15 @@ export function getCanvasLineHeight(
 }
 
 /**
- * Per-chapter cap on resolved-style reads, the sampler's one real cost. Most
- * chapters hold fewer text-bearing elements than this and are read in full;
- * a longer one (a whole book in a single file) is sampled evenly along its
- * length.
+ * Per-chapter cap on resolved-style reads. A chapter holding fewer
+ * text-bearing elements than this is read in full; a longer one is sampled
+ * evenly along its length. The answer wanted is which size carries the MOST
+ * text, across a whole book of chapters, so a couple of hundred evenly
+ * spread reads per chapter decide it as surely as reading every element —
+ * and a book that makes every verse its own element (a 500-section study
+ * Bible) has thousands of them per chapter.
  */
-export const MAX_SAMPLED_ELEMENTS = 1000;
+export const MAX_SAMPLED_ELEMENTS = 250;
 /**
  * Text inside these is never body text, however much of it there is:
  * metadata containers, and ruby annotations — in a fully annotated book the
@@ -143,8 +146,6 @@ const NON_BODY_SELECTOR = 'aside, nav, footer, rt, rp';
 const FALLBACK_LINE_HEIGHT_RATIO = 1.2;
 /** Fractional part of the golden ratio: `(n * this) % 1` never settles into a short cycle. */
 const GOLDEN_FRACTION = 0.6180339887498949;
-/** Marks an element whose text is not body text (see {@link NON_BODY_SELECTOR}). */
-const NOT_BODY_TEXT = -1;
 
 /**
  * Samples the text sizes of a single document/chapter and adds them to the
@@ -168,10 +169,10 @@ export function accumulateChapterStyles(
   const toReference = REFERENCE_ROOT_PX / rootPx;
 
   // Pass 1 — how much text each element holds DIRECTLY, in document order.
-  // No style is read here, so it can afford to cover the whole chapter: a
-  // paragraph broken up by inline markup is several text nodes and still one
-  // entry, and where the text really sits (a <span> inside the <p>) is the
-  // entry that gets it.
+  // Nothing but the text is touched here, so it can afford to cover the
+  // whole chapter: a paragraph broken up by inline markup is several text
+  // nodes and still one entry, and where the text really sits (a <span>
+  // inside the <p>) is the entry that gets it.
   const volumes = new Map<Element, number>();
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -182,11 +183,25 @@ export function accumulateChapterStyles(
     const holder = node.parentElement;
     if (!holder) continue;
 
-    let volume = volumes.get(holder);
-    if (volume === undefined) volume = holder.closest(NON_BODY_SELECTOR) ? NOT_BODY_TEXT : 0;
-    volumes.set(holder, volume === NOT_BODY_TEXT ? NOT_BODY_TEXT : volume + charCount);
+    volumes.set(holder, (volumes.get(holder) ?? 0) + charCount);
   }
-  const holders = [...volumes].filter(([, volume]) => volume !== NOT_BODY_TEXT);
+  const holders = [...volumes];
+
+  // `line-height: normal` is a property of the font, and a chapter is set in
+  // a handful of fonts: ask the canvas once per font, not once per element
+  // (asking per element was this pass's largest single cost on a long
+  // chapter).
+  const normalLineHeights = new Map<string, number>();
+  const lineHeightOf = (computedStyle: CSSStyleDeclaration): number => {
+    if (computedStyle.lineHeight !== 'normal') return getCanvasLineHeight(computedStyle, context);
+    const font = fontStringOf(computedStyle);
+    let lineHeight = normalLineHeights.get(font);
+    if (lineHeight === undefined) {
+      lineHeight = getCanvasLineHeight(computedStyle, context);
+      normalLineHeights.set(font, lineHeight);
+    }
+    return lineHeight;
+  };
 
   // Pass 2 — resolve styles, at most MAX_SAMPLED_ELEMENTS of them. A chapter
   // over the cap is cut into equal blocks and ONE element is read per block,
@@ -199,12 +214,13 @@ export function accumulateChapterStyles(
   for (let start = 0, block = 0; start < holders.length; start += stride, block++) {
     const offset = Math.floor(((block * GOLDEN_FRACTION) % 1) * stride);
     const [holder, volume] = holders[Math.min(start + offset, holders.length - 1)];
+    if (holder.closest(NON_BODY_SELECTOR)) continue;
 
     const computedStyle = win.getComputedStyle(holder);
     const fontPx = parseFloat(computedStyle.fontSize);
     if (!(fontPx > 0)) continue;
 
-    let lineHeight = getCanvasLineHeight(computedStyle, context);
+    let lineHeight = lineHeightOf(computedStyle);
     if (!(lineHeight > 0)) lineHeight = fontPx * FALLBACK_LINE_HEIGHT_RATIO;
 
     // Two decimals keeps a real difference (13.33 vs 13.5) and still folds
