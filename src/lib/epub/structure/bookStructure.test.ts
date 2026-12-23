@@ -8,6 +8,7 @@ import {
   MALFORMED_EPUB_FIXTURES,
   fixtureArchive,
   flattenToc,
+  makePng,
   probePngHeader,
 } from '@test/harness/epubFixtures';
 import { readBookStructure, resolveStructureCover, resolveStructureToc } from './bookStructure';
@@ -95,6 +96,40 @@ describe('cover validation details', () => {
       const bare = fixtureArchive({ ...fixture, files });
       const kept = await resolveStructureCover((await readBookStructure(bare, fixture.opfPath))!, bare, probePngHeader);
       expect(kept.pick?.candidate.href).toBe('Images/s-0001.png');
+    });
+  });
+
+  describe('regression: a wide picture on a page called the cover', () => {
+    const page = (image: string, text = '') => `<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="${image}" alt=""/><p>${text}</p></body></html>`;
+    const PROSE = 'The harbor kept its own hours, and nobody remarked on it. '.repeat(40);
+    /** A book of these pages and images (by size), with `cover` for the page its guide calls the cover. */
+    const coverOf = async (pages: Record<string, string>, images: Record<string, [number, number]>, cover?: string) => {
+      const items = [
+        ...Object.keys(pages).map((href, i) => `<item id="p${i}" href="${href}" media-type="application/xhtml+xml"/>`),
+        ...Object.keys(images).map((href, i) => `<item id="i${i}" href="${href}" media-type="image/png"/>`),
+      ].join('');
+      const spine = Object.keys(pages).map((_, i) => `<itemref idref="p${i}"/>`).join('');
+      const guide = cover ? `<guide><reference type="cover" title="Cover" href="${cover}"/></guide>` : '';
+      const opf = `<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The Tide</dc:title></metadata><manifest>${items}</manifest><spine>${spine}</spine>${guide}</package>`;
+      const files = { 'book.opf': opf, ...pages, ...Object.fromEntries(Object.entries(images).map(([href, [w, h]]) => [href, makePng(w, h)])) };
+      const archive = fixtureArchive({ ...byName('href-variants'), opfPath: 'book.opf', files });
+      const { pick } = await resolveStructureCover((await readBookStructure(archive, 'book.opf'))!, archive, probePngHeader);
+      return pick?.candidate.href;
+    };
+    const chapter = { 'ch1.xhtml': page('map.png', PROSE) };
+    const map: Record<string, [number, number]> = { 'map.png': [600, 400] };
+
+    it.each(['i1.png', 'cover.png'])('title art under the name does not hide the cover %s before it', async (art) => {
+      const pages = { 'p1.xhtml': page(art), 'title.xhtml': page('t.png', 'Ada Marsh'), ...chapter };
+      expect(await coverOf(pages, { [art]: [400, 600], 't.png': [800, 400], ...map }, 'title.xhtml')).toBe(art);
+    });
+
+    it('an opened-out jacket gives way to a file named as the cover, and is kept without one', async () => {
+      const pages = { 'cover.xhtml': page('jacket-scan.png'), ...chapter };
+      expect(await coverOf(pages, { 'jacket-scan.png': [880, 600], 'cover.png': [400, 600], ...map })).toBe('cover.png');
+      expect(await coverOf(pages, { 'jacket-scan.png': [880, 600], ...map })).toBe('jacket-scan.png');
+      // A portrait nobody calls the cover, such as the author's, does not replace it.
+      expect(await coverOf(pages, { 'jacket-scan.png': [880, 600], 'p7.png': [400, 600], ...map })).toBe('jacket-scan.png');
     });
   });
 

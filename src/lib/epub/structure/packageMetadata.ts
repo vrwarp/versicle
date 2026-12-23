@@ -453,7 +453,7 @@ const companyKey = (name: string): string =>
     .trim();
 
 /** Is this creator the package's publisher or imprint? `Lantern House` is `Lantern House, Inc.`, but `Homer` not `Homer Press`. */
-function isPublisherOf(name: string, metadata: PackageMetadata): boolean {
+export function isPublisherOf(name: string, metadata: PackageMetadata): boolean {
   const key = isOrganizationName(name) ? companyKey : (text: string) => foldedWords(text).join(' ');
   return !!key(name) && metadata.publishers.some((p) => p.split('/').some((part) => key(part) === key(name)));
 }

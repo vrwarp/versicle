@@ -99,10 +99,12 @@ export interface CoverResolution extends CoverChoice {
  *  4. a file named like a cover, and the picture that opens the book;
  *  5. pages further back that say they are the cover;
  *  6. files with part of a cover's name;
- *  7. the one cover-shaped picture that nothing in the book uses.
+ *  7. a page with nothing but a picture behind a short notice;
+ *  8. the one cover-shaped picture that nothing in the book uses.
  * A declared thumbnail is kept in hand while stages 2 and 3 look for a better
  * copy of it. The later ones never replace it: their evidence is weaker than
- * the package's word.
+ * the package's word. A picture wider than a cover (an opened-out jacket) that
+ * only a page calls the cover is kept in hand to the end.
  */
 export async function resolveStructureCover(
   structure: BookStructure,
@@ -126,7 +128,8 @@ export async function resolveStructureCover(
   const rejected: CoverChoice['rejected'] = [];
   let pick: CoverChoice['pick'];
   for (const stage of [...marked, ...guessed]) {
-    if (pick && (!pick.provisional || guessed.includes(stage))) break;
+    const isFinal = !pick?.provisional || (pick.candidate.evidence === 'declared' && guessed.includes(stage));
+    if (pick && isFinal) break;
     const found = await stage();
     candidates.push(...found);
     const choice = await chooseCover(found, read, probe, pick);

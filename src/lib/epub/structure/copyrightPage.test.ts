@@ -144,6 +144,11 @@ describe('resolveTitleAndAuthor — the copyright notice', () => {
     ['Copyright © 2001 The Estate of John Marsh', undefined],
     ['Copyright © 1950, 1978 by A. B. Marsh Pte. Ltd.', undefined],
     ['Illustrations copyright © 2015 by Cy Reed', undefined],
+    ['Cover and text design copyright © 2015 by Cy Reed', undefined],
+    ['Scripture text copyright © 2015 by Cy Reed', undefined],
+    ['Text and illustrations copyright © 2015 by Ada Marsh', 'Ada Marsh'],
+    ['Story and art copyright © 2015 by Ada Marsh', 'Ada Marsh'],
+    ['Text, illustrations, and design © 2015 Ada Marsh', 'Ada Marsh'],
   ])('%s', async (line, author) => {
     expect((await fromPage(line)).author).toBe(author);
   });
@@ -306,6 +311,23 @@ describe('resolveTitleAndAuthor — the cover and the title page', () => {
   it('replaces a publisher given as the creator by the person the pages credit', async () => {
     expect(await authorOf(TITLE + PUBLISHER, { 'title.xhtml': p('The Tide', 'by Ada Marsh') })).toBe('Ada Marsh');
     expect(await authorOf(TITLE + PUBLISHER, { 'cover.xhtml': '<img src="c.jpg" alt="The Tide by Ada Marsh"/>' })).toBe('Ada Marsh');
+  });
+
+  it('regression: a title such as "The Art of Lanterns" before the notice does not make it about the art', async () => {
+    const pages = { 'copy.xhtml': p('The Art of Lanterns copyright © 2015 by Ada Marsh', 'All rights reserved.') };
+    expect(await authorOf('<dc:title>The Art of Lanterns</dc:title>', pages)).toBe('Ada Marsh');
+    expect(await authorOf(TITLE, { 'copy.xhtml': p('Jacket art copyright © 2015 by Ada Marsh') })).toBeUndefined();
+  });
+
+  it('regression: the byline stands when the copyright belongs to an imprint named like a person', async () => {
+    const imprint = '<dc:publisher>Harper Quill</dc:publisher>';
+    const pages = {
+      'title.xhtml': p('The Tide', 'by Ada Marsh', 'Harper Quill'),
+      'copy.xhtml': p('Copyright © 2015 Harper Quill', 'All rights reserved.'),
+    };
+    expect(await authorOf(TITLE + imprint, pages)).toBe('Ada Marsh');
+    // Declared as the creator too, it may be an author who publishes their own books.
+    expect(await authorOf(`${TITLE}<dc:creator>Harper Quill</dc:creator>${imprint}`, pages)).toBe('Harper Quill');
   });
 
   it('keeps the publisher when only the copyright notice names someone, or nobody does', async () => {

@@ -30,6 +30,7 @@ import {
   displayTitle,
   foldedWords,
   isOrganizationName,
+  isPublisherOf,
   isSamePerson,
   joinNames,
   listedNames,
@@ -201,18 +202,27 @@ const NOTICE = /(?:copyright|©|\(c\))/i;
 /** What a notice covers when it is not the book's text. */
 const OTHER_WORK =
   /\b(?:cover|jacket|art|artwork|illustrations?|photographs?|photos?|images?|maps?|design|translation|foreword|introduction|afterword|preface|excerpt|scripture|quotations?|bible|recordings?)\b/i;
-/** Is `before`, up to the notice, about such a work? Only its last sentence counts. */
-const coversOtherWork = (before: string): boolean => OTHER_WORK.test(before.slice(before.lastIndexOf('.') + 1));
+/** "Text and illustrations copyright ©": the book's text is among what it covers. "Scripture text" and "text design" are something else. */
+const COVERS_TEXT = /\b(?:text|story|words)\s*(?:,|&|and\b)|(?:,|&|\band)\s*(?:text|story|words)\b(?!\s+design)/i;
+
+/**
+ * Is `before`, up to the notice, about such a work alone? Only its last
+ * sentence counts. The title may be written there: "The Art of Lanterns © 2012".
+ */
+function coversOtherWork(before: string, title?: string): boolean {
+  const covered = before.slice(before.lastIndexOf('.') + 1);
+  return OTHER_WORK.test(covered) && !COVERS_TEXT.test(covered) && (!title || normalizeTitle(covered.trim()) !== normalizeTitle(title));
+}
 
 /** Up to the first period that ends a word, as opposed to an initial. */
 const firstSentence = (text: string): string => text.replace(/(\p{L}{3})\.\s+\p{Lu}.*$/u, '$1');
 
 /** Whom a notice line names as holders: `Text copyright © 2015, 2019 by Jane Q. Public.` */
-function noticeHolders(line: string, nextLine = ''): { holders?: string[]; notice?: string } {
+function noticeHolders(line: string, nextLine = '', title?: string): { holders?: string[]; notice?: string } {
   let notice: string | undefined;
   const parts = line.split(/(?:copyright|©|\(c\)|℗)(?:\s?(?:copyright|©|\(c\)|℗))*/i);
   for (let i = 1; i < parts.length; i++) {
-    if (coversOtherWork(parts[i - 1])) continue;
+    if (coversOtherWork(parts[i - 1], title)) continue;
     const claim = trimEnd(parts[i], ' ,')
       .replace(/^[\s,:]*(?:\d{4}(?:\s?(?:,|-|–|\/|and|&)\s?\d{2,4})*\s?,?\s?)?/i, '')
       .split(/\.?\s?all rights reserved|\s+published\b/i)[0]
@@ -246,12 +256,13 @@ interface CopyrightClaims extends Cataloged {
   notice?: string;
 }
 
-function readCopyrightLines(page: readonly string[]): CopyrightClaims {
+function readCopyrightLines(page: readonly string[], bookTitle?: string): CopyrightClaims {
   const lines = page.map((line) => line.slice(0, MAX_STATEMENT_LENGTH));
   // The first notice line, skipping a bare `Copyright` heading, and notices
-  // for the cover or a quoted work unless there is no other.
+  // for the cover or a quoted work unless there is no other. Such a one still
+  // tells where the title stands, though not who wrote the book.
   const isNotice = (l: string) => NOTICE.test(l) && !/^copyright(?:\s+page)?$/i.test(l);
-  const ofBook = lines.findIndex((l) => isNotice(l) && !coversOtherWork(l.split(NOTICE)[0]));
+  const ofBook = lines.findIndex((l) => isNotice(l) && !coversOtherWork(l.split(NOTICE)[0], bookTitle));
   const noticeAt = ofBook >= 0 ? ofBook : lines.findIndex(isNotice);
   if (noticeAt < 0) return {};
 
@@ -266,7 +277,7 @@ function readCopyrightLines(page: readonly string[]): CopyrightClaims {
   } else if (noticeAt === 1 && lines[0].length <= 200 && !NOTICE.test(lines[0]) && !PAGE_HEADING.test(lines[0])) {
     title = lines[0];
   }
-  return { ...cip, title, ...noticeHolders(lines[noticeAt], lines[noticeAt + 1]) };
+  return { ...cip, title, ...noticeHolders(lines[noticeAt], lines[noticeAt + 1], bookTitle) };
 }
 
 // ── Cover alt text and title page ───────────────────────────────────────────
@@ -421,7 +432,7 @@ async function readFrontMatter(source: BookTextSource, title: string | undefined
     if (lines.length <= 2) labels.push(...alts);
     let titlePage: readonly string[] = front.has(page) ? lines : [];
     if (mayBeCopyrightPage(text)) {
-      const claims = readCopyrightLines(lines);
+      const claims = readCopyrightLines(lines, title);
       found.title ??= claims.title;
       found.cataloged ??= claims.authors;
       found.editors ??= claims.editors;
@@ -506,9 +517,11 @@ export async function resolveTitleAndAuthor(source: BookTextSource): Promise<Boo
   if (!author) {
     const isNamedIn = (names: readonly string[], holder: string) => names.some((name) => isSamePerson(name, holder));
     // `Based on the play / by Cy Reed`: a holder whom the title page shows as well is the better guess.
-    const isRivalled =
-      !!front.credited && !!front.holders?.every((holder) => isNamedIn(front.displayed, holder) && !isNamedIn(front.credited!, holder));
-    const named = front.cataloged ?? (isRivalled ? front.holders : front.credited);
+    // An imprint named like a person (`Harper Quill`) stands there too, and is no better guess.
+    const rivals = front.holders?.filter((holder) => !isPublisherOf(holder, metadata)) ?? [];
+    const isRivalled = !!front.credited && rivals.length > 0
+      && rivals.every((holder) => isNamedIn(front.displayed, holder) && !isNamedIn(front.credited!, holder));
+    const named = front.cataloged ?? (isRivalled ? rivals : front.credited);
     if (named) return { title, author: joinNames(named) };
     // An imprint may hold the copyright and look like a person's name
     // (`© Harper Quill`), so a notice does not outweigh a declared publisher.
