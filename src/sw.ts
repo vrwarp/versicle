@@ -76,11 +76,19 @@ if (servedFromDevice(self.location)) {
   // index). Without this, reloading anywhere but the library while offline
   // went to the network and failed. Serve the precached shell for every
   // navigation, except the paths that are real server endpoints.
-  registerRoute(
-    new NavigationRoute(createHandlerBoundToURL('index.html'), {
-      denylist: [/\/__\//, /\/__versicle__\//],
-    }),
+  // Only when the shell IS precached: the dev service worker has an empty
+  // manifest, and createHandlerBoundToURL throws for a URL that is not in it
+  // — which failed the whole worker's evaluation (and with it cover serving).
+  const shellPrecached = appShell.some((entry) =>
+    (typeof entry === 'string' ? entry : entry.url) === 'index.html',
   )
+  if (shellPrecached) {
+    registerRoute(
+      new NavigationRoute(createHandlerBoundToURL('index.html'), {
+        denylist: [/\/__\//, /\/__versicle__\//],
+      }),
+    )
+  }
 }
 
 /**
