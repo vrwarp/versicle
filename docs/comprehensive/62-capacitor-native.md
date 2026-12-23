@@ -486,23 +486,65 @@ build that needs something new from the native side waits for the APK that has i
 web code depend on a new plugin or plugin method**; that is the whole compatibility
 contract.
 
-**Signing.** Updates are off until a key is configured. `ota.config.json` holds the
-public key; it feeds both the plugin (`capacitor.config.ts`, which then refuses any
-bundle whose signature does not verify) and the app (which does not look for updates
-without it). The deploy signs the zip when the `OTA_SIGNING_PRIVATE_KEY` repository
-secret exists. To turn updates on:
+**Signing.** The app runs a downloaded build only if it is signed.
+[ota.config.json](../../src/app/update/ota.config.json) holds the public key; it feeds
+both the plugin (`capacitor.config.ts`, which then refuses any bundle whose signature
+does not verify) and the app (which does not look for updates at all while the key is
+empty). The deploy signs the zip with the matching private key, which it reads from the
+`OTA_SIGNING_PRIVATE_KEY` repository secret. The hosted site is then only the
+transport: the app runs nothing from it that the key's owner did not sign.
 
-```bash
-openssl genrsa -out ota-private.pem 2048
-openssl rsa -in ota-private.pem -pubout -out ota-public.pem
-```
+#### Turning updates on
 
-Store the contents of `ota-private.pem` as the `OTA_SIGNING_PRIVATE_KEY` secret, put
-the contents of `ota-public.pem` (on one line, newlines removed) in `publicKey` in
-[ota.config.json](../../src/app/update/ota.config.json), and install an APK built
-after that. The hosted site is then only the transport: the app runs nothing from it
-that the key's owner did not sign. The plugin reads the key from the APK, so changing
-it takes a new APK, and apps installed before then accept only the old key.
+This repository's public key is already set. Setting up from scratch (a fork, or a new
+key) takes all four steps; with the key in place, steps 2 and 4 are what is left.
+
+1. **Generate a key pair.**
+
+   ```bash
+   openssl genrsa -out ota-private.pem 2048
+   openssl rsa -in ota-private.pem -pubout -out ota-public.pem
+   ```
+
+2. **Give the deploy the private key.** Save the whole contents of `ota-private.pem`
+   as the repository secret `OTA_SIGNING_PRIVATE_KEY` (GitHub: Settings › Secrets and
+   variables › Actions). Keep the file somewhere safe and out of the repository.
+3. **Give the app the public key.** Put the contents of `ota-public.pem` in `publicKey`
+   in `ota.config.json`, on one line with the line breaks removed (the `BEGIN`/`END`
+   lines stay). `liveUpdate.test.ts` fails if the result is not a key the plugin can
+   read.
+4. **Merge to `main`, then build and install an APK from `main`.** The merge makes the
+   deploy publish signed bundles. The APK has to be installed by hand once, because an
+   app without this code cannot update itself. Build it from a clean checkout of
+   `main`: an app only updates when its own build is a commit the published one
+   descends from, so one built from a branch or with uncommitted changes never does.
+
+   ```bash
+   npm run build
+   npx cap sync android
+   cd android && ./gradlew assembleDebug   # android/app/build/outputs/apk/debug/
+   ```
+
+#### Checking that it works
+
+- **The deploy.** The "Package the OTA update bundle" step of the Pages workflow ends
+  with a line such as `OTA bundle versicle-….zip: … zipped, signed; …`, and
+  `ota/latest.json` on the site has a `signature` field. When the secret is missing
+  the line says `not signed` and the field is absent.
+- **The app.** After a later push to `main` has deployed, open the installed app. About
+  twenty seconds in, a toast offers the new version with a Download button.
+- **If nothing is offered.** Every check logs what it decided to the WebView console,
+  which is in logcat under `Capacitor/Console`, from `LiveUpdate`: for example
+  `No update: off-release-line` (the reasons are the table above), or
+  `No signing key configured; over-the-air updates are off.` A download refused for its
+  signature shows the "could not be downloaded" toast, and the log line names the
+  error.
+
+#### Changing the key
+
+The plugin reads the key from the APK. To change it, generate a new pair, replace the
+secret and `publicKey` together, and install an APK built after that. Apps installed
+before then verify against the old key and refuse bundles signed with the new one.
 
 **If a downloaded build does not start.** The plugin waits 30 s (`readyTimeout`) for
 `ready()`. The call is made as soon as the entry script runs, so the timeout only has
