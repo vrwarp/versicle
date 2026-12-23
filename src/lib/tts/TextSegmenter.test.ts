@@ -178,6 +178,31 @@ describe('TextSegmenter', () => {
         expect(merged[0].text).not.toContain('. Hello');
     });
 
+    describe('regression: no second terminator after a closing quote or bracket', () => {
+        const node = (text: string) => ({ text, cfi: '', index: 0, length: text.length });
+        const merge = (left: string, right: string, locale = 'en') =>
+            TextSegmenter.mergeByLength([node(left), node(right)], 1000, locale)[0].text;
+
+        it.each([
+            ['“How am I to get in?”', 'asked Alice again.', '“How am I to get in?” asked Alice again.'],
+            ['“Wow! wow! wow!”', 'While the Duchess sang.', '“Wow! wow! wow!” While the Duchess sang.'],
+            ['"Stop."', 'He stopped.', '"Stop." He stopped.'],
+            ['(See below.)', 'Next.', '(See below.) Next.'],
+            ['‘Go!’”', 'she said.', '‘Go!’” she said.'],
+        ])('%s + %s', (left, right, expected) => {
+            expect(merge(left, right)).toBe(expected);
+        });
+
+        it('still terminates a quote that has no punctuation of its own', () => {
+            expect(merge('“Hello”', 'World.')).toBe('“Hello”. World.');
+            expect(merge('(aside)', 'World.')).toBe('(aside). World.');
+        });
+
+        it('covers CJK closers', () => {
+            expect(merge('「你好吗？」', '他问。', 'zh')).toBe('「你好吗？」 他问。');
+        });
+    });
+
     it('should handle empty first segment gracefully', () => {
         const segments = [
             { text: '', cfi: 'cfi1', index: 0, length: 0 },

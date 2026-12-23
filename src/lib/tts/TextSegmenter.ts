@@ -153,6 +153,18 @@ export class TextSegmenter {
     }
 
     /**
+     * Closing quotes/brackets that may follow a sentence's terminal punctuation:
+     * " ' ) ] } and ’ ” » plus the CJK closers 」 』 】 》 ）.
+     */
+    private static isClosingMark(code: number): boolean {
+        return (
+            code === 34 || code === 39 || code === 41 || code === 93 || code === 125 ||
+            code === 0x2019 || code === 0x201d || code === 0xbb ||
+            code === 0x300d || code === 0x300f || code === 0x3011 || code === 0x300b || code === 0xff09
+        );
+    }
+
+    /**
      * Helper to merge two text strings with appropriate separation.
      * Uses manual scanning to avoid expensive trimEnd() and regex allocations.
      */
@@ -170,7 +182,13 @@ export class TextSegmenter {
 
         let separator = isCJK ? '。' : '. ';
         if (i >= 0) {
-            const code = left.charCodeAt(i);
+            // A sentence that ends inside a quotation or bracket carries its
+            // terminal punctuation BEFORE the closer (`“How am I to get in?”`),
+            // so look through trailing closers for it — otherwise the merge
+            // injects a second terminator (`…get in?”. asked Alice`).
+            let p = i;
+            while (p > 0 && TextSegmenter.isClosingMark(left.charCodeAt(p))) p--;
+            const code = left.charCodeAt(p);
             // Check for punctuation: . , ! ? ; : AND CJK equivalents 。 ， ！ ？ ； ：
             if (
                 code === 46 || code === 44 || code === 33 || code === 63 || code === 59 || code === 58 ||
