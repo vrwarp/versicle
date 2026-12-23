@@ -269,7 +269,10 @@ describe('buildForcedStylesCss', () => {
     const css = buildForcedStylesCss(spec({ currentTheme: 'dark' }), 100);
 
     expect(css).toContain('text-decoration: none !important;');
-    expect(css).toContain('a:hover, a:hover * {');
+    // Real links only: a destination anchor (`<a id="chap01"/>`) can wrap a
+    // whole chapter, and a bare `a:hover` underlined all of it on hover.
+    expect(css).toContain('a:any-link:hover, a:any-link:hover * {');
+    expect(css).not.toMatch(/(^|[^k])a:hover/);
     expect(css).toContain('text-decoration: underline !important;');
   });
 });

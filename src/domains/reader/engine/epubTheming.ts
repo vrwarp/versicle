@@ -288,7 +288,7 @@ export function buildForcedStylesCss(spec: ReaderThemeSpec, finalFSScalePct: num
                 color: ${linkColor} !important;
                 text-decoration: none !important;
               }
-              a:hover, a:hover * {
+              a:any-link:hover, a:any-link:hover * {
                 text-decoration: underline !important;
               }
             `;
