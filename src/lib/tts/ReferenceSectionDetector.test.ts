@@ -358,6 +358,9 @@ describe('ReferenceSectionDetector', () => {
             expect([...collectReferenceTailIndices(now, stored, number(true))]).toEqual([1, 2]);
             expect([...collectReferenceTailIndices(now, stored, number(false))]).toEqual([]);
             expect([...collectReferenceTailIndices(now, stored, [])]).toEqual([]);
+            // A number that opens some other paragraph, such as the chapter's own, says nothing about this place.
+            const elsewhere = number(true).map((m) => ({ ...m, cfi: 'epubcfi(/6/14!/4/2,/2,/4)' }));
+            expect([...collectReferenceTailIndices(now, stored, elsewhere)]).toEqual([]);
         });
     });
 });

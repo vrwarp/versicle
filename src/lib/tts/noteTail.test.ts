@@ -289,6 +289,28 @@ describe('findNoteTail', () => {
             }
         });
 
+        it('also below lines or an introduction that point to them in any other form', () => {
+            const at = [2, 9, 17, 30];
+            const link = (n: number) => ref(n, `#p${n}`);
+            const long = 'Of the lamps on the quay, the oil they burn, the keeper who lights them and the hours at which it is done';
+            for (const [name, opening] of Object.entries({
+                'full stops': at.map((n): [string, Mark[]] => ['Of the Lamps.', [link(n)]]),
+                'brackets': at.map((n): [string, Mark[]] => ['Of the Lamps ().', [link(n)]]),
+                'a line above each': at.flatMap((n): Array<string | [string, Mark[]]> => ['Chapter One', ['Of the Lamps', [link(n)]]]),
+                'long lines': at.map((n): [string, Mark[]] => [long, [link(n)]]),
+                'prose': at.map((n): [string, Mark[]] => ['The council first turns to the lamps, and then to those who keep them ().', [link(n)]]),
+            })) {
+                expect(locate([...opening, ...rules({}, 45)]), name).toBeNull();
+            }
+        });
+
+        it('still finds notes that take up most of a section, if they have a heading or name sources', () => {
+            const text = [1, 2, 3, 4].map((n): [string, Mark[]] => [`The harbor kept its own hours, part ${n}.`, [ref(n)]]);
+            const entries = (entry: (n: number) => string) => [1, 2, 3, 4].flatMap((n) => [`${n}. ${entry(n)}`, 'It goes on.']);
+            expect(locate([...text, 'Notes', ...entries(() => 'A lamp of the older kind.')])?.start).toBe(4);
+            expect(locate([...text, ...entries((n) => `Harbor Records, vol. ${n}, 1${n}2.`)])?.start).toBe(4);
+        });
+
         it('still finds the notes below numbered paragraphs, which count from 1 again', () => {
             const tail = locate([
                 ...rules({ 3: 1, 10: 2, 18: 3, 22: 4 }, 24),

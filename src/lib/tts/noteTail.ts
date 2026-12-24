@@ -597,6 +597,12 @@ function tailFromPairs(
         // Sub-items and headings may stand between two of them.
         const above = Number(first.label) - 1;
         if (heads.some(h => h.group < first.group && Number(h.label) === above)) return null;
+        // Numbered paragraphs that fill the section are its text, whatever
+        // refers to them above. Notes that do are headed, or name their sources.
+        const isHeaded = first.group > 0 && isNotesHeading(groups[first.group - 1].fullText);
+        const block = heads.filter(h => h.group >= first.group && h.group <= last.group);
+        if (!isHeaded && first.group < groups.length * LINKED_RUN_MIN_POSITION
+            && share(block, h => cites(groups[h.group].fullText)) < MIN_ENTRY_SHARE) return null;
         // Short lines that cite one after another are a table of contents or a
         // list of questions, and the numbers are where each is answered.
         const citing = new Set(spanning.map(p => p.reference.group));

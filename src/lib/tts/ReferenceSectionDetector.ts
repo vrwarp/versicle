@@ -29,7 +29,7 @@
  */
 import type { CitationMarker } from '~types/cache';
 import type { CfiGroup } from '@kernel/cfi';
-import { attributeMarkersToGroups, parseCfiRange } from '@kernel/cfi';
+import { attributeMarkersToGroups, elementPath, parseCfiRange } from '@kernel/cfi';
 import { findNoteTail, findNumberedTail, hasNoteTraces } from './noteTail';
 import type { NoteTail } from './noteTail';
 import { findTocItem } from '../reader/titleResolver';
@@ -487,6 +487,12 @@ export function computeMarkerDropoffIndex(
     return -1;
 }
 
+/** True when one of two elements, given by their steps, is the other or inside it. Both are in the body. */
+function isSamePlace(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
+    const depth = Math.min(a.length, b.length);
+    return depth > 1 && a.slice(0, depth).every((step, i) => step === b[i]);
+}
+
 /**
  * Maps a detected reference-start root CFI to the raw sentence indices of the
  * reference tail (that group and everything after it). Pure — the skip-mask
@@ -513,8 +519,8 @@ export function collectReferenceTailIndices(
         [start] = attributeMarkersToGroups(groups, [{ cfi: referenceStartCfi, leading: true }]);
         const end = parseCfiRange(referenceStartCfi)?.fullEnd;
         if (start < 0 || !end) return indicesToSkip;
-        const wasNumber = () => attributeMarkersToGroups([{ segments: [{ cfi: referenceStartCfi }] }], markers.filter(m => m.leading)).includes(0);
-        if (parseCfiRange(groups[start].rootCfi)?.fullEnd !== end && !wasNumber()) return indicesToSkip;
+        const isNumber = (m: CitationMarker) => m.leading && isSamePlace(elementPath(m.cfi), elementPath(referenceStartCfi));
+        if (parseCfiRange(groups[start].rootCfi)?.fullEnd !== end && !markers.some(isNumber)) return indicesToSkip;
     }
 
     for (const g of groups.slice(start)) {
