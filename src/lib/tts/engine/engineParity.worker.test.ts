@@ -72,6 +72,8 @@ describeEngineParity('worker bridge (MessageChannel + Comlink)', async (): Promi
     const providerIds: string[] = [];
     const earcons: string[] = [];
     const annotations: ParityAnnotation[] = [];
+    const readerMoves: string[] = [];
+    const readerNames: string[] = [];
     let voices: TTSVoice[] = [];
     let pauseCount = 0;
     let stopCount = 0;
@@ -135,6 +137,8 @@ describeEngineParity('worker bridge (MessageChannel + Comlink)', async (): Promi
         genAIDetectContentTypes: async () => ({ classifications: [], justification: '', agreedWithHeuristic: false }),
         genAIGenerateTableAdaptations: async () => [],
         applyHostCommand: (command: EngineHostCommand) => {
+            if (command.kind === 'setCurrentSection') readerMoves.push(command.sectionId);
+            if (command.kind === 'setSectionTitle') readerNames.push(command.sectionId);
             if (command.kind === 'addAnnotation') {
                 annotations.push({
                     bookId: command.annotation.bookId,
@@ -269,6 +273,8 @@ describeEngineParity('worker bridge (MessageChannel + Comlink)', async (): Promi
                 });
             },
             annotations: () => annotations,
+            readerMoves: () => readerMoves,
+            readerNames: () => readerNames,
             analysisFetchCount: (bookId, sectionId) =>
                 analysisFetchLog.filter((k) => k === `${bookId}/${sectionId}`).length,
             contentFetchCount: (bookId, sectionId) =>

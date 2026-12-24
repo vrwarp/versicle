@@ -117,4 +117,28 @@ describe('useReaderUIStore', () => {
       expect(store().currentSectionAnchor).toBeNull();
     });
   });
+
+  describe('setSectionTitle', () => {
+    it('renames the open section and leaves its place alone', () => {
+      const store = () => useReaderUIStore.getState();
+      act(() => store().setCurrentSection('chap03', 'chap03.html', 'chp12'));
+      act(() => store().setSectionTitle('Chapter 3', 'chap03.html'));
+
+      expect(store()).toMatchObject({
+        currentSectionTitle: 'Chapter 3',
+        currentSectionId: 'chap03.html',
+        currentSectionAnchor: 'chp12',
+      });
+    });
+
+    it('ignores a title that arrives after the reader has moved on', () => {
+      const store = () => useReaderUIStore.getState();
+      act(() => store().setCurrentSection('Chapter 3', 'chap03.html'));
+      act(() => store().setCurrentSection('Chapter 4', 'chap04.html'));
+      const before = store();
+      act(() => store().setSectionTitle('Chapter Three', 'chap03.html'));
+
+      expect(store()).toBe(before);
+    });
+  });
 });

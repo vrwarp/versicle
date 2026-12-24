@@ -68,6 +68,8 @@ export class FakeEngineContext implements EngineContext {
     readonly completedRanges: Array<{ bookId: string; cfiRange: string; type?: ReadingEventType }> = [];
     readonly playbackPositions: Array<{ bookId: string; lastPlayedCfi: string }> = [];
     readonly sectionTitles: Array<{ title: string; sectionId: string }> = [];
+    /** Titles sent for a section the reader asked for (readerUI.setSectionTitle). */
+    readonly sectionNames: Array<{ title: string; sectionId: string }> = [];
     readonly openedBatterySettings: number[] = [];
 
     private genAIListeners = new Set<() => void>();
@@ -181,6 +183,9 @@ export class FakeEngineContext implements EngineContext {
     readerUI = {
         setCurrentSection: (title: string, sectionId: string) => {
             this.sectionTitles.push({ title, sectionId });
+        },
+        setSectionTitle: (title: string, sectionId: string) => {
+            this.sectionNames.push({ title, sectionId });
         },
     };
 
