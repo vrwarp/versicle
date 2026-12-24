@@ -322,10 +322,12 @@ describe('resolveTitleAndAuthor — the cover and the title page', () => {
       ['The Art of Lanterns: A Novel', 'THE ART OF LANTERNS Copyright © 2015 by Ada Marsh'],
       ['Introduction to Tides', 'Introduction to Tides, Third Edition © 2015 by Ada Marsh'],
       ['The Keeper\u2019s Map', "The Keeper's Map © 2015 by Ada Marsh"],
+      ['Tides: An Introduction', 'Tides: An Introduction © 2015 by Ada Marsh'],
     ]) {
       expect(await authorOf(`<dc:title>${title}</dc:title>`, { 'copy.xhtml': p(line) }), line).toBe('Ada Marsh');
     }
     expect(await authorOf('<dc:title>The Art of Lanterns</dc:title>', { 'copy.xhtml': p('The Art of Lanterns cover art © 2015 by Cy Reed') })).toBeUndefined();
+    expect(await authorOf('<dc:title>Tides: A Novel</dc:title>', { 'copy.xhtml': p('Tides: A Novel introduction © 2015 by Cy Reed') })).toBeUndefined();
   });
 
   it('regression: the byline stands when the copyright belongs to an imprint named like a person', async () => {

@@ -207,15 +207,15 @@ const COVERS_TEXT = /\b(?:text|story|words)\s*(?:,|&|and\b)|(?:,|&|\band)\s*(?:t
 
 /**
  * Is `before`, up to the notice, about such a work alone? Only its last
- * sentence counts. The title may stand there, and its words say nothing about
- * what is covered: "The Art of Lanterns, Third Edition © 2012".
+ * sentence counts. The title may stand there, with or without its subtitle, and
+ * its words say nothing about what is covered: "The Art of Lanterns, Third
+ * Edition © 2012", "Lanterns: An Introduction © 2012".
  */
 function coversOtherWork(before: string, title = ''): boolean {
   const covered = before.slice(before.lastIndexOf('.') + 1);
   const words = foldedWords(covered);
-  const name = foldedWords(title.split(':')[0]);
-  const isNamed = name.length > 0 && name.every((word, i) => words[i] === word);
-  return OTHER_WORK.test(isNamed ? words.slice(name.length).join(' ') : covered) && !COVERS_TEXT.test(covered);
+  const name = [title, title.split(':')[0]].map(foldedWords).find((n) => n.length > 0 && n.every((word, i) => words[i] === word));
+  return OTHER_WORK.test(name ? words.slice(name.length).join(' ') : covered) && !COVERS_TEXT.test(covered);
 }
 
 /** Up to the first period that ends a word, as opposed to an initial. */
