@@ -15,6 +15,7 @@ import { disposeBook, whenBookReady } from '@domains/library/import/epubArchive'
 import type { ChapterHeading } from '@lib/epub/structure/headings';
 import { internals } from '../epubjsInternals';
 import { requireReadablePages, tolerateBadFiles } from '../bookFiles';
+import { applyNeutralPresentation } from '../epubTheming';
 import type { Rendition } from 'epubjs';
 import {
   accumulateChapterStyles,
@@ -373,13 +374,6 @@ export async function extractContentOffscreen(
         const body = doc.body;
         const win = contents.window || doc.defaultView;
 
-        // Accumulate styles for global evaluation
-        if (win) {
-          const stylesStart = performance.now();
-          accumulateChapterStyles(doc, win, globalStyleAccumulator);
-          stylesMs += performance.now() - stylesStart;
-        }
-
         const heading = deriveChapterHeading(doc, body.textContent || '', i, book.packaging?.metadata?.title);
 
         // Extract sentences with CFIs. The async variant hands the main
@@ -463,6 +457,19 @@ export async function extractContentOffscreen(
           }
         }
         tablesMs += performance.now() - tablesStart;
+
+        // Accumulate styles for global evaluation — in the reader's NEUTRAL
+        // presentation, because that is the document the reader scales (see
+        // styleSampling's header). It restyles the section, so it runs LAST:
+        // the sentences and table captures above are taken from the section
+        // exactly as before, and the iframe is discarded by the next
+        // display().
+        if (win) {
+          const stylesStart = performance.now();
+          applyNeutralPresentation(doc);
+          accumulateChapterStyles(doc, win, globalStyleAccumulator);
+          stylesMs += performance.now() - stylesStart;
+        }
 
         results.push({
           href: item.href,

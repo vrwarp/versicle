@@ -303,6 +303,81 @@ describe('extractContentOffscreen', () => {
     expect(result.baseLineHeight).toBeUndefined();
   });
 
+  /**
+   * The reader scales a book by `target / baseFontSize`, so the base has to
+   * be taken from the document the reader scales: the book's CSS after the
+   * reader's own transforms, at a 100% root. Sampling the untouched section
+   * instead measured the book's own root size (`html { font-size: 62.5% }`),
+   * which the reader replaces — and every book that declared one came out at
+   * the wrong size.
+   */
+  describe('regression: the base size is measured in the reader’s neutral presentation', () => {
+    const NEUTRAL_STYLE_ID = 'force-theme-style';
+
+    /**
+     * One section plus a window that resolves sizes the way a browser would
+     * for a book whose own root is 62.5% and whose body text is 1.6rem: 16px
+     * as shipped, 25.6px once the root is pinned back to 100%.
+     */
+    const makeSection = () => {
+      const doc = document.implementation.createHTMLDocument();
+      doc.body.innerHTML = `<p>${'a'.repeat(80)}</p><table><tr><td>cell</td></tr></table>`;
+      const neutral = () => doc.getElementById(NEUTRAL_STYLE_ID) !== null;
+      const sampledNeutral: boolean[] = [];
+      const win = {
+        getComputedStyle: (el: Element) => {
+          sampledNeutral.push(neutral());
+          const rootPx = neutral() ? 16 : 10;
+          const px = el === doc.documentElement ? rootPx : rootPx * 1.6;
+          return { fontSize: `${px}px`, lineHeight: `${px * 1.5}px`, fontWeight: '400', fontFamily: 'serif' };
+        },
+      };
+      mockSpine.items = [{ href: 'chapter1.xhtml' }];
+      mockRendition.getContents.mockReturnValue([{
+        document: doc,
+        window: win,
+        cfiFromRange: vi.fn(() => 'epubcfi(/6/2!/4/1:0)'),
+        cfiFromNode: vi.fn(() => 'epubcfi(/6/2!/4/2)'),
+      }]);
+      return { doc, neutral, sampledNeutral };
+    };
+
+    it('reports the size the reader will actually scale, not the size as shipped', async () => {
+      const { sampledNeutral } = makeSection();
+
+      const result = await extractContentOffscreen(new Blob(['x']));
+
+      // 16px as shipped would mean "no scaling needed" for a book the reader
+      // renders at 25.6px.
+      expect(result.baseFontSize).toBe(25.6);
+      expect(result.baseLineHeight).toBeCloseTo(38.4);
+      expect(sampledNeutral.length).toBeGreaterThan(0);
+      expect(sampledNeutral.every(Boolean)).toBe(true);
+    });
+
+    it('restyles the section only AFTER the sentences and tables were taken from it', async () => {
+      const { neutral } = makeSection();
+      const seen: Record<string, boolean> = {};
+      (extractSentencesFromNodeAsync as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
+        async () => {
+          seen.sentences = neutral();
+          return { sentences: [], citationMarkers: [] };
+        },
+      );
+      (snapdom.toBlob as unknown as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+        seen.tables = neutral();
+        return new Blob(['image'], { type: 'image/webp' });
+      });
+
+      await extractContentOffscreen(new Blob(['x']));
+
+      // Persisted extraction output is taken from the section as shipped…
+      expect(seen).toEqual({ sentences: false, tables: false });
+      // …and the measurement ran on the restyled one afterwards.
+      expect(neutral()).toBe(true);
+    });
+  });
+
   it('tears the book down even when a chapter render throws', async () => {
     mockRendition.display = vi.fn(async () => {
       throw new Error('render failed');
