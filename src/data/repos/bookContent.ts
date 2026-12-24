@@ -613,7 +613,7 @@ class BookContentRepo {
 
       await write([
         'static_manifests', 'static_structure', 'cache_tts_preparation', 'cache_table_images',
-        'cache_book_index'
+        'cache_book_index', 'cache_session_state'
       ], (tx) => {
         if (replacement.manifest) {
           tx.objectStore('static_manifests').put(replacement.manifest);
@@ -621,6 +621,13 @@ class BookContentRepo {
         }
 
         tx.objectStore('static_structure').put(replacement.structure);
+
+        // The saved read-aloud queue is a COPY of the old prepared text. The
+        // reader restores it on open in preference to the rows below, so
+        // left in place a re-prepared book kept being read from its old
+        // text (a fix to how text is prepared never reached books already
+        // in the library). Drop it; the queue is rebuilt from the new rows.
+        tx.objectStore('cache_session_state').delete(bookId);
 
         // TTS preparation cache: drop old section rows, write the new ones.
         const prepStore = tx.objectStore('cache_tts_preparation');

@@ -133,6 +133,29 @@ describe('data/repos/bookContent', () => {
       expect(rawTable?.imageBlob).toBeInstanceOf(ArrayBuffer);
     });
 
+    describe('regression: a re-prepared book is not read from its old text', () => {
+      it('drops the saved read-aloud queue, which is a copy of the old prepared text', async () => {
+        const db = await getConnection();
+        await db.put('cache_session_state', {
+          bookId: 'rep-q',
+          playbackQueue: [{ text: 'About 10 cells.', cfi: 'old' }],
+          updatedAt: 1,
+        } as never);
+        await db.put('cache_session_state', { bookId: 'other', playbackQueue: [], updatedAt: 1 } as never);
+        await idbWriteLockIdle();
+
+        await bookContent.replaceDerivedContent('rep-q', {
+          manifest: undefined,
+          structure: { bookId: 'rep-q', toc: [], spineItems: [] },
+          ttsPrep: [],
+          tableImages: [],
+        });
+
+        expect(await db.get('cache_session_state', 'rep-q')).toBeUndefined();
+        expect(await db.get('cache_session_state', 'other')).toBeDefined();
+      });
+    });
+
     it('skips the manifest write when the book has no manifest row', async () => {
       await bookContent.replaceDerivedContent('ghost-1', {
         manifest: undefined,
