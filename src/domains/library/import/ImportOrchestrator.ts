@@ -565,14 +565,26 @@ export class ImportOrchestrator {
   }
 
   /** Ghost = inventory entry with NO local static metadata, matched by trimmed title+author. */
-  /** Title AND author agree (trimmed, case-insensitive), and neither is a placeholder. */
+  /**
+   * Whether a file that already shares the entry's FILE NAME is that book:
+   * the titles agree (trimmed, case-insensitive) and are real, and the
+   * authors do not disagree. An author that is missing or the extractor's
+   * placeholder on either side settles nothing — plenty of books list none,
+   * and requiring one left such a synced book without its file — but two
+   * real, different authors are a different book.
+   */
   private isSameBook(item: UserInventoryItem | undefined, probe: BookMetadataExtraction): boolean {
     const norm = (value: string | undefined) => (value ?? '').trim().toLowerCase();
+    const realAuthor = (value: string | undefined) => {
+      const author = norm(value);
+      return author && author !== PLACEHOLDER_AUTHOR.toLowerCase() ? author : null;
+    };
     const title = norm(probe.title);
-    const author = norm(probe.author);
-    if (!item || !title || !author) return false;
-    if (title === PLACEHOLDER_TITLE.toLowerCase() || author === PLACEHOLDER_AUTHOR.toLowerCase()) return false;
-    return norm(item.title) === title && norm(item.author) === author;
+    if (!item || !title || title === PLACEHOLDER_TITLE.toLowerCase()) return false;
+    if (norm(item.title) !== title) return false;
+    const mine = realAuthor(item.author);
+    const theirs = realAuthor(probe.author);
+    return mine === null || theirs === null || mine === theirs;
   }
 
   private findGhost(probe: BookMetadataExtraction): UserInventoryItem | undefined {

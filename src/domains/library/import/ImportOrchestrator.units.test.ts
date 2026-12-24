@@ -425,6 +425,55 @@ describe('regression: a synced book without its file takes the file, it is not a
   });
 });
 
+describe('regression: a synced book with no author listed still gets its file', () => {
+  const probing = (h: Harness, meta: { title: string; author: string }) =>
+    h.extract.mockImplementation(async (_f: File, opts: { depth: string }) =>
+      opts.depth === 'metadata'
+        ? ({ depth: 'metadata', ...meta } as BookMetadataExtraction)
+        : extraction()
+    );
+  const linked = { status: 'imported', bookId: 'synced', adoptedGhost: true };
+
+  it.each([
+    ['neither side lists an author', 'Unknown Author', 'Unknown Author'],
+    ['the synced entry has none', '', 'An Author'],
+    ['the file has none', 'An Author', 'Unknown Author'],
+  ])('links when the titles agree and %s', async (_label, entryAuthor, fileAuthor) => {
+    const h = build();
+    h.inventory['synced'] = item({ bookId: 'synced', sourceFilename: 'book.epub', author: entryAuthor });
+    probing(h, { title: 'A Title', author: fileAuthor });
+
+    await expect(
+      h.orchestrator.importFile(epubFile('book.epub'), { onDuplicate: 'skip' })
+    ).resolves.toEqual(linked);
+  });
+
+  it('still refuses a different title, or two real authors that differ', async () => {
+    const h = build();
+    h.inventory['synced'] = item({ bookId: 'synced', sourceFilename: 'book.epub', author: '' });
+    probing(h, { title: 'Another Book Entirely', author: 'Unknown Author' });
+    await expect(
+      h.orchestrator.importFile(epubFile('book.epub'), { onDuplicate: 'skip' })
+    ).resolves.toEqual({ status: 'skipped', filename: 'book.epub' });
+
+    const h2 = build();
+    h2.inventory['synced'] = item({ bookId: 'synced', sourceFilename: 'book.epub' });
+    probing(h2, { title: 'A Title', author: 'Someone Else' });
+    await expect(
+      h2.orchestrator.importFile(epubFile('book.epub'), { onDuplicate: 'skip' })
+    ).resolves.toEqual({ status: 'skipped', filename: 'book.epub' });
+  });
+
+  it('never links on a placeholder title', async () => {
+    const h = build();
+    h.inventory['synced'] = item({ bookId: 'synced', sourceFilename: 'book.epub', title: 'Untitled', author: '' });
+    probing(h, { title: 'Untitled', author: 'Unknown Author' });
+    await expect(
+      h.orchestrator.importFile(epubFile('book.epub'), { onDuplicate: 'skip' })
+    ).resolves.toEqual({ status: 'skipped', filename: 'book.epub' });
+  });
+});
+
 describe('regression: placeholder metadata is not an identity', () => {
   it('does not attach an untitled book to another untitled book\'s record', async () => {
     const h = build();
