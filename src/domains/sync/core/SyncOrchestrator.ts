@@ -42,6 +42,13 @@ const DEFAULT_CONFIG: Required<SyncOrchestratorConfig> = {
   maxUpdatesThreshold: 50,
 };
 
+
+/**
+ * Saved in place of the library's owner once a DIFFERENT account has signed
+ * in on this device: no cloud library may be made or joined for it until the
+ * user creates or picks one (both stamp the real owner over this).
+ */
+const LIBRARY_CHOICE_OWED = '(choice-owed)';
 export class SyncOrchestrator {
   private readonly config: Required<SyncOrchestratorConfig>;
   private backendSelection: SyncBackendSelection;
@@ -152,7 +159,11 @@ export class SyncOrchestrator {
         logger.warn('Signed in with a different account than the active library belongs to; sync is paused until a library is chosen.');
         this.provider.detach();
         this.deps.syncState.setActiveWorkspaceId(null);
-        this.deps.syncState.setActiveWorkspaceOwner?.(null);
+        // NOT cleared to "no owner": with neither id nor owner the next
+        // start looked like a device that had never synced, and an account
+        // with no library got "My Library" made for it — with the first
+        // account's library uploaded into it. Remember that a choice is owed.
+        this.deps.syncState.setActiveWorkspaceOwner?.(LIBRARY_CHOICE_OWED);
         this.setStatus('disconnected');
         this.deps.events.emit({ type: 'account-changed' });
         return;
@@ -209,6 +220,15 @@ export class SyncOrchestrator {
     }
 
     if (availableWorkspaces.length === 0) {
+      // The library on this device came from another account (see
+      // handleAuthStateChange): never upload it into this one unasked. It
+      // stays paused until the user creates or picks a library themselves.
+      if (this.deps.syncState.getActiveWorkspaceOwner?.() === LIBRARY_CHOICE_OWED) {
+        logger.info('No cloud library in this account, and the local one came from another account: waiting for the user to choose.');
+        this.setStatus('disconnected');
+        this.deps.events.emit({ type: 'account-changed' });
+        return;
+      }
       logger.info('Zero remote workspaces found. Auto-provisioning "My Library"...');
       // createWorkspace automatically sets activeWorkspaceId and connects.
       await this.createWorkspace('My Library');

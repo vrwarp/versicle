@@ -351,12 +351,37 @@ describe('SyncOrchestrator — auth state changes', () => {
       await h.signIn(user('uid-second'));
 
       expect(h.orchestrator.getActiveWorkspaceId()).toBeNull();
-      expect(owner()).toBeNull();
+      expect(owner()).not.toBe('uid-first');
       expect(h.calls.some((c) => c.startsWith('connect:'))).toBe(false);
       // Not even auto-provisioned: this device still holds the FIRST account's library.
       expect(h.calls).not.toContain('createWorkspace:My Library');
       expect(h.events).toContainEqual({ type: 'account-changed' });
       expect(h.orchestrator.getStatus()).toBe('disconnected');
+    });
+
+    it('still creates nothing on the NEXT start or a repeated sign-in report (the account has no library)', async () => {
+      const { h } = withOwner('uid-first');
+      await h.signIn(user('uid-second'));
+      h.events.length = 0;
+
+      // What the next app start looks like: no library id, same second account.
+      await h.signIn(user('uid-second'));
+      await h.signIn(user('uid-second'));
+
+      expect(h.calls).not.toContain('createWorkspace:My Library');
+      expect(h.calls.some((c) => c.startsWith('connect:'))).toBe(false);
+      expect(h.orchestrator.getActiveWorkspaceId()).toBeNull();
+      expect(h.events).toContainEqual({ type: 'account-changed' });
+    });
+
+    it('lets the user create a library for the new account themselves, and then syncs normally', async () => {
+      const { h, owner } = withOwner('uid-first');
+      await h.signIn(user('uid-second'));
+
+      await h.orchestrator.createWorkspace('Second account library');
+
+      expect(h.calls).toContain('createWorkspace:Second account library');
+      expect(owner()).toBe('uid-second');
     });
 
     it('connects as usual for the same account', async () => {
