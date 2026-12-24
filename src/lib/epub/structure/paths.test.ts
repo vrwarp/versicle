@@ -4,6 +4,7 @@ import {
   canonicalKey,
   dirname,
   entryFinder,
+  linksWithinSection,
   normalizePath,
   resolveRelative,
   safeDecode,
@@ -70,5 +71,13 @@ describe('paths', () => {
     expect(find('OEBPS/p.png')).toBe('OEBPS/p.png');
     expect(find('oebps/P.PNG')).toBeUndefined();
     expect(find('OEBPS/ch9.xhtml')).toBeUndefined();
+  });
+
+  it('linksWithinSection compares file names, not directories', () => {
+    const section = 'OEBPS/Text/chapter_3.xhtml';
+    expect(linksWithinSection('#a', section)).toBe(true);
+    expect(linksWithinSection('chapter_3.xhtml#a', section)).toBe(true);
+    expect(linksWithinSection('chapter%5F3.xhtml#a', section)).toBe(true);
+    for (const href of ['notes.xhtml#a', 'chapter_3.xhtml', 'bad%ZZ.xhtml#a', undefined]) expect(linksWithinSection(href, section)).toBe(false);
   });
 });

@@ -322,13 +322,13 @@ describe('ReferenceSectionDetector', () => {
         });
 
         it('collectReferenceTailIndices collects the start group and everything after it', () => {
-            const mask = collectReferenceTailIndices(REFERENCE_TAIL_GROUPS, 'epubcfi(/6/4!/4/16,,)');
+            const mask = collectReferenceTailIndices(REFERENCE_TAIL_GROUPS, 'epubcfi(/6/4!/4/16,,)', []);
             expect([...mask].sort((a, b) => a - b)).toEqual([7, 8, 9]);
         });
 
         it('collectReferenceTailIndices returns an empty set for null/unknown roots', () => {
-            expect(collectReferenceTailIndices(REFERENCE_TAIL_GROUPS, null).size).toBe(0);
-            expect(collectReferenceTailIndices(REFERENCE_TAIL_GROUPS, 'epubcfi(/nope,,)').size).toBe(0);
+            expect(collectReferenceTailIndices(REFERENCE_TAIL_GROUPS, null, []).size).toBe(0);
+            expect(collectReferenceTailIndices(REFERENCE_TAIL_GROUPS, 'epubcfi(/nope,,)', []).size).toBe(0);
         });
 
         it('regression: an answer stored before the section was extracted again still finds its place', () => {
@@ -339,10 +339,25 @@ describe('ReferenceSectionDetector', () => {
                 group('epubcfi(/6/14!/4/20[n1]/1,:0,:26)', 'Smith, A Source.', [1]),
                 group('epubcfi(/6/14!/4/22[n2]/1,:0,:26)', 'Jones, Another Source.', [2]),
             ].map((g) => ({ ...g, segments: g.segments.map((seg) => ({ ...seg, cfi: g.rootCfi })) }));
-            expect([...collectReferenceTailIndices(now, stored)]).toEqual([1, 2]);
+            expect([...collectReferenceTailIndices(now, stored, [])]).toEqual([1, 2]);
             // Another edition of the book has a paragraph of the chapter there.
             const edition = now.map((g, i) => (i === 1 ? { ...g, rootCfi: 'epubcfi(/6/14!/4/20/1,:0,:212)' } : g));
-            expect([...collectReferenceTailIndices(edition, stored)]).toEqual([]);
+            expect([...collectReferenceTailIndices(edition, stored, [])]).toEqual([]);
+        });
+
+        it('regression: so does an answer that named the number of the first note, in a paragraph or cell of its own', () => {
+            // <dt><a id="n1">1.</a></dt><dd>Smith</dd>: the number was read aloud once and is a marker now.
+            const stored = 'epubcfi(/6/14!/4/20/2[n1]/1,:0,:2)';
+            const now = [
+                group('epubcfi(/6/14!/4/18/1,:0,:30)', 'Body.', [0]),
+                group('epubcfi(/6/14!/4/20/4/1,:0,:26)', 'Smith, A Source.', [1]),
+                group('epubcfi(/6/14!/4/20/8/1,:0,:26)', 'Jones, Another Source.', [2]),
+            ].map((g) => ({ ...g, segments: g.segments.map((seg) => ({ ...seg, cfi: g.rootCfi })) }));
+            const number = (leading: boolean): CitationMarker[] =>
+                [{ cfi: 'epubcfi(/6/14!/4/20/2,/2[n1],/4)', markerText: '1.', super: true, numeric: true, glued: false, leading }];
+            expect([...collectReferenceTailIndices(now, stored, number(true))]).toEqual([1, 2]);
+            expect([...collectReferenceTailIndices(now, stored, number(false))]).toEqual([]);
+            expect([...collectReferenceTailIndices(now, stored, [])]).toEqual([]);
         });
     });
 });

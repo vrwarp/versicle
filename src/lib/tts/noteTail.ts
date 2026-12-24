@@ -21,6 +21,7 @@
  */
 import type { CitationMarker } from '~types/cache';
 import { elementPath } from '@kernel/cfi';
+import { linksWithinSection } from '../epub/structure/paths';
 
 type NoteMarker = Pick<CitationMarker, 'markerText' | 'leading' | 'super' | 'targetHref'> & { cfi?: string };
 
@@ -234,24 +235,6 @@ export const LINKED_RUN_MIN_POSITION = 0.5;
 /** "[12]" → "12", "12." → "12", "*" → "*". */
 function normalizeLabel(text: string): string {
     return text.replace(/[\s[\]().:]/g, '').toLowerCase();
-}
-
-/** The last path segment, decoded: hrefs and section ids rarely share a base directory. */
-function fileName(path: string): string {
-    const name = path.slice(path.lastIndexOf('/') + 1);
-    try {
-        return decodeURIComponent(name);
-    } catch {
-        return name;
-    }
-}
-
-/** True when the link stays inside the section (`#n1`, or the section's own file name). */
-export function linksWithinSection(href: string | undefined, sectionId: string): boolean {
-    if (!href) return false;
-    const hash = href.indexOf('#');
-    if (hash < 0) return false;
-    return hash === 0 || fileName(href.slice(0, hash)) === fileName(sectionId);
 }
 
 const ID_ASSERTION_RE = /\[((?:\^.|[^\]^])*)\]/g;
@@ -550,6 +533,15 @@ function neighbour(heads: ReadonlyArray<NoteHead>, from: NoteHead, step: 1 | -1)
     return undefined;
 }
 
+/** An entry of a table of contents or a list of questions is no longer than this. */
+const MAX_LISTED_LENGTH = 100;
+
+/** True for a question, or a line that ends without a full stop other than the dots that lead to its page number. */
+function readsAsListed(fullText: string): boolean {
+    const text = fullText.replace(/(?:\s*\.){3,}\s*$/, '').trim();
+    return text.length <= MAX_LISTED_LENGTH && !/[.!…。！][”’"'»)\]]*$/.test(text);
+}
+
 /** The tail these pairs describe, or null when they do not add up to one. */
 function tailFromPairs(
     groups: ReadonlyArray<NoteGroup>,
@@ -602,8 +594,14 @@ function tailFromPairs(
     if (!linkedBack) {
         // The count began above, among the paragraphs that refer to it: rules
         // or articles that point forward to one another, not notes to a text.
+        // Sub-items and headings may stand between two of them.
         const above = Number(first.label) - 1;
-        if (heads.some(h => h.group < first.group && h.group >= first.group - MAX_HEAD_GAP && Number(h.label) === above)) return null;
+        if (heads.some(h => h.group < first.group && Number(h.label) === above)) return null;
+        // Short lines that cite one after another are a table of contents or a
+        // list of questions, and the numbers are where each is answered.
+        const citing = new Set(spanning.map(p => p.reference.group));
+        const listed = [...citing].filter(g => (citing.has(g - 1) || citing.has(g + 1)) && readsAsListed(groups[g].fullText));
+        if (listed.length >= citing.size / 2) return null;
         // One number leading to one numbered paragraph is as likely "see step 3".
         if (spanning.length === 1 && !mayCite(groups[first.group].fullText)) return null;
         const byReference = risingShare(spanning.map(p => p.head));

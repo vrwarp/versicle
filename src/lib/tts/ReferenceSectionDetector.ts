@@ -496,12 +496,14 @@ export function computeMarkerDropoffIndex(
  * when a book is extracted again and the note's number is no longer read out.
  * A CFI that names no group is therefore traced to the group now standing in
  * the same place, rather than letting the stored answer lapse. Where that
- * group ENDS must not have changed: when the file was replaced by another
- * edition, the same place may hold a paragraph of the chapter.
+ * group ENDS must not have changed, unless the stored one was the number
+ * alone, which is a marker now: when the file was replaced by another edition,
+ * the same place may hold a paragraph of the chapter.
  */
 export function collectReferenceTailIndices(
     groups: ReadonlyArray<CfiGroup>,
-    referenceStartCfi: string | undefined | null
+    referenceStartCfi: string | undefined | null,
+    markers: ReadonlyArray<CitationMarker>,
 ): Set<number> {
     const indicesToSkip = new Set<number>();
     if (!referenceStartCfi) return indicesToSkip;
@@ -510,7 +512,9 @@ export function collectReferenceTailIndices(
     if (start < 0) {
         [start] = attributeMarkersToGroups(groups, [{ cfi: referenceStartCfi, leading: true }]);
         const end = parseCfiRange(referenceStartCfi)?.fullEnd;
-        if (start < 0 || !end || parseCfiRange(groups[start].rootCfi)?.fullEnd !== end) return indicesToSkip;
+        if (start < 0 || !end) return indicesToSkip;
+        const wasNumber = () => attributeMarkersToGroups([{ segments: [{ cfi: referenceStartCfi }] }], markers.filter(m => m.leading)).includes(0);
+        if (parseCfiRange(groups[start].rootCfi)?.fullEnd !== end && !wasNumber()) return indicesToSkip;
     }
 
     for (const g of groups.slice(start)) {

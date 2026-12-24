@@ -169,7 +169,7 @@ export class SectionAnalysisDriver {
             });
 
             if (referenceStartCfi && skipTypes.includes('reference')) {
-                return collectReferenceTailIndices(groups, referenceStartCfi);
+                return collectReferenceTailIndices(groups, referenceStartCfi, target.citationMarkers);
             }
         } catch (e) {
             console.warn("Error detecting content skip mask", e);

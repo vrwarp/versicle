@@ -3,7 +3,7 @@
  * habit of real publishers (what extraction leaves of it, not the markup).
  */
 import { describe, it, expect } from 'vitest';
-import { findNoteTail, findNumberedTail, hasNoteTraces, linksWithinSection } from './noteTail';
+import { findNoteTail, findNumberedTail, hasNoteTraces } from './noteTail';
 
 const SECTION = 'OEBPS/Text/chapter_3.xhtml';
 
@@ -275,6 +275,20 @@ describe('findNoteTail', () => {
             expect(locate(rules({ 3: 20, 5: 22, 8: 25, 10: 31, 14: 38, 18: 44, 30: 2 }))).toBeNull();
         });
 
+        it('also where the rule before the first one cited has a list or a heading of its own', () => {
+            const code = rules({ 3: 20, 10: 31, 18: 44 });
+            for (const between of [['(a) lamps;', '(b) ropes;', '(c) buoys;', '(d) nets;', '(e) oars'], ['(1) lamps;', '(2) ropes;', '(3) buoys;', '(4) nets;', '(5) oars'], ['Chapter Two', 'Of the Quays', 'Adopted in Winter', 'With Changes']]) {
+                expect(locate([...code.slice(0, 19), ...between, ...code.slice(19)]), between[0]).toBeNull();
+            }
+        });
+
+        it('also below a table of contents or a list of questions with their numbers', () => {
+            for (const line of ['The Lamps', 'The Lamps . . . . .', 'The lamps,', 'Who lit the lamps?', 'The Quay \u2013']) {
+                const contents = Array.from({ length: 8 }, (_, i): [string, Mark[]] => [line, [ref(3 + 7 * i, `#p${3 + 7 * i}`)]]);
+                expect(locate(['Contents', ...contents, ...rules({})]), line).toBeNull();
+            }
+        });
+
         it('still finds the notes below numbered paragraphs, which count from 1 again', () => {
             const tail = locate([
                 ...rules({ 3: 1, 10: 2, 18: 3, 22: 4 }, 24),
@@ -468,16 +482,5 @@ describe('hasNoteTraces', () => {
         expect(traces([...body(8), 'Hale, Cora. Letters. Boston: Quay Press, 1931.'])).toBe(true);
         expect(traces([...body(8), 'Hale, Letters, 45.'])).toBe(true);
         expect(traces([...body(8), '1. First.', '2. Second.'])).toBe(true);
-    });
-});
-
-describe('linksWithinSection', () => {
-    it('compares file names, not directories', () => {
-        expect(linksWithinSection('#a', SECTION)).toBe(true);
-        expect(linksWithinSection('chapter_3.xhtml#a', SECTION)).toBe(true);
-        expect(linksWithinSection('notes.xhtml#a', SECTION)).toBe(false);
-        expect(linksWithinSection('chapter_3.xhtml', SECTION)).toBe(false);
-        expect(linksWithinSection('bad%ZZ.xhtml#a', SECTION)).toBe(false);
-        expect(linksWithinSection(undefined, SECTION)).toBe(false);
     });
 });

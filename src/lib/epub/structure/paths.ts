@@ -103,3 +103,14 @@ export function entryFinder(names: readonly string[]): (path: string) => string 
     return byKey.get(canonicalKey(path)) ?? undefined;
   };
 }
+
+/**
+ * True when `href`, written in `section`, stays inside it: "#n1", or its own
+ * file name. Folders are not compared, as the two rarely share a base.
+ */
+export function linksWithinSection(href: string | undefined, section: string): boolean {
+  if (!href) return false;
+  const hash = href.indexOf('#');
+  if (hash < 0) return false;
+  return hash === 0 || safeDecode(basename(href.slice(0, hash))) === safeDecode(basename(section));
+}
