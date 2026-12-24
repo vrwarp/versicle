@@ -317,6 +317,15 @@ describe('resolveTitleAndAuthor — the cover and the title page', () => {
     const pages = { 'copy.xhtml': p('The Art of Lanterns copyright © 2015 by Ada Marsh', 'All rights reserved.') };
     expect(await authorOf('<dc:title>The Art of Lanterns</dc:title>', pages)).toBe('Ada Marsh');
     expect(await authorOf(TITLE, { 'copy.xhtml': p('Jacket art copyright © 2015 by Ada Marsh') })).toBeUndefined();
+    // Nor when the two spell the title differently, or one says more.
+    for (const [title, line] of [
+      ['The Art of Lanterns: A Novel', 'THE ART OF LANTERNS Copyright © 2015 by Ada Marsh'],
+      ['Introduction to Tides', 'Introduction to Tides, Third Edition © 2015 by Ada Marsh'],
+      ['The Keeper\u2019s Map', "The Keeper's Map © 2015 by Ada Marsh"],
+    ]) {
+      expect(await authorOf(`<dc:title>${title}</dc:title>`, { 'copy.xhtml': p(line) }), line).toBe('Ada Marsh');
+    }
+    expect(await authorOf('<dc:title>The Art of Lanterns</dc:title>', { 'copy.xhtml': p('The Art of Lanterns cover art © 2015 by Cy Reed') })).toBeUndefined();
   });
 
   it('regression: the byline stands when the copyright belongs to an imprint named like a person', async () => {

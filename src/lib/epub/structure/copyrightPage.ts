@@ -207,11 +207,15 @@ const COVERS_TEXT = /\b(?:text|story|words)\s*(?:,|&|and\b)|(?:,|&|\band)\s*(?:t
 
 /**
  * Is `before`, up to the notice, about such a work alone? Only its last
- * sentence counts. The title may be written there: "The Art of Lanterns © 2012".
+ * sentence counts. The title may stand there, and its words say nothing about
+ * what is covered: "The Art of Lanterns, Third Edition © 2012".
  */
-function coversOtherWork(before: string, title?: string): boolean {
+function coversOtherWork(before: string, title = ''): boolean {
   const covered = before.slice(before.lastIndexOf('.') + 1);
-  return OTHER_WORK.test(covered) && !COVERS_TEXT.test(covered) && (!title || normalizeTitle(covered.trim()) !== normalizeTitle(title));
+  const words = foldedWords(covered);
+  const name = foldedWords(title.split(':')[0]);
+  const isNamed = name.length > 0 && name.every((word, i) => words[i] === word);
+  return OTHER_WORK.test(isNamed ? words.slice(name.length).join(' ') : covered) && !COVERS_TEXT.test(covered);
 }
 
 /** Up to the first period that ends a word, as opposed to an initial. */
@@ -274,7 +278,7 @@ function readCopyrightLines(page: readonly string[], bookTitle?: string): Copyri
     // The CIP title is sentence-cased; prefer the page's own casing of it.
     const want = normalizeTitle(cip.title);
     title = lines.slice(0, noticeAt).find((l) => normalizeTitle(l) === want) ?? cip.title;
-  } else if (noticeAt === 1 && lines[0].length <= 200 && !NOTICE.test(lines[0]) && !PAGE_HEADING.test(lines[0])) {
+  } else if (lines.findIndex(isNotice) === 1 && lines[0].length <= 200 && !NOTICE.test(lines[0]) && !PAGE_HEADING.test(lines[0])) {
     title = lines[0];
   }
   return { ...cip, title, ...noticeHolders(lines[noticeAt], lines[noticeAt + 1], bookTitle) };
