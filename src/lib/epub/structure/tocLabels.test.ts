@@ -558,4 +558,20 @@ describe('regression: a part that opens the file of its first chapter', () => {
     const same = [{ id: 'x', href: 'c1.xhtml#top', label: 'Part 1: The Shore' }];
     expect(labels(repairTocLabels([part, second], [same]))[0]).toBe('Part 1: The Shore');
   });
+
+  it('nor is that chapter named after the part, where both have one address', () => {
+    const chapters = [{ id: 'c1', href: 'c1.xhtml', label: 'Chapter One' }, { id: 'c2', href: 'c2.xhtml', label: 'Chapter Two' }];
+    for (const label of ['Part One: The Shore', 'The Shore']) {
+      const titled = { id: 'p1', href: 'c1.xhtml', label };
+      // epub.js takes the address for the id of an entry that has none.
+      for (const sameId of [false, true]) {
+        const entries = sameId ? [titled, ...chapters].map((entry) => ({ ...entry, id: entry.href })) : [titled, ...chapters];
+        for (const toc of [entries, [{ ...entries[0], subitems: entries.slice(1) }]]) {
+          expect(labels(repairTocLabels(toc, [toc])), label).toEqual([label, 'Chapter One', 'Chapter Two']);
+        }
+      }
+    }
+    // Alone at its address, an entry takes whatever the other source calls it.
+    expect(labels(repairTocLabels(chapters, [[{ id: 'x', href: 'c1.xhtml', label: 'The Shore' }]]))).toEqual(['The Shore', 'Chapter Two']);
+  });
 });

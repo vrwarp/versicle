@@ -267,18 +267,24 @@ export function repairTocLabels(
     const file = splitFragment(entry.href)[0];
     numberedIn.set(file, (numberedIn.get(file) ?? 0) + 1);
   }
+  const entriesAt = new Map<string, number>();
+  for (const { href } of flatten(items)) entriesAt.set(href, (entriesAt.get(href) ?? 0) + 1);
   /** Files whose heading a numbered entry has taken: a chapter's title is not also the title of its section 2. */
   const taken = new Set<string>();
 
   const lookUp = (item: NavigationItem, { byIdHref, byHref, groupByHref, byFile }: LabelIndex): string | undefined => {
-    const same = byIdHref.get(`${item.id}\u0000${item.href}`);
-    if (same) return same;
-    const borrowed = sharesChildHref(item);
-    const direct = borrowed ? groupByHref.get(item.href) : byHref.get(item.href);
-    if (direct) return direct;
     const [file, fragment] = splitFragment(item.href);
+    const borrowed = sharesChildHref(item);
+    const isFree = (label: string) => !isShown(file, label) && mayName(numberOf(item), splitTitle(label).ordinal);
+    // Where a part and its first chapter have one address, the label found
+    // there may be the other's. A part is indexed apart, unless it is a row of
+    // its own beside the chapter.
+    const isAlone = borrowed || entriesAt.get(item.href) === 1;
+    const direct = [byIdHref.get(`${item.id}\u0000${item.href}`), (borrowed ? groupByHref : byHref).get(item.href)]
+      .find((label) => label && (isAlone || isFree(label)));
+    if (direct) return direct;
     const label = fragment || borrowed ? undefined : byFile.get(file);
-    return label && !isShown(file, label) && mayName(numberOf(item), splitTitle(label).ordinal) ? label : undefined;
+    return label && isFree(label) ? label : undefined;
   };
 
   /** May the title of some other place in the file be this entry's? A part takes only one with its own number. */
