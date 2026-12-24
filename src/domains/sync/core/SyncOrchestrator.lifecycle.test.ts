@@ -384,6 +384,45 @@ describe('SyncOrchestrator — auth state changes', () => {
       expect(owner()).toBe('uid-second');
     });
 
+    describe('regression: going back to the first account resumes its library', () => {
+      it('reconnects to the same library by a normal (merging) connect, with no switch', async () => {
+        const { h, owner } = withOwner('uid-first');
+        await h.signIn(user('uid-second'));
+        expect(h.orchestrator.getActiveWorkspaceId()).toBeNull();
+
+        await h.signIn(user('uid-first'));
+
+        expect(h.orchestrator.getActiveWorkspaceId()).toBe('ws_1');
+        expect(owner()).toBe('uid-first');
+        expect(h.calls).toContain('connect:ws_1');
+        expect(h.calls.some((c) => c.startsWith('switch'))).toBe(false);
+        expect(h.calls).not.toContain('createWorkspace:My Library');
+      });
+
+      it('never hands the parked library to a third account', async () => {
+        const { h } = withOwner('uid-first');
+        await h.signIn(user('uid-second'));
+        await h.signIn(user('uid-third'));
+
+        expect(h.orchestrator.getActiveWorkspaceId()).toBeNull();
+        expect(h.calls.some((c) => c.startsWith('connect:'))).toBe(false);
+      });
+
+      it('says why sync is paused when the other account HAS libraries to choose from', async () => {
+        const { h } = withOwner('uid-first');
+        await h.signIn(user('uid-second'));
+        h.backend.listWorkspaces = async () => [
+          { workspaceId: 'ws_b', name: 'B', createdAt: 1, schemaVersion: 1 },
+        ];
+        h.events.length = 0;
+
+        await h.signIn(user('uid-second'));
+
+        expect(h.events).toContainEqual({ type: 'account-changed' });
+        expect(h.orchestrator.getActiveWorkspaceId()).toBeNull();
+      });
+    });
+
     it('connects as usual for the same account', async () => {
       const { h } = withOwner('uid-1');
 

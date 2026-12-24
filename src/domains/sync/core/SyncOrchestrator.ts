@@ -49,6 +49,21 @@ const DEFAULT_CONFIG: Required<SyncOrchestratorConfig> = {
  * user creates or picks one (both stamp the real owner over this).
  */
 const LIBRARY_CHOICE_OWED = '(choice-owed)';
+
+/** The owed marker, carrying the tie it replaced: which account, which library. */
+function parkTie(uid: string, workspaceId: string): string {
+  return `${LIBRARY_CHOICE_OWED}|${uid}|${workspaceId}`;
+}
+
+function isChoiceOwed(owner: string | null | undefined): boolean {
+  return typeof owner === 'string' && owner.startsWith(LIBRARY_CHOICE_OWED);
+}
+
+function parkedTie(owner: string | null | undefined): { uid: string; workspaceId: string } | null {
+  if (!isChoiceOwed(owner)) return null;
+  const [, uid, workspaceId] = (owner as string).split('|');
+  return uid && workspaceId ? { uid, workspaceId } : null;
+}
 export class SyncOrchestrator {
   private readonly config: Required<SyncOrchestratorConfig>;
   private backendSelection: SyncBackendSelection;
@@ -163,10 +178,23 @@ export class SyncOrchestrator {
         // start looked like a device that had never synced, and an account
         // with no library got "My Library" made for it — with the first
         // account's library uploaded into it. Remember that a choice is owed.
-        this.deps.syncState.setActiveWorkspaceOwner?.(LIBRARY_CHOICE_OWED);
+        // The tie itself is PARKED with its account rather than dropped: if
+        // that account signs back in, the device goes back to syncing with
+        // its library (below), and what was read meanwhile merges into it.
+        this.deps.syncState.setActiveWorkspaceOwner?.(parkTie(owner, currentWorkspace));
         this.setStatus('disconnected');
         this.deps.events.emit({ type: 'account-changed' });
         return;
+      }
+      // The account a parked tie belongs to is back: pick it up again. It
+      // used to be gone for good, leaving sync off with nothing said, and
+      // re-picking the library by hand REPLACES the device's copy — losing
+      // what was read and noted in between. A normal connect merges.
+      const parked = currentWorkspace ? null : parkedTie(owner);
+      if (parked && parked.uid === user.uid) {
+        logger.info('The account this device was syncing with signed back in; resuming its library.');
+        this.deps.syncState.setActiveWorkspaceId(parked.workspaceId);
+        currentWorkspace = parked.workspaceId;
       }
       if (currentWorkspace) {
         // Stamp (or adopt, for a tie saved before owners were recorded).
@@ -223,7 +251,7 @@ export class SyncOrchestrator {
       // The library on this device came from another account (see
       // handleAuthStateChange): never upload it into this one unasked. It
       // stays paused until the user creates or picks a library themselves.
-      if (this.deps.syncState.getActiveWorkspaceOwner?.() === LIBRARY_CHOICE_OWED) {
+      if (isChoiceOwed(this.deps.syncState.getActiveWorkspaceOwner?.())) {
         logger.info('No cloud library in this account, and the local one came from another account: waiting for the user to choose.');
         this.setStatus('disconnected');
         this.deps.events.emit({ type: 'account-changed' });
@@ -240,6 +268,11 @@ export class SyncOrchestrator {
     );
     // Leave activeWorkspaceId as null. The UI must prompt them to choose.
     this.setStatus('disconnected');
+    // Paused because the device's library came from another account: say so
+    // on every start, or sync is simply off with no reason given.
+    if (isChoiceOwed(this.deps.syncState.getActiveWorkspaceOwner?.())) {
+      this.deps.events.emit({ type: 'account-changed' });
+    }
   }
 
   /**
