@@ -174,7 +174,8 @@ emitted-artifact assertions:
 3. **Lazy-lexicon purity (P5c):** the Bible lexicon JSON stays out of the
    entry chunk.
 4. **Entry-chunk budget (P8):** firebase/genai/epubjs stay out of the entry
-   chunk; gzip sizes ratchet against `bundle-baseline.json`.
+   chunk, and its gzip size stays within the fixed budget in
+   `bundle-baseline.json` (512 KiB — a deliberate ceiling, not a ratchet).
 5. **PWA shell (P8):** single manifest with installability fields; the SW
    precache and runtime-caching expectations hold.
 

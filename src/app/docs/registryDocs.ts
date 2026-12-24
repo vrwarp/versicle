@@ -405,7 +405,16 @@ export interface RatchetSnapshot {
   lintDebtAnySites: number;
   /** Production eslint-disable directives in the lint-debt allowlist. */
   lintDebtDisables: number;
+  /**
+   * The entry-chunk gzip budget (`bundle-baseline.json`). A fixed ceiling,
+   * not a ratchet — reported here so the docs always state the live figure.
+   */
+  entryBudgetBytes: number;
 }
+
+/** `524288` → `512 KiB`; a figure off the 1024 grid keeps one decimal. */
+const formatKib = (bytes: number): string =>
+  `${(bytes / 1024).toFixed(bytes % 1024 === 0 ? 0 : 1)} KiB`;
 
 export function renderArchitectureMd(ratchets: RatchetSnapshot): string {
   const contractRows = CONTRACTS.map((c) => [
@@ -552,7 +561,11 @@ Ratchet counters (live, from the committed baselines): dependency-cruiser
 total **${ratchets.depcruiseTotal}** (${nonZeroSummary}; every other rule at
 error/0), lint-debt allowlist **${ratchets.lintDebtAnySites}** \`any\`-sites +
 **${ratchets.lintDebtDisables}** disables (\`lint-debt-allowlist.json\`), coverage
-floor \`coverage-baseline.json\`, bundle budget \`bundle-baseline.json\`.
+floor \`coverage-baseline.json\`.
+
+The entry-bundle size limit is a fixed budget, not a ratchet: **${formatKib(ratchets.entryBudgetBytes)}**
+gzip (\`bundle-baseline.json\`, check 4 of \`npm run check:worker-chunk\`). It
+changes only on purpose, with the reason in the PR.
 
 ## 4. Persisted formats (the format-change chain)
 
@@ -756,12 +769,14 @@ From \`plan/overhaul/README.md\` §4 (all of §4 is binding):
    deleted only in the same PR that lands its assertions as such a block
    (the test-absorption ledger).
 2. **Ratchets never regress.** \`.dependency-cruiser-baseline.json\`,
-   \`lint-debt-allowlist.json\`, \`coverage-baseline.json\`, and
-   \`bundle-baseline.json\` counts only move in the good direction. Most
-   boundary rules are already at **error with zero exceptions** — do not
-   add violations; restructure the change instead. New lint/boundary
-   tooling lands at warn with a committed baseline; a rule flips to error
-   only at zero violations.
+   \`lint-debt-allowlist.json\`, and \`coverage-baseline.json\` counts only
+   move in the good direction. Most boundary rules are already at **error
+   with zero exceptions** — do not add violations; restructure the change
+   instead. New lint/boundary tooling lands at warn with a committed
+   baseline; a rule flips to error only at zero violations. The
+   entry-bundle size limit in \`bundle-baseline.json\` is NOT a ratchet: it
+   is a fixed budget. Prefer trimming the entry chunk to raising it, and
+   change the figure only on purpose, with the reason in the PR.
 3. **One vitest config.** \`vitest.config.ts\` is the single source of test
    discovery. Never add a \`test\` block to \`vite.config.ts\` (vitest
    silently ignores it) and never add a second config.

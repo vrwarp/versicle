@@ -84,7 +84,7 @@ The table below is the quick-reference index for the root:
 | `.dependency-cruiser.cjs` | Dependency-cruiser rules. Layer rules (`kernel-imports-nothing`, `domains-no-store`, etc.) are at **error/0**. |
 | `.dependency-cruiser-baseline.json` | Frozen violation counts. Never regress. `npm run depcruise:check` enforces this. |
 | `coverage-baseline.json` | Coverage floor. `npm run coverage` must meet or exceed it. |
-| `bundle-baseline.json` | Worker-chunk size floor. `npm run check:worker-chunk` enforces this. |
+| `bundle-baseline.json` | Entry-chunk gzip budget: a fixed 512 KiB ceiling (`entryGzipBudgetBytes`), not a ratchet. `npm run check:worker-chunk` enforces it. |
 | `lint-debt-allowlist.json` | Frozen lint warning counts per rule. `npm run lintdebt:check` enforces this. |
 | `knip.jsonc` | Knip dead-code configuration. `npm run knip` finds unused exports/imports. |
 | `firestore.rules` / `storage.rules` | Firebase security rules (now covering the `embedCache` HEAD docs + `embeddings/` blobs). Changes trigger the emulator-gated rule suite — which is CI-PENDING for the Artifact Lane (auto-skips without local emulators). |
@@ -1099,7 +1099,7 @@ Every change to the codebase must preserve these invariants or be rejected by th
 
 2. **Generated files are never hand-edited.** `AGENTS.md`, `architecture.md`, `src/kernel/README.md`, `src/data/README.md`, `src/store/README.md`, `src/domains/README.md` are rendered from registries. Change the source and run `npm run docs:generate`.
 
-3. **Ratchets never regress.** `.dependency-cruiser-baseline.json`, `lint-debt-allowlist.json`, `coverage-baseline.json`, and `bundle-baseline.json` counts only move in the good direction.
+3. **Ratchets never regress.** `.dependency-cruiser-baseline.json`, `lint-debt-allowlist.json`, and `coverage-baseline.json` counts only move in the good direction. (The entry-bundle limit in `bundle-baseline.json` is a fixed budget, not a ratchet.)
 
 4. **Cross-root imports use path aliases.** `@app/*`, `@kernel/*`, `@data/*`, `@domains/*`, `@store/*`, `@lib/*`, `@components/*`, `~types/*`, `@hooks/*`, `@workers/*`, `@test/*`. Raw `../` chains across roots are a lint error.
 

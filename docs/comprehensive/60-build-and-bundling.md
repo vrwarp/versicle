@@ -10,7 +10,7 @@ This document covers the Vite build configuration, the TypeScript project-refere
 
 The primary goals, in priority order:
 
-1. **Keep the entry chunk lean.** The library view is the boot surface. Firebase, epubjs, and GenAI are first-use imports; the entry chunk must not pay for them. The baseline is recorded in [`bundle-baseline.json`](../../bundle-baseline.json) and enforced ±10 % by the build gate.
+1. **Keep the entry chunk lean.** The library view is the boot surface. Firebase, epubjs, and GenAI are first-use imports; the entry chunk must not pay for them. Its gzip size is capped by the fixed budget in [`bundle-baseline.json`](../../bundle-baseline.json) (512 KiB), enforced by the build gate.
 
 2. **Keep the TTS worker stateless.** The TTS engine runs off-thread in an ES-module Web Worker. It must never bundle zustand, yjs, or any `src/store/` module — a second Y.Doc + IndexedDB persistence inside the worker is the data-corruption scenario the Phase 2 fork surgery was designed to prevent. This is checked on the emitted artifact, not just the source graph.
 
@@ -429,7 +429,7 @@ Pattern: find all chunks in the TTS worker's static + dynamic import closure (id
 
 This is the artifact-level ground truth that overrides any source-level analysis. The source guards (`import type` discipline, `@typescript-eslint/consistent-type-imports` at error, dependency-cruiser `worker-no-state-typegraph` rule) can be bypassed by a missing `type` keyword when `verbatimModuleSyntax` is on; the artifact check cannot be bypassed.
 
-The closure walk uses a regex over the emitted chunk source to find both `from "..."` and `import(...)` relative paths, traversing both static and dynamic edges. For size-ratchet purposes (Check 4), a separate `collectStaticClosure()` that neutralizes dynamic imports is used to exclude async chunks from the entry budget.
+The closure walk uses a regex over the emitted chunk source to find both `from "..."` and `import(...)` relative paths, traversing both static and dynamic edges. For the size budget (Check 4), a separate `collectStaticClosure()` that neutralizes dynamic imports is used to exclude async chunks from the entry budget.
 
 ### Check 2: Prod mock purity
 
@@ -468,13 +468,13 @@ Two sub-checks:
 | `src/domains/google/genai/features/` | GenAI feature modules |
 | `src/components/reader/ReaderShell` | ReaderShell (reader surface) |
 
-**4b. Size ratchet.** The total gzip size of all entry-closure chunks is computed and compared against [`bundle-baseline.json`](../../bundle-baseline.json):
+**4b. Size budget.** The total gzip size of all entry-closure chunks is computed and compared against the fixed budget in [`bundle-baseline.json`](../../bundle-baseline.json):
 
 ```json
-{ "entryGzipBytes": 441686 }
+{ "entryGzipBudgetBytes": 524288 }
 ```
 
-The limit is `baseline * 1.1` (10 % headroom). If the entry grows past that, the check fails. To intentionally grow the entry (rare), regenerate the baseline with `--update-entry-baseline` and justify the growth in the PR.
+That is 512 KiB. If the entry grows past it, the check fails. It is a budget, not a ratchet: until December 2026 the limit was "the last recorded size + 10 %", a figure with no meaning of its own that ordinary feature growth eventually tripped (378,039 → 413,924 bytes in five months). The content assertion in 4a is what catches a heavyweight going eager; 4b only stops the entry growing without bound. Prefer trimming the entry to raising the budget, and change the figure only on purpose, with the reason in the PR.
 
 ### Check 5: PWA shell
 

@@ -161,7 +161,11 @@ Ratchet counters (live, from the committed baselines): dependency-cruiser
 total **34** (`lib-not-to-store` 19 + `worker-no-state-typegraph` 15; every other rule at
 error/0), lint-debt allowlist **17** `any`-sites +
 **23** disables (`lint-debt-allowlist.json`), coverage
-floor `coverage-baseline.json`, bundle budget `bundle-baseline.json`.
+floor `coverage-baseline.json`.
+
+The entry-bundle size limit is a fixed budget, not a ratchet: **512 KiB**
+gzip (`bundle-baseline.json`, check 4 of `npm run check:worker-chunk`). It
+changes only on purpose, with the reason in the PR.
 
 ## 4. Persisted formats (the format-change chain)
 

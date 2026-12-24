@@ -613,7 +613,7 @@ The five checks:
 
 4. **Entry-chunk budget (P8)** — the ENTRY static closure contains no
    firebase/epubjs/GenAI-implementation/reader-surface sources (content
-   assertion), and gzip sizes ratchet against
+   assertion), and its gzip size stays within the fixed 512 KiB budget in
    [bundle-baseline.json](../../bundle-baseline.json).
 
 5. **PWA shell (P8)** — single manifest with installability fields; service
