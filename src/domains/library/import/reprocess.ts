@@ -16,7 +16,7 @@ import { CURRENT_BOOK_VERSION } from '@lib/constants';
 import type { ExtractionOptions } from '@lib/ingestion/sentence-extraction';
 import type { PerceptualPalette } from '~types/book';
 import { AppError } from '~types/errors';
-import { TTS_EXTRACTION_VERSION } from '@lib/ingestion/sentence-extraction';
+import { TTS_EXTRACTION_VERSION } from '@lib/ingestion/extraction-version';
 import { extractPreamble, mapChapters, type BookSearchText, type ChapterMapping } from './extract';
 
 export interface ReprocessResult {

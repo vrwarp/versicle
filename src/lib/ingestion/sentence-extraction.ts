@@ -15,31 +15,7 @@ const logger = createLogger('TTS-Utils');
 // the extractor); re-exported for ingestion-side callers.
 export type { SentenceNode, ExtractionResult };
 
-/**
- * Version of the sentence-extraction algorithm, stamped onto newly written
- * `cache_tts_preparation` rows (`CacheTtsPreparation.extractionVersion`).
- *
- * v3 ("raw at rest"): rows store UNREFINED sentences — no ingest-time
- * refineSegments pass bakes the import-time abbreviation/starter settings into
- * persisted rows. Playback always refines against the CURRENT settings
- * (SectionQueueBuilder), so v1/v2 rows keep working — they were simply refined
- * once more than necessary. Old rows are retained until the re-ingestion wave
- * (`src/domains/library/reingest.ts`) replaces them.
- *
- * v2: segmentation offsets are computed against the RAW text (NFKD applies only
- * to the outbound sentence text), so Range/CFI positions are correct for
- * non-ASCII books. Rows without a version (implicit v1) were segmented against
- * NFKD-normalized text and may carry drifted CFIs wherever decomposable
- * characters (é, ﬁ, …) precede a sentence start.
- */
-// v4: raised/lowered numbers that are part of the text (exponents, chemical
-// formulas, units) are spoken instead of being dropped as footnote markers,
-// and ruby annotations (<rt>/<rp>: printed pinyin or furigana) are no longer
-// read after the characters they annotate. Bumped so existing books are
-// prepared again.
-// v5: an exponent is spoken as a power ("10 to the 77") instead of as digits
-// joined to its base ("1077"), and a raised number after a year is a note.
-export const TTS_EXTRACTION_VERSION = 5;
+export { TTS_EXTRACTION_VERSION } from './extraction-version';
 
 // Font-size ratio below which an inline element is treated as superscript/subscript.
 // Used as a fixed diagnostic threshold — not a tuning target.

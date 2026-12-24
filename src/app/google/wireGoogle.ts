@@ -59,7 +59,7 @@ import { bookContent } from '@data/repos/bookContent';
 import { searchTextRepo } from '@data/repos/searchText';
 import { embeddingsRepo } from '@data/repos/embeddings';
 import { CURRENT_QUANT } from '@domains/search';
-import { TTS_EXTRACTION_VERSION } from '@lib/ingestion/sentence-extraction';
+import { TTS_EXTRACTION_VERSION } from '@lib/ingestion/extraction-version';
 import { createLogger } from '@lib/logger';
 
 let wired = false;
