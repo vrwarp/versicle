@@ -177,6 +177,14 @@ describe('tolerateBadFiles', () => {
     expect(await read(book, '/2.xhtml')).toBe(`${text}\uFFFD`);
   });
 
+  it('regression: the byte order mark of a page is not shown as text', async () => {
+    const source = `\uFEFF${page('<title>t</title><meta charset="windows-1252"/>', '<p>Caf#, th#.</p>')}`;
+    const bytes = new TextEncoder().encode(source).map((byte) => (byte === 0x23 ? 0xe9 : byte));
+    const opened = (await openZip({ '1.xhtml': bytes }, ['/1.xhtml']).archive.request('/1.xhtml')) as Document;
+    expect(opened.body.textContent).toBe('Caf\u00e9, th\u00e9.');
+    expect(opened.title).toBe('t');
+  });
+
   it('regression: a page in an encoding nobody declared is not taken for an encrypted one', async () => {
     const kana = Uint8Array.from({ length: 3000 }, (_, i) => (i % 2 ? 0xa1 + (i % 80) : 0xa4));
     const wrap = page('<title>t</title>', '<p>#</p>').split('#').map((part) => new TextEncoder().encode(part));
@@ -195,6 +203,10 @@ describe('tolerateBadFiles', () => {
       return { book, texts };
     };
     const sound = page('<title>t</title>', '<p>Sound.</p>');
+    // Three random bytes may well read as the start of a paragraph.
+    const lookalike = noise();
+    lookalike.set(new TextEncoder().encode('<P~'), 900);
+    expect((await open({ '1.xhtml': lookalike })).texts[0]).toBe('');
     const locked = await open({ '1.xhtml': sound, '2.xhtml': noise(), '3.xhtml': noise() });
     expect(locked.texts).toEqual(['Sound.', '', '']);
     expect(() => requireReadablePages(locked.book)).toThrow(expect.objectContaining({ code: 'INGEST_PROTECTED_FILE' }));

@@ -70,8 +70,11 @@ const NOT_TEXT = /[^\P{Cc}\t-\r]|\uFFFD/gu;
 const SCRAMBLED_SHARE = 0.1;
 const SCRAMBLED_SAMPLE = 4096;
 
-/** Markup an encrypted page does not have, though one in an encoding nobody declared does. */
-const MARKUP = /<(?:\?xml|!doctype|html|head|body|div|p)\b/i;
+/**
+ * Markup an encrypted page does not have, though one in an encoding nobody
+ * declared does. Not `<p`, which three random bytes in a page may well be.
+ */
+const MARKUP = /<(?:\?xml|!doctype|html|head|body|div|\/p)\b/i;
 
 function isScrambled(text: string): boolean {
   const sample = text.slice(0, SCRAMBLED_SAMPLE);
@@ -90,7 +93,8 @@ function wideEncodingOf([first, second]: Uint8Array): string | undefined {
  * say when they are no UTF-8: it swallows what follows, or makes up characters.
  * A file that is UTF-8, but for a few bad bytes, is read as such even if it
  * declares something else, since old declarations survive a conversion. Text
- * in another encoding has at least twice as many bad characters as sound ones.
+ * in another encoding has more bad characters than sound ones, unless it is
+ * only a few words long.
  */
 function decodeText(bytes: Uint8Array): string {
   const wide = wideEncodingOf(bytes);
@@ -106,7 +110,8 @@ function decodeText(bytes: Uint8Array): string {
   const declared = /\b(?:encoding|charset)\s*=\s*["']?([\w-]+)/i.exec(text.slice(0, 1024))?.[1];
   if (!declared || /^(?:utf|ucs)/i.test(declared) || sound >= bad) return text;
   try {
-    return new TextDecoder(declared).decode(bytes);
+    // Its decoder would show the UTF-8 byte order mark as three letters.
+    return new TextDecoder(declared).decode(text.startsWith('\uFEFF') ? bytes.subarray(3) : bytes);
   } catch {
     logger.debug(`Unknown encoding: ${declared}`);
     return text;
