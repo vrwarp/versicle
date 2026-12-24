@@ -674,8 +674,12 @@ export class CoverSearch {
     return this.take();
   }
 
-  /** Files with a suggestive name (`mybook_cover_final.jpg`) that is not known to be that of an illustration. */
-  async likelyNames(): Promise<CoverCandidate[]> {
+  /**
+   * Files with a suggestive name (`mybook_cover_final.jpg`) that is not known
+   * to be that of an illustration. With a cover at hand, such a name must be
+   * checked against the whole book: it may be that of an advertised one.
+   */
+  async likelyNames(hasCover = false): Promise<CoverCandidate[]> {
     const likely = this.untriedImages().filter(({ name }) => name.cover && !(name.weak && name.other));
     if (likely.length === 0) return [];
     const use = await this.imageUse();
@@ -683,7 +687,7 @@ export class CoverSearch {
     for (const image of likely) if (await this.isUpFront(image.href, use)) upFront.push(image);
     const strong = upFront.filter(({ name }) => !name.weak);
     // Without the whole book, only a clear name that is the only one counts.
-    if (!use.complete && strong.length !== 1) return [];
+    if (!use.complete && (hasCover || strong.length !== 1)) return [];
     for (const { href } of strong) await this.addImage(href, 'likely-name', 'inferred');
     // Weak words also name title pages and thumbnails.
     for (const { href } of use.complete ? upFront : []) await this.addImage(href, 'likely-name', 'guessed');

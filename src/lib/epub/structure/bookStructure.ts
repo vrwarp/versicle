@@ -119,7 +119,7 @@ export async function resolveStructureCover(
   const search = new CoverSearch(index, source, { landmarks: nav?.landmarks, identifiers });
   const marked = [() => search.declared(), () => search.referenced(), () => search.openingCover()];
   const conventional = () => search.conventional();
-  const likelyNames = () => search.likelyNames();
+  const likelyNames = () => search.likelyNames(!!pick);
   const besideWide = [conventional, likelyNames];
   const guessed = [
     conventional,

@@ -102,8 +102,8 @@ describe('cover validation details', () => {
   describe('regression: a wide picture on a page called the cover', () => {
     const page = (image: string, text = '') => `<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="${image}" alt=""/><p>${text}</p></body></html>`;
     const PROSE = 'The harbor kept its own hours, and nobody remarked on it. '.repeat(40);
-    /** A book of these pages and images (by size), with `cover` for the page its guide calls the cover. */
-    const coverOf = async (pages: Record<string, string>, images: Record<string, [number, number]>, cover?: string) => {
+    /** A book of these pages (null for one that cannot be read) and images (by size), with `cover` for the page its guide calls the cover. */
+    const coverOf = async (pages: Record<string, string | null>, images: Record<string, [number, number]>, cover?: string) => {
       const items = [
         ...Object.keys(pages).map((href, i) => `<item id="p${i}" href="${href}" media-type="application/xhtml+xml"/>`),
         ...Object.keys(images).map((href, i) => `<item id="i${i}" href="${href}" media-type="image/png"/>`),
@@ -111,7 +111,8 @@ describe('cover validation details', () => {
       const spine = Object.keys(pages).map((_, i) => `<itemref idref="p${i}"/>`).join('');
       const guide = cover ? `<guide><reference type="cover" title="Cover" href="${cover}"/></guide>` : '';
       const opf = `<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The Tide</dc:title></metadata><manifest>${items}</manifest><spine>${spine}</spine>${guide}</package>`;
-      const files = { 'book.opf': opf, ...pages, ...Object.fromEntries(Object.entries(images).map(([href, [w, h]]) => [href, makePng(w, h)])) };
+      const readable = Object.entries(pages).filter((entry): entry is [string, string] => entry[1] !== null);
+      const files = { 'book.opf': opf, ...Object.fromEntries(readable), ...Object.fromEntries(Object.entries(images).map(([href, [w, h]]) => [href, makePng(w, h)])) };
       const archive = fixtureArchive({ ...byName('href-variants'), opfPath: 'book.opf', files });
       const { pick } = await resolveStructureCover((await readBookStructure(archive, 'book.opf'))!, archive, probePngHeader);
       return pick?.candidate.href;
@@ -135,6 +136,8 @@ describe('cover validation details', () => {
       expect(await coverOf(pages, { 'jacket-scan.png': [880, 600], 'p7.png': [400, 600], ...map })).toBe('jacket-scan.png');
       // Part of a cover's name will do.
       expect(await coverOf(pages, { 'jacket-scan.png': [880, 600], 'TheTide_cover.png': [400, 600], ...map })).toBe('TheTide_cover.png');
+      // Unless some of the book cannot be read: that may be where another book is advertised.
+      expect(await coverOf({ ...pages, 'ads.xhtml': null }, { 'jacket-scan.png': [880, 600], 'TheDunes_cover.png': [400, 600], ...map })).toBe('jacket-scan.png');
     });
 
     it('the portrait that opens the book comes before a wide file named as the cover, and before art on a page called one', async () => {
