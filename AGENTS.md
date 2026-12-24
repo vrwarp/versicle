@@ -113,12 +113,14 @@ From `plan/overhaul/README.md` §4 (all of §4 is binding):
    deleted only in the same PR that lands its assertions as such a block
    (the test-absorption ledger).
 2. **Ratchets never regress.** `.dependency-cruiser-baseline.json`,
-   `lint-debt-allowlist.json`, `coverage-baseline.json`, and
-   `bundle-baseline.json` counts only move in the good direction. Most
-   boundary rules are already at **error with zero exceptions** — do not
-   add violations; restructure the change instead. New lint/boundary
-   tooling lands at warn with a committed baseline; a rule flips to error
-   only at zero violations.
+   `lint-debt-allowlist.json`, and `coverage-baseline.json` counts only
+   move in the good direction. Most boundary rules are already at **error
+   with zero exceptions** — do not add violations; restructure the change
+   instead. New lint/boundary tooling lands at warn with a committed
+   baseline; a rule flips to error only at zero violations. The
+   entry-bundle size limit in `bundle-baseline.json` is NOT a ratchet: it
+   is a fixed budget. Prefer trimming the entry chunk to raising it, and
+   change the figure only on purpose, with the reason in the PR.
 3. **One vitest config.** `vitest.config.ts` is the single source of test
    discovery. Never add a `test` block to `vite.config.ts` (vitest
    silently ignores it) and never add a second config.

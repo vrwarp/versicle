@@ -248,7 +248,7 @@ sequenceDiagram
     check ->> check: "Check 3: bible-lexicon.json is async-only (lazy)"
     check ->> dist: "parse index.html for entry chunk script tags"
     check ->> check: "Check 4a: no firebase/epubjs/GenAI/ReaderShell in entry closure"
-    check ->> check: "Check 4b: entry gzip size <= baseline * 1.1 (bundle-baseline.json)"
+    check ->> check: "Check 4b: entry gzip size <= fixed 512 KiB budget (bundle-baseline.json)"
     check ->> dist: "parse manifest link from index.html"
     check ->> check: "Check 5: single manifest + installability fields + sw.js emitted"
 ```
@@ -274,7 +274,7 @@ The Bible lexicon data (`src/lib/tts/bible-lexicon.json`, ~85 KB) must exist onl
 
 **Check 4 — Entry-chunk budget (Phase 8)**
 
-Check 4a asserts the entry static closure contains none of the first-use-loaded modules: `firebase`, `@firebase`, `y-cinder` (vendored Firestore Yjs provider), `epubjs` engine modules (the kernel CFI shim's `epubjs/src/epubcfi` submodule is allowed — it's the whole point of Phase 5c), `FirestoreBackend`, `composeSync`, `GeminiClient`, GenAI feature modules, and `ReaderShell`. Check 4b asserts the gzip size of the entry closure does not exceed `bundle-baseline.json` × 1.1 (10% headroom). The baseline is regenerated with `--update-entry-baseline` after deliberate intentional changes.
+Check 4a asserts the entry static closure contains none of the first-use-loaded modules: `firebase`, `@firebase`, `y-cinder` (vendored Firestore Yjs provider), `epubjs` engine modules (the kernel CFI shim's `epubjs/src/epubcfi` submodule is allowed — it's the whole point of Phase 5c), `FirestoreBackend`, `composeSync`, `GeminiClient`, GenAI feature modules, and `ReaderShell`. Check 4b asserts the gzip size of the entry closure does not exceed the fixed budget in `bundle-baseline.json` (512 KiB). It is a deliberate ceiling, not a ratchet: the figure changes only on purpose, with the reason in the PR.
 
 **Check 5 — PWA shell (Phase 8)**
 

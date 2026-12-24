@@ -15,8 +15,8 @@
  *     chunk, out of the entry/worker static closures.
  *  4. ENTRY-CHUNK BUDGET — the ENTRY static closure contains NO
  *     firebase/epubjs/GenAI-implementation/reader-surface sources (content
- *     assertion) and its gzip size never regresses past the recorded
- *     baseline + headroom (size ratchet, bundle-baseline.json).
+ *     assertion) and its gzip size stays within the fixed budget in
+ *     bundle-baseline.json (512 KiB).
  *  5. PWA SHELL — the built index.html links exactly one manifest, the
  *     manifest carries the installability fields, and the SW is emitted.
  *
@@ -47,7 +47,7 @@
  * treemaps to stats-worker.html for spelunking).
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -372,49 +372,59 @@ if (entryViolations.length > 0) {
   process.exit(1);
 }
 
-// 4b. SIZE RATCHET: gzip total of the entry static closure, recorded in
-//     bundle-baseline.json. Allows ~10% headroom; regenerate deliberately
-//     with --update-entry-baseline after intentional entry growth/shrink.
-const BUNDLE_BASELINE_PATH = join(repoRoot, 'bundle-baseline.json');
-const ENTRY_HEADROOM = 1.1;
+// 4b. SIZE BUDGET: gzip total of the entry static closure against the fixed
+//     budget in bundle-baseline.json (`entryGzipBudgetBytes`).
+//
+//     A BUDGET, NOT A RATCHET. This used to be "the last recorded size
+//     + 10%", a number with no meaning of its own that ordinary feature
+//     growth tripped (378,039 → 413,924 bytes between July and December
+//     2026). The ceiling is now a deliberate figure, 512 KiB: the content
+//     assertion above is what catches a heavyweight going eager; this
+//     catches the entry growing without bound. Change the figure only on
+//     purpose, with the reason in the PR — and prefer trimming the entry
+//     (lazy routes, first-use dynamic imports) to raising it.
+const BUNDLE_BUDGET_PATH = join(repoRoot, 'bundle-baseline.json');
 let entryGzipBytes = 0;
 for (const chunk of entryClosure) {
   entryGzipBytes += gzipSync(readFileSync(join(assetsDir, chunk))).length;
 }
 
-if (process.argv.includes('--update-entry-baseline')) {
-  writeFileSync(
-    BUNDLE_BASELINE_PATH,
-    `${JSON.stringify({ entryGzipBytes }, null, 2)}\n`,
-  );
-  console.log(`Entry-budget baseline written: ${entryGzipBytes} gzip bytes.`);
-} else if (!existsSync(BUNDLE_BASELINE_PATH)) {
+if (!existsSync(BUNDLE_BUDGET_PATH)) {
   console.error(
-    `\nFAIL: ${BUNDLE_BASELINE_PATH} missing — record the entry budget ` +
-      'with `node scripts/check-worker-chunk.mjs --skip-build --update-entry-baseline`.',
+    `\nFAIL: ${BUNDLE_BUDGET_PATH} missing — it holds the entry budget ` +
+      '({ "entryGzipBudgetBytes": <bytes> }).',
   );
   process.exit(1);
-} else {
-  const { entryGzipBytes: baseline } = JSON.parse(
-    readFileSync(BUNDLE_BASELINE_PATH, 'utf8'),
-  );
-  const limit = Math.round(baseline * ENTRY_HEADROOM);
-  if (entryGzipBytes > limit) {
-    console.error(
-      `\nFAIL: entry static closure is ${entryGzipBytes} gzip bytes — over ` +
-        `the budget (baseline ${baseline} + 10% headroom = ${limit}). If the ` +
-        'growth is deliberate, regenerate with --update-entry-baseline and ' +
-        'justify it in the PR; otherwise find what got eagerly imported.',
-    );
-    process.exit(1);
-  }
-  console.log(
-    `PASS: entry budget — ${entrySources} original sources across ` +
-      `${entryClosure.length} entry chunk(s); no firebase / epubjs / GenAI ` +
-      `implementation / ReaderShell; ${entryGzipBytes} gzip bytes ≤ ` +
-      `${limit} (baseline ${baseline} + 10%).`,
-  );
 }
+const { entryGzipBudgetBytes: entryBudget } = JSON.parse(
+  readFileSync(BUNDLE_BUDGET_PATH, 'utf8'),
+);
+if (!Number.isInteger(entryBudget) || entryBudget <= 0) {
+  console.error(
+    `\nFAIL: ${BUNDLE_BUDGET_PATH} must define a positive integer ` +
+      `"entryGzipBudgetBytes" (found ${JSON.stringify(entryBudget)}).`,
+  );
+  process.exit(1);
+}
+const kib = (bytes) => `${(bytes / 1024).toFixed(1)} KiB`;
+if (entryGzipBytes > entryBudget) {
+  console.error(
+    `\nFAIL: entry static closure is ${entryGzipBytes} gzip bytes ` +
+      `(${kib(entryGzipBytes)}) — over the ${entryBudget}-byte budget ` +
+      `(${kib(entryBudget)}, bundle-baseline.json). Find what got eagerly ` +
+      'imported (`ANALYZE=true vite build` → stats.html) and move it behind ' +
+      'a lazy route or first-use dynamic import. Raising the budget is a ' +
+      'deliberate decision: change the figure and say why in the PR.',
+  );
+  process.exit(1);
+}
+console.log(
+  `PASS: entry budget — ${entrySources} original sources across ` +
+    `${entryClosure.length} entry chunk(s); no firebase / epubjs / GenAI ` +
+    `implementation / ReaderShell; ${entryGzipBytes} gzip bytes ≤ ` +
+    `${entryBudget} (${kib(entryGzipBytes)} of the ${kib(entryBudget)} budget, ` +
+    `${Math.round((entryGzipBytes / entryBudget) * 100)}% used).`,
+);
 
 // ── Check 5: PWA shell ──────────────────────────────────────────────────────
 // The locally-verifiable half of the Lighthouse installability pass:

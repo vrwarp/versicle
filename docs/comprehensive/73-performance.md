@@ -317,15 +317,15 @@ graph LR
     R -- "loadBibleLexicon()\nfirst use" --> B
 ```
 
-The entry bundle is gzip-budgeted at the baseline recorded in [`bundle-baseline.json`](../../bundle-baseline.json):
+The entry bundle is gzip-budgeted by the fixed figure in [`bundle-baseline.json`](../../bundle-baseline.json):
 
 ```json
 {
-  "entryGzipBytes": 441686
+  "entryGzipBudgetBytes": 524288
 }
 ```
 
-The budget gate allows 10% headroom (`ENTRY_HEADROOM = 1.1`). If the entry static closure grows beyond `441686 × 1.1 = 485,854` gzip bytes, the `check:worker-chunk` CI script fails.
+If the entry static closure grows beyond 524,288 gzip bytes (512 KiB), the `check:worker-chunk` CI script fails. The figure is a deliberate ceiling rather than a recorded measurement; in December 2026 the entry stood at about 404 KiB.
 
 ### How the split is implemented
 

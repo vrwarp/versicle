@@ -694,11 +694,10 @@ const ENTRY_FORBIDDEN = [
 ];
 ```
 
-**Size ratchet:** The gzip size of the entry static closure is compared against
-[bundle-baseline.json](../../bundle-baseline.json). The current baseline is 441,686 gzip bytes.
-A 10% headroom is applied (limit = `Math.round(baseline * 1.1)`). If the closure grows
-beyond the limit, CI fails. Deliberate growth requires regenerating the baseline with
-`--update-entry-baseline` and justifying the delta in the PR.
+**Size budget:** The gzip size of the entry static closure is compared against the
+fixed budget in [bundle-baseline.json](../../bundle-baseline.json): 524,288 gzip bytes
+(512 KiB). If the closure grows beyond it, CI fails. It is a deliberate ceiling, not a
+ratchet — raising it means changing the figure and justifying it in the PR.
 
 ### Check 5: PWA Shell Installability
 

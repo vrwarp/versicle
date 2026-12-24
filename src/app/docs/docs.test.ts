@@ -51,11 +51,15 @@ const ratchetSnapshot = (): RatchetSnapshot => {
     files: Record<string, { asAny: number; colonAny: number; disables: number }>;
   };
   const entries = Object.values(allowlist.files);
+  const bundleBudget = JSON.parse(readFileSync(join(root, 'bundle-baseline.json'), 'utf8')) as {
+    entryGzipBudgetBytes: number;
+  };
   return {
     depcruiseTotal: baseline.total,
     depcruiseNonZero: Object.entries(baseline.counts).filter(([, n]) => n > 0),
     lintDebtAnySites: entries.reduce((s, e) => s + e.asAny + e.colonAny, 0),
     lintDebtDisables: entries.reduce((s, e) => s + e.disables, 0),
+    entryBudgetBytes: bundleBudget.entryGzipBudgetBytes,
   };
 };
 
