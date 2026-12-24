@@ -95,6 +95,36 @@ describe('LexiconManager', () => {
     });
   });
 
+  describe('rule editing forms', () => {
+    afterEach(() => {
+      useLexiconStore.setState({ rules: {} });
+    });
+
+    // The saved rule shows its original in monospace; a regex typed in a
+    // proportional font is hard to proofread and looks different once saved.
+    it('shows the original in monospace while adding a rule, as the saved rule will be', async () => {
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(await screen.findByTestId('lexicon-add-rule-btn'));
+
+      expect(screen.getByTestId('lexicon-input-original')).toHaveClass('font-mono');
+      // The replacement is spoken text, shown proportional in the list too.
+      expect(screen.getByTestId('lexicon-input-replacement')).not.toHaveClass('font-mono');
+    });
+
+    it('shows the original in monospace while editing an existing rule', async () => {
+      useLexiconStore.setState({
+        rules: { r1: { id: 'r1', original: '\\bfoo\\d+', replacement: 'foo', matchType: 'regex', created: 0, order: 0, language: 'en' } },
+      });
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      expect(await screen.findByTestId('lexicon-rule-original')).toHaveClass('font-mono');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit rule' }));
+
+      expect(screen.getByTestId('lexicon-input-original')).toHaveClass('font-mono');
+      expect(screen.getByTestId('lexicon-input-original')).toHaveValue('\\bfoo\\d+');
+    });
+  });
+
   it('should populate test input when initialTerm is provided', async () => {
     render(
       <LexiconManager

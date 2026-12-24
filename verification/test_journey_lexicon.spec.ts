@@ -97,6 +97,36 @@ test('Journey Lexicon Test', async ({ page }) => {
 
   await utils.captureScreenshot(page, 'lexicon_02_rule_added');
 
+  // --- A long regex rule stays readable ---
+  console.log('Adding a long regex rule...');
+  // Matches nothing in the book; long enough to wrap at any dialog width.
+  const longRegex =
+    '\\b(zyxwv-alpha|zyxwv-bravo|zyxwv-charlie|zyxwv-delta|zyxwv-echo|zyxwv-foxtrot|zyxwv-golf|zyxwv-hotel|zyxwv-india)\\.?(?=\\s?\\d+)';
+  await page.getByTestId('lexicon-add-rule-btn').click();
+  const originalInput = page.getByTestId('lexicon-input-original');
+  await originalInput.fill(longRegex);
+  // The original is typed in monospace, the way the saved rule is shown.
+  expect(await originalInput.evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/mono/i);
+  await page.getByTestId('lexicon-input-replacement').fill('nothing');
+  await page.getByTestId('lexicon-match-type-select').selectOption('regex');
+  await page.getByTestId('lexicon-list-container').evaluate((el) => el.scrollTop = el.scrollHeight);
+  await page.getByTestId('lexicon-save-rule-btn').evaluate((el: HTMLElement) => el.click());
+
+  // The "Re" badge sits beside the first line of the wrapped regex, not
+  // alone on a line above it.
+  const longRuleText = page.getByTestId('lexicon-rule-original').filter({ hasText: 'zyxwv-alpha' });
+  await expect(longRuleText).toBeVisible();
+  const longRuleBadge = page.getByTestId('lexicon-regex-badge').last();
+  const badgeBox = await longRuleBadge.boundingBox();
+  const textBox = await longRuleText.boundingBox();
+  if (!badgeBox || !textBox) throw new Error('Long regex rule bounding boxes not found');
+  const lineHeight = await longRuleText.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
+  expect(textBox.height).toBeGreaterThan(lineHeight * 1.5); // it really did wrap
+  expect(textBox.x).toBeGreaterThanOrEqual(badgeBox.x + badgeBox.width); // text starts right of the badge...
+  expect(textBox.y).toBeLessThan(badgeBox.y + badgeBox.height); // ...on the badge's own line
+
+  await utils.captureScreenshot(page, 'lexicon_02b_long_regex_rule');
+
   // --- Test Priority Toggle (Book Scope) ---
   console.log('Testing Priority Toggle (Book Scope)...');
 
