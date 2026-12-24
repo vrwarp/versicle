@@ -97,19 +97,21 @@ const RUNNING_HEAD_SHARE = 0.2;
 function runningHeadTest(
   headings: ReadonlyMap<string, ChapterHeading>,
   bookTitle: string,
+  isOpened: (file: string) => boolean,
   isListed: (file: string, name: string) => boolean,
 ): (heading: ChapterHeading, label: Ordinal | null) => boolean {
+  const opened = [...headings].filter(([file]) => isOpened(file));
   const alone = new Map<string, number>();
   const numbered: string[] = [];
-  for (const [file, { ordinal, name }] of headings) {
-    // "Discussion Questions" after every chapter is a page of its own when the TOC lists it.
+  for (const [file, { ordinal, name }] of opened) {
+    // "Discussion Questions" after every chapter is a page of its own, whether the TOC lists it or not.
     if (!name || isListed(file, name)) continue;
     if (ordinal) numbered.push(titleKey(name));
     else alone.set(titleKey(name), (alone.get(titleKey(name)) ?? 0) + 1);
   }
-  const least = Math.max(RUNNING_HEAD_REPEATS, headings.size * RUNNING_HEAD_SHARE);
+  const least = Math.max(RUNNING_HEAD_REPEATS, opened.length * RUNNING_HEAD_SHARE);
   const repeats = (name: string) => (alone.get(titleKey(name)) ?? 0) >= least;
-  const hasRunningHead = [...headings.values()].some(({ kind, ordinal, name }) => kind === 'heading' && !ordinal && !!name && repeats(name));
+  const hasRunningHead = opened.some(([, { kind, ordinal, name }]) => kind === 'heading' && !ordinal && !!name && repeats(name));
   const isEveryNumber = numbered.length >= RUNNING_HEAD_REPEATS && new Set(numbered).size === 1;
   return ({ kind, ordinal, name }, label) => {
     if (!name) return false;
@@ -251,11 +253,19 @@ export function repairTocLabels(
     for (const key of keysOf(entry.label)) keys.add(key);
   }
   const isShown = (file: string, label: string) => keysOf(label).some((key) => shown.get(file)?.has(key));
-  const isRunningHead = headings ? runningHeadTest(headings, bookTitle, isShown) : () => false;
+  const openedFiles = new Set(flatten(items).map((entry) => splitFragment(entry.href)[0]));
+  const isRunningHead = headings ? runningHeadTest(headings, bookTitle, (file) => openedFiles.has(file), isShown) : () => false;
   // Where "Chapter 1" and "Chapter 2" both open one file, its heading belongs to one of them.
   const numbersInto = new Map<string, number>();
   for (const entry of junk) {
     if (numberOf(entry) && !sharesChildHref(entry)) numbersInto.set(entry.href, (numbersInto.get(entry.href) ?? 0) + 1);
+  }
+  // A part may open the file of its first chapter, which then has the heading.
+  const numberedIn = new Map<string, number>();
+  for (const entry of flatten(items)) {
+    if (!entry.href || !(numberOf(entry) ?? splitTitle(entry.label).ordinal)) continue;
+    const file = splitFragment(entry.href)[0];
+    numberedIn.set(file, (numberedIn.get(file) ?? 0) + 1);
   }
   /** Files whose heading a numbered entry has taken: a chapter's title is not also the title of its section 2. */
   const taken = new Set<string>();
@@ -268,7 +278,14 @@ export function repairTocLabels(
     if (direct) return direct;
     const [file, fragment] = splitFragment(item.href);
     const label = fragment || borrowed ? undefined : byFile.get(file);
-    return label && !isShown(file, label) ? label : undefined;
+    return label && !isShown(file, label) && mayName(numberOf(item), splitTitle(label).ordinal) ? label : undefined;
+  };
+
+  /** May the title of some other place in the file be this entry's? A part takes only one with its own number. */
+  const mayName = (own: Ordinal | null, number: Ordinal | null): boolean => {
+    if (!own) return true;
+    if (isGroupOrdinal(own)) return !!number && sameOrdinal(own, number);
+    return !number || mayCountSame(own, number);
   };
 
   /** The page's own heading, if it is about this entry and not about one of the entries around it. */
@@ -278,6 +295,9 @@ export function repairTocLabels(
     const own = numberOf(item);
     if (!heading || isRunningHead(heading, own)) return undefined;
     if (sharesChildHref(item) && !groupOwnsHeading(item, heading)) return undefined;
+    if (own && isGroupOrdinal(own) && (numberedIn.get(file) ?? 0) > 1 && !mayName(own, heading.ordinal ? parseOrdinal(heading.ordinal) : null)) {
+      return undefined;
+    }
     const isInside = ancestors.some((outer) =>
       splitFragment(outer.href)[0] === file && (!sharesChildHref(outer) || groupOwnsHeading(outer, heading)));
     if (own && (isInside || taken.has(file))) return undefined;
@@ -337,6 +357,9 @@ export interface TocChoice {
  */
 const FLAT_RESCUE_COVERAGE = 2 / 3;
 
+/** Share of the documents another source must reach to replace one whose labels say nothing. */
+const EMPTY_RESCUE_REACH = 1 / 4;
+
 /**
  * Pick the TOC source and repair its labels from the others.
  *
@@ -347,10 +370,12 @@ const FLAT_RESCUE_COVERAGE = 2 / 3;
  *  - the current pick is mostly broken (under half its entries resolve) and
  *    the other resolves a larger share, or
  *  - the current pick fails the label floor (over half junk) while the other
- *    has better labels, resolves at least as well, reaches as many documents
- *    and lists (nearly) as many entries: a stub of an NCX must not cost a nav
- *    its chapters or their sections, and the labels it does have are borrowed
- *    anyway, or
+ *    has a smaller share of junk and more real labels, resolves at least as
+ *    well, is nested as deep, reaches as many documents and lists (nearly) as
+ *    many entries: a stub of an NCX must not cost a nav its chapters, their
+ *    sections or its parts, and the labels it does have are borrowed anyway.
+ *    From a nav that says nothing at all, not even numbers, any fair part of
+ *    the documents is enough, or
  *  - the current pick is a flat list while the other is a real tree over
  *    (nearly) the same entries — a nav that encodes its hierarchy only in
  *    CSS classes (`<li class="toch2">` siblings) loses to a nested NCX.
@@ -360,7 +385,12 @@ const FLAT_RESCUE_COVERAGE = 2 / 3;
 export function chooseTocSource(candidates: TocSourceCandidate[]): TocChoice {
   const scored = candidates
     .filter((c) => c.items.length > 0)
-    .map((c) => ({ ...c, score: scoreToc(c.items), junk: junkLabelRate(c.items), depth: tocDepth(c.items) }));
+    .map((c) => {
+      const total = flatten(c.items).length;
+      const junk = junkLabelRate(c.items);
+      const isEmpty = emptyEntries(c.items).size > total / 2;
+      return { ...c, score: scoreToc(c.items), junk, titled: Math.round(total * (1 - junk)), isEmpty, depth: tocDepth(c.items) };
+    });
   if (scored.length === 0) {
     return { toc: [], source: null, score: null, junkRateBefore: 0, junkRateAfter: 0 };
   }
@@ -370,11 +400,16 @@ export function chooseTocSource(candidates: TocSourceCandidate[]): TocChoice {
     const betterResolve =
       other.score.distinctTargets > best.score.distinctTargets ||
       (best.score.resolveRate < 0.5 && other.score.resolveRate > best.score.resolveRate + 1e-9);
+    const isAsComplete = best.isEmpty
+      ? other.score.distinctTargets >= best.score.distinctTargets * EMPTY_RESCUE_REACH
+      : other.depth >= best.depth &&
+        other.score.total >= best.score.total * FLAT_RESCUE_COVERAGE &&
+        other.score.distinctTargets >= best.score.distinctTargets;
     const labelRescue =
       best.junk > 0.5 &&
       other.junk < best.junk &&
-      other.score.total >= best.score.total * FLAT_RESCUE_COVERAGE &&
-      other.score.distinctTargets >= best.score.distinctTargets &&
+      other.titled > best.titled &&
+      isAsComplete &&
       other.score.resolveRate >= best.score.resolveRate - 1e-9;
     const structureRescue =
       best.depth === 1 &&

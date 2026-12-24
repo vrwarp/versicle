@@ -500,4 +500,62 @@ describe('regression: the TOC lost its chapters to a stub, and their titles to a
     expect(repairTocLabels(toc, [], pages).map(({ label }) => label).filter((label) => label !== 'Discussion Questions'))
       .toEqual(['Chapter 1: Rain', 'Chapter 2: Snow', 'Chapter 3: Coast', 'Chapter 4: Wind']);
   });
+
+  it('nor is one that the TOC does not list', () => {
+    const names = ['Rain', 'Snow', 'Coast', 'Wind'];
+    const toc = names.map((_, i) => ({ id: `c${i}`, href: `c${i}.xhtml`, label: `Chapter ${i + 1}` }));
+    const pages = headingsOf(names.flatMap((name, i): [string, string][] => [[`c${i}.xhtml`, name], [`q${i}.xhtml`, 'Exercises']]));
+    expect(repairTocLabels(toc, [], pages).map(({ label }) => label))
+      .toEqual(['Chapter 1: Rain', 'Chapter 2: Snow', 'Chapter 3: Coast', 'Chapter 4: Wind']);
+  });
+
+  it('an NCX without the parts does not replace a nav that has them', () => {
+    const entry = (label: string, href: string, subitems?: NavigationItem[]): NavigationItem => ({ id: label, href, label, ...(subitems && { subitems }) });
+    const chapters = ['One', 'Two', 'Three', 'Four', 'Five', 'Six'].map((n, i) => entry(`Chapter ${n}`, `c${i}.xhtml`));
+    const prologue = entry('Prologue', 'p.xhtml');
+    const nav = [prologue, entry('Part One', 'c0.xhtml', chapters.slice(0, 3)), entry('Part Two', 'c3.xhtml', chapters.slice(3))];
+    const choice = chooseTocSource([{ kind: 'nav', items: nav }, { kind: 'ncx', items: [prologue, ...chapters] }]);
+    expect(choice.source).toBe('nav');
+    expect(choice.toc.map(({ label }) => label)).toEqual(['Prologue', 'Part One', 'Part Two']);
+    // Flat, it still has no better label to offer.
+    const flat = [prologue, entry('Part One', 'part1.xhtml'), ...chapters];
+    expect(chooseTocSource([{ kind: 'nav', items: flat }, { kind: 'ncx', items: [prologue, ...chapters] }]).toc).toHaveLength(8);
+  });
+
+  it('an NCX with a few titles does replace a nav that says nothing', () => {
+    const files = Array.from({ length: 9 }, (_, i) => `c${i}.xhtml`);
+    const ncx = ['1. Rain', '2. Snow', '3. Coast'].map((label, i) => ({ id: label, href: files[3 * i], label }));
+    for (const labelOf of [() => 'The Tide', (i: number) => `*FIX_Tide.${501 + i}.int`]) {
+      const nav = files.map((href, i) => ({ id: href, href, label: labelOf(i) }));
+      const choice = chooseTocSource([{ kind: 'nav', items: nav }, { kind: 'ncx', items: ncx }]);
+      expect(choice.source).toBe('ncx');
+      expect(choice.toc.map(({ label }) => label)).toEqual(['1. Rain', '2. Snow', '3. Coast']);
+    }
+  });
+});
+
+describe('regression: a part that opens the file of its first chapter', () => {
+  const part = { id: 'p1', href: 'c1.xhtml', label: 'Part One' };
+  const first = { id: 'c1', href: 'c1.xhtml#ch1', label: 'Chapter 1' };
+  const second = { id: 'c2', href: 'c2.xhtml', label: 'Chapter 2' };
+  const labels = (items: NavigationItem[]): string[] => items.flatMap(({ label, subitems }) => [label, ...labels(subitems ?? [])]);
+  const trees = [[part, first, second], [{ ...part, subitems: [first, second] }]];
+
+  it('is not named after that chapter', () => {
+    const pages = headingsOf([['c1.xhtml', 'Rain'], ['c2.xhtml', 'Snow']]);
+    for (const toc of trees) expect(labels(repairTocLabels(toc, [], pages))).toEqual(['Part One', 'Chapter 1', 'Chapter 2: Snow']);
+    // Its own page may name it, and the page may say outright whose title it is.
+    const alone = [part, { ...first, href: 'c1b.xhtml' }];
+    expect(labels(repairTocLabels(alone, [], headingsOf([['c1.xhtml', 'The Shore']])))).toEqual(['Part One: The Shore', 'Chapter 1']);
+    expect(labels(repairTocLabels(trees[0], [], headingsOf([['c1.xhtml', 'Part One: The Shore']])))[0]).toBe('Part One: The Shore');
+  });
+
+  it('nor takes the label another source has for the chapter', () => {
+    for (const label of ['Chapter 1: Rain', 'Rain']) {
+      const other = [{ id: 'x', href: 'c1.xhtml#ch1', label }];
+      for (const toc of trees) expect(labels(repairTocLabels(toc, [other]))).toEqual(['Part One', label, 'Chapter 2']);
+    }
+    const same = [{ id: 'x', href: 'c1.xhtml#top', label: 'Part 1: The Shore' }];
+    expect(labels(repairTocLabels([part, second], [same]))[0]).toBe('Part 1: The Shore');
+  });
 });
