@@ -104,8 +104,9 @@ export interface CoverResolution extends CoverChoice {
  * A declared thumbnail is kept in hand while stages 2 and 3 look for a better
  * copy of it. The later ones never replace it: their evidence is weaker than
  * the package's word. A picture wider than a cover (an opened-out jacket) that
- * only a page calls the cover also gives way to a file named like a cover, but
- * not to another page, which may show the cover of another edition.
+ * only a page or a name calls the cover also gives way to the picture that
+ * opens the book and to a file with (part of) a cover's name, but not to
+ * another page, which may show the cover of another edition.
  */
 export async function resolveStructureCover(
   structure: BookStructure,
@@ -117,11 +118,13 @@ export async function resolveStructureCover(
   const read = (c: CoverCandidate) => archive.readBlob(index.toZipPath(c.href), c.mediaType);
   const search = new CoverSearch(index, source, { landmarks: nav?.landmarks, identifiers });
   const marked = [() => search.declared(), () => search.referenced(), () => search.openingCover()];
-  const named = () => search.conventional();
+  const conventional = () => search.conventional();
+  const likelyNames = () => search.likelyNames();
+  const besideWide = [conventional, likelyNames];
   const guessed = [
-    named,
+    conventional,
     () => search.coverPages(),
-    () => search.likelyNames(),
+    likelyNames,
     () => search.behindText(),
     () => search.unused(),
   ];
@@ -130,10 +133,15 @@ export async function resolveStructureCover(
   const rejected: CoverChoice['rejected'] = [];
   let pick: CoverChoice['pick'];
   for (const stage of [...marked, ...guessed]) {
-    const isWide = pick?.provisional && pick.candidate.evidence !== 'declared';
-    if (pick && !(pick.provisional && marked.includes(stage)) && !(isWide && stage === named)) break;
-    const all = await stage();
-    const found = isWide && stage === named ? all.filter(({ reason }) => reason === 'named-image') : all;
+    let found: CoverCandidate[];
+    if (!pick || (pick.provisional && marked.includes(stage))) {
+      found = await stage();
+    } else if (pick.provisional && pick.candidate.evidence !== 'declared') {
+      if (!besideWide.includes(stage)) continue;
+      found = (await stage()).filter(({ reason }) => reason !== 'cover-document');
+    } else {
+      break;
+    }
     candidates.push(...found);
     const choice = await chooseCover(found, read, probe, pick);
     rejected.push(...choice.rejected);

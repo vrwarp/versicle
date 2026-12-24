@@ -133,6 +133,15 @@ describe('cover validation details', () => {
       expect(await coverOf(edition, { 'jacket-scan.png': [880, 600], 'p9.png': [400, 600], ...map })).toBe('jacket-scan.png');
       // A portrait nobody calls the cover, such as the author's, does not replace it.
       expect(await coverOf(pages, { 'jacket-scan.png': [880, 600], 'p7.png': [400, 600], ...map })).toBe('jacket-scan.png');
+      // Part of a cover's name will do.
+      expect(await coverOf(pages, { 'jacket-scan.png': [880, 600], 'TheTide_cover.png': [400, 600], ...map })).toBe('TheTide_cover.png');
+    });
+
+    it('the portrait that opens the book comes before a wide file named as the cover, and before art on a page called one', async () => {
+      const opening = { 'p1.xhtml': page('i1.png'), ...chapter };
+      expect(await coverOf(opening, { 'i1.png': [400, 600], 'cover.png': [880, 600], ...map })).toBe('i1.png');
+      const titled = { 'p1.xhtml': page('i1.png'), 'p2.xhtml': page('i2.png', 'The Tide'), ...chapter };
+      expect(await coverOf(titled, { 'i1.png': [400, 600], 'i2.png': [800, 400], ...map }, 'p2.xhtml')).toBe('i1.png');
     });
   });
 

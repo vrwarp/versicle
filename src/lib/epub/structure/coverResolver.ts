@@ -1030,13 +1030,15 @@ function sizeFit(evidence: Evidence, width: number, height: number): Fit {
 const isSaidToBeCover = ({ evidence }: CoverCandidate): boolean => evidence === 'declared' || evidence === 'marked';
 
 /**
- * May a full-size image take the place of the provisional cover in hand? It
- * has to be called the cover too: position or a likeness in size prove
- * nothing. In place of a DECLARED cover it must also have its proportions.
+ * May a full-size image take the place of the provisional cover in hand? In
+ * place of a DECLARED one it has to be called the cover too, as position or a
+ * likeness in size prove nothing, and to have its proportions. In place of a
+ * wide picture anything will do that has more than its shape to show for it.
  */
 function outdoes(held: CoverPick, candidate: CoverCandidate, width: number, height: number): boolean {
-  if (!isSaidToBeCover(candidate) || candidate.doubtful) return false;
-  if (held.candidate.evidence !== 'declared') return true;
+  if (candidate.doubtful) return false;
+  if (held.candidate.evidence !== 'declared') return candidate.evidence !== 'guessed';
+  if (!isSaidToBeCover(candidate)) return false;
   return Math.abs(width / height / (held.width! / held.height!) - 1) <= 0.06;
 }
 
