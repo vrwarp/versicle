@@ -518,4 +518,118 @@ describe('PlaybackController', () => {
             expect(backend.played.length).toBe(playedBefore); // no stale re-synthesis
         });
     });
+
+    describe('regression: the reader moves on while a section is still loading', () => {
+        const SECTIONS = ['one', 'two', 'three'];
+        /** Far above what any case needs, so an endless exchange ends in a failure and not a hang. */
+        const REQUEST_LIMIT = 25;
+
+        /** A reader that asks for every section it moves to, as useTTS does while nothing plays. */
+        async function openInReader() {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = SECTIONS.map((id) => ({ sectionId: id, title: `Spine ${id}`, characterCount: 100 }));
+            for (const id of SECTIONS) {
+                ctx.ttsContent[`book1/${id}`] = { sentences: [{ text: `Text of ${id}.`, cfi: `cfi_${id}` }] };
+            }
+            const { svc, backend } = makeEngine(ctx);
+
+            const reader = { sectionId: '', title: '', requested: [] as string[] };
+            const moveTo = (title: string, sectionId: string) => {
+                const moved = sectionId !== reader.sectionId;
+                Object.assign(reader, { title, sectionId });
+                if (!moved || reader.requested.length >= REQUEST_LIMIT) return;
+                reader.requested.push(sectionId);
+                void svc.loadSectionBySectionId(sectionId, false, title);
+            };
+            ctx.readerUI.setCurrentSection = moveTo;
+            ctx.readerUI.setSectionTitle = (title, sectionId) => {
+                if (sectionId === reader.sectionId) reader.title = title;
+            };
+
+            await svc.setBookId('book1');
+            const settle = async () => {
+                // Each pass outlasts every command queued before it, so the
+                // count stops growing only when nobody asks for more.
+                for (let seen = -1; seen !== reader.requested.length;) {
+                    seen = reader.requested.length;
+                    await sequenced(svc, () => {});
+                }
+            };
+            return { svc, ctx, backend, reader, moveTo, settle };
+        }
+
+        it('settles on the section picked last, loading each one once', async () => {
+            const { svc, reader, moveTo, settle } = await openInReader();
+            moveTo('One', 'one');
+            moveTo('Two', 'two');
+            await settle();
+
+            expect(reader.requested).toEqual(['one', 'two']);
+            expect(reader.sectionId).toBe('two');
+            expect(svc.getQueue().map((item) => item.text)).toEqual(['Text of two.']);
+        });
+
+        it('plays the section picked last', async () => {
+            const { svc, backend, reader, moveTo, settle } = await openInReader();
+            moveTo('One', 'one');
+            moveTo('Two', 'two');
+            await svc.play();
+            await settle();
+
+            expect(backend.played.map((p) => p.text)).toEqual(['Text of two.']);
+            expect(reader.sectionId).toBe('two');
+        });
+
+        it('still names the section the reader is on, and only that one', async () => {
+            const { ctx, reader, moveTo, settle } = await openInReader();
+            ctx.content.getBookStructure = async () => ({
+                toc: SECTIONS.map((id) => ({ id, href: id, label: `Contents ${id}` })),
+                spineItems: [],
+            }) as never;
+            moveTo('One', 'one');
+            moveTo('Two', 'two');
+            expect(reader.title).toBe('Two');
+            await settle();
+
+            expect(reader).toMatchObject({ sectionId: 'two', title: 'Contents two' });
+        });
+
+        it('takes the reader along when playback runs into the next section', async () => {
+            const { svc, backend, reader, moveTo, settle } = await openInReader();
+            moveTo('One', 'one');
+            await svc.play();
+            backend.fireEnd();
+            await vi.waitFor(() => expect(backend.played.map((p) => p.text)).toEqual(['Text of one.', 'Text of two.']));
+            await settle();
+
+            expect(reader).toMatchObject({ sectionId: 'two', title: 'Spine two' });
+            expect(svc.snapshot().status).not.toBe('stopped');
+        });
+
+        it('takes the reader along when the listener skips a section, back or forth', async () => {
+            const { svc, backend, reader, moveTo, settle } = await openInReader();
+            moveTo('Two', 'two');
+            await settle();
+
+            await svc.skipToNextSection();
+            await settle();
+            expect(reader).toMatchObject({ sectionId: 'three', title: 'Spine three' });
+
+            await svc.skipToPreviousSection();
+            await settle();
+            expect(reader).toMatchObject({ sectionId: 'two', title: 'Spine two' });
+            expect(backend.played.map((p) => p.text)).toEqual(['Text of three.', 'Text of two.']);
+        });
+
+        it('takes the reader along when rewinding past the start of a section', async () => {
+            const { svc, backend, reader, moveTo, settle } = await openInReader();
+            moveTo('Two', 'two');
+            await svc.play();
+            await svc.seek(-1);
+            await vi.waitFor(() => expect(backend.played.at(-1)?.text).toBe('Text of one.'));
+            await settle();
+
+            expect(reader).toMatchObject({ sectionId: 'one', title: 'Spine one' });
+        });
+    });
 });

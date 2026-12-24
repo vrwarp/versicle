@@ -145,6 +145,10 @@ export interface ParityHarness {
         pushAnalysisSuccess(bookId: string, sectionId: string, analysis: ParityAnalysisSeed): Promise<void> | void;
         /** Annotations the engine wrote (dragnet capture sink). */
         annotations(): ParityAnnotation[];
+        /** Sections the engine moved the reader to, in order. */
+        readerMoves(): string[];
+        /** Sections the engine named without moving the reader, in order. */
+        readerNames(): string[];
         /** Calls to the contentAnalysis.getContentAnalysis host port (P16 dedup observable). */
         analysisFetchCount(bookId: string, sectionId: string): number;
         /** Calls to bookContent.getTTSPreparation for this section (P18 staleness observable). */
@@ -712,6 +716,19 @@ export function describeEngineParity(
 
                     // Backward past the first section: reports false.
                     await expect(h.engine.skipToPreviousSection()).resolves.toBe(false);
+                }));
+
+            it('names the section a reader asked for, and moves the reader only when playback changes section', () =>
+                withHarness(async (h) => {
+                    await seedNavBook(h);
+                    h.engine.loadSectionBySectionId('sec-a', false);
+                    await waitForQueue(h, (q) => q.some((i) => i.text.includes('Alpha section')));
+                    expect(h.host.readerNames()).toEqual(['sec-a']);
+                    expect(h.host.readerMoves()).toEqual([]);
+
+                    await expect(h.engine.skipToNextSection()).resolves.toBe(true);
+                    await vi.waitFor(() => expect(h.host.readerMoves()).toEqual(['sec-c']));
+                    expect(h.host.readerNames()).toEqual(['sec-a']);
                 }));
         });
 

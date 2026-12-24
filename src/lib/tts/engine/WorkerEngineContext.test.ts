@@ -131,6 +131,7 @@ describe('WorkerEngineContext (replicated-state context for the worker)', () => 
         ctx.annotations.add({ bookId: 'b1', cfiRange: 'r', type: 'audio-bookmark', text: 't', color: '#fff' } as never);
         ctx.notifications.showToast('hi', 'info');
         ctx.readerUI.setCurrentSection('Chapter 1', 's1');
+        ctx.readerUI.setSectionTitle('Chapter One', 's1');
         ctx.config.setActiveLanguage('ja');
 
         expect(commands).toEqual([
@@ -140,6 +141,7 @@ describe('WorkerEngineContext (replicated-state context for the worker)', () => 
             { kind: 'addAnnotation', annotation: { bookId: 'b1', cfiRange: 'r', type: 'audio-bookmark', text: 't', color: '#fff' } },
             { kind: 'showToast', message: 'hi', type: 'info' },
             { kind: 'setCurrentSection', title: 'Chapter 1', sectionId: 's1' },
+            { kind: 'setSectionTitle', title: 'Chapter One', sectionId: 's1' },
             { kind: 'setActiveLanguage', lang: 'ja' },
         ]);
         // setActiveLanguage also optimistically updates the local cache.

@@ -648,7 +648,7 @@ export class PlaybackController implements TtsEngine {
                     return;
                 }
                 flightRecorder.record('APS', 'loadSectionBySectionId.guard', { reason: 'proceed' });
-                await this.loadSectionInternal(index, autoPlay, sectionTitle);
+                await this.loadSectionInternal(index, autoPlay, { sectionTitle, readerAsked: !autoPlay });
             }
         });
     }
@@ -1223,7 +1223,15 @@ export class PlaybackController implements TtsEngine {
         this.ctx.session.persistQueue(this.currentBookId, queue);
     }
 
-    private async loadSectionInternal(sectionIndex: number, autoPlay: boolean, sectionTitle?: string): Promise<boolean> {
+    /**
+     * @param request.readerAsked The reader is on this section and wants it
+     *   ready to play: name the section, but do not move the reader.
+     */
+    private async loadSectionInternal(
+        sectionIndex: number,
+        autoPlay: boolean,
+        { sectionTitle, readerAsked = false }: { sectionTitle?: string; readerAsked?: boolean } = {},
+    ): Promise<boolean> {
         if (!this.currentBookId || sectionIndex < 0 || sectionIndex >= this.playlist.length) return false;
 
         // Clear dragnet state on navigation to prevent capturing previous section context
@@ -1275,7 +1283,11 @@ export class PlaybackController implements TtsEngine {
 
             // Sync the Reader UI (CompassPill stays accurate during auto-advance).
             // The HOST write — the builder never touches UI ports.
-            this.ctx.readerUI.setCurrentSection(built.title, section.sectionId);
+            if (readerAsked) {
+                this.ctx.readerUI.setSectionTitle(built.title, section.sectionId);
+            } else {
+                this.ctx.readerUI.setCurrentSection(built.title, section.sectionId);
+            }
         } catch (e) {
             logger.error("Failed to load section content", e);
             newQueue = null;

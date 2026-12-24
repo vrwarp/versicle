@@ -1054,6 +1054,7 @@ export type EngineHostCommand =
     | { kind: 'showToast'; message: string; type?: ToastType }
     | { kind: 'addGenAILog'; entry: GenAILogEntry }
     | { kind: 'setCurrentSection'; title: string; sectionId: string }
+    | { kind: 'setSectionTitle'; title: string; sectionId: string }
     | { kind: 'saveReferenceStartCfi'; ... }
     | { kind: 'markAnalysisLoading'; ... }
     | { kind: 'markAnalysisError'; ... }

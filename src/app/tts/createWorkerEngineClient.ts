@@ -66,6 +66,9 @@ export function applyHostCommand(command: EngineHostCommand): void {
         case 'setCurrentSection':
             useReaderUIStore.getState().setCurrentSection(command.title, command.sectionId);
             break;
+        case 'setSectionTitle':
+            useReaderUIStore.getState().setSectionTitle(command.title, command.sectionId);
+            break;
         case 'saveReferenceStartCfi':
             contentAnalysisRepository.saveReferenceStartCfi(command.bookId, command.sectionId, command.cfi);
             break;

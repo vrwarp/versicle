@@ -88,6 +88,7 @@ export type EngineHostCommand =
     | { kind: 'showToast'; message: string; type?: ToastType }
     | { kind: 'addGenAILog'; entry: GenAILogEntry }
     | { kind: 'setCurrentSection'; title: string; sectionId: string }
+    | { kind: 'setSectionTitle'; title: string; sectionId: string }
     | { kind: 'saveReferenceStartCfi'; bookId: string; sectionId: string; cfi: string | undefined }
     | { kind: 'markAnalysisLoading'; bookId: string; sectionId: string }
     | { kind: 'markAnalysisError'; bookId: string; sectionId: string; error: string }
@@ -348,6 +349,8 @@ export class WorkerEngineContext implements EngineContext {
     readerUI = {
         setCurrentSection: (title: string, sectionId: string) =>
             this.post({ kind: 'setCurrentSection', title, sectionId }),
+        setSectionTitle: (title: string, sectionId: string) =>
+            this.post({ kind: 'setSectionTitle', title, sectionId }),
     };
 
     lexicon = {

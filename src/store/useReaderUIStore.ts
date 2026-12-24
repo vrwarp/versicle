@@ -51,6 +51,8 @@ interface ReaderUIState {
      * unchanged (TTS section updates carry none) and clears it otherwise.
      */
     setCurrentSection: (title: string | null, id: string | null, anchor?: string | null) => void;
+    /** Rename section `id`. Ignored once the reader is on another section. */
+    setSectionTitle: (title: string, id: string) => void;
     setCurrentBookId: (id: string | null) => void;
     setFollowingAudio: (following: boolean) => void;
     setPillVisible: (visible: boolean) => void;
@@ -95,6 +97,9 @@ export const useReaderUIStore = create<ReaderUIState>((set, get) => ({
             currentSectionAnchor:
                 anchor !== undefined ? anchor : id === state.currentSectionId ? state.currentSectionAnchor : null,
         })),
+    setSectionTitle: (title, id) => {
+        if (get().currentSectionId === id) set({ currentSectionTitle: title });
+    },
     setCurrentBookId: (id) => set({ currentBookId: id }),
     setFollowingAudio: (following) => set({ followingAudio: following }),
     setPillVisible: (visible) => {

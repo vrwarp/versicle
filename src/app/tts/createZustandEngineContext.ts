@@ -107,6 +107,8 @@ export function createZustandEngineContext(): EngineContext {
         readerUI: {
             setCurrentSection: (title, sectionId) =>
                 useReaderUIStore.getState().setCurrentSection(title, sectionId),
+            setSectionTitle: (title, sectionId) =>
+                useReaderUIStore.getState().setSectionTitle(title, sectionId),
         },
 
         lexicon: {
