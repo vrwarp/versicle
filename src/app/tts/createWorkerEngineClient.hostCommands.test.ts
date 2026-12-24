@@ -18,7 +18,7 @@ const { stores } = vi.hoisted(() => ({
         annotation: { add: vi.fn() },
         toast: { showToast: vi.fn() },
         genAI: { addLog: vi.fn() },
-        readerUI: { setCurrentSection: vi.fn() },
+        readerUI: { setCurrentSection: vi.fn(), setSectionTitle: vi.fn() },
     },
 }));
 
@@ -114,6 +114,13 @@ describe('applyHostCommand — worker writes land on the right store/repository'
             verify: () => expect(stores.readerUI.setCurrentSection).toHaveBeenCalledWith('Ch 1', 's1'),
         },
         {
+            command: { kind: 'setSectionTitle', title: 'Ch One', sectionId: 's1' },
+            verify: () => {
+                expect(stores.readerUI.setSectionTitle).toHaveBeenCalledWith('Ch One', 's1');
+                expect(stores.readerUI.setCurrentSection).not.toHaveBeenCalled();
+            },
+        },
+        {
             command: { kind: 'saveReferenceStartCfi', bookId: 'b1', sectionId: 's1', cfi: 'cfi(x)' },
             verify: () =>
                 expect(contentAnalysisRepository.saveReferenceStartCfi).toHaveBeenCalledWith('b1', 's1', 'cfi(x)'),
@@ -145,8 +152,8 @@ describe('applyHostCommand — worker writes land on the right store/repository'
         expect(covered).toEqual([
             'addAnnotation', 'addCompletedRange', 'addGenAILog', 'markAnalysisError',
             'markAnalysisLoading', 'saveReferenceStartCfi', 'saveTableAdaptations',
-            'setActiveLanguage', 'setCurrentSection', 'showToast', 'updatePlaybackPosition',
-            'updateTTSProgress',
+            'setActiveLanguage', 'setCurrentSection', 'setSectionTitle', 'showToast',
+            'updatePlaybackPosition', 'updateTTSProgress',
         ].sort());
     });
 });

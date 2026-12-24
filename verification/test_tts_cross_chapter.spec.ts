@@ -182,3 +182,54 @@ test("tts chapter navigation during playback", async ({ page }) => {
   await captureScreenshot(page, "chapter_navigation_playback");
   console.log("Chapter Navigation During Playback Test Passed!");
 });
+
+test("tts settles on the chapter picked last when two picks overlap", async ({ page }) => {
+  await resetApp(page);
+  await ensureLibraryWithBook(page);
+
+  // Open the book: the reader starts on the cover
+  await page.locator("[data-testid^='book-card-']").first().click();
+  await expect(page.getByTestId("reader-back-button")).toBeVisible();
+  const readerSection = () => page.evaluate(() => window.useReaderUIStore?.getState().currentSectionId ?? null);
+  await expect.poll(readerSection, { timeout: 10000 }).toBeTruthy();
+  const cover = await readerSection();
+
+  // Pick Chapter II
+  const hrefBeforeCh2 = await currentSectionHref(page);
+  await page.getByTestId("reader-toc-button").click();
+  await expect(page.getByTestId("reader-toc-sidebar")).toBeVisible();
+  await page.getByRole("button", { name: "Chapter II." }).first().click();
+  await waitForSectionChange(page, hrefBeforeCh2);
+  await waitForTtsQueueOnCurrentSection(page);
+  const chapter = await readerSection();
+  expect(chapter).not.toBe(cover);
+
+  // Back to the cover and on to Chapter II before the cover has loaded. Only
+  // a busy machine loads a section slowly enough for a click to do this, so
+  // the two moves are made here, one task apart: the app has asked for the
+  // cover by then, and its queue cannot be ready.
+  const moves = await page.evaluate(async ([from, to]) => {
+    const seen: (string | null)[] = [];
+    const store = window.useReaderUIStore!;
+    const stop = store.subscribe((state, previous) => {
+      if (state.currentSectionId !== previous.currentSectionId) seen.push(state.currentSectionId);
+    });
+    store.getState().setCurrentSection("Cover", from);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    store.getState().setCurrentSection("Chapter II.", to);
+    // Elapsed time is the scenario: nothing may move the reader from here on.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    stop();
+    return seen;
+  }, [cover, chapter]);
+  expect(moves).toEqual([cover, chapter]);
+
+  // Play starts Chapter II, not the cover, which has nothing to read
+  await page.getByTestId("reader-audio-button").click();
+  await expect(page.getByTestId("tts-panel")).toBeVisible();
+  await expect(page.getByTestId("tts-queue-item-0")).toContainText(/chapter ii\b/i);
+  await page.getByTestId("tts-play-pause-button").click();
+  await expect(page.getByTestId("tts-play-pause-button")).toHaveAttribute("aria-label", "Pause");
+  expect(await readerSection()).toBe(chapter);
+  await captureScreenshot(page, "tts_overlapping_chapter_picks");
+});

@@ -216,7 +216,15 @@ interface NotificationPort {
 
 /** Reader UI coordination (highlighting the active section as it plays). */
 interface ReaderUIPort {
+    /** Move the reader to a section: playback has gone there by itself or by a skip. */
     setCurrentSection(title: string, sectionId: string): void;
+    /**
+     * Name a section the READER asked to have loaded. It never moves the
+     * reader, which may be on another section by now: the reader has every
+     * section it moves to loaded, so moving it back would set off two loads
+     * that keep calling for each other.
+     */
+    setSectionTitle(title: string, sectionId: string): void;
 }
 
 /**

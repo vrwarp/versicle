@@ -168,6 +168,8 @@ describeEngineParity('in-process', async (): Promise<ParityHarness> => {
                     type: a.type as string,
                     text: a.text ?? '',
                 })),
+            readerMoves: () => ctx.sectionTitles.map((s) => s.sectionId),
+            readerNames: () => ctx.sectionNames.map((s) => s.sectionId),
             analysisFetchCount: (bookId, sectionId) =>
                 ctx.contentAnalysisFetchLog.filter((k) => k === `${bookId}/${sectionId}`).length,
             contentFetchCount: (bookId, sectionId) =>

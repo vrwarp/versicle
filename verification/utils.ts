@@ -80,11 +80,24 @@ export interface TtsPlaybackView {
   queue: readonly unknown[];
 }
 
+/** The part of the reader UI store that says which section the reader is on. */
+interface ReaderSectionView {
+  currentSectionId: string | null;
+  setCurrentSection(title: string | null, id: string | null): void;
+}
+
+interface ReaderSectionStore {
+  getState(): ReaderSectionView;
+  subscribe(listener: (state: ReaderSectionView, previous: ReaderSectionView) => void): () => void;
+}
+
 declare global {
   interface Window {
     __versicleTest?: VersicleTestApi;
     /** The real store, exposed by src/main.tsx for verification reads. */
     useTTSPlaybackStore?: { getState(): TtsPlaybackView };
+    /** The real store, exposed by src/main.tsx. */
+    useReaderUIStore?: ReaderSectionStore;
   }
 }
 

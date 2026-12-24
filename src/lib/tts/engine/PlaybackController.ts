@@ -20,6 +20,7 @@ import type {
     SnapshotListener,
     FlightRecorderExport,
 } from './TtsEngine';
+import { isAudiblePlayback } from './TtsEngine';
 import type { MediaPlatform, MediaPlatformFactory } from '../PlatformIntegration';
 import type { BackgroundAudioMode } from '../BackgroundAudio';
 import { flightRecorder } from '../TTSFlightRecorder';
@@ -641,14 +642,16 @@ export class PlaybackController implements TtsEngine {
             });
 
             if (index !== -1) {
-                // Optimization: If the section is already loaded (e.g. from restore) and we are not forcing playback,
-                // keep the current state (including current index/progress).
-                if (!autoPlay && this.stateManager.currentSectionIndex === index && this.stateManager.queue.length > 0) {
+                // Without autoplay this only gets a section ready for the next Play. There is nothing to do if
+                // it is already loaded (e.g. from restore: keep the current index/progress), or if audio started
+                // while the request waited behind a play or a skip. Loading it then would stop that audio.
+                const isLoaded = this.stateManager.currentSectionIndex === index && this.stateManager.queue.length > 0;
+                if (!autoPlay && (isLoaded || isAudiblePlayback(this.status))) {
                     flightRecorder.record('APS', 'loadSectionBySectionId.guard', { reason: 'bail' });
                     return;
                 }
                 flightRecorder.record('APS', 'loadSectionBySectionId.guard', { reason: 'proceed' });
-                await this.loadSectionInternal(index, autoPlay, sectionTitle);
+                await this.loadSectionInternal(index, autoPlay, { sectionTitle, readerAsked: !autoPlay });
             }
         });
     }
@@ -1223,7 +1226,15 @@ export class PlaybackController implements TtsEngine {
         this.ctx.session.persistQueue(this.currentBookId, queue);
     }
 
-    private async loadSectionInternal(sectionIndex: number, autoPlay: boolean, sectionTitle?: string): Promise<boolean> {
+    /**
+     * @param request.readerAsked The reader is on this section and wants it
+     *   ready to play: name the section, but do not move the reader.
+     */
+    private async loadSectionInternal(
+        sectionIndex: number,
+        autoPlay: boolean,
+        { sectionTitle, readerAsked = false }: { sectionTitle?: string; readerAsked?: boolean } = {},
+    ): Promise<boolean> {
         if (!this.currentBookId || sectionIndex < 0 || sectionIndex >= this.playlist.length) return false;
 
         // Clear dragnet state on navigation to prevent capturing previous section context
@@ -1275,7 +1286,11 @@ export class PlaybackController implements TtsEngine {
 
             // Sync the Reader UI (CompassPill stays accurate during auto-advance).
             // The HOST write — the builder never touches UI ports.
-            this.ctx.readerUI.setCurrentSection(built.title, section.sectionId);
+            if (readerAsked) {
+                this.ctx.readerUI.setSectionTitle(built.title, section.sectionId);
+            } else {
+                this.ctx.readerUI.setCurrentSection(built.title, section.sectionId);
+            }
         } catch (e) {
             logger.error("Failed to load section content", e);
             newQueue = null;
