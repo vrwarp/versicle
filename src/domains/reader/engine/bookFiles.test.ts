@@ -219,4 +219,19 @@ describe('tolerateBadFiles', () => {
     const blank = await open({ '1.xhtml': page(''), '2.xhtml': page('', ''), '3.xhtml': page('', '') });
     expect(() => requireReadablePages(blank.book)).not.toThrow();
   });
+
+  it('regression: entries without a manifest item are not pages, and a book of nothing else is refused', async () => {
+    expect(() => requireReadablePages({ spine: { spineItems: [{}, {}] } })).toThrow(expect.objectContaining({ code: 'INGEST_INVALID_FILE' }));
+
+    const open = async (entries: Record<string, BlobPart>, pages: string[]) => {
+      const book = openZip(entries, pages);
+      for (const url of pages) await read(book, url);
+      (book as unknown as { spine: { spineItems: { url?: string }[] } }).spine.spineItems.unshift({});
+      return book;
+    };
+    const sound = page('<title>t</title>', '<p>Sound.</p>');
+    expect(requireReadablePages(await open({ '1.xhtml': sound }, ['/1.xhtml', '/2.xhtml']))).toBeUndefined();
+    const lost = await open({}, ['/1.xhtml', '/2.xhtml']);
+    expect(() => requireReadablePages(lost)).toThrow(expect.objectContaining({ code: 'INGEST_INVALID_FILE' }));
+  });
 });

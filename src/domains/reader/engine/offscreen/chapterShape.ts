@@ -9,18 +9,23 @@
  */
 
 import { findHeading, type ChapterHeading } from '@lib/epub/structure/headings';
+import { oncePerFile } from '@lib/epub/structure/readingOrder';
 import { collectTextBlocks, computedStyleReader } from '@lib/epub/structure/textBlocks';
 
 /** The subset of an epub.js spine item this pipeline reads. */
 export interface SpineItemLike {
   href: string;
+  linear?: boolean;
 }
 
 /**
  * epub.js exposes the spine either as an `each` walker or as a plain
- * `items` array depending on version and book. Normalize to an array.
+ * `items` array depending on version and book. Normalize to an array with
+ * one entry per file: a chapter's stored rows are keyed by its file, so a
+ * file listed twice, or two entries that name no file, would make the whole
+ * book fail to save.
  */
-export function collectSpineItems<T = SpineItemLike>(spine: unknown): T[] {
+export function collectSpineItems<T extends Partial<SpineItemLike> = SpineItemLike>(spine: unknown): T[] {
   const items: T[] = [];
   const candidate = spine as
     | { each?: (cb: (item: T) => void) => void; items?: T[] }
@@ -33,7 +38,7 @@ export function collectSpineItems<T = SpineItemLike>(spine: unknown): T[] {
   } else if (candidate.items) {
     items.push(...candidate.items);
   }
-  return items;
+  return oncePerFile(items);
 }
 
 /**

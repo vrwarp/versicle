@@ -12,6 +12,7 @@
  */
 import type { ArchivePort } from '@lib/epub/structure/bookStructure';
 import { entryFinder, safeDecode } from '@lib/epub/structure/paths';
+import { oncePerFile, type ReadingOrderEntry } from '@lib/epub/structure/readingOrder';
 import { CancellationError } from '@lib/cancellable-task-runner';
 import { AppError } from '~types/errors';
 
@@ -33,6 +34,13 @@ interface NavigationPaths {
   ncxPath?: string;
 }
 
+/** epub.js's reading order, and the lookups from a file or an entry's id to a position in it. */
+interface SpineLike {
+  spineItems?: (ReadingOrderEntry & { index: number; idref?: string })[];
+  spineByHref?: Record<string, number>;
+  spineById?: Record<string, number>;
+}
+
 /** The opening half of an epub.js Book. Optional members are absent on test doubles. */
 interface OpeningBook {
   ready: Promise<unknown>;
@@ -41,6 +49,7 @@ interface OpeningBook {
   archive?: Pick<EpubJsArchiveLike, 'getText'>;
   resolve?(path: string): string;
   loadNavigation?(packaging: NavigationPaths): Promise<unknown>;
+  spine?: SpineLike;
   on?(event: 'openFailed', listener: (cause: unknown) => void): void;
   destroy(): void;
 }
@@ -94,13 +103,40 @@ function tolerateMissingNavigation(book: OpeningBook): void {
 }
 
 /**
+ * Make epub.js pass over entries of its reading order that name no file, and
+ * the extra entries of a file listed more than once, and look the file up at
+ * the entry that stays.
+ *
+ * The extra entries keep their place: positions in the book (CFIs) count
+ * them, so removing one would shift every position after it.
+ */
+function passOverSurplusEntries({ spine }: OpeningBook): void {
+  if (!spine?.spineItems) return;
+  const { spineItems, spineByHref = {}, spineById = {} } = spine;
+  const kept = oncePerFile(spineItems);
+  if (kept.length === 0 || kept.length === spineItems.length) return;
+  const keptFor = new Map(kept.map((section) => [section.href, section]));
+  for (const section of spineItems) {
+    const stays = keptFor.get(section.href);
+    if (stays === section) continue;
+    section.linear = false;
+    if (!section.href || !stays) continue;
+    for (const spelling of [section.href, safeDecode(section.href), encodeURI(section.href)]) {
+      spineByHref[spelling] = stays.index;
+    }
+    if (section.idref) spineById[section.idref] = stays.index;
+  }
+}
+
+/**
  * Wait until a freshly constructed epub.js Book is ready, or throw.
  *
  * `book.ready` alone never rejects: epub.js reports a missing container or
  * package only through its `openFailed` event, and swallows other failures
  * altogether. Left alone, one such file blocks the import queue, or leaves
  * the reader loading, for good. A book without its navigation document is
- * still a book, and opens without one.
+ * still a book, and opens without one. A chapter listed twice in the reading
+ * order is read once, and an entry for a missing chapter is passed over.
  *
  * Call it before anything else is awaited, or the failure event is missed.
  */
@@ -121,6 +157,7 @@ export async function whenBookReady(book: unknown, options: { signal?: AbortSign
     await within(Promise.race([opening.ready, failed]), OPEN_TIMEOUT_MS, () => {
       throw unreadable('it took too long to read.');
     });
+    passOverSurplusEntries(opening);
   } finally {
     if (onAbort) signal?.removeEventListener('abort', onAbort);
   }

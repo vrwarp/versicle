@@ -36,6 +36,12 @@ describe('resolveTocHref', () => {
     expect(resolveTocHref('a/X.XHTML', { index: ambiguous, order: 'raw' })).toBeNull();
   });
 
+  it('regression: a file named by two manifest items is still one file', () => {
+    const twice = new PackageIndex(model(['b%20c.xhtml', 'd.xhtml'], ['b%20c.xhtml']));
+    expect(resolveTocHref('b c.xhtml', { index: twice, order: 'raw' })).toBe('b%20c.xhtml');
+    expect(resolveTocHref('B%20C.xhtml#x', { index: twice, order: 'raw' })).toBe('b%20c.xhtml#x');
+  });
+
   it('T4: accepts ./, zip-root and OPF-folder-prefixed spellings', () => {
     expect(resolveTocHref('./CH1.xhtml', raw)).toBe('Text/CH1.xhtml');
     expect(resolveTocHref('/OEBPS/Text/CH1.xhtml', raw)).toBe('Text/CH1.xhtml');

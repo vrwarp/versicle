@@ -224,3 +224,35 @@ test('malformed EPUB: a book zipped with its folder, without its nav document an
   await utils.waitForSectionChange(page, before);
   expect(await utils.currentSectionHref(page)).toBe('Text/c2.xhtml');
 });
+
+test('malformed EPUB: a book that lists a chapter twice and missing ones imports, and reads through once', async ({ page }) => {
+  const zip = await JSZip.loadAsync(fs.readFileSync(fixture('no-cover-lookalikes')));
+  const opf = await zip.file('OEBPS/content.opf')!.async('string');
+  zip.file('OEBPS/content.opf', opf.replace('<itemref idref="c1"/>', '<itemref idref="gone"/><itemref idref="c1"/><itemref idref="c1"/><itemref idref="lost"/>'));
+
+  await utils.resetApp(page);
+  await page.getByTestId('hidden-file-input').setInputFiles({
+    name: 'chapter-twice.epub',
+    mimeType: 'application/epub+zip',
+    buffer: await zip.generateAsync({ type: 'nodebuffer' }),
+  });
+  const card = page.locator("[data-testid^='book-card-']").filter({ hasText: 'Coverless' }).first();
+  await expect(card).toBeVisible({ timeout: 30000 });
+  await card.click();
+  await utils.waitForReaderReady(page);
+
+  // Turn pages from the start until the book ends, noting each chapter met.
+  const read: (string | null)[] = [await utils.currentSectionHref(page)];
+  while (read[read.length - 1] !== 'Text/more.xhtml' && read.length < 10) {
+    const before = await utils.currentCfi(page);
+    const href = read[read.length - 1];
+    await page.keyboard.press('ArrowRight');
+    await utils.waitForCfiChange(page, before);
+    const now = await utils.currentSectionHref(page);
+    // The spine position tells apart entries of one file, and ones without any.
+    const spineStep = (cfi: string | null) => cfi?.match(/^epubcfi\(\/6\/(\d+)/)?.[1];
+    if (now !== href || spineStep(await utils.currentCfi(page)) !== spineStep(before)) read.push(now);
+  }
+  expect(read).toEqual(['Text/c0.xhtml', 'Text/02-title.xhtml', 'Text/c1.xhtml', 'Text/c2.xhtml', 'Text/more.xhtml']);
+  await utils.captureScreenshot(page, 'malformed_10_chapter_listed_twice');
+});

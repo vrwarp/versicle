@@ -121,14 +121,18 @@ function decodeText(bytes: Uint8Array): string {
 /** Pages shown blank, per book: 'lost' ones are missing or damaged, 'scrambled' ones encrypted. */
 const blankPages = new WeakMap<object, Map<string, 'lost' | 'scrambled'>>();
 
-/** Throws when what the import has read is not the book: every page is blank, or most of them are encrypted. */
+/**
+ * Throws when what the import has read is not the book: every page is blank or
+ * missing from the manifest, or most of them are encrypted.
+ */
 export function requireReadablePages(book: unknown): void {
   const blank = [...(blankPages.get(book as object)?.values() ?? [])];
-  const total = new Set((book as BookLike | undefined)?.spine?.spineItems?.map(({ url }) => url)).size;
+  const entries = (book as BookLike | undefined)?.spine?.spineItems ?? [];
+  const total = new Set(entries.flatMap(({ url }) => url ?? [])).size;
   if (blank.filter((state) => state === 'scrambled').length > total / 2) {
     throw new AppError('This book is copy-protected: its pages are encrypted.', { code: 'INGEST_PROTECTED_FILE' });
   }
-  if (blank.length > 0 && blank.length >= total) {
+  if ((entries.length > 0 && total === 0) || (blank.length > 0 && blank.length >= total)) {
     throw new AppError('This file could not be opened as an EPUB: its pages are missing or damaged.', { code: 'INGEST_INVALID_FILE' });
   }
 }
