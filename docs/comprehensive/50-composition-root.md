@@ -365,7 +365,7 @@ values and break reactivity.
 commands the worker engine sends back to the main thread. The worker cannot
 call Zustand directly (worker-purity rule), so the engine emits typed
 `EngineHostCommand` values that the main thread dispatches via a large switch
-statement covering 12 command kinds:
+statement covering 13 command kinds:
 
 ```typescript
 export function applyHostCommand(command: EngineHostCommand): void {

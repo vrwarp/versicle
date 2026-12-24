@@ -537,7 +537,8 @@ describe('PlaybackController', () => {
             const moveTo = (title: string, sectionId: string) => {
                 const moved = sectionId !== reader.sectionId;
                 Object.assign(reader, { title, sectionId });
-                if (!moved || reader.requested.length >= REQUEST_LIMIT) return;
+                const audible = ['playing', 'loading'].includes(svc.snapshot().status);
+                if (!moved || audible || reader.requested.length >= REQUEST_LIMIT) return;
                 reader.requested.push(sectionId);
                 void svc.loadSectionBySectionId(sectionId, false, title);
             };
@@ -619,6 +620,35 @@ describe('PlaybackController', () => {
             await settle();
             expect(reader).toMatchObject({ sectionId: 'two', title: 'Spine two' });
             expect(backend.played.map((p) => p.text)).toEqual(['Text of three.', 'Text of two.']);
+        });
+
+        it('plays the last of several quick skips made while paused', async () => {
+            const { svc, reader, moveTo, settle } = await openInReader();
+            moveTo('One', 'one');
+            await svc.play();
+            await svc.pause();
+            // The first skip moves the reader before its audio starts, so the
+            // reader asks for that section behind the second skip.
+            void svc.skipToNextSection();
+            void svc.skipToNextSection();
+            await settle();
+
+            expect(reader.requested).toEqual(['one', 'two']);
+            expect(reader.sectionId).toBe('three');
+            expect(svc.getQueue().map((item) => item.text)).toEqual(['Text of three.']);
+            expect(svc.snapshot().status).toBe('loading');
+        });
+
+        it('leaves audio alone that started before the request got its turn', async () => {
+            const { svc, backend, reader, moveTo, settle } = await openInReader();
+            moveTo('One', 'one');
+            void svc.play();
+            moveTo('Two', 'two');
+            await settle();
+
+            expect(reader.requested).toEqual(['one', 'two']);
+            expect(backend.played.map((p) => p.text)).toEqual(['Text of one.']);
+            expect(svc.snapshot().status).toBe('loading');
         });
 
         it('takes the reader along when rewinding past the start of a section', async () => {

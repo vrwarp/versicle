@@ -792,7 +792,7 @@ export function applyHostCommand(command: EngineHostCommand): void {
         case 'showToast':
             useToastStore.getState().showToast(command.message, command.type);
             break;
-        // ... 8 more cases
+        // ... 9 more cases
     }
 }
 ```
