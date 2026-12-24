@@ -12,6 +12,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Contents, Rendition } from 'epubjs';
 import {
+  applyNeutralPresentation,
   applyReaderTheme,
   injectContentExtras,
   registerBaseThemes,
@@ -74,6 +75,24 @@ const makeRendition = (
     getContents: () => contents,
   } as unknown as Rendition;
   return { rendition, themes, flows, displayed, contents };
+};
+
+/** The line-height rule `applyReaderTheme` published: on which elements, and what. */
+const publishedLineHeightRule = (r: RenditionSpy): { selectors: string[]; value: string } => {
+  for (const rules of r.themes.defaults) {
+    if (typeof rules !== 'object' || rules === null) continue;
+    for (const [selector, declarations] of Object.entries(
+      rules as Record<string, Record<string, string>>
+    )) {
+      if (declarations && 'line-height' in declarations) {
+        return {
+          selectors: selector.split(',').map((one) => one.trim()),
+          value: declarations['line-height'],
+        };
+      }
+    }
+  }
+  throw new Error('applyReaderTheme published no line-height rule');
 };
 
 /**
@@ -195,14 +214,13 @@ describe('applyReaderTheme — what reaches epub.js', () => {
     expect(rules.a).toEqual({ color: '#abcdef !important' });
   });
 
-  it('pushes the font size as a percentage and the NORMALIZED family', () => {
+  it('pushes the NORMALIZED font family', () => {
     const r = makeRendition();
 
     applyReaderTheme(r.rendition, spec({ fontSize: 125, fontFamily: 'PT Sans Narrow' }), {
       flowModeChanged: false,
     });
 
-    expect(r.themes.fontSizes).toEqual(['125%']);
     expect(r.themes.fonts).toEqual(['Versicle Sans Narrow']);
   });
 
@@ -211,11 +229,9 @@ describe('applyReaderTheme — what reaches epub.js', () => {
 
     applyReaderTheme(r.rendition, spec({ lineHeight: 1.75 }), { flowModeChanged: false });
 
-    const lineHeightRules = r.themes.defaults.find(
-      (d) => typeof d === 'object' && d !== null && 'p' in (d as object)
-    ) as { p: Record<string, string>; body: Record<string, string> };
-    expect(lineHeightRules.p['line-height']).toBe('1.75 !important');
-    expect(lineHeightRules.body['line-height']).toBe(lineHeightRules.p['line-height']);
+    const rule = publishedLineHeightRule(r);
+    expect(rule.value).toBe('1.75 !important');
+    expect(rule.selectors).toEqual(expect.arrayContaining(['p', 'body']));
   });
 
   it('does NOT reflow when only colours or typography changed (D5)', () => {
@@ -285,6 +301,221 @@ describe('applyReaderTheme — what reaches epub.js', () => {
   });
 });
 
+/**
+ * The size preference used to reach the page twice: once as the root scale
+ * in the forced styles, and again through `themes.fontSize()`, which writes
+ * an inline `font-size` on <body>. Text inheriting from body got both (120%
+ * rendered at 144%), text the rem rewrite had touched got one (120%), and
+ * the inline style also overrode the book's own body size — which the base
+ * measurement had counted.
+ */
+describe('regression: the root scale is the only font-size lever', () => {
+  it('never pushes the size through themes.fontSize()', () => {
+    const r = makeRendition();
+
+    applyReaderTheme(r.rendition, spec({ fontSize: 125 }), { flowModeChanged: false });
+
+    expect(r.themes.fontSizes).toEqual([]);
+  });
+
+  it('carries the whole preference in the root rule of the forced styles', () => {
+    const contents = makeContents();
+    const r = makeRendition({ contents: [contents] });
+
+    applyReaderTheme(r.rendition, spec({ fontSize: 125, baseFontSize: 20 }), {
+      flowModeChanged: false,
+    });
+
+    const sheet = (contents.document.getElementById('force-theme-style') as HTMLStyleElement).sheet;
+    const root = [...(sheet?.cssRules ?? [])].find(
+      (rule) => (rule as CSSStyleRule).selectorText === 'html'
+    ) as CSSStyleRule;
+    // 125% of the 16px target over a 20px book.
+    expect(root.style.getPropertyValue('font-size')).toBe('100%');
+    expect(root.style.getPropertyPriority('font-size')).toBe('important');
+  });
+
+  it('leaves no inline font-size on the section body', () => {
+    const contents = makeContents();
+    const r = makeRendition({ contents: [contents] });
+
+    applyReaderTheme(r.rendition, spec({ fontSize: 150 }), { flowModeChanged: false });
+
+    expect(contents.document.body.style.fontSize).toBe('');
+  });
+});
+
+/**
+ * The import pass measures a book's base font size in this state, so it has
+ * to be the reader's own handling of book CSS and nothing else.
+ */
+describe('applyNeutralPresentation — the state the base size is measured in', () => {
+  const rootRule = (doc: Document): CSSStyleRule => {
+    const sheet = (doc.getElementById('force-theme-style') as HTMLStyleElement).sheet;
+    return sheet?.cssRules[0] as CSSStyleRule;
+  };
+
+  it('pins the root at 100% over whatever root size the book declares', () => {
+    const { document: doc } = makeContents('<style>html { font-size: 62.5%; }</style><p>x</p>');
+
+    applyNeutralPresentation(doc);
+
+    const rule = rootRule(doc);
+    expect(rule.selectorText).toBe('html');
+    expect(rule.style.getPropertyValue('font-size')).toBe('100%');
+    expect(rule.style.getPropertyPriority('font-size')).toBe('important');
+  });
+
+  it('applies the SAME absolute→rem rewrite the reader does, sheet and inline', () => {
+    const html =
+      '<style>p { font-size: 12pt; line-height: 18pt; }</style>' +
+      '<p id="t" style="font-size: 20px">x</p>';
+    const measured = makeContents(html).document;
+    const displayed = makeContents(html);
+
+    applyNeutralPresentation(measured);
+    injectContentExtras(displayed, { viewMode: 'paginated', reapplyForcedStyles: () => undefined });
+
+    const ruleOf = (doc: Document) => (doc.styleSheets[0].cssRules[0] as CSSStyleRule).style;
+    expect(ruleOf(measured).fontSize).toBe('1rem');
+    expect(ruleOf(measured).fontSize).toBe(ruleOf(displayed.document).fontSize);
+    expect(ruleOf(measured).lineHeight).toBe(ruleOf(displayed.document).lineHeight);
+    expect((measured.getElementById('t') as HTMLElement).style.fontSize).toBe('1.25rem');
+    expect((measured.getElementById('t') as HTMLElement).style.fontSize).toBe(
+      (displayed.document.getElementById('t') as HTMLElement).style.fontSize
+    );
+  });
+
+  it('injects the scale under the id the reader re-uses, so the two cannot coexist', () => {
+    const contents = makeContents();
+    const r = makeRendition({ contents: [contents] });
+
+    applyNeutralPresentation(contents.document);
+    applyReaderTheme(r.rendition, spec({ fontSize: 130 }), { flowModeChanged: false });
+
+    expect(contents.document.querySelectorAll('#force-theme-style')).toHaveLength(1);
+    expect(rootRule(contents.document).style.getPropertyValue('font-size')).toBe('130%');
+  });
+
+  it('adds nothing the reader would not: no static styles, no spacer', () => {
+    const { document: doc } = makeContents();
+
+    applyNeutralPresentation(doc);
+
+    expect(doc.getElementById('reader-static-styles')).toBeNull();
+    expect(doc.getElementById('reader-bottom-spacer')).toBeNull();
+  });
+});
+
+/**
+ * The published line height used to be the preference times `1.35 / the
+ * book's own leading ratio` — as though it scaled the book's leading. It is
+ * published `!important`, so it REPLACES that leading, and the factor was
+ * simply the difference between books, upside down: measured in the real
+ * app at one 1.8 setting, a book set on generous 28px lines rendered at
+ * 1.48 and a book with no leading declared at 2.43.
+ */
+describe('regression: the line-height preference is what the page gets', () => {
+  const publishedLineHeight = (over: Partial<ReaderThemeSpec>): string => {
+    const r = makeRendition();
+    applyReaderTheme(r.rendition, spec(over), { flowModeChanged: false });
+    return publishedLineHeightRule(r).value;
+  };
+
+  it.each([12, 16, 20, 25.6])('is the same for a %spx book as for any other', (baseFontSize) => {
+    expect(publishedLineHeight({ lineHeight: 1.8, baseFontSize })).toBe('1.8 !important');
+  });
+
+  it('agrees with the forced-font block, which always published it as-is', () => {
+    const contents = makeContents();
+    const r = makeRendition({ contents: [contents] });
+
+    applyReaderTheme(r.rendition, spec({ lineHeight: 1.6, shouldForceFont: true, baseFontSize: 20 }), {
+      flowModeChanged: false,
+    });
+
+    const published = publishedLineHeightRule(r).value;
+    const sheet = (contents.document.getElementById('force-theme-style') as HTMLStyleElement).sheet;
+    const forced = [...(sheet?.cssRules ?? [])]
+      .map((rule) => (rule as CSSStyleRule).style.getPropertyValue('line-height'))
+      .find(Boolean);
+    expect(published).toBe('1.6 !important');
+    expect(forced).toBe('1.6');
+  });
+
+  it('still lifts a tight preference to the pinyin floor', () => {
+    expect(publishedLineHeight({ lineHeight: 1.2, showPinyin: true })).toBe('1.8 !important');
+  });
+});
+
+/**
+ * The preference used to be published on `p` and `body` only, so any other
+ * element the book had given its own leading kept it: a bulleted list sat at
+ * the book's 1.2 between paragraphs at the dial's 1.5, an index at 1.4, and
+ * a book whose paragraphs are `<div>`s ignored the dial altogether. Pinyin's
+ * floor went the same way, and that one is room the annotation needs.
+ *
+ * The cascade itself is pinned in the real reader by
+ * verification/test_journey_font_normalization.spec.ts; these pin WHICH
+ * elements are claimed, because the exclusions matter as much.
+ */
+describe('regression: the line-height preference reaches every block of running text', () => {
+  const selectorsFor = (over: Partial<ReaderThemeSpec> = {}): string[] => {
+    const r = makeRendition();
+    applyReaderTheme(r.rendition, spec(over), { flowModeChanged: false });
+    return publishedLineHeightRule(r).selectors;
+  };
+
+  it.each(['p', 'div', 'li', 'dd', 'dt', 'blockquote', 'td', 'th'])(
+    'claims <%s>, whatever leading the book gave it',
+    (tag) => {
+      expect(selectorsFor()).toContain(tag);
+    }
+  );
+
+  it('still claims body, which everything else inherits from', () => {
+    expect(selectorsFor()).toContain('body');
+  });
+
+  it.each(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'])(
+    'leaves the heading <%s> on the leading the book chose',
+    (tag) => {
+      expect(selectorsFor()).not.toContain(tag);
+    }
+  );
+
+  /*
+   * Books zero the line height of superscripts and note references so they
+   * cannot push lines apart, and size drop caps and floated chapter numerals
+   * with it. All of those are inline elements; claiming them undoes it.
+   */
+  it.each(['span', 'a', 'sup', 'sub', 'em', 'i', 'b', 'small'])(
+    'leaves the inline <%s> alone',
+    (tag) => {
+      expect(selectorsFor()).not.toContain(tag);
+    }
+  );
+
+  it('is a list of tags — never the universal selector', () => {
+    const selectors = selectorsFor();
+
+    expect(selectors.some((one) => one.includes('*'))).toBe(false);
+    expect(selectors.every((one) => /^[a-z]+$/.test(one))).toBe(true);
+  });
+
+  it('claims the same elements when pinyin lifts the value to its floor', () => {
+    const r = makeRendition();
+
+    applyReaderTheme(r.rendition, spec({ lineHeight: 1.2, showPinyin: true }), {
+      flowModeChanged: false,
+    });
+
+    const rule = publishedLineHeightRule(r);
+    expect(rule.value).toBe('1.8 !important');
+    expect(rule.selectors).toEqual(selectorsFor());
+  });
+});
+
 describe('injectContentExtras — per-section normalization', () => {
   const reapply = () => undefined;
 
@@ -298,14 +529,14 @@ describe('injectContentExtras — per-section normalization', () => {
   });
 
   it('rewrites absolute INLINE font sizes and line heights to rem', () => {
-    // 1px = 0.046875rem → 24px = 1.125rem, 32px = 1.5rem.
+    // 1px = 1/16rem → 24px = 1.5rem, 32px = 2rem.
     const contents = makeContents('<p id="t" style="font-size: 24px; line-height: 32px">x</p>');
 
     injectContentExtras(contents, { viewMode: 'paginated', reapplyForcedStyles: reapply });
 
     const el = contents.document.getElementById('t') as HTMLElement;
-    expect(el.style.fontSize).toBe('1.125rem');
-    expect(el.style.lineHeight).toBe('1.5rem');
+    expect(el.style.fontSize).toBe('1.5rem');
+    expect(el.style.lineHeight).toBe('2rem');
   });
 
   it('leaves a relative inline unit alone', () => {
@@ -322,8 +553,8 @@ describe('injectContentExtras — per-section normalization', () => {
     injectContentExtras(contents, { viewMode: 'paginated', reapplyForcedStyles: reapply });
 
     const rule = (contents.document.styleSheets[0].cssRules[0] as CSSStyleRule).style;
-    expect(rule.fontSize).toBe('1.5rem');
-    expect(rule.lineHeight).toBe('2.25rem');
+    expect(rule.fontSize).toBe('2rem');
+    expect(rule.lineHeight).toBe('3rem');
   });
 
   it('descends into grouped rules (media queries)', () => {
@@ -334,7 +565,7 @@ describe('injectContentExtras — per-section normalization', () => {
     injectContentExtras(contents, { viewMode: 'paginated', reapplyForcedStyles: reapply });
 
     const media = contents.document.styleSheets[0].cssRules[0] as CSSMediaRule;
-    expect((media.cssRules[0] as CSSStyleRule).style.fontSize).toBe('1.5rem');
+    expect((media.cssRules[0] as CSSStyleRule).style.fontSize).toBe('2rem');
   });
 
   it('re-applies the forced styles for the newly loaded section', () => {
@@ -418,7 +649,7 @@ describe('injectContentExtras — per-section normalization', () => {
       expect(writes).toEqual([]);
       // …while the section's own inline style right beside it IS rewritten.
       expect((contents.document.querySelector('p[style]') as HTMLElement).style.fontSize).toBe(
-        '1.5rem'
+        '2rem'
       );
     }
   );
@@ -429,7 +660,7 @@ describe('injectContentExtras — per-section normalization', () => {
 
     injectContentExtras(contents, { viewMode: 'paginated', reapplyForcedStyles: reapply });
 
-    expect(writes).toEqual(['1.5rem']);
+    expect(writes).toEqual(['2rem']);
   });
 
   it('rewrites a publisher sheet that has no owner element at all', () => {
@@ -438,7 +669,7 @@ describe('injectContentExtras — per-section normalization', () => {
     injectContentExtras(contents, { viewMode: 'paginated', reapplyForcedStyles: reapply });
 
     expect((contents.document.styleSheets[0].cssRules[0] as CSSStyleRule).style.fontSize).toBe(
-      '1.5rem'
+      '2rem'
     );
   });
 });

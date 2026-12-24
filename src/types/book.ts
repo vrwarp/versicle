@@ -80,9 +80,17 @@ export interface StaticBookManifest {
   perceptualPalette?: PerceptualPalette;
   /** Raw dc:language from EPUB OPF metadata. Used as default for UserInventoryItem.language. */
   language?: string;
-  /** The calculated base font size of the book in pixels. */
+  /**
+   * The size of the book's body text: CSS px at a 16px root, measured at
+   * import in the reader's neutral presentation (`styleSampling.ts`). The
+   * reader scales the book by `16 / baseFontSize`.
+   */
   baseFontSize?: number;
-  /** The calculated base line height of the book in pixels. */
+  /**
+   * The line height the book's body text is set on, in the same units as
+   * {@link baseFontSize}. Informational: the reader applies the line-height
+   * preference as-is and does not normalize it against the book.
+   */
   baseLineHeight?: number;
   /**
    * How often the book's text cites scripture — what the Bible lexicon's
@@ -209,9 +217,17 @@ interface BookSource {
    * Used to trigger reprocessing when the pipeline is updated.
    */
   version?: number;
-  /** The calculated base font size of the book in pixels. */
+  /**
+   * The size of the book's body text: CSS px at a 16px root, measured at
+   * import in the reader's neutral presentation (`styleSampling.ts`). The
+   * reader scales the book by `16 / baseFontSize`.
+   */
   baseFontSize?: number;
-  /** The calculated base line height of the book in pixels. */
+  /**
+   * The line height the book's body text is set on, in the same units as
+   * {@link baseFontSize}. Informational: the reader applies the line-height
+   * preference as-is and does not normalize it against the book.
+   */
   baseLineHeight?: number;
 }
 

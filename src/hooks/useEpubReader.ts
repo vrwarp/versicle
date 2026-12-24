@@ -175,18 +175,14 @@ export function useEpubReader(
   // of the host (the whole reader tree). The app passes a live library
   // projection whose identity moves on every progress write, so committing
   // each one would double-render every page turn. The hook consumes the
-  // metadata STATE for exactly two fields — the theme spec's
-  // baseFontSize/baseLineHeight (everything else is read through
-  // `optionsRef` at load time) — so only a change to those needs a commit.
+  // metadata STATE for exactly one field — the theme spec's baseFontSize
+  // (everything else is read through `optionsRef` at load time) — so only a
+  // change to it needs a commit.
   useEffect(() => {
     const next = options.metadata;
     if (!next) return;
     setMetadata((prev) => {
-      if (
-        prev &&
-        prev.baseFontSize === next.baseFontSize &&
-        prev.baseLineHeight === next.baseLineHeight
-      ) {
+      if (prev && prev.baseFontSize === next.baseFontSize) {
         return prev;
       }
       return next;
@@ -522,7 +518,6 @@ export function useEpubReader(
       shouldForceFont: options.shouldForceFont,
       showPinyin,
       baseFontSize: metadata?.baseFontSize,
-      baseLineHeight: metadata?.baseLineHeight,
     };
 
     // First run after a (re)load is never a mode change: renderTo received
@@ -561,7 +556,6 @@ export function useEpubReader(
     options.shouldForceFont,
     options.initialLocation,
     metadata?.baseFontSize,
-    metadata?.baseLineHeight,
     // showPinyin is a ReaderThemeSpec input (line-height floor).
     // forceTraditionalChinese / pinyinSize deliberately are NOT deps: neither
     // feeds the spec, so listing them would re-apply the whole theme (iframe
