@@ -82,3 +82,35 @@ export function resolveRelative(baseFile: string, href: string): string {
 export function canonicalKey(path: string): string {
   return normalizePath(safeDecode(splitFragment(path)[0]).normalize('NFC')).toLowerCase();
 }
+
+/**
+ * Finds the archive entry a package path means. Zips made on another system
+ * than the package may spell a name in another case, with composed or
+ * decomposed accents, or with the percent escapes of the URL.
+ */
+export function entryFinder(names: readonly string[]): (path: string) => string | undefined {
+  const exact = new Set(names);
+  let byKey: Map<string, string | null> | undefined;
+  return (path) => {
+    for (const name of [path, safeDecode(path)]) if (exact.has(name)) return name;
+    if (!byKey) {
+      byKey = new Map();
+      for (const name of names) {
+        const key = canonicalKey(name);
+        byKey.set(key, byKey.has(key) ? null : name);
+      }
+    }
+    return byKey.get(canonicalKey(path)) ?? undefined;
+  };
+}
+
+/**
+ * True when `href`, written in `section`, stays inside it: "#n1", or its own
+ * file name. Folders are not compared, as the two rarely share a base.
+ */
+export function linksWithinSection(href: string | undefined, section: string): boolean {
+  if (!href) return false;
+  const hash = href.indexOf('#');
+  if (hash < 0) return false;
+  return hash === 0 || safeDecode(basename(href.slice(0, hash))) === safeDecode(basename(section));
+}

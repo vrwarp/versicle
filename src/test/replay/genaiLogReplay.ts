@@ -22,7 +22,8 @@ import {
   type ReferenceDetectionNode,
 } from '@domains/google/genai/features/referenceDetection';
 import { parseQuotaSignals } from '@domains/google/genai/quotaSignals';
-import { LEADING_MARKER_MIN_POSITION, MAX_GROUPS_FOR_DETERMINISTIC_ONLY } from '@lib/tts/ReferenceSectionDetector';
+import { MAX_GROUPS_FOR_DETERMINISTIC_ONLY } from '@lib/tts/ReferenceSectionDetector';
+import { LINKED_RUN_MIN_POSITION } from '@lib/tts/noteTail';
 import { DEFAULT_QUOTA_LIMITS } from '@store/useGenAIStore';
 import { ptDayString } from '@kernel/quota';
 
@@ -164,14 +165,15 @@ function failureKind(payload: Record<string, unknown>): string {
 /**
  * Index of the first group of the trailing run of `leadsWithMarker` groups
  * when that run is long enough to reach the detector's position floor — the
- * export-side estimate of the linked-note-tail fast path. The prompt flags
- * every leading marker, linked or not, so this is an upper bound on what the
- * detector (which also requires the link target) decides locally.
+ * export-side estimate of one of the detector's local answers, the run of
+ * notes that link back. The prompt flags every leading marker, linked or not,
+ * so this counts some runs the detector does not accept. Its other local
+ * answers (paired notes, headed lists, no notes at all) are not estimated.
  */
 function leadingMarkerRunStart(nodes: ReadonlyArray<ReferenceDetectionNode>): number {
   let start = nodes.length;
   while (start > 0 && nodes[start - 1].leadsWithMarker) start--;
-  return start < nodes.length && start >= nodes.length * LEADING_MARKER_MIN_POSITION ? start : -1;
+  return start < nodes.length && start >= nodes.length * LINKED_RUN_MIN_POSITION ? start : -1;
 }
 
 /** Requests of the same prompt within this window with no outcome between are one attempt (rotation). */

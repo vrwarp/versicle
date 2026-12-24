@@ -16,7 +16,18 @@ export function parseMarkup(text: string, type: 'application/xml' | 'application
   const parser = new DOMParser();
   const strict = parser.parseFromString(text, type);
   if (!hasParserError(strict)) return strict;
-  return parser.parseFromString(text, 'text/html');
+  return parser.parseFromString(closeRawTextElements(text), 'text/html');
+}
+
+const SELF_CLOSED_RAW_TEXT_RE = /<(title|script|style|textarea|iframe)\b((?:[^<>"']|"[^"]*"|'[^']*')*)\/>/gi;
+
+/**
+ * Writes `<title/>` as `<title></title>`, and likewise for the other elements
+ * whose content the HTML parser takes as plain text: it ignores the slash and
+ * would swallow the page up to a closing tag that never comes.
+ */
+export function closeRawTextElements(text: string): string {
+  return text.replace(SELF_CLOSED_RAW_TEXT_RE, '<$1$2></$1>');
 }
 
 /** Elements by local name, ignoring namespaces and prefixes. */

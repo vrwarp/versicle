@@ -11,7 +11,10 @@ import type { TableImage } from '~types/cache';
 import { CancellationError } from '@lib/cancellable-task-runner';
 import { createLogger } from '@lib/logger';
 import { measureTotal } from '@lib/perf';
+import { disposeBook, whenBookReady } from '@domains/library/import/epubArchive';
+import type { ChapterHeading } from '@lib/epub/structure/headings';
 import { internals } from '../epubjsInternals';
+import { requireReadablePages, tolerateBadFiles } from '../bookFiles';
 import { applyNeutralPresentation } from '../epubTheming';
 import type { Rendition } from 'epubjs';
 import {
@@ -20,7 +23,7 @@ import {
   createZeroDelayTick,
   type StyleAccumulator,
 } from './styleSampling';
-import { collectSpineItems, deriveChapterTitle, shouldYieldToMainThread } from './chapterShape';
+import { collectSpineItems, deriveChapterHeading, shouldYieldToMainThread } from './chapterShape';
 
 const logger = createLogger('OffscreenRenderer');
 
@@ -253,7 +256,10 @@ export interface ProcessedChapter {
   sentences: SentenceNode[];
   citationMarkers: CitationMarker[];
   textContent: string;
+  /** The title of `heading`. */
   title?: string;
+  /** What the page calls itself, and how sure that is. */
+  heading?: ChapterHeading;
   tables?: Omit<TableImage, 'bookId' | 'id' | 'sectionId'>[]; // sectionId is contextually known by ProcessedChapter.href
 }
 
@@ -295,7 +301,7 @@ export async function extractContentOffscreen(
   // inflate-every-asset-at-open behavior with an output-scoped one; see that
   // function's header for what stays inflated and why.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const book = (ePub as any)(file, { replacements: 'none' });
+  const book = tolerateBadFiles((ePub as any)(file, { replacements: 'none' }));
   let disconnectSandboxObserver: (() => void) | null = null;
   const fastTick = createZeroDelayTick();
   /** Object URLs THIS pass created (epub.js leaks its own — see Archive.destroy). */
@@ -308,7 +314,7 @@ export async function extractContentOffscreen(
   registerSanitizeHook(book as EpubJsBookLike, { allowTestBypass: false });
 
   try {
-    await book.ready;
+    await whenBookReady(book, { signal });
 
     // `book.ready` resolves off `loaded.*` only — `book.opened` is the one
     // that waits for Book.replacements()/replaceCss(). Awaiting it here is
@@ -341,6 +347,10 @@ export async function extractContentOffscreen(
     // absent on the unit-test rendition double, so patch conditionally.
     const renditionQueue = internals(rendition as Rendition).q;
     if (renditionQueue) renditionQueue.tick = fastTick.tick;
+
+    // epub.js only announces that a page could not be displayed, and leaves
+    // whoever asked for it waiting. An import that fails beats one that hangs.
+    rendition.on?.('displayerror', (cause: unknown) => internals(rendition as Rendition).displaying?.reject(cause));
 
     // PATCH: Ensure all iframes (current and future) have allow-scripts to
     // prevent blocking in strict environments — shared epubSecurity observer
@@ -393,8 +403,7 @@ export async function extractContentOffscreen(
         const body = doc.body;
         const win = contents.window || doc.defaultView;
 
-        // Determine title
-        const title = deriveChapterTitle(doc, body.textContent || '', i);
+        const heading = deriveChapterHeading(doc, body.textContent || '', i, book.packaging?.metadata?.title);
 
         // Extract sentences with CFIs. The async variant hands the main
         // thread back at block boundaries on the SAME 16 ms budget the
@@ -414,7 +423,7 @@ export async function extractContentOffscreen(
           // contents.cfiFromRange returns the CFI for the range.
           // It should include the base CFI (spine index) if correctly initialized.
           return contents.cfiFromRange(range);
-        }, options, {
+        }, { ...options, sectionHref: item.href }, {
           shouldYield: () => shouldYieldToMainThread(lastYieldTime, performance.now()),
           yieldFn: async () => {
             const yieldStart = performance.now();
@@ -496,7 +505,8 @@ export async function extractContentOffscreen(
           sentences,
           citationMarkers,
           textContent: body.textContent || '',
-          title,
+          title: heading.title,
+          heading,
           tables: capturedTables
         });
       }
@@ -510,6 +520,8 @@ export async function extractContentOffscreen(
         lastYieldTime = performance.now();
       }
     }
+
+    requireReadablePages(book);
 
     measureTotal('import:offscreen:display', displayMs);
     measureTotal('import:offscreen:styles', stylesMs);
@@ -536,10 +548,7 @@ export async function extractContentOffscreen(
     if (disconnectSandboxObserver) {
       disconnectSandboxObserver();
     }
-    if (book) {
-      await book.opened.catch(() => { });
-      book.destroy();
-    }
+    if (book) await disposeBook(book);
     for (const url of ownedObjectUrls) URL.revokeObjectURL(url);
     ownedObjectUrls.length = 0;
     if (container.parentNode) container.parentNode.removeChild(container);

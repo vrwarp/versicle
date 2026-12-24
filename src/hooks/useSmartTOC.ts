@@ -8,6 +8,9 @@ import { useGenAIStore } from '@store/useGenAIStore';
 import { useToastStore } from '@store/useToastStore';
 import { useLibraryStore } from '@store/useLibraryStore';
 import { createLogger } from '@lib/logger';
+import { applyTitles, openingExcerpt, planTitleRequests, type TitleRequest } from '@lib/epub/structure/titleRequests';
+import { isLowQualityLabel } from '@lib/epub/structure/tocLabels';
+import type { TocSectionInput } from '@domains/google/genai/features/tocTitles';
 
 const logger = createLogger('useSmartTOC');
 
@@ -45,41 +48,46 @@ export function useSmartTOC(
     }
 
     setIsEnhancing(true);
-    const totalItems = countTocItems(originalToc);
-    setProgress({ current: 0, total: totalItems });
-
     try {
-      const sectionsToProcess: { id: string; text: string }[] = [];
-
-      await collectSectionData(originalToc, engine, (count) => {
-        setProgress((prev) => prev ? { ...prev, current: prev.current + count } : null);
-      }, sectionsToProcess);
-
-      if (sectionsToProcess.length === 0) {
-        throw new Error('No readable content found in sections.');
-      }
-
       const bookMetadata = await bookRepository.getBookMetadata(bookId);
       const bookTitle = bookMetadata?.title || 'Unknown Book';
       const language = bookMetadata?.language;
+      // Titles of a book in another language are translated, so every entry
+      // is asked for; otherwise only the ones that need a title.
+      const translate = !!language && !language.startsWith('en');
+      const requests = planTitleRequests(originalToc, translate);
+      // Each entry counts twice: read from the book, then named by the model.
+      const total = requests.length * 2;
+      setProgress({ current: 0, total });
+
+      const { sections, unreadable } = await readSections(engine, requests, bookTitle, (current) =>
+        setProgress({ current, total }),
+      );
+      if (sections.length === 0) {
+        throw new Error('No readable content found in sections.');
+      }
 
       // Deep feature import (first-use loading — the feature module's zod
       // schemas must stay out of the static graph).
       const { generateTocTitles } = await import('@domains/google/genai/features/tocTitles');
-      const generatedTitles = await generateTocTitles(getGenAIClient(), sectionsToProcess, { bookTitle, language });
+      let processed = 0;
+      const generatedTitles = await generateTocTitles(getGenAIClient(), sections, { bookTitle, language }, (count) => {
+        processed = count;
+        setProgress({ current: requests.length + count, total });
+      });
 
-      const titleMap = new Map<string, string>();
-      generatedTitles.forEach(item => titleMap.set(item.id, item.title));
-
-      const newToc = reconstructToc(originalToc, titleMap);
+      const newToc = applyTitles(originalToc, new Map(generatedTitles.map(({ id, title }) => [id, title])));
 
       await persistStoredToc(bookId, newToc);
 
       setSyntheticToc(newToc);
-      const unreadable = totalItems - sectionsToProcess.length;
+      const skipped = [
+        unreadable > 0 && `${countEntries(unreadable)} could not be read`,
+        processed < sections.length && `${countEntries(sections.length - processed)} got no answer`,
+      ].filter(Boolean);
       showToast(
-        unreadable > 0
-          ? `Table of Contents enhanced (${unreadable} ${unreadable === 1 ? 'entry' : 'entries'} could not be read).`
+        skipped.length > 0
+          ? `Table of Contents enhanced (${skipped.join(', ')}).`
           : 'Table of Contents enhanced successfully!',
         'success',
       );
@@ -115,61 +123,51 @@ export async function persistStoredToc(bookId: string, toc: NavigationItem[]): P
   });
 }
 
-function countTocItems(items: NavigationItem[]): number {
-  let count = 0;
-  for (const item of items) {
-    count++;
-    if (item.subitems) {
-      count += countTocItems(item.subitems);
-    }
-  }
-  return count;
-}
+const countEntries = (count: number) => `${count} ${count === 1 ? 'entry' : 'entries'}`;
 
-async function collectSectionData(
-  items: NavigationItem[],
+/** Text sent per entry: the heading and the first lines under it. */
+const EXCERPT_LENGTH = 500;
+
+/**
+ * Read the opening of every requested entry. Entries whose anchors are missing
+ * from the page all read its first lines; those lines can name only one of
+ * them, so further untitled ones count as unreadable rather than all getting
+ * the same title.
+ */
+async function readSections(
   engine: ReaderEngine,
-  onProgress: (count: number) => void,
-  results: { id: string; text: string }[]
-): Promise<void> {
-  for (const item of items) {
-    // A link the book cannot display (greyed in the TOC) has no text to read.
-    if (!item.unresolved) {
-      try {
-        // Section text via the engine port (no re-unzip; href hash stripped inside)
-        const content = await engine.loadSectionText(item.href);
-
-        if (content) {
-          const text = content.trim().substring(0, 500);
-          if (text.length > 0) {
-            results.push({ id: item.id, text });
-          }
+  requests: readonly TitleRequest[],
+  bookTitle: string,
+  onProgress: (read: number) => void,
+): Promise<{ sections: TocSectionInput[]; unreadable: number }> {
+  const excerpts = new Map<string, string>();
+  const sent = new Set<string>();
+  const sections: TocSectionInput[] = [];
+  let unreadable = 0;
+  for (const [index, { href, ...entry }] of requests.entries()) {
+    if (href === null) {
+      sections.push(entry);
+    } else {
+      let text = excerpts.get(href);
+      if (text === undefined) {
+        try {
+          // Section text via the engine port (no re-unzip), from the entry's own anchor on.
+          text = openingExcerpt(await engine.loadSectionText(href), bookTitle, EXCERPT_LENGTH);
+        } catch (e) {
+          logger.warn(`Failed to process TOC item: ${entry.label}`, e);
+          text = '';
         }
-      } catch (e) {
-        logger.warn(`Failed to process TOC item: ${item.label}`, e);
+        excerpts.set(href, text);
+      }
+      const repeated = sent.has(text) && isLowQualityLabel(entry.label);
+      if (text && !repeated) {
+        sections.push({ ...entry, text });
+        sent.add(text);
+      } else {
+        unreadable++;
       }
     }
-
-    onProgress(1);
-
-    if (item.subitems && item.subitems.length > 0) {
-      await collectSectionData(item.subitems, engine, onProgress, results);
-    }
+    onProgress(index + 1);
   }
-}
-
-function reconstructToc(items: NavigationItem[], titleMap: Map<string, string>): NavigationItem[] {
-  return items.map(item => {
-    const newTitle = titleMap.get(item.id);
-    const newItem: NavigationItem = {
-      ...item,
-      label: newTitle || item.label
-    };
-
-    if (item.subitems && item.subitems.length > 0) {
-      newItem.subitems = reconstructToc(item.subitems, titleMap);
-    }
-
-    return newItem;
-  });
+  return { sections, unreadable };
 }

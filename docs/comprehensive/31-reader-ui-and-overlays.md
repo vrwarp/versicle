@@ -288,7 +288,7 @@ Three panels that mount conditionally based on `activeSidebar`:
 
 Manages the synthetic TOC toggle state machine with a Yjs observer race guard. The guard (`userHasExplicitlySetSyntheticToc` ref) prevents `bookMetadata` effect from overriding an explicit user toggle when Yjs fires an observer after `updateBook`. TOC metadata is loaded via `queueMicrotask` to avoid running synchronously inside an effect.
 
-Active item resolution: `findTocItem(currentToc, currentSectionId)` — where `currentSectionId` is the spine href tracked in `useReaderUIStore`. On synthetic-TOC toggle, the title is re-synced by finding the resolved item in the new TOC and calling `setCurrentSection`.
+Active item resolution: `findTocItem(currentToc, currentSectionId)` — where `currentSectionId` is the spine href tracked in `useReaderUIStore`. When the open file has no entry of its own, `enclosingTocItem` highlights the nearest earlier file that has one, because long chapters are often split into several files; the section title is left alone. On synthetic-TOC toggle, the title is re-synced by finding the resolved item in the new TOC and calling `setCurrentSection`.
 
 ### useDeviceMarkers
 
@@ -729,7 +729,7 @@ Pure presentation. A card with book title, "Continue Reading" subtitle, percenta
 A tabbed panel with two tabs: **Chapters** and **History**. The Chapters tab shows the TOC tree with:
 
 - **Synthetic TOC toggle** (`Switch` + `Label`) — persisted via `updateBook(bookId, { useSyntheticToc: val })`.
-- **"Enhance Titles with AI" button** — calls `onEnhanceTOC()` from `useSmartTOC`, shows progress `(current/total)` during enhancement.
+- **"Enhance Titles with AI" button** — calls `onEnhanceTOC()` from `useSmartTOC`, shows progress `(current/total)` during enhancement. When some labels are junk (`Chapter 7`, a file name), only those are sent. When none are, or the book is not in English, every entry is sent.
 - **TOC tree** — rendered recursively up to 2 levels deep (`level < 2`). Active item highlighted with `text-primary font-medium bg-accent/50`.
 - **Device markers** — each TOC item checks `deviceMarkers[itemHref]` and renders `DeviceIcon` badges for other devices reading that section.
 - **`lang` attribute** on labels — `contentLang` from `bookMetadata.language` is applied so browser text rendering uses the correct script (i18n ADR §3: book-sourced text carries the content language).

@@ -352,7 +352,7 @@ const { extractContentOffscreen } = await import(
 );
 ```
 
-These imports are inside async function bodies, not at module scope. The module rides the `LibraryView` (eager) graph via the import orchestrator, and static imports here would pull epubjs back into the entry chunk. The `check-worker-chunk.mjs` script asserts the emitted artifact to catch regressions.
+The container repair and the structure resolvers (`@lib/epub/structure/*`) are loaded the same way. These imports are inside async function bodies, not at module scope. The module rides the `LibraryView` (eager) graph via the import orchestrator, and static imports here would pull epubjs back into the entry chunk. The `check-worker-chunk.mjs` script asserts the emitted artifact to catch regressions.
 
 ### Worker purity
 

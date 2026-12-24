@@ -64,6 +64,8 @@ type ViewWithPane = View & {
 export type RenditionInternals = Omit<Rendition, 'getContents' | 'views' | 'q'> & {
   manager?: RenditionManager;
   q: QueueInternals;
+  /** The display() call in progress. */
+  displaying?: { reject(cause: unknown): void };
   getContents(): Contents[];
   views(): ViewWithPane[];
 };

@@ -84,17 +84,19 @@ export async function reprocessBookContent(
     manifest.schemaVersion = CURRENT_BOOK_VERSION;
     manifest.baseFontSize = baseFontSize;
     manifest.baseLineHeight = baseLineHeight;
+    // Counted from the text that is being replaced; the next listener recounts it.
+    delete manifest.scriptureProfile;
     if (preamble.coverPalette) manifest.coverPalette = preamble.coverPalette;
     if (preamble.perceptualPalette) manifest.perceptualPalette = preamble.perceptualPalette;
   }
 
-  // Lazy: the TOC label resolver stays off the eager import graph.
-  const { repairTocLabels } = await import('@lib/epub/structure/tocLabels');
+  // Lazy: the TOC resolver stays off the eager import graph.
+  const { buildStoredToc } = await import('@lib/epub/structure/storedToc');
   await bookContent.replaceDerivedContent(bookId, {
     manifest,
     structure: {
       bookId,
-      toc: preamble.toc.length > 0 ? repairTocLabels(preamble.toc, [], mapping.chapterTitles) : mapping.syntheticToc,
+      toc: buildStoredToc(preamble.toc, mapping, preamble.title),
       spineItems: mapping.sections.map((s) => ({
         id: s.sectionId,
         characterCount: s.characterCount,

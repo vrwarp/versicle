@@ -173,6 +173,14 @@ describe('reprocessBookContent', () => {
       expect(manifest.schemaVersion).toBeDefined();
     });
 
+    it('regression: forgets what was counted in the old text', async () => {
+      const manifest: Record<string, unknown> = { bookId: 'b1', title: 'T', scriptureProfile: { version: 1 } };
+      getManifest.mockResolvedValue(manifest);
+      await reprocessBookContent('b1');
+      expect(manifest).not.toHaveProperty('scriptureProfile');
+      expect(manifest.title).toBe('T');
+    });
+
     it('writes palettes only when the extraction produced them', async () => {
       const manifest: Record<string, unknown> = { bookId: 'b1' };
 

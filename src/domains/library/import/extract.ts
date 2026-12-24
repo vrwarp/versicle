@@ -29,13 +29,13 @@ import { normalizeLanguageCode } from '@lib/language-utils';
 import { localFetch } from '@kernel/net';
 import { measureSince } from '@lib/perf';
 import { cheapHash, computeContentHash, computeLegacyFingerprint } from './identity';
-import { getSanitizedBookMetadata } from './metadata';
+import { getSanitizedBookMetadata, sanitizeAuthor, sanitizeTitle } from './metadata';
 import { validateZipSignature } from './validate';
-import { archiveOfEpubJsBook } from './epubArchive';
+import { archiveOfEpubJsBook, disposeBook, whenBookReady } from './epubArchive';
 // Type-only: the structure resolvers load lazily at first import (like
 // epubjs below) — this module rides the eager LibraryView graph.
 import type { BookStructure } from '@lib/epub/structure/bookStructure';
-import { isPlaceholderTitle } from '@lib/epub/structure/copyrightPage';
+import type { ChapterHeading } from '@lib/epub/structure/headings';
 
 const logger = createLogger('Ingestion');
 
@@ -68,6 +68,12 @@ export interface BookMetadataExtraction {
   depth: 'metadata';
   title: string;
   author: string;
+  /**
+   * The package's first title and creator as written — what earlier builds
+   * stored and synced as this book's title and author, so a library entry
+   * made by one can still be recognized.
+   */
+  declared?: { title: string; author: string };
   description: string;
   /** Normalized ISO 639-1 (defaults to 'en'). */
   language: string;
@@ -139,9 +145,10 @@ export interface BookPreamble {
   rawTitle: string;
   rawAuthor: string;
   /**
-   * Display title/author (unsanitized): the OPF's, or the copyright page's
-   * when the OPF has no creator or only a file-name title. Never hashed —
-   * the fingerprint must keep matching books imported before the fallback.
+   * Display title/author (unsanitized): what the OPF says, cleaned up and
+   * reduced to the principal authors, or what the book's own pages say when
+   * the OPF names nobody or only a file. Never hashed — the fingerprint must
+   * keep matching books imported before this derivation.
    */
   title: string;
   author: string;
@@ -157,15 +164,17 @@ export interface BookPreamble {
 export async function extractPreamble(file: Blob, options: PreambleOptions): Promise<BookPreamble> {
   throwIfAborted(options.signal);
 
-  const { default: ePub } = await import('epubjs');
+  const [{ default: ePub }, { tolerateBadFiles }] = await Promise.all([
+    import('epubjs'),
+    import('@domains/reader/engine/bookFiles'),
+  ]);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const book = (ePub as any)(file, { replacements: 'none' });
+  const book = tolerateBadFiles((ePub as any)(file, { replacements: 'none' }));
   try {
-    await book.ready;
+    await whenBookReady(book, { signal: options.signal });
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const metadata = await (book.loaded as any).metadata;
-    const language = normalizeLanguageCode(metadata.language || metadata.lang);
 
     // The package's own structure (OPF + nav + NCX), read through the zip
     // epub.js already holds — drives TOC resolution and cover finding for
@@ -177,7 +186,6 @@ export async function extractPreamble(file: Blob, options: PreambleOptions): Pro
       resolveStructureCover,
       resolveStructureToc,
       resolveForeignToc,
-      resolveStructureCopyright,
     } = await import('@lib/epub/structure/bookStructure');
     let structure: BookStructure | null = null;
     if (archive) {
@@ -271,18 +279,27 @@ export async function extractPreamble(file: Blob, options: PreambleOptions): Pro
     const rawAuthor: string = metadata.creator || 'Unknown Author';
     let title = rawTitle;
     let author = rawAuthor;
-    const needsTitle = isPlaceholderTitle(metadata.title);
-    const needsAuthor = !metadata.creator?.trim();
-    if (structure && archive && (needsTitle || needsAuthor)) {
+    let language: string | undefined = metadata.language || metadata.lang;
+    if (structure && archive) {
+      const { index, nav } = structure;
+      const { port } = archive;
+      const source = {
+        index,
+        readText: (path: string) => port.readText(index.toZipPath(path)),
+        landmarks: nav?.landmarks,
+        toc,
+      };
       try {
-        const fallback = await resolveStructureCopyright(structure, archive.port, toc);
-        if (needsTitle && fallback.title) title = fallback.title;
-        if (needsAuthor && fallback.author) author = fallback.author;
+        const { resolveTitleAndAuthor, resolveLanguage } = await import('@lib/epub/structure/copyrightPage');
+        const resolved = await resolveTitleAndAuthor(source);
+        title = resolved.title ?? rawTitle;
+        author = resolved.author ?? 'Unknown Author';
         if (title !== rawTitle || author !== rawAuthor) {
-          logger.info(`Metadata from copyright page: "${title}" by ${author}`);
+          logger.info(`Metadata: "${rawTitle}" by ${rawAuthor} → "${title}" by ${author}`);
         }
+        language = await resolveLanguage(source, language);
       } catch (error) {
-        logger.warn('Failed to read copyright page metadata:', error);
+        logger.warn('Failed to derive title, author and language, using the raw metadata:', error);
       }
     }
 
@@ -292,21 +309,25 @@ export async function extractPreamble(file: Blob, options: PreambleOptions): Pro
       title,
       author,
       rawDescription: metadata.description || '',
-      language,
+      language: normalizeLanguageCode(language),
       coverBlob: thumbnailBlob || coverBlob,
       coverPalette,
       perceptualPalette,
       toc,
     };
   } finally {
-    await book.opened.catch(() => {});
-    book.destroy();
+    await disposeBook(book);
   }
 }
 
 // ── The chapter mapping loop (shared by extractBook and reprocess) ──
 
 export interface ChapterMapping {
+  /**
+   * One entry per spine document, in order. Raw material rather than a
+   * readable TOC: for a book that has none of its own, `buildStoredToc`
+   * drops some of these rows and nests the rest.
+   */
   syntheticToc: NavigationItem[];
   sections: SectionMetadata[];
   ttsContentBatches: CacheTtsPreparation[];
@@ -314,10 +335,10 @@ export interface ChapterMapping {
   searchSections: SearchTextSection[];
   totalChars: number;
   /**
-   * Heading-derived chapter titles keyed by spine href — the last-resort
-   * source for replacing bare "Chapter N" TOC labels (hardening plan §9.5).
+   * What each chapter's own page calls it, keyed by spine href, in spine
+   * order — the last-resort source for replacing bare "Chapter N" TOC labels.
    */
-  chapterTitles: Map<string, string>;
+  chapterTitles: Map<string, ChapterHeading>;
 }
 
 function toCacheTtsPrep(bookId: string, chapter: ProcessedChapter): CacheTtsPreparation {
@@ -338,12 +359,12 @@ export function mapChapters(bookId: string, chapters: ProcessedChapter[]): Chapt
   const ttsContentBatches: CacheTtsPreparation[] = [];
   const tableBatches: TableImage[] = [];
   const searchSections: SearchTextSection[] = [];
-  const chapterTitles = new Map<string, string>();
+  const chapterTitles = new Map<string, ChapterHeading>();
   let totalChars = 0;
 
   chapters.forEach((chapter, i) => {
     const title = chapter.title || `Chapter ${i + 1}`;
-    if (chapter.title) chapterTitles.set(chapter.href, chapter.title);
+    if (chapter.heading) chapterTitles.set(chapter.href, chapter.heading);
 
     syntheticToc.push({
       id: `syn-toc-${i}`,
@@ -452,6 +473,7 @@ export async function extractBook(file: File, opts: ExtractBookOptions): Promise
       depth: 'metadata',
       title: candidateMetadata.title,
       author: candidateMetadata.author,
+      declared: { title: sanitizeTitle(preamble.rawTitle), author: sanitizeAuthor(preamble.rawAuthor) },
       description: candidateMetadata.description,
       language: preamble.language,
       coverBlob: preamble.coverBlob,
@@ -507,7 +529,8 @@ export async function extractBook(file: File, opts: ExtractBookOptions): Promise
   };
 
   const now = Date.now();
-  const { repairTocLabels } = await import('@lib/epub/structure/tocLabels');
+  // Lazy: the TOC resolver stays off the eager import graph.
+  const { buildStoredToc } = await import('@lib/epub/structure/storedToc');
 
   return {
     ...shared,
@@ -517,7 +540,7 @@ export async function extractBook(file: File, opts: ExtractBookOptions): Promise
     resource: { bookId, epubBlob: file },
     structure: {
       bookId,
-      toc: shared.toc.length > 0 ? repairTocLabels(shared.toc, [], mapping.chapterTitles) : mapping.syntheticToc,
+      toc: buildStoredToc(shared.toc, mapping, shared.title),
       spineItems: mapping.sections.map((s) => ({
         id: s.sectionId,
         characterCount: s.characterCount,

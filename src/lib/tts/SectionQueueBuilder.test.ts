@@ -266,6 +266,20 @@ describe('resolveSectionTitle (host-side priority chain)', () => {
         })).toBeUndefined();
     });
 
+    it('names a file the TOC does not list after the chapter it continues', async () => {
+        const spineItems = ['c2', 'c1b', 'cover', 'c1'].map((id) => ({ id, characterCount: 1, index: ['cover', 'c1', 'c1b', 'c2'].indexOf(id) }));
+        const toc = [{ id: '1', href: 'c1', label: 'Salt' }, { id: '2', href: 'c2', label: 'Sand' }];
+        const p = ports();
+        p.content.getBookStructure.mockResolvedValue({ toc, spineItems } as never);
+        const titleOf = (sectionId: string, spineTitle?: string) =>
+            resolveSectionTitle(p, { bookId: 'b', sectionId, metadata: undefined, spineTitle });
+
+        expect(await titleOf('c1b')).toBe('Salt');
+        expect(await titleOf('c1b', 'Spine')).toBe('Spine');
+        expect(await titleOf('cover')).toBeUndefined();
+        expect(await titleOf('not-in-the-spine')).toBeUndefined();
+    });
+
     it('does not consult content analysis when the synthetic TOC is not preferred', async () => {
         const p = ports({ analysisTitle: 'AI Title' });
         await resolveSectionTitle(p, { bookId: 'b', sectionId: 's1', metadata: undefined });

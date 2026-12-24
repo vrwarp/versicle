@@ -14,7 +14,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { BookMetadata } from '~types/book';
 import type { UserInventoryItem, ReadingListEntry } from '~types/user-data';
 import type { StaticManifestRow } from '@data/rows/static';
-import { StorageFullError } from '~types/errors';
+import { AppError, StorageFullError } from '~types/errors';
 import { KeyedMutex } from '../mutex';
 import { computeContentHash, computeLegacyFingerprint } from './identity';
 import type { FullBookExtraction, BookMetadataExtraction } from './extract';
@@ -95,6 +95,7 @@ interface Harness {
   extract: ReturnType<typeof vi.fn>;
   listZipEpubs: ReturnType<typeof vi.fn>;
   manifests: Map<string, StaticManifestRow>;
+  restored: File[];
   filenameIndex: Map<string, string>;
 }
 
@@ -109,6 +110,7 @@ const build = (over: Partial<ImportOrchestratorDeps> = {}): Harness => {
   const uploads: Array<[number, string]> = [];
   const summaries: unknown[] = [];
   const manifests = new Map<string, StaticManifestRow>();
+  const restored: File[] = [];
   const filenameIndex = new Map<string, string>();
   const logs = { warn: [] as string[], info: [] as string[], error: [] as unknown[][] };
 
@@ -180,8 +182,9 @@ const build = (over: Partial<ImportOrchestratorDeps> = {}): Harness => {
       },
       deleteBook: async () => undefined,
       offloadBook: async () => undefined,
-      restoreResource: async (id) => {
+      restoreResource: async (id, file) => {
         calls.push(`restoreResource:${id}`);
+        restored.push(file);
       },
       getManifest: async (id) => manifests.get(id),
       writeContentHash: async (id, hash) => {
@@ -214,6 +217,7 @@ const build = (over: Partial<ImportOrchestratorDeps> = {}): Harness => {
     extract,
     listZipEpubs,
     manifests,
+    restored,
     filenameIndex,
   };
 };
@@ -1256,5 +1260,135 @@ describe('regression: a freshly imported book carries its stored TOC', () => {
     await h.orchestrator.importFile(epubFile('book.epub'), { adoptGhosts: false });
 
     expect(h.statics.get('new-book')).toMatchObject({ id: 'new-book', syntheticToc: toc });
+  });
+});
+
+describe('regression: ghosts are recognized across title/author derivations', () => {
+  const probe = (over: Partial<BookMetadataExtraction> = {}) =>
+    ({
+      depth: 'metadata',
+      title: 'Neap (Harbor Light Novella 1)',
+      author: 'Ada Marsh and Bo Quill',
+      declared: { title: 'Neap (Harbor Light', author: 'Marsh, Ada' },
+      ...over,
+    }) as BookMetadataExtraction;
+  const importWith = async (ghosts: Array<Partial<UserInventoryItem>>, over: Partial<BookMetadataExtraction> = {}, filename = 'neap.epub') => {
+    const h = build();
+    for (const g of ghosts) h.inventory[g.bookId!] = item({ sourceFilename: undefined, ...g });
+    h.extract.mockImplementation(async (_f: File, opts: { depth: string }) => (opts.depth === 'metadata' ? probe(over) : extraction()));
+    return h.orchestrator.importFile(epubFile(filename));
+  };
+
+  it.each([
+    ['this build', 'Neap (Harbor Light Novella 1)', 'Ada Marsh and Bo Quill'],
+    ['an earlier build', 'Neap (Harbor Light', 'Marsh, Ada'],
+    ['a source that names only the first author', 'Neap (Harbor Light Novella 1)', 'Ada Marsh'],
+  ])('adopts an entry written by %s', async (_, title, author) => {
+    await expect(importWith([{ bookId: 'ghost', title, author }])).resolves.toMatchObject({ bookId: 'ghost', adoptedGhost: true });
+  });
+
+  it('prefers the entry carrying the current strings over a looser match', async () => {
+    const ghosts = [
+      { bookId: 'loose', title: 'Neap (Harbor Light', author: 'Ada Marsh' },
+      { bookId: 'exact', title: 'Neap (Harbor Light Novella 1)', author: 'Ada Marsh and Bo Quill' },
+    ];
+    await expect(importWith(ghosts)).resolves.toMatchObject({ bookId: 'exact' });
+  });
+
+  it('does not adopt a different author, or a title that merely starts the same', async () => {
+    const ghosts = [
+      { bookId: 'g1', title: 'Neap (Harbor Light', author: 'Bo Quill' },
+      { bookId: 'g2', title: 'Neap', author: 'Ada Marsh' },
+    ];
+    await expect(importWith(ghosts)).resolves.toMatchObject({ bookId: 'new-book' });
+  });
+
+  it('links nothing by a title that names no book', async () => {
+    const declared = { title: 'Untitled', author: 'Unknown Author' };
+    const other = { bookId: 'other', ...declared };
+    const found = { title: 'The Lantern', author: 'Ada Marsh', declared };
+    await expect(importWith([other], found)).resolves.toMatchObject({ bookId: 'new-book' });
+    await expect(importWith([other], { ...declared, declared })).resolves.toMatchObject({ bookId: 'new-book' });
+    // The book's own entry is still found, by the title its pages gave it.
+    const own = { bookId: 'own', title: 'The Lantern', author: 'Unknown Author' };
+    await expect(importWith([other, own], found)).resolves.toMatchObject({ bookId: 'own' });
+    await expect(importWith([own], { ...own, declared: { ...declared, title: 'The Lantern' } })).resolves.toMatchObject({ bookId: 'own' });
+  });
+
+  it('still recognizes a file name an earlier build stored as the title', async () => {
+    const declared = { title: 'Harbor_Interior_v3.indd', author: 'Ada Marsh' };
+    await expect(importWith([{ bookId: 'ghost', ...declared }], { title: 'Harbor', author: 'Ada Marsh', declared })).resolves.toMatchObject({ bookId: 'ghost' });
+  });
+
+  it('keeps volumes labeled alike apart by their file names', async () => {
+    const labels = { title: 'Harbor', author: 'Ada Marsh' };
+    const same = { ...labels, declared: labels };
+    const volumeOne = { bookId: 'v1', ...labels, sourceFilename: 'Harbor - Book 1.epub' };
+    const volumeTwo = { bookId: 'v2', ...labels, sourceFilename: 'Harbor - Book 2.epub' };
+    await expect(importWith([volumeOne], same, 'Harbor (Book 2).epub')).resolves.toMatchObject({ bookId: 'new-book' });
+    await expect(importWith([volumeOne, volumeTwo], same, 'Harbor (Book 2).epub')).resolves.toMatchObject({ bookId: 'v2' });
+  });
+});
+
+describe('regression: the container is repaired once, at the boundary', () => {
+  const original = () => epubFile('book.epub', new Uint8Array([1, 1, 1]));
+  const repaired = epubFile('book.epub', new Uint8Array([2, 2, 2]));
+  const repairing = () => {
+    const repairContainer = vi.fn(async () => repaired);
+    return { h: build({ repairContainer }), repairContainer };
+  };
+
+  it('extracts and hashes the repaired file, for single and batch imports', async () => {
+    for (const run of [
+      (h: Harness) => h.orchestrator.importFile(original()),
+      (h: Harness) => h.orchestrator.importFiles([original()]),
+    ]) {
+      const { h, repairContainer } = repairing();
+      await run(h);
+      expect(repairContainer).toHaveBeenCalledTimes(1);
+      expect(h.extract.mock.calls.map(([file]) => file)).toEqual([repaired, repaired]);
+    }
+  });
+
+  it('restores from the original the user still has', async () => {
+    const { h } = repairing();
+    h.inventory['b1'] = item({ bookId: 'b1' });
+    h.manifests.set('b1', { contentHash: await computeContentHash(repaired) } as StaticManifestRow);
+    await h.orchestrator.restore('b1', original());
+    expect(h.calls).toContain('restoreResource:b1');
+  });
+
+  it('restores the original as it is when it was imported before it could be repaired', async () => {
+    const { h } = repairing();
+    const file = original();
+    h.inventory['b1'] = item({ bookId: 'b1' });
+    h.manifests.set('b1', { contentHash: await computeContentHash(file) } as StaticManifestRow);
+    await h.orchestrator.restore('b1', file);
+
+    h.manifests.set('b1', { fileHash: await computeLegacyFingerprint(file, { title: 't', author: 'a', filename: 'f' }) } as StaticManifestRow);
+    await h.orchestrator.restore('b1', file);
+    expect(h.restored).toEqual([file, file]);
+    expect(h.restored).not.toContain(repaired);
+    expect(h.calls).toContain(`writeContentHash:b1:${await computeContentHash(file)}`);
+
+    h.manifests.set('b1', { contentHash: 'something-else' } as StaticManifestRow);
+    await expect(h.orchestrator.restore('b1', original())).rejects.toMatchObject({ code: 'INGEST_FILE_MISMATCH' });
+  });
+
+  it('does not touch a file it is going to skip', async () => {
+    const { h, repairContainer } = repairing();
+    h.inventory['b1'] = item({ bookId: 'b1', sourceFilename: 'book.epub' });
+    await h.orchestrator.importFile(original());
+    expect(repairContainer).not.toHaveBeenCalled();
+  });
+
+  it('a book that cannot be opened fails alone; the queue moves on', async () => {
+    const h = build();
+    h.extract.mockImplementation(async (file: File) => {
+      if (file.name === 'broken.epub') throw new AppError('This file could not be opened as an EPUB.', { code: 'INGEST_INVALID_FILE' });
+      return extraction();
+    });
+    const summary = await h.orchestrator.importFiles([epubFile('broken.epub'), epubFile('fine.epub')]);
+    expect(summary).toMatchObject({ imported: 1, failed: [{ filename: 'broken.epub', reason: 'This file could not be opened as an EPUB.' }] });
   });
 });

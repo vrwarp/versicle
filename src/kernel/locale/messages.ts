@@ -55,6 +55,7 @@ const errorMessages: ErrorMessages = {
   'errors.INGEST_FILE_MISMATCH': 'The file does not match the expected book.',
   'errors.INGEST_CANCELLED': 'Import cancelled.',
   'errors.INGEST_VERIFICATION_FAILED': 'Imported data failed verification.',
+  'errors.INGEST_PROTECTED_FILE': 'This book is copy-protected and cannot be opened here.',
   'errors.SEARCH_UNKNOWN': 'Search failed.',
   'errors.SEARCH_SESSION_DISPOSED': 'Search session ended. Try searching again.',
   'errors.NET_UNKNOWN': 'Network request failed.',

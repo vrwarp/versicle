@@ -11,7 +11,9 @@
 import { test, expect } from './utils';
 import * as utils from './utils';
 import type { Page } from '@playwright/test';
+import * as fs from 'fs';
 import * as path from 'path';
+import JSZip from 'jszip';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -154,4 +156,71 @@ test('malformed EPUB: a flat class-styled nav shows the NCX tree and tracks sub-
   await expect(page.getByTestId('toc-item-0-0-1')).toHaveClass(/\bfont-medium\b/);
   await expect(page.getByTestId('toc-item-0-0')).not.toHaveClass(/\bfont-medium\b/);
   await utils.captureScreenshot(page, 'malformed_7_active_subsection');
+});
+
+/** The decoded size of a book card's cover, or null until it has one. */
+function coverSize(page: Page, title: string) {
+  return page
+    .getByRole('img', { name: `Cover of ${title}` })
+    .evaluate((img: HTMLImageElement) => (img.complete && img.naturalWidth > 0 ? [img.naturalWidth, img.naturalHeight] : null));
+}
+
+test('malformed EPUB: covers behind a thumbnail or an SVG wrapper are found, lookalikes are not', async ({ page }) => {
+  await utils.resetApp(page);
+  const input = page.getByTestId('hidden-file-input');
+  const books = page.locator("[data-testid^='book-card-']");
+
+  // The package declares a 100×150 thumbnail; the full picture is the CSS
+  // background of the cover page.
+  await input.setInputFiles(fixture('cover-thumbnail-css-page'));
+  await expect(books.filter({ hasText: 'Thumbnail Cover' })).toBeVisible({ timeout: 30000 });
+  await expect.poll(() => coverSize(page, 'Thumbnail Cover'), { timeout: 15000 }).toEqual([300, 450]);
+
+  // The declared cover is an SVG file whose only content is the picture.
+  await input.setInputFiles(fixture('cover-svg-wrapper'));
+  await expect(books.filter({ hasText: 'Wrapped Cover' })).toBeVisible({ timeout: 30000 });
+  await expect.poll(() => coverSize(page, 'Wrapped Cover'), { timeout: 15000 }).toEqual([300, 450]);
+
+  // No cover at all, but an author photo, a back cover and other books'
+  // covers: the placeholder is the right answer.
+  await input.setInputFiles(fixture('no-cover-lookalikes'));
+  await expect(books.filter({ hasText: 'Coverless' })).toBeVisible({ timeout: 30000 });
+  await expect(page.getByRole('img', { name: 'Cover of Coverless' })).toHaveCount(0);
+  await utils.captureScreenshot(page, 'malformed_8_cover_variants');
+});
+
+test('malformed EPUB: a book zipped with its folder, without its nav document and one chapter, still opens', async ({ page }) => {
+  // The unpacked folder was zipped from outside and META-INF was lost on the
+  // way. The navigation document and a chapter the package lists are not there.
+  const original = await JSZip.loadAsync(fs.readFileSync(fixture('no-cover-lookalikes')));
+  const repacked = new JSZip();
+  for (const [name, entry] of Object.entries(original.files)) {
+    if (entry.dir || name.startsWith('META-INF/') || /nav\.xhtml$|c1\.xhtml$/.test(name)) continue;
+    repacked.file(`My Book/${name}`, await entry.async('nodebuffer'));
+  }
+
+  await utils.resetApp(page);
+  await page.getByTestId('hidden-file-input').setInputFiles({
+    name: 'my-book.epub',
+    mimeType: 'application/epub+zip',
+    buffer: await repacked.generateAsync({ type: 'nodebuffer' }),
+  });
+  const card = page.locator("[data-testid^='book-card-']").filter({ hasText: 'Coverless' }).first();
+  await expect(card).toBeVisible({ timeout: 30000 });
+  await card.click();
+  await utils.waitForReaderReady(page);
+  expect(await utils.currentSectionHref(page)).toBe('Text/c0.xhtml');
+
+  // With no table of contents in the book, the one built from its chapters is
+  // shown, and it leads past the missing chapter.
+  await openToc(page);
+  await page.locator('#synthetic-toc-mode').click();
+  await expect(page.locator('#synthetic-toc-mode')).toHaveAttribute('aria-checked', 'true');
+  const sidebar = page.getByTestId('reader-toc-sidebar');
+  await expect(sidebar.getByRole('button', { name: 'Before the Storm' })).toBeVisible();
+  await utils.captureScreenshot(page, 'malformed_9_repacked_book');
+  const before = await utils.currentSectionHref(page);
+  await sidebar.getByRole('button', { name: 'The Return' }).click();
+  await utils.waitForSectionChange(page, before);
+  expect(await utils.currentSectionHref(page)).toBe('Text/c2.xhtml');
 });

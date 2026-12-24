@@ -206,10 +206,10 @@ describe('extractPreamble — OPF metadata', () => {
 describe('extractPreamble — copyright page fallback', () => {
   const page = (body: string) =>
     `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>${body}</body></html>`;
-  const sigilExport = (): Record<string, string> => ({
+  const sigilExport = (metadata = '<dc:title>Reasonable Faith.501159.int</dc:title>'): Record<string, string> => ({
     'OEBPS/content.opf': `<?xml version="1.0" encoding="utf-8"?>
 <package version="3.0" xmlns="http://www.idpf.org/2007/opf">
-  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Reasonable Faith.501159.int</dc:title></metadata>
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">${metadata}</metadata>
   <manifest><item id="c" href="copy.xhtml" media-type="application/xhtml+xml"/></manifest>
   <spine><itemref idref="c"/></spine>
 </package>`,
@@ -234,7 +234,7 @@ describe('extractPreamble — copyright page fallback', () => {
 
   it('keeps good OPF metadata as-is', async () => {
     bookShape.metadata = { title: 'Real Title', creator: 'Real Author', language: 'en' };
-    bookShape.files = sigilExport();
+    bookShape.files = sigilExport('<dc:title>Real Title</dc:title><dc:creator>Real Author</dc:creator>');
 
     const preamble = await extractPreamble(makeEpubFile(), { cover: 'raw' });
 
@@ -253,6 +253,47 @@ describe('extractPreamble — copyright page fallback', () => {
       author: 'William Lane Craig',
     });
     expect(withFallback.legacyFingerprint).toBe(plain.legacyFingerprint);
+  });
+});
+
+describe('regression: title, author and language are derived, identity is not', () => {
+  const opf = (metadata: string) => ({
+    'OEBPS/content.opf':
+      `<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">${metadata}</metadata>` +
+      '<manifest><item id="c" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>',
+    'OEBPS/ch1.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>${'The boat was in the harbor and the men who had come with it were not sure that they would leave. '.repeat(20)}</p></body></html>`,
+  });
+
+  it('shows every author in reading form and keeps the declared strings beside them', async () => {
+    bookShape.metadata = { title: 'The Tide : Its Causes', creator: ' Marsh, Ada', language: 'en' };
+    const raw = await extractBook(makeEpubFile(), { depth: 'metadata' });
+    bookShape.files = opf('<dc:title>The Tide : Its Causes</dc:title><dc:creator opf:role="aut"> Marsh, Ada</dc:creator><dc:creator opf:role="aut">Bo Quill</dc:creator>');
+    const derived = await extractBook(makeEpubFile(), { depth: 'metadata' });
+
+    expect(derived).toMatchObject({
+      title: 'The Tide: Its Causes',
+      author: 'Ada Marsh and Bo Quill',
+      declared: { title: 'The Tide : Its Causes', author: 'Marsh, Ada' },
+    });
+    // The fingerprint hashes the raw strings, so books already imported keep matching.
+    expect(derived.legacyFingerprint).toBe(raw.legacyFingerprint);
+  });
+
+  it('calls a placeholder creator an unknown author', async () => {
+    bookShape.metadata = { title: 'The Tide', creator: 'unknown' };
+    bookShape.files = opf('<dc:title>The Tide</dc:title><dc:creator>unknown</dc:creator>');
+    expect((await extractPreamble(makeEpubFile(), { cover: 'raw' })).author).toBe('Unknown Author');
+  });
+
+  it.each([
+    ['und', 'en'],
+    ['fr-FR', 'en'],
+    ['en-GB', 'en'],
+    [undefined, 'en'],
+  ])('declared language %s of an English text becomes %s', async (language, expected) => {
+    bookShape.metadata = { title: 'The Tide', creator: 'Ada Marsh', language };
+    bookShape.files = opf('<dc:title>The Tide</dc:title><dc:creator>Ada Marsh</dc:creator>');
+    expect((await extractPreamble(makeEpubFile(), { cover: 'raw' })).language).toBe(expected);
   });
 });
 

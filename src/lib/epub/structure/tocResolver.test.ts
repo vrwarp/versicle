@@ -116,3 +116,59 @@ describe('resolveToc', () => {
     expect(score).toMatchObject({ total: 6, resolved: 5, distinctTargets: 3 });
   });
 });
+
+describe('regression: labels with a stray or missing space', () => {
+  const index = new PackageIndex(model(['a.xhtml', 'b.xhtml', 'c.xhtml', 'd.xhtml']));
+  const tidy = (labels: string[]) => {
+    const items = labels.map((label, i): NavigationItem => ({ id: `${i}`, href: `${'abcd'[i]}.xhtml`, label }));
+    return resolveToc(items, { index, order: 'raw' });
+  };
+  const labelsOf = (items: NavigationItem[]) => items.map((i) => i.label);
+
+  it('separates chapter numbers fused with their titles', () => {
+    expect(labelsOf(tidy(['Contents', '1Salt', '2Sand', '3Stone']))).toEqual(['Contents', '1 Salt', '2 Sand', '3 Stone']);
+  });
+
+  it('leaves a single fused number alone: it may be part of the title', () => {
+    expect(labelsOf(tidy(['3D Printing', 'Salt', 'Sand', 'Stone']))).toEqual(['3D Printing', 'Salt', 'Sand', 'Stone']);
+  });
+
+  it('spaces the colon after a number and drops one that opens the label', () => {
+    expect(labelsOf(tidy(['Appendix 1:Tables', ': The Shore', 'Genesis 1:1', 'At 10:30']))).toEqual([
+      'Appendix 1: Tables',
+      'The Shore',
+      'Genesis 1:1',
+      'At 10:30',
+    ]);
+  });
+
+  it('leaves ordinals in capitals alone', () => {
+    expect(labelsOf(tidy(['1ST DAY', '2ND DAY', '3RD DAY', '4TH DAY']))).toEqual(['1ST DAY', '2ND DAY', '3RD DAY', '4TH DAY']);
+  });
+
+  it('drops the page number of a printed contents list, but no number of the title', () => {
+    expect(labelsOf(tidy(['Rain ..... 12', 'Snow . . . . . xii', 'Sun……7', 'Area 51']))).toEqual(['Rain', 'Snow', 'Sun', 'Area 51']);
+    expect(labelsOf(tidy(['And Then ... 1984', '..... 12', 'Wait....']))).toEqual(['And Then ... 1984', '..... 12', 'Wait....']);
+  });
+
+  it('is idempotent', () => {
+    const once = tidy(['1Salt', '2Sand', '3Stone', 'Rain ..... 12']);
+    expect(tocEquals(once, resolveToc(once, { index, order: 'stored' }))).toBe(true);
+  });
+});
+
+describe('regression: labels from a hostile file', () => {
+  const index = new PackageIndex(model(['a.xhtml']));
+  it.each([
+    ['dots', '.'.repeat(100_000)],
+    ['spaced dots', '. '.repeat(50_000)],
+    ['ellipses', '…'.repeat(100_000)],
+    ['spaces', `Rain${' '.repeat(100_000)}x`],
+    ['separators', ': '.repeat(50_000)],
+    ['letters', 'a'.repeat(100_000)],
+  ])('cleans %s in linear time', (_, label) => {
+    const started = performance.now();
+    resolveToc([{ id: 'a', href: 'a.xhtml', label }], { index, order: 'raw' });
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+});

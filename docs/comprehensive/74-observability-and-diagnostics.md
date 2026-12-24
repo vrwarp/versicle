@@ -507,7 +507,7 @@ The `exportFile` utility handles the platform-specific share sheet (native share
 
 ## 8. Detection Telemetry (`src/lib/tts/detectionTelemetry.ts`)
 
-Reference-section detection ([32-domain-audio-tts-engine.md], [34-tts-content-pipeline.md]) runs the `ReferenceSectionDetector` which fires an injected `DetectionTelemetry` observer whenever it decides a boundary — by the model (`source: 'model'`) or by the local linked-note-tail detector (`source: 'leading-marker'`) — **and** whenever a model call fails (`source: 'failure'`, with a `failure` description: message, C10 code, HTTP status, retryable). The default implementation ([`src/lib/tts/detectionTelemetry.ts`](../../src/lib/tts/detectionTelemetry.ts)) translates the raw `DetectionObservation` into a structured `GenAILogEntry` — a `'response'` entry for an answer, an `'error'` entry for a failure — and writes it to the `useGenAIStore` activity log. Before the Oct 2026 fix set a failed section left nothing in the export but its prompt; now its full marker/group structure is there to diagnose with.
+Reference-section detection ([32-domain-audio-tts-engine.md], [34-tts-content-pipeline.md]) runs the `ReferenceSectionDetector` which fires an injected `DetectionTelemetry` observer whenever it decides a boundary — by the model (`source: 'model'`) or locally from the section's structure (`source: 'note-tail'`, or `'no-traces'` when nothing in it could be a reference block) — **and** whenever a model call fails (`source: 'failure'`, with a `failure` description: message, C10 code, HTTP status, retryable). The default implementation ([`src/lib/tts/detectionTelemetry.ts`](../../src/lib/tts/detectionTelemetry.ts)) translates the raw `DetectionObservation` into a structured `GenAILogEntry` — a `'response'` entry for an answer, an `'error'` entry for a failure — and writes it to the `useGenAIStore` activity log. Before the Oct 2026 fix set a failed section left nothing in the export but its prompt; now its full marker/group structure is there to diagnose with.
 
 ### Why an Injected Observer
 
@@ -523,7 +523,7 @@ The `onDetection` callback performs significant offline-analysis payload constru
 - `enumeratorValue`: the raw numeric value, if any.
 - `markerCount`: how many citation markers were attributed to this group.
 - `leadsWithMarker`: whether the group's leading segment has an attributed marker (the `leading` flag from marker attribution).
-- `leadsWithLinkedMarker`: the same, for a leading marker that also carries a link target — the note-head shape the local linked-note-tail detector keys on (a verse number leads but does not link).
+- `leadsWithLinkedMarker`: the same, for a leading marker that also carries a link target — the strongest sign of a note for `findNoteTail`, which also pairs numbers that carry no link (a verse number leads but does not link).
 - `segmentCount`, `startCfi`, `endCfi`: structural bounds.
 
 **Per-marker details** (`markerDetail[]`): every citation marker with its full metadata (including `leading` and `targetHref`) plus the group index it was attributed to (`-1` for orphaned markers that fell outside all groups).
@@ -539,13 +539,13 @@ genAI.addLog({
     correlationId,
     payload: {
         bookId, sectionId, correlationId,
-        source,                      // 'model' | 'leading-marker' | 'failure'
+        source,                      // 'model' | 'note-tail' | 'no-traces' | 'failure'
         failure,                     // { message, code?, status?, retryable? } — failures only
         groupCount: n, markerCount: markers.length,
         orphanMarkerCount: markerGroupIndex.filter(gi => gi === -1).length,
         referenceStartCfi, referenceStartIndex, positionFraction,
         detShadowCfi, enumeratorCandidateIndex,
-        leadingMarkerRun, leadingMarkerCandidateIndex, markerDropoffIndex,
+        noteTail, leadingMarkerRun, markerDropoffIndex,
         agreedWithHeuristic, justification,
         setOverlapFraction, longestTailEnumeratorRun,
         bodyMarkerSet: [...bodyMarkerSet],
@@ -555,7 +555,7 @@ genAI.addLog({
 });
 ```
 
-`referenceStartIndex` is `-1` when the answer is "no reference section" and `null` when the model call failed; `leadingMarkerRun` is the trailing run of linked-leading-marker groups at any position (`{ start, length }` or `null`) and `leadingMarkerCandidateIndex` that run's start when it qualified as the local answer (else -1).
+`referenceStartIndex` is `-1` when the answer is "no reference section" and `null` when the model call failed; `leadingMarkerRun` is the trailing run of linked-leading-marker groups at any position (`{ start, length }` or `null`), and `noteTail` is the block the structure proves (`{ start, evidence, pairs }` or `null`).
 
 ### Telemetry Flow
 

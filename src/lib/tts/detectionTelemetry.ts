@@ -22,15 +22,15 @@ export function createGenAILogTelemetry(genAI: Pick<GenAIPort, 'addLog'>): Detec
             const {
                 bookId, sectionId, correlationId, groups, markers, markerGroupIndex,
                 source, referenceStartCfi, referenceStartIndex, positionFraction,
-                detShadowCfi, enumeratorCandidateIndex, leadingMarkerRun, leadingMarkerCandidateIndex,
+                detShadowCfi, noteTail, enumeratorCandidateIndex, leadingMarkerRun,
                 markerDropoffIndex, agreedWithHeuristic, justification, failure,
             } = observation;
             const n = groups.length;
 
             // Per-group marker counts (and whether any leading marker attributes there) from the
             // shared attribution. leadsWithMarker is the position-aware signal fed to the model;
-            // leadsWithLinkedMarker (a leading marker WITH a link target) is what the local
-            // linked-note-tail detector keys on — a verse number leads but does not link.
+            // leadsWithLinkedMarker (a leading marker WITH a link target) is the strongest sign
+            // of a note for the local search — a verse number leads but does not link.
             const groupMarkerCounts = new Array(n).fill(0);
             const groupLeadsWithMarker = new Array(n).fill(false);
             const groupLeadsWithLinkedMarker = new Array(n).fill(false);
@@ -136,8 +136,8 @@ export function createGenAILogTelemetry(genAI: Pick<GenAIPort, 'addLog'>): Detec
                     positionFraction,
                     detShadowCfi,
                     enumeratorCandidateIndex,
+                    noteTail,
                     leadingMarkerRun,
-                    leadingMarkerCandidateIndex,
                     markerDropoffIndex,
                     agreedWithHeuristic,
                     justification,

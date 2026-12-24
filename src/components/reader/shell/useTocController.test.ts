@@ -7,6 +7,7 @@ import { useTocController } from './useTocController';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import type { BookMetadata, NavigationItem } from '~types/book';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
+import { FakeReaderEngine } from '@domains/reader/engine/FakeReaderEngine';
 
 /**
  * The Smart TOC seam. The real hook calls the `setSyntheticToc` setter the
@@ -213,8 +214,8 @@ describe('useTocController', () => {
         href: 'chap03.html',
         label: 'Chapter 3',
         subitems: [
-          { id: 's12', href: 'chap03.html#chp12', label: 'Evangelical Assessment' },
-          { id: 's13', href: 'chap03.html#chp13', label: 'The Doctrine of Revelation' },
+          { id: 's12', href: 'chap03.html#chp12', label: 'The Upper Mill' },
+          { id: 's13', href: 'chap03.html#chp13', label: 'The Lower Mill' },
         ],
       },
     ];
@@ -229,6 +230,42 @@ describe('useTocController', () => {
       // An anchor the TOC does not list keeps the chapter highlighted.
       act(() => useReaderUIStore.getState().setCurrentSection('Chapter 3', 'chap03.html', 'unknown'));
       expect(result.current.activeTocId).toBe('c3');
+    });
+  });
+
+  describe('regression: a file the TOC does not list belongs to the chapter before it', () => {
+    const sections = ['cover', 'c1', 'c1b', 'c1c', 'c2', 'c3'].map((id) => ({ href: `Text/${id}.xhtml`, label: '', text: '' }));
+    const engine = new FakeReaderEngine({ sections });
+    const row = (id: string, label: string, href = `Text/${id}.xhtml`): NavigationItem => ({ id, href, label });
+    const activeAt = (toc: NavigationItem[], file: string, reader: ReaderEngine | null = engine) => {
+      useReaderUIStore.setState({ toc });
+      const { result } = renderHook(() => useTocController({ bookId: 'book-1', engine: reader, bookMetadata: null }));
+      act(() => useReaderUIStore.getState().setCurrentSection('Section', `Text/${file}.xhtml`));
+      return result.current.activeTocId;
+    };
+
+    it('keeps that chapter highlighted, wherever its row stands', () => {
+      const toc = [row('c2', 'Sand'), row('c1', 'Salt'), row('c3', 'Stone')];
+      expect(activeAt(toc, 'c1b')).toBe('c1');
+      expect(activeAt(toc, 'c1c')).toBe('c1');
+      expect(activeAt(toc, 'c2')).toBe('c2');
+      expect(activeAt([{ ...row('p', 'Part One', 'Text/c1.xhtml'), subitems: [row('c1', 'Salt'), row('c3', 'Stone')] }], 'c2')).toBe('p');
+    });
+
+    it('highlights nothing before the first chapter, or without a book', () => {
+      const toc = [row('c1', 'Salt'), row('c2', 'Sand')];
+      expect(activeAt(toc, 'cover')).toBeNull();
+      expect(activeAt(toc, 'unknown')).toBeNull();
+      expect(activeAt(toc, 'c1b', null)).toBeNull();
+    });
+
+    it('passes over rows the book cannot display', () => {
+      expect(activeAt([row('c1', 'Salt'), { ...row('gone', 'Gone'), unresolved: true }], 'c1c')).toBe('c1');
+    });
+
+    it('does not rename the section', () => {
+      activeAt([row('c1', 'Salt')], 'c1b');
+      expect(useReaderUIStore.getState().currentSectionTitle).toBe('Section');
     });
   });
 });

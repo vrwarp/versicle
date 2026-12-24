@@ -867,6 +867,24 @@ describe('EpubJsEngine.loadSectionText', () => {
   });
 });
 
+describe('regression: several TOC entries into one file read the same text', () => {
+  const page =
+    '<html><body><h1>The Shore</h1><p>Opening words.</p>' +
+    '<h2 id="s 1">Salt</h2><p>About salt.</p><h2><a name="s2"></a>Sand</h2><p>About sand.</p></body></html>';
+  const read = (href: string) => build({ book: { load: async () => page } }).engine.loadSectionText(href);
+
+  it('reads from the anchor on', async () => {
+    await expect(read('ch1.xhtml#s%201')).resolves.toBe('Salt\nAbout salt.\nSand\nAbout sand.');
+    await expect(read('ch1.xhtml#s2')).resolves.toBe('Sand\nAbout sand.');
+  });
+
+  it('reads the whole file, one block per line, without an anchor or with a missing one', async () => {
+    const whole = 'The Shore\nOpening words.\nSalt\nAbout salt.\nSand\nAbout sand.';
+    await expect(read('ch1.xhtml')).resolves.toBe(whole);
+    await expect(read('ch1.xhtml#gone')).resolves.toBe(whole);
+  });
+});
+
 describe('EpubJsEngine.getLanguage', () => {
   it('reports a declared language', () => {
     expect(

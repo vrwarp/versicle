@@ -12,7 +12,7 @@ import { SeededRandom } from '@test/fuzz-utils';
 import { GenAIInvalidResponseError } from '../errors';
 import { MockGenAIClient } from '../MockGenAIClient';
 import type { GenAIClient, GenAIRequest } from '../contract';
-import { validateTocTitles, generateTocTitles } from './tocTitles';
+import { TOC_BATCH_SIZE, validateTocTitles, generateTocTitles } from './tocTitles';
 import {
   validateReferenceDetection,
   detectReferenceSection,
@@ -188,6 +188,67 @@ describe('tocTitles validation', () => {
         expect(inputSet.has(entry.id)).toBe(true);
       }
     }
+  });
+});
+
+describe('tocTitles batching', () => {
+  const sections = Array.from({ length: TOC_BATCH_SIZE * 2 + 5 }, (_, i) => ({ id: `s${i}`, label: `${i}`, text: `Heading ${i}` }));
+
+  /** Answers every entry of a batch, or fails on the batches named in `failing`. */
+  class BatchClient implements GenAIClient {
+    readonly requests: GenAIRequest<unknown>[] = [];
+    constructor(private readonly failing: readonly number[] = []) {}
+    isConfigured() {
+      return true;
+    }
+    async generateStructured<T>(request: GenAIRequest<T>): Promise<T> {
+      this.requests.push(request);
+      if (this.failing.includes(this.requests.length)) throw new Error('quota');
+      return request.validate(sections.map(({ id, text }) => ({ id, title: text })));
+    }
+    async generateText() {
+      return '';
+    }
+  }
+
+  it('splits a long TOC and returns one title per entry', async () => {
+    const client = new BatchClient();
+    const processed: number[] = [];
+    const titles = await generateTocTitles(client, sections, { bookTitle: 'Roads' }, (n) => processed.push(n));
+    expect(client.requests).toHaveLength(3);
+    expect(processed).toEqual([TOC_BATCH_SIZE, TOC_BATCH_SIZE * 2, sections.length]);
+    // The client answers with every id each time; only the batch's own survive.
+    expect(titles.map((t) => t.id)).toEqual(sections.map((s) => s.id));
+  });
+
+  it('marks every batch as started by the user, for the consent gate', async () => {
+    const client = new BatchClient();
+    await generateTocTitles(client, sections);
+    expect(client.requests.every((r) => r.context?.interactive === true)).toBe(true);
+  });
+
+  it('keeps the titles it has when a later batch fails, and stops asking', async () => {
+    const client = new BatchClient([2]);
+    const titles = await generateTocTitles(client, sections);
+    expect(titles).toHaveLength(TOC_BATCH_SIZE);
+    expect(client.requests).toHaveLength(2);
+  });
+
+  it('rejects when the first batch fails, without asking again', async () => {
+    const client = new BatchClient([1]);
+    await expect(generateTocTitles(client, sections)).rejects.toThrow('quota');
+    expect(client.requests).toHaveLength(1);
+  });
+
+  it('sends the current label and its surroundings, and asks for a translation only when needed', async () => {
+    const entry = { id: 'a', label: 'Chapter 7', parent: 'The Shore', text: 'The Long Road' };
+    const english = new BatchClient();
+    await generateTocTitles(english, [entry], { language: 'en-GB' });
+    expect(english.requests[0].prompt).toContain(JSON.stringify([entry]));
+    expect(english.requests[0].prompt).not.toContain('translate');
+    const chinese = new BatchClient();
+    await generateTocTitles(chinese, [entry], { language: 'zh' });
+    expect(chinese.requests[0].prompt).toContain('translate');
   });
 });
 

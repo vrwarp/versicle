@@ -6,15 +6,14 @@
  * module never imports jszip or epub.js (they ride lazy chunks).
  */
 import type { NavigationItem } from '~types/book';
-import { mayBeCopyrightPage, pageLines, parseCopyrightLines, type CopyrightMetadata } from './copyrightPage';
-import { chooseCover, findCoverCandidates, type CoverCandidate, type CoverChoice, type ImageProbe } from './coverResolver';
+import { CoverSearch, chooseCover, type CoverCandidate, type CoverChoice, type ImageProbe } from './coverResolver';
 import { probeImage } from './imageProbe';
-import { parseMarkup } from './markup';
+import { byLocalName, parseMarkup } from './markup';
 import { parseNavDocument, parseNcxDocument, type ParsedNav } from './navParser';
 import { PackageIndex } from './packageIndex';
 import { parsePackageDocument } from './packageModel';
 import { chooseTocSource, type TocChoice } from './tocLabels';
-import { resolveToc, resolveTocHref } from './tocResolver';
+import { resolveToc } from './tocResolver';
 
 export interface ArchivePort {
   /** Text of a zip entry by zip path (as written; may be percent-encoded). */
@@ -27,6 +26,8 @@ export interface BookStructure {
   index: PackageIndex;
   nav: ParsedNav | null;
   ncx: NavigationItem[] | null;
+  /** Every `dc:identifier`, as written. */
+  identifiers: string[];
 }
 
 async function readTextSafe(archive: ArchivePort, zipPath: string): Promise<string | undefined> {
@@ -48,8 +49,10 @@ export async function readBookStructure(
 ): Promise<BookStructure | null> {
   const opfText = await readTextSafe(archive, opfPath);
   if (!opfText) return null;
-  const index = new PackageIndex(parsePackageDocument(parseMarkup(opfText), opfPath));
-  if (options.toc === false) return { index, nav: null, ncx: null };
+  const opf = parseMarkup(opfText);
+  const index = new PackageIndex(parsePackageDocument(opf, opfPath));
+  const identifiers = byLocalName(opf, 'identifier').map((el) => el.textContent ?? '');
+  if (options.toc === false) return { index, nav: null, ncx: null, identifiers };
 
   const { navPath, ncxPath } = index.model;
   const navText = navPath ? await readTextSafe(archive, index.toZipPath(navPath)) : undefined;
@@ -58,23 +61,18 @@ export async function readBookStructure(
     index,
     nav: navText ? parseNavDocument(parseMarkup(navText, 'application/xhtml+xml')) : null,
     ncx: ncxText ? parseNcxDocument(parseMarkup(ncxText)) : null,
+    identifiers,
   };
 }
 
 /** Resolve nav and NCX against the spine and pick/repair the best TOC. */
-export function resolveStructureToc(
-  structure: BookStructure,
-  chapterTitles?: ReadonlyMap<string, string>,
-): TocChoice {
+export function resolveStructureToc(structure: BookStructure): TocChoice {
   const { index, nav, ncx } = structure;
   const { navPath, ncxPath } = index.model;
-  return chooseTocSource(
-    [
-      { kind: 'nav', items: nav ? resolveToc(nav.toc, { index, tocPath: navPath, order: 'raw' }) : [] },
-      { kind: 'ncx', items: ncx ? resolveToc(ncx, { index, tocPath: ncxPath, order: 'raw' }) : [] },
-    ],
-    chapterTitles,
-  );
+  return chooseTocSource([
+    { kind: 'nav', items: nav ? resolveToc(nav.toc, { index, tocPath: navPath, order: 'raw' }) : [] },
+    { kind: 'ncx', items: ncx ? resolveToc(ncx, { index, tocPath: ncxPath, order: 'raw' }) : [] },
+  ]);
 }
 
 /**
@@ -92,80 +90,62 @@ export interface CoverResolution extends CoverChoice {
 }
 
 /**
- * List, read and validate cover candidates; first plausible one wins.
- * Two passes: the package's own declarations first (no spine documents
- * opened — the common, well-formed case), then the full heuristic list
- * minus anything the first pass already rejected.
+ * Look for the cover stage by stage, cheapest evidence first, and stop at
+ * the first image that holds up:
+ *  1. the package's own markers — no documents are opened, and a well-formed
+ *     book stops here;
+ *  2. the cover pages the guide and landmarks point to;
+ *  3. the page the book opens with, when it says that it is the cover;
+ *  4. a file named like a cover, and the picture that opens the book;
+ *  5. pages further back that say they are the cover;
+ *  6. files with part of a cover's name;
+ *  7. a page with nothing but a picture behind a short notice;
+ *  8. the one cover-shaped picture that nothing in the book uses.
+ * A declared thumbnail is kept in hand while stages 2 and 3 look for a better
+ * copy of it. The later ones never replace it: their evidence is weaker than
+ * the package's word. A picture wider than a cover (an opened-out jacket) that
+ * only a page or a name calls the cover also gives way to the picture that
+ * opens the book and to a file with (part of) a cover's name, but not to
+ * another page, which may show the cover of another edition.
  */
 export async function resolveStructureCover(
   structure: BookStructure,
   archive: ArchivePort,
   probe: ImageProbe = probeImage,
 ): Promise<CoverResolution> {
-  const { index } = structure;
+  const { index, nav, identifiers } = structure;
   const source = { readText: (path: string) => readTextSafe(archive, index.toZipPath(path)) };
   const read = (c: CoverCandidate) => archive.readBlob(index.toZipPath(c.href), c.mediaType);
-  const landmarks = structure.nav?.landmarks;
-
-  const declared = await findCoverCandidates(index, source, { landmarks, declaredOnly: true });
-  const first = await chooseCover(declared, read, probe);
-  if (first.pick) return { ...first, candidates: declared };
-
-  const all = await findCoverCandidates(index, source, { landmarks });
-  const tried = new Set(declared.map((c) => c.href));
-  const second = await chooseCover(
-    all.filter((c) => !tried.has(c.href)),
-    read,
-    probe,
-  );
-  return { pick: second.pick, rejected: [...first.rejected, ...second.rejected], candidates: all };
-}
-
-/** Front-matter spine documents scanned for a copyright page, then back matter. */
-const COPYRIGHT_SCAN_FRONT = 12;
-const COPYRIGHT_SCAN_BACK = 4;
-
-/**
- * Title/author from the copyright page — the fallback for a package with no
- * `dc:creator` or a file-name `dc:title`. Declared copyright pages (guide,
- * landmarks, a TOC entry labelled "Copyright") are read first, then the
- * first and last few spine documents. The first page yielding anything wins.
- */
-export async function resolveStructureCopyright(
-  structure: BookStructure,
-  archive: ArchivePort,
-  toc: readonly NavigationItem[] = [],
-): Promise<CopyrightMetadata> {
-  const { index, nav } = structure;
-  const declared: string[] = [];
-  for (const ref of index.model.guide) {
-    if (ref.type.toLowerCase() === 'copyright-page') declared.push(ref.href);
-  }
-  for (const lm of nav?.landmarks ?? []) {
-    if (lm.type !== 'copyright-page') continue;
-    const href = resolveTocHref(lm.href, { index, tocPath: index.model.navPath, order: 'raw' });
-    if (href) declared.push(href);
-  }
-  const visit = (items: readonly NavigationItem[]) => {
-    for (const item of items) {
-      if (/^\s*copyright\b/i.test(item.label) && item.href) declared.push(item.href);
-      if (item.subitems) visit(item.subitems);
-    }
-  };
-  visit(toc);
-
-  const spine = index.spine;
-  const scanned = [
-    ...spine.slice(0, COPYRIGHT_SCAN_FRONT),
-    ...spine.slice(Math.max(COPYRIGHT_SCAN_FRONT, spine.length - COPYRIGHT_SCAN_BACK)),
+  const search = new CoverSearch(index, source, { landmarks: nav?.landmarks, identifiers });
+  const marked = [() => search.declared(), () => search.referenced(), () => search.openingCover()];
+  const conventional = () => search.conventional();
+  const likelyNames = () => search.likelyNames(!!pick);
+  const besideWide = [conventional, likelyNames];
+  const guessed = [
+    conventional,
+    () => search.coverPages(),
+    likelyNames,
+    () => search.behindText(),
+    () => search.unused(),
   ];
-  const order = [...new Set([...declared.map((h) => h.split('#')[0]), ...scanned])];
 
-  for (const href of order) {
-    const text = await readTextSafe(archive, index.toZipPath(href));
-    if (!text || !mayBeCopyrightPage(text)) continue;
-    const found = parseCopyrightLines(pageLines(parseMarkup(text, 'application/xhtml+xml')));
-    if (found.title || found.author) return found;
+  const candidates: CoverCandidate[] = [];
+  const rejected: CoverChoice['rejected'] = [];
+  let pick: CoverChoice['pick'];
+  for (const stage of [...marked, ...guessed]) {
+    let found: CoverCandidate[];
+    if (!pick || (pick.provisional && marked.includes(stage))) {
+      found = await stage();
+    } else if (pick.provisional && pick.candidate.evidence !== 'declared') {
+      if (!besideWide.includes(stage)) continue;
+      found = (await stage()).filter(({ reason }) => reason !== 'cover-document');
+    } else {
+      break;
+    }
+    candidates.push(...found);
+    const choice = await chooseCover(found, read, probe, pick);
+    rejected.push(...choice.rejected);
+    pick = choice.pick;
   }
-  return {};
+  return { pick, rejected, candidates };
 }
