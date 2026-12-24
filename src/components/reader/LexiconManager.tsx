@@ -480,7 +480,7 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
                                             <input
                                                 data-testid="lexicon-input-original"
                                                 aria-label="Original text"
-                                                className="border p-1 rounded flex-1 min-w-0 text-sm bg-background border-input text-foreground"
+                                                className="border p-1 rounded flex-1 min-w-0 text-sm font-mono bg-background border-input text-foreground"
                                                 value={editingRule.original}
                                                 onChange={e => setEditingRule({ ...editingRule, original: e.target.value })}
                                                 placeholder="Original"
@@ -550,11 +550,13 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
                             ) : (
                                 <>
                                     <div className="flex-1 flex flex-col gap-1 min-w-0 py-1">
-                                        <div className="flex items-baseline gap-2 flex-wrap">
+                                        {/* No flex-wrap: a long original (a regex) wraps inside its own
+                                            column, beside the badges, instead of dropping below them. */}
+                                        <div className="flex items-baseline gap-2">
                                             {(rule.matchType === 'regex' || (!rule.matchType && rule.isRegex)) && <span data-testid="lexicon-regex-badge" className="text-[10px] uppercase font-bold text-purple-600 border border-purple-200 bg-purple-50 px-1 rounded shrink-0">Re</span>}
                                             {rule.matchType === 'match_case' && <span data-testid="lexicon-match-case-badge" className="text-[10px] uppercase font-bold text-blue-600 border border-blue-200 bg-blue-50 px-1 rounded shrink-0">Aa</span>}
                                             {rule.applyBeforeGlobal && <span data-testid="lexicon-priority-badge" className="text-[10px] uppercase font-bold text-orange-600 border border-orange-200 bg-orange-50 px-1 rounded shrink-0">Pre</span>}
-                                            <span className="font-mono text-sm break-all text-foreground">{rule.original}</span>
+                                            <span data-testid="lexicon-rule-original" className="font-mono text-sm break-all text-foreground min-w-0">{rule.original}</span>
                                         </div>
                                         <div className="flex items-center gap-2 pl-1">
                                             <CornerDownRight size={14} className="text-muted-foreground shrink-0" />
@@ -608,7 +610,7 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
                             <input
                                 data-testid="lexicon-input-original"
                                 aria-label="Original text"
-                                className="border p-1 rounded flex-1 min-w-0 text-sm bg-background border-input text-foreground"
+                                className="border p-1 rounded flex-1 min-w-0 text-sm font-mono bg-background border-input text-foreground"
                                 value={editingRule?.original || ''}
                                 onChange={e => setEditingRule({ ...editingRule, original: e.target.value })}
                                 placeholder="Original"
