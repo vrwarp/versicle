@@ -240,7 +240,7 @@ export function createEpubJsBook(data: ArrayBuffer | Blob | File): Book {
 
 This thin factory is the ONE call site where `ePub()` is invoked. It exists so that `useEpubReader` never imports `epubjs` directly — it calls `createEpubJsBook` and receives an opaque `Book` that it hands to `EpubJsEngine`. (In practice, `useEpubReader` still imports `Book`/`Rendition` types from `epubjs` for typing its `useRef` values, but no runtime code other than `EpubJsEngine.ts` and `createEpubJsBook` touches epub.js at runtime.)
 
-`tolerateBadFiles()` ([bookFiles.ts](../../src/domains/reader/engine/bookFiles.ts)) makes sure that every page of the spine yields a document. epub.js picks the parser by file extension and expects the file to be there and to parse; a page that breaks either rule is waited for without end, so the import never finishes and the reader never opens. The offscreen extraction renderer applies the same corrections to its own book.
+`tolerateBadFiles()` ([bookFiles.ts](../../src/domains/reader/engine/bookFiles.ts)) makes sure that every page of the spine yields a document. epub.js picks the parser by file extension and expects the file to be there and to parse; a page that breaks either rule is waited for without end, so the import never finishes and the reader never opens. The two passes of the import (`extractPreamble` and the offscreen extraction renderer) apply the same corrections to the books they open.
 
 | Page | What is shown |
 |---|---|
@@ -248,14 +248,14 @@ This thin factory is the ONE call site where `ePub()` is invoked. It exists so t
 | XHTML with an error in it, such as `<br>` or `&nbsp;` | All of it, read by HTML rules. The XML parser stops at the error and prints a message. |
 | An unknown extension (`.XHTML`, `.xhtm`, none) | Its content, read as XHTML or, failing that, as HTML. |
 | An SVG or image file | The drawing or picture, put on a page of its own. |
-| Not UTF-8 | Its text, read in the encoding that its byte order mark or its declaration names. |
+| Not UTF-8 | Its text, read in the encoding that its byte order mark or its declaration names (`decodeText`). A page that is UTF-8 but for a few bad bytes is read as UTF-8 whatever it declares. |
 | Missing, damaged or encrypted | A blank page, so that the pages around it still open. |
 
 A damaged picture or font counts as an empty file, because epub.js waits for all of them before it shows the first page. Any other damaged file, such as the NCX, is reported as an error for the same reason.
 
 Files are found even if the archive spells their names in another case, with decomposed accents or with percent escapes (`entryFinder` in [paths.ts](../../src/lib/epub/structure/paths.ts)), as long as only one entry can be meant. Import and the Drive preview look their files up the same way.
 
-After the last chapter, the import calls `requireReadablePages(book)`. It throws `INGEST_PROTECTED_FILE` when more than half of the pages are encrypted, which is how copy-protected books look, and `INGEST_INVALID_FILE` when every page is missing or damaged. A page counts as encrypted when over 10% of its first 4,096 characters are no text.
+After the last chapter, the import calls `requireReadablePages(book)`. It throws `INGEST_PROTECTED_FILE` when more than half of the pages are encrypted, which is how copy-protected books look, and `INGEST_INVALID_FILE` when every page is missing or damaged. A page counts as encrypted when over 10% of its first 4,096 characters are no text and there is no markup among them.
 
 Every other page is parsed exactly as before, so stored CFIs stay valid. If a page cannot be displayed for any other reason, the import fails with an error; epub.js by itself would only emit `displayerror` and leave the caller waiting.
 
