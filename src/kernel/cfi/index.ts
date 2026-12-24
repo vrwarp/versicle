@@ -30,7 +30,7 @@ export { mergeCfiSlow, generateCfiRange, mergeCfiRanges, tryFastMergeCfi } from 
 
 export { generateEpubCfi } from './generate';
 
-export { groupSegmentsByRoot, attributeMarkersToGroups } from './group';
+export { groupSegmentsByRoot, attributeMarkersToGroups, elementPath } from './group';
 export type { CfiGroup } from './group';
 
 export { snapCfiToSentence } from './snap';

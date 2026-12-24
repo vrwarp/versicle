@@ -243,9 +243,9 @@ describe('regression: AudioContentPipeline_MarkerAttribution', () => {
         const groups = [GROUP_28, GROUP_34, GROUP_36_SINGLE, GROUP_37_MULTI];
         const markers = [MARK_FN1_BODY, MARK_FN2_BODY, MARK_FN1_HEAD, MARK_FN2_HEAD];
 
-        // fn1 body ref -> group 28 (idx 0); fn2 body ref -> orphan (trailing, past last segment);
-        // fn1 head -> single-segment note (idx 2, FIXED); fn2 head -> multi-segment note (idx 3).
-        expect(attributeMarkersToGroups(groups, markers)).toEqual([0, -1, 2, 3]);
+        // fn1 body ref -> group 28 (idx 0); fn2 body ref -> group 34 (idx 1), whose paragraph it
+        // closes; fn1 head -> single-segment note (idx 2); fn2 head -> multi-segment note (idx 3).
+        expect(attributeMarkersToGroups(groups, markers)).toEqual([0, 1, 2, 3]);
     });
 
     it('keeps the multi-segment footnote-head marker attributed (no regression)', () => {
@@ -256,10 +256,59 @@ describe('regression: AudioContentPipeline_MarkerAttribution', () => {
         expect(attributeMarkersToGroups([GROUP_28], [MARK_FN1_BODY])).toEqual([0]);
     });
 
-    it('still orphans a marker that falls past the last segment (out of scope for this fix)', () => {
-        // The fn2 body ref is the final child of its paragraph, after the last spoken sentence.
-        // The window extends to the last segment END, not beyond it, so this stays orphaned.
-        expect(attributeMarkersToGroups([GROUP_34], [MARK_FN2_BODY])).toEqual([-1]);
+    it('attributes a reference that closes its paragraph, past the last spoken sentence', () => {
+        // The fn2 body ref is the final child of its <p>: outside the spoken window, inside the block.
+        expect(attributeMarkersToGroups([GROUP_34], [MARK_FN2_BODY])).toEqual([0]);
+    });
+
+    describe('regression: markers at the edge of a block belong to that block', () => {
+        // Each note is one <p> holding an anchor and a single text node. epubjs ranks that text
+        // node /1 even though the /2 anchor comes first on the page.
+        const NOTE_A = group('epubcfi(/6/50!/4/4/6[note_a]/2,/1:0,/1:82)');
+        const NOTE_B = group('epubcfi(/6/50!/4/4/8[note_b]/2,/1:0,/1:84)');
+        const HEAD_A = marker('epubcfi(/6/50!/4/4/6[note_a]/2/2,/1:0,/1:1)');
+        const HEAD_B = marker('epubcfi(/6/50!/4/4/8[note_b]/2/2,/1:0,/1:1)');
+
+        it('gives each single-run note its own opening number', () => {
+            expect(attributeMarkersToGroups([NOTE_A, NOTE_B], [HEAD_A, HEAD_B])).toEqual([0, 1]);
+        });
+
+        it('prefers the innermost block when an outer group also contains the marker', () => {
+            const outer = group('epubcfi(/6/50!/4/4,/1:0,/1:9)', 'epubcfi(/6/50!/4/4/2,/1:0,/1:9)');
+            expect(attributeMarkersToGroups([outer, NOTE_A], [HEAD_A])).toEqual([1]);
+        });
+
+        it('reads through id assertions that contain CFI punctuation', () => {
+            const odd = group('epubcfi(/6/50!/4/4/6[n^]/9^[a]/2,/1:0,/1:82)');
+            const head = marker('epubcfi(/6/50!/4/4/6[n^]/9^[a]/2/2,/1:0,/1:1)');
+            expect(attributeMarkersToGroups([odd], [head])).toEqual([0]);
+        });
+
+        it('does not claim a marker for a neighbouring block or another document', () => {
+            const elsewhere = marker('epubcfi(/6/52!/4/4/6[note_a]/2/2,/1:0,/1:1)');
+            const sibling = marker('epubcfi(/6/50!/4/4/60/2/2,/1:0,/1:1)');
+            expect(attributeMarkersToGroups([NOTE_A], [elsewhere, sibling])).toEqual([-1, -1]);
+        });
+
+        it('gives a reference after wholly italic text to that text', () => {
+            // <p><i>line of verse</i><sup><a>5</a></sup></p>: the spoken text is all inside the <i>.
+            const verse = group('epubcfi(/6/50!/4/4/6/2/1,:0,:40)');
+            const inBlock = { ...marker('epubcfi(/6/50!/4/4/6/4/2,/1:0,/1:1)'), leading: false };
+            const nextBlock = { ...marker('epubcfi(/6/50!/4/4/8/4/2,/1:0,/1:1)'), leading: false };
+            expect(attributeMarkersToGroups([verse], [inBlock, nextBlock])).toEqual([0, -1]);
+        });
+
+        it('gives a number standing in a block of its own to the block after it', () => {
+            // <div><p>1.</p><p>note text</p></div>: the number is not spoken, so its <p> forms no group.
+            const alone = { ...marker('epubcfi(/6/50!/4/4/2/2,/1:0,/1:1)'), leading: true };
+            const noteC = group('epubcfi(/6/50!/4/4/12,/1:0,/1:40)');
+            const between = { ...marker('epubcfi(/6/50!/4/4/10/2,/1:0,/1:1)'), leading: true };
+            const pastTheEnd = { ...marker('epubcfi(/6/50!/4/4/60/2,/1:0,/1:1)'), leading: true };
+            const elsewhere = { ...marker('epubcfi(/6/48!/4/4/60/2,/1:0,/1:1)'), leading: true };
+            expect(attributeMarkersToGroups([NOTE_A, NOTE_B, noteC], [alone, between, pastTheEnd, elsewhere])).toEqual([0, 2, -1, -1]);
+            // A reference that opens nothing is not carried forward.
+            expect(attributeMarkersToGroups([NOTE_A], [{ ...alone, leading: false }])).toEqual([-1]);
+        });
     });
 
     // ---------------------------------------------------------------------------------------
@@ -276,6 +325,14 @@ describe('regression: AudioContentPipeline_MarkerAttribution', () => {
         // Marker sits in the epigraph region (/4/2), before group 28 (/4/28...).
         const before = marker('epubcfi(/6/34!/4/2/1,/1:0,/1:1)');
         expect(attributeMarkersToGroups([GROUP_28, GROUP_34], [before])).toEqual([-1]);
+    });
+
+    it('stays fast when no marker shares a root with a group', () => {
+        const many = Array.from({ length: 4000 }, (_, i) => group(`epubcfi(/6/50!/4/4/${2 * i + 2}/2/1,:0,:40)`));
+        const loose = Array.from({ length: 4000 }, (_, i) => ({ ...marker(`epubcfi(/6/50!/4/6/${2 * i + 2}/4/2,/1:0,/1:1)`), leading: false }));
+        const started = performance.now();
+        expect(attributeMarkersToGroups(many, loose).every(i => i === -1)).toBe(true);
+        expect(performance.now() - started).toBeLessThan(2000);
     });
 
     it('orphans a marker positioned after every group', () => {
@@ -325,6 +382,19 @@ describe('marker attribution — DOM round-trip (wiring smoke test)', () => {
     // reader's (jsdom places the spoken text at /1 with the head span at /2 — marker after text;
     // production has a leading text node at /1, span /2, body text /3 — marker between). Footnote-
     // head attribution is therefore proven authoritatively by the raw production-CFI tests above.
+    it('regression: a reference after wholly italic text belongs to that text', () => {
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        container.innerHTML = '<p>Alpha sentence here.</p>'
+            + '<p><i>A line of verse stands here.</i><sup><a href="#n5">5</a></sup></p>'
+            + '<p><i>Another line of verse.</i><span><sup>6</sup></span></p><p>Omega sentence.</p>';
+        const { sentences, citationMarkers } = extractSentencesFromNode(container, cfiGen);
+        document.body.removeChild(container);
+        const groups = groupSegmentsByRoot(sentences);
+        expect(groups).toHaveLength(4);
+        expect(attributeMarkersToGroups(groups, citationMarkers)).toEqual([1, 2]);
+    });
+
     it('captures markers and attributes a mid-paragraph body reference to its group', () => {
         const container = document.createElement('div');
         document.body.appendChild(container);

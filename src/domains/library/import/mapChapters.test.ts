@@ -56,6 +56,18 @@ describe('mapChapters', () => {
     });
   });
 
+  describe('headings', () => {
+    it('hands on what each page calls itself, with the kind of title it is', () => {
+      const quoted = { kind: 'heading', title: '“If Only …”', name: '“If Only …”' };
+      const result = mapChapters('b1', [
+        chapter({ href: 'a', title: quoted.title, heading: quoted }),
+        chapter({ href: 'b', heading: undefined }),
+      ]);
+
+      expect([...result.chapterTitles]).toEqual([['a', quoted]]);
+    });
+  });
+
   describe('section metadata', () => {
     it('keys sections by book and href', () => {
       expect(mapChapters('b1', [chapter({ href: 'ch7.xhtml' })]).sections[0].id)

@@ -464,7 +464,7 @@ const tocStructureEdgeCases: EpubFixture = {
       { label: 'The Beginning', href: 'Text/ch1.xhtml' },
       { label: 'The Middle', href: 'Text/ch2.xhtml' },
       { label: 'A Subsection', href: 'Text/ch2.xhtml#sec2' },
-      { label: 'The Long Road', href: 'Text/ch3.xhtml' },
+      { label: 'Chapter 3: The Long Road', href: 'Text/ch3.xhtml' },
       { label: 'Appendix (not in spine)', href: null },
       { label: 'Missing Chapter', href: null },
       { label: 'Epilogue', href: 'Text/ch4.xhtml' },
@@ -737,6 +737,168 @@ const flatNavNestedNcx: EpubFixture = {
   },
 };
 
+/** Prose for a first page that opens straight into the text. */
+const OPENING_PROSE = Array.from(
+  { length: 12 },
+  () => '<p>The harbour lights went out one by one while the clerk copied the last of the ledgers by hand.</p>',
+).join('\n');
+
+/**
+ * The declared cover is a thumbnail and the full-size art is painted by the
+ * stylesheet of the page marked as the cover, under a file name and media
+ * type that say nothing. The title page's picture is just as large and must
+ * lose.
+ */
+const coverThumbnailCssPage: EpubFixture = {
+  name: 'cover-thumbnail-css-page',
+  title: 'Thumbnail Cover',
+  covers: ['Cover declared as a thumbnail', 'Cover in a CSS background', 'Cover typed application/octet-stream'],
+  opfPath: 'OEBPS/content.opf',
+  files: {
+    'OEBPS/content.opf': opf({
+      title: 'Thumbnail Cover',
+      meta: '<meta name="cover" content="small"/>',
+      manifest: [
+        { id: 'nav', href: 'nav.xhtml', type: XHTML, properties: 'nav' },
+        { id: 'css', href: 'Styles/pages.css', type: 'text/css' },
+        { id: 'opening', href: 'Text/opening.xhtml', type: XHTML },
+        { id: 'title', href: 'Text/title.xhtml', type: XHTML },
+        { id: 'one', href: 'Text/one.xhtml', type: XHTML },
+        { id: 'small', href: 'Images/s-0001.png', type: PNG, properties: 'cover-image' },
+        { id: 'p2', href: 'Images/title.png', type: PNG },
+        { id: 'p1', href: 'Images/p-0001.png', type: 'application/octet-stream' },
+      ],
+      spine: ['opening', 'title', 'one'],
+    }),
+    'OEBPS/nav.xhtml': navDoc([
+      { label: 'Title Page', href: 'Text/title.xhtml' },
+      { label: 'The Harbour', href: 'Text/one.xhtml' },
+    ]),
+    'OEBPS/Styles/pages.css': `/* .full { background: url("../Images/none.png") } */
+@media screen { body { margin: 0 } }
+.full { height: 100%; background: #fff url("../Images/p-0001.png") no-repeat center; }
+.unused { background-image: url(../Images/title.png); }
+`,
+    'OEBPS/Text/opening.xhtml': `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head><title></title><link rel="stylesheet" type="text/css" href="../Styles/pages.css"/></head>
+<body epub:type="cover"><div class="full"></div></body>
+</html>`,
+    'OEBPS/Text/title.xhtml': xhtml('Title Page', '<p><img src="../Images/title.png" alt=""/></p>'),
+    'OEBPS/Text/one.xhtml': chapter('The Harbour', 1),
+    'OEBPS/Images/s-0001.png': makePng(100, 150, 150),
+    'OEBPS/Images/title.png': makePng(320, 480, 220),
+    'OEBPS/Images/p-0001.png': COVER_ART(),
+  },
+  expected: {
+    tocSource: 'nav',
+    toc: [
+      { label: 'Title Page', href: 'Text/title.xhtml' },
+      { label: 'The Harbour', href: 'Text/one.xhtml' },
+    ],
+    cover: 'Images/p-0001.png',
+  },
+};
+
+/** The declared cover is an SVG file that only wraps the picture. */
+const coverSvgWrapper: EpubFixture = {
+  name: 'cover-svg-wrapper',
+  title: 'Wrapped Cover',
+  covers: ['Cover declared as an SVG wrapper'],
+  opfPath: 'OEBPS/content.opf',
+  files: {
+    'OEBPS/content.opf': opf({
+      title: 'Wrapped Cover',
+      manifest: [
+        { id: 'nav', href: 'nav.xhtml', type: XHTML, properties: 'nav' },
+        { id: 'one', href: 'one.xhtml', type: XHTML },
+        { id: 'wrapper', href: 'art/cover.svg', type: 'image/svg+xml', properties: 'cover-image' },
+        { id: 'plate', href: 'art/plate 7.png', type: PNG },
+      ],
+      spine: ['one'],
+    }),
+    'OEBPS/nav.xhtml': navDoc([{ label: 'The Ledger', href: 'one.xhtml' }]),
+    'OEBPS/one.xhtml': chapter('The Ledger', 1),
+    'OEBPS/art/cover.svg': `<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 300 450">
+  <title>Cover</title>
+  <image width="300" height="450" xlink:href="plate%207.png"/>
+</svg>`,
+    'OEBPS/art/plate 7.png': COVER_ART(),
+  },
+  expected: {
+    tocSource: 'nav',
+    toc: [{ label: 'The Ledger', href: 'one.xhtml' }],
+    cover: 'art/plate 7.png',
+  },
+};
+
+/**
+ * A book with no cover, full of pictures that resemble one: an author photo
+ * inside a long first page, title art styled with the template's `cover`
+ * class, a back cover, covers of other titles, scanned back matter no page
+ * uses. The right answer is no cover at all.
+ */
+const noCoverLookalikes: EpubFixture = {
+  name: 'no-cover-lookalikes',
+  title: 'Coverless',
+  covers: ['Coverless book with lookalikes'],
+  opfPath: 'OEBPS/content.opf',
+  files: {
+    'OEBPS/content.opf': opf({
+      title: 'Coverless',
+      manifest: [
+        { id: 'nav', href: 'nav.xhtml', type: XHTML, properties: 'nav' },
+        { id: 'c0', href: 'Text/c0.xhtml', type: XHTML },
+        { id: 't', href: 'Text/02-title.xhtml', type: XHTML },
+        { id: 'c1', href: 'Text/c1.xhtml', type: XHTML },
+        { id: 'c2', href: 'Text/c2.xhtml', type: XHTML },
+        { id: 'more', href: 'Text/more.xhtml', type: XHTML },
+        { id: 'i1', href: 'Images/index-3_1.png', type: PNG },
+        { id: 'i2', href: 'Images/booktitle.png', type: PNG },
+        { id: 'i3', href: 'Images/BackCover.png', type: PNG },
+        { id: 'i4', href: 'Images/buylink_9780000000002_cover.png', type: PNG },
+        { id: 'i5', href: 'Images/lanternCover.png', type: PNG },
+        { id: 'i6', href: 'Images/9780000000019_0312_001.png', type: PNG },
+        { id: 'i7', href: 'Images/9780000000019_0313_001.png', type: PNG },
+      ],
+      spine: ['c0', 't', 'c1', 'c2', 'more'],
+    }),
+    'OEBPS/nav.xhtml': navDoc([
+      { label: 'Before the Storm', href: 'Text/c0.xhtml' },
+      { label: 'The Quay', href: 'Text/c1.xhtml' },
+      { label: 'The Return', href: 'Text/c2.xhtml' },
+    ]),
+    'OEBPS/Text/c0.xhtml': xhtml(
+      'Coverless',
+      `<h1>Before the Storm</h1>\n${OPENING_PROSE}\n<p><img src="../Images/index-3_1.png" alt=""/></p>\n${OPENING_PROSE}`,
+    ),
+    'OEBPS/Text/02-title.xhtml': xhtml('Coverless', '<div><img src="../Images/booktitle.png" alt=""/></div>', 'class="cover"'),
+    'OEBPS/Text/c1.xhtml': chapter('The Quay', 1),
+    'OEBPS/Text/c2.xhtml': chapter('The Return', 2),
+    'OEBPS/Text/more.xhtml': xhtml(
+      'More',
+      '<p>More from this author</p><p><img src="../Images/buylink_9780000000002_cover.png" alt=""/><img src="../Images/lanternCover.png" alt=""/></p>',
+    ),
+    'OEBPS/Images/index-3_1.png': makePng(300, 400, 100),
+    'OEBPS/Images/booktitle.png': makePng(320, 480, 220),
+    'OEBPS/Images/BackCover.png': makePng(300, 450, 90),
+    'OEBPS/Images/buylink_9780000000002_cover.png': makePng(220, 330, 120),
+    'OEBPS/Images/lanternCover.png': makePng(300, 450, 130),
+    'OEBPS/Images/9780000000019_0312_001.png': makePng(220, 330, 200),
+    'OEBPS/Images/9780000000019_0313_001.png': makePng(220, 330, 200),
+  },
+  expected: {
+    tocSource: 'nav',
+    toc: [
+      { label: 'Before the Storm', href: 'Text/c0.xhtml' },
+      { label: 'The Quay', href: 'Text/c1.xhtml' },
+      { label: 'The Return', href: 'Text/c2.xhtml' },
+    ],
+    cover: null,
+  },
+};
+
 export const MALFORMED_EPUB_FIXTURES: readonly EpubFixture[] = [
   navSubfolderUndeclaredCover,
   hrefVariants,
@@ -745,6 +907,9 @@ export const MALFORMED_EPUB_FIXTURES: readonly EpubFixture[] = [
   coverMetaHrefCorrupt,
   coverLandmarks,
   flatNavNestedNcx,
+  coverThumbnailCssPage,
+  coverSvgWrapper,
+  noCoverLookalikes,
 ];
 
 function decodeOrSelf(value: string): string {

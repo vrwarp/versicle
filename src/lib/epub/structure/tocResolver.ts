@@ -87,6 +87,45 @@ function firstResolved(items: NavigationItem[] | undefined): string | null {
   return null;
 }
 
+/** Entries that must fuse their number with the title before it is a typesetting slip and not a name ("3D Printing"). */
+const FUSED_NUMBER_ENTRIES = 3;
+/** "1Salt", but not "1ST DAY". */
+const FUSED_NUMBER = /^(\d{1,3})(?=\p{Lu}\p{Ll})/u;
+/** The page number of a printed contents list, behind its row of dots: "Rain ..... 12". "Area 51" and "And Then ... 1984" keep their number. */
+const PAGE_REFERENCE = /([^\s.…·])\s*(?:(?:[.·] ?){4,}|…{2,})\s*(?:\d{1,4}|[ivxlc]{1,7})$/i;
+/** "Appendix 1:Tables" */
+const FUSED_COLON = /^(\p{L}+ (?:\d+|[IVXLC]+):)(?=\p{L})/u;
+
+/**
+ * Clean the slips TOC tools leave in labels: a number glued to its title
+ * ("1Salt"), a separator left over from a stripped number (": Interlude"),
+ * the page number of the printed book ("Rain ..... 12").
+ * Changes nothing the second time round.
+ */
+function tidyLabels(items: NavigationItem[]): NavigationItem[] {
+  let fused = 0;
+  const count = (list: NavigationItem[]) => {
+    for (const item of list) {
+      if (FUSED_NUMBER.test(item.label ?? '')) fused++;
+      count(item.subitems ?? []);
+    }
+  };
+  count(items);
+
+  const tidy = (label: string) => {
+    let text = label.replace(/^[:;,|]\s+(?=\S)/, '').replace(FUSED_COLON, '$1 ').replace(PAGE_REFERENCE, '$1');
+    if (fused >= FUSED_NUMBER_ENTRIES) text = text.replace(FUSED_NUMBER, '$1 ');
+    return text;
+  };
+  const walk = (list: NavigationItem[]): NavigationItem[] =>
+    list.map((item) => ({
+      ...item,
+      label: tidy(item.label ?? ''),
+      ...(item.subitems ? { subitems: walk(item.subitems) } : {}),
+    }));
+  return walk(items);
+}
+
 /**
  * Resolve a whole TOC tree. Returns a new tree (inputs are not mutated):
  * resolved entries carry the spine href, unresolved ones keep their raw href
@@ -96,7 +135,8 @@ function firstResolved(items: NavigationItem[] | undefined): string | null {
  *    is itself in the spine, else against the enclosing entry's file, else
  *    the preceding entry's file;
  *  - grouping entries without a usable href (`<span>` headings) take their
- *    first resolvable descendant's target.
+ *    first resolvable descendant's target;
+ *  - typesetting slips in the labels are cleaned (`tidyLabels`).
  */
 export function resolveToc(items: NavigationItem[], ctx: TocResolveContext): NavigationItem[] {
   let previousFile: string | null = null;
@@ -124,7 +164,7 @@ export function resolveToc(items: NavigationItem[], ctx: TocResolveContext): Nav
       return next;
     });
 
-  return walk(items, null);
+  return walk(tidyLabels(items), null);
 }
 
 export interface TocScore {

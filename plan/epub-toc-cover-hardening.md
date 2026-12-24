@@ -204,7 +204,7 @@ same spine target**. The fallback order for that better label is:
 
 1. the other TOC file;
 2. the chapter heading the offscreen extractor already derives
-   (`deriveChapterTitle`).
+   (`deriveChapterHeading`).
 
 With no better candidate, "Chapter 7" stays as it is. Labels are never
 blanked, and an href is never dropped because of its label. The merge is

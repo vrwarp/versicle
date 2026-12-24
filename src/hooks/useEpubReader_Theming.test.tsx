@@ -10,6 +10,9 @@
 import React, { useEffect, useRef } from 'react';
 import { render, waitFor, act } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
+import JSZip from 'jszip';
+import ePub from 'epubjs';
+import { bookContent } from '@data/repos/bookContent';
 import { useEpubReader, type EpubReaderOptions } from './useEpubReader';
 import { usePreferencesStore } from '@store/usePreferencesStore';
 import { useBookStore } from '@store/useBookStore';
@@ -247,5 +250,63 @@ describe('regression: a progress-only metadata change does not re-render the rea
     await settle();
 
     expect(commits).toBeGreaterThan(before + 1);
+  });
+});
+
+describe('regression: a book opens in the reader without its navigation document', () => {
+  const OPTIONS: EpubReaderOptions = {
+    viewMode: 'paginated',
+    currentTheme: 'light',
+    customTheme: { bg: '#fff', fg: '#000' },
+    fontFamily: 'serif',
+    fontSize: 100,
+    lineHeight: 1.5,
+    shouldForceFont: false,
+  };
+
+  /** The real epub.js book over `files`; only drawing it on screen is left to the mock. */
+  const useRealBook = async (files: Record<string, string>) => {
+    const { default: realEPub } = await vi.importActual<typeof import('epubjs')>('epubjs');
+    const zip = new JSZip();
+    for (const [name, text] of Object.entries(files)) zip.file(name, text);
+    vi.mocked(bookContent.getBookFile).mockResolvedValueOnce(await zip.generateAsync({ type: 'arraybuffer' }));
+    const { renderTo } = ePub('');
+    vi.mocked(ePub).mockImplementationOnce((data) => {
+      const book = realEPub(data as ArrayBuffer);
+      vi.spyOn(book, 'renderTo').mockImplementation(renderTo);
+      vi.spyOn(book.locations, 'generate').mockResolvedValue([]);
+      return book;
+    });
+  };
+
+  const container =
+    '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>' +
+    '<rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>';
+  const opf =
+    '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The Tide</dc:title></metadata>' +
+    '<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' +
+    '<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>';
+
+  const Host: React.FC<{ onState: (state: { isReady: boolean; isLoading: boolean; error: string | null }) => void }> = ({ onState }) => {
+    const viewerRef = useRef<HTMLDivElement>(null);
+    const { isReady, isLoading, error } = useEpubReader('tide', viewerRef as unknown as React.RefObject<HTMLElement>, OPTIONS);
+    useEffect(() => onState({ isReady, isLoading, error }));
+    return <div ref={viewerRef} />;
+  };
+
+  it('shows the first page', async () => {
+    await useRealBook({ 'META-INF/container.xml': container, 'content.opf': opf, 'a.xhtml': '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Ebb.</p></body></html>' });
+    const onState = vi.fn();
+    render(<Host onState={onState} />);
+    await waitFor(() => expect(onState).toHaveBeenLastCalledWith({ isReady: true, isLoading: false, error: null }));
+  });
+
+  it('says so when the book cannot be opened at all', async () => {
+    await useRealBook({ 'META-INF/container.xml': container });
+    const onState = vi.fn();
+    render(<Host onState={onState} />);
+    await waitFor(() =>
+      expect(onState).toHaveBeenLastCalledWith({ isReady: false, isLoading: false, error: expect.stringContaining('could not be opened') }),
+    );
   });
 });

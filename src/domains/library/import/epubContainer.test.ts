@@ -1,0 +1,192 @@
+/**
+ * Container repair, checked with jszip (the reader epub.js uses) rather than
+ * with the module's own zip code: what matters is that the rewritten file
+ * opens elsewhere, holds the same bytes, and is the same file every time.
+ */
+import { describe, it, expect } from 'vitest';
+import ePub from 'epubjs';
+import JSZip from 'jszip';
+import { disposeBook, whenBookReady } from './epubArchive';
+import { blobRangeReader, readRemoteEpubPreview } from '@lib/epub/remoteEpub';
+import { repairEpubContainer } from './epubContainer';
+import { computeContentHash } from './identity';
+import { validateZipSignature } from './validate';
+
+const OPF = '<package xmlns="http://www.idpf.org/2007/opf"><metadata/><manifest/><spine/></package>';
+const CHAPTER = `<html><body>${'<p>The tide came in twice that day.</p>'.repeat(50)}</body></html>`;
+const container = (fullPath: string) =>
+  `<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>` +
+  `<rootfile full-path="${fullPath}" media-type="application/oebps-package+xml"/></rootfiles></container>`;
+
+const book = (prefix = ''): Record<string, string> => ({
+  [`${prefix}mimetype`]: 'application/epub+zip',
+  [`${prefix}META-INF/container.xml`]: container('OEBPS/content.opf'),
+  [`${prefix}OEBPS/content.opf`]: OPF,
+  [`${prefix}OEBPS/Text/ch 1.xhtml`]: CHAPTER,
+});
+
+async function epubFile(files: Record<string, string>, options: { streamFiles?: boolean; name?: string } = {}): Promise<File> {
+  const zip = new JSZip();
+  for (const [name, text] of Object.entries(files)) {
+    zip.file(name, text, { date: new Date(Date.UTC(2020, 1, 2, 3, 4, 6)), createFolders: false });
+  }
+  const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', streamFiles: options.streamFiles });
+  return new File([bytes as BlobPart], options.name ?? 'the-tide.epub', { type: 'application/epub+zip', lastModified: 42 });
+}
+
+const open = async (file: File) => JSZip.loadAsync(await file.arrayBuffer(), { checkCRC32: true });
+const namesIn = async (file: File) => Object.keys((await open(file)).files);
+const rootfileOf = async (file: File) =>
+  /full-path="([^"]+)"/.exec(await (await open(file)).file('META-INF/container.xml')!.async('string'))?.[1];
+
+/** The title epub.js reads from the file, or a rejection when it cannot open it. */
+async function titleInEpubJs(file: File): Promise<string> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const book = (ePub as any)(await file.arrayBuffer(), { replacements: 'none' });
+  await whenBookReady(book);
+  const { title } = await book.loaded.metadata;
+  await disposeBook(book);
+  return title;
+}
+
+describe('repairEpubContainer', () => {
+  it('returns the very same File for a conforming EPUB', async () => {
+    const file = await epubFile(book());
+    expect(await repairEpubContainer(file)).toBe(file);
+  });
+
+  it('leaves a file epub.js opens alone, however untidy', async () => {
+    const junk = await epubFile({
+      ...book(),
+      '__MACOSX/OEBPS/._content.opf': 'x',
+      'OEBPS/.DS_Store': 'x',
+    });
+    expect(await repairEpubContainer(junk)).toBe(junk);
+    const encoded = await epubFile({
+      'META-INF/container.xml': container('My%20Book/content.opf'),
+      'My Book/content.opf': OPF,
+    });
+    expect(await repairEpubContainer(encoded)).toBe(encoded);
+  });
+
+  it('lifts a book out of the folder it was zipped in', async () => {
+    const file = await epubFile({ ...book('The Tide.epub/'), '__MACOSX/The Tide.epub/._mimetype': 'x', 'read me.txt': 'x' });
+    const repaired = await repairEpubContainer(file);
+
+    expect(repaired).not.toBe(file);
+    expect(repaired.name).toBe('the-tide.epub');
+    expect(repaired.type).toBe('application/epub+zip');
+    expect(repaired.lastModified).toBe(42);
+    expect(await namesIn(repaired)).toEqual([
+      'mimetype',
+      'META-INF/container.xml',
+      'OEBPS/content.opf',
+      'OEBPS/Text/ch 1.xhtml',
+    ]);
+    expect(await rootfileOf(repaired)).toBe('OEBPS/content.opf');
+    expect(await (await open(repaired)).file('OEBPS/Text/ch 1.xhtml')!.async('string')).toBe(CHAPTER);
+  });
+
+  it('copies compressed data as it is, also when its sizes were written after it', async () => {
+    const plain = await epubFile(book('wrapper/'));
+    const streamed = await epubFile(book('wrapper/'), { streamFiles: true });
+    const [a, b] = [await repairEpubContainer(plain), await repairEpubContainer(streamed)];
+    expect(await namesIn(b)).toEqual(await namesIn(a));
+    expect(new Uint8Array(await b.arrayBuffer())).toEqual(new Uint8Array(await a.arrayBuffer()));
+  });
+
+  it('is deterministic, and leaves its own output alone', async () => {
+    const file = await epubFile(book('wrapper/'));
+    const once = await repairEpubContainer(file);
+    const again = await repairEpubContainer(await epubFile(book('wrapper/')));
+    expect(await computeContentHash(again)).toBe(await computeContentHash(once));
+    expect(await repairEpubContainer(once)).toBe(once);
+  });
+
+  it('writes the container file a lone OPF was shipped without', async () => {
+    const repaired = await repairEpubContainer(await epubFile({ 'OPS/bo&k.opf': OPF, 'OPS/ch1.xhtml': CHAPTER }));
+    expect(await namesIn(repaired)).toEqual(['mimetype', 'META-INF/container.xml', 'OPS/bo&k.opf', 'OPS/ch1.xhtml']);
+    expect(await rootfileOf(repaired)).toBe('OPS/bo&amp;k.opf');
+  });
+
+  it.each([
+    ['another case', 'oebps/Content.opf'],
+    ['backslashes', 'OEBPS\\content.opf'],
+    ['a file that is not there', 'gone/package.opf'],
+  ])('corrects a rootfile path given in %s', async (_, path) => {
+    const repaired = await repairEpubContainer(await epubFile({ ...book(), 'META-INF/container.xml': container(path) }));
+    expect(await rootfileOf(repaired)).toBe('OEBPS/content.opf');
+  });
+
+  it('turns backslashes in entry names into folders', async () => {
+    const file = await epubFile(Object.fromEntries(Object.entries(book()).map(([n, t]) => [n.replace(/\//g, '\\'), t])));
+    expect(await namesIn(await repairEpubContainer(file))).toEqual(Object.keys(book()));
+  });
+
+  it('drops foreign bytes in front of the archive', async () => {
+    const good = await epubFile(book());
+    const bad = new File(['HTTP/1.1 200 OK\r\n\r\n', good], good.name);
+    expect(await validateZipSignature(bad)).toBe(false);
+    const repaired = await repairEpubContainer(bad);
+    expect(await validateZipSignature(repaired)).toBe(true);
+    expect(await namesIn(repaired)).toEqual(Object.keys(book()));
+  });
+
+  it('does not guess between two packages', async () => {
+    const file = await epubFile({ 'a/one.opf': OPF, 'b/two.opf': OPF });
+    expect(await repairEpubContainer(file)).toBe(file);
+  });
+
+  it('hands back what is not a readable zip', async () => {
+    for (const content of ['', 'not a zip', 'PK\u0003\u0004 cut off']) {
+      const file = new File([content], 'x.epub');
+      expect(await repairEpubContainer(file)).toBe(file);
+    }
+  });
+});
+
+describe('regression: a repaired file opens, and needs no second repair', () => {
+  const titled = (title: string, more = '') =>
+    `<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${title}</dc:title>${more}</metadata><manifest/><spine/></package>`;
+
+  it.each([
+    ['an escape in the file name itself', 'OEBPS/my%20book.opf', 'OEBPS/my%20book.opf'],
+    ['an escape in the folder name itself', 'my%20book/content.opf', 'my%20book/content.opf'],
+    ['a percent sign that escapes nothing', 'OEBPS/100%.opf', 'OEBPS/100%.opf'],
+    ['a percent sign in the name, escaped in the container file only', 'OEBPS/100%.opf', 'OEBPS/100%25.opf'],
+    ['an unescaped ampersand in the path', 'Fish & Chips/content.opf', 'Fish & Chips/content.opf'],
+  ])('%s', async (_, name, fullPath) => {
+    const file = await epubFile({ 'META-INF/container.xml': container(fullPath), [name]: titled('The Tide') });
+    const repaired = await repairEpubContainer(file);
+    expect(await titleInEpubJs(repaired)).toBe('The Tide');
+    expect(await namesIn(repaired)).toContain(name);
+    expect(await repairEpubContainer(repaired)).toBe(repaired);
+  });
+
+  it.each([
+    ['Fish & Chips', 'Fish & Chips'],
+    ['Fish &amp; Chips & Vinegar', 'Fish & Chips & Vinegar'],
+    ['Fish&nbsp;&copy; Chips', 'Fish © Chips'],
+    ['Q&A; Then Silence', 'Q&A; Then Silence'],
+  ])('escapes the stray ampersands of a package titled "%s"', async (written, title) => {
+    const more = '<!-- salt & pepper --><dc:subject><![CDATA[Food & Drink]]></dc:subject>';
+    const file = await epubFile({ ...book(), 'OEBPS/content.opf': titled(written, more) });
+    const repaired = await repairEpubContainer(file);
+
+    await expect(titleInEpubJs(repaired)).resolves.toBeTruthy();
+    expect(await namesIn(repaired)).toEqual(await namesIn(file));
+    expect(await (await open(repaired)).file('OEBPS/content.opf')!.async('string')).toContain(more);
+    expect(await repairEpubContainer(repaired)).toBe(repaired);
+    expect(await computeContentHash(await repairEpubContainer(file))).toBe(await computeContentHash(repaired));
+    // The Drive preview reads the original, the import the repaired copy.
+    expect((await readRemoteEpubPreview(blobRangeReader(file))).title).toBe(title);
+    expect((await readRemoteEpubPreview(blobRangeReader(repaired))).title).toBe(title);
+  });
+
+  it('leaves a package alone that is damaged in other ways, or not at all', async () => {
+    for (const opf of [titled('Fish & Chips').replace('</metadata>', ''), titled('Fish &amp; Chips', '<!-- salt & pepper -->')]) {
+      const file = await epubFile({ ...book(), 'OEBPS/content.opf': opf });
+      expect(await repairEpubContainer(file)).toBe(file);
+    }
+  });
+});

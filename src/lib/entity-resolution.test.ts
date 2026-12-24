@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeMetadata, generateMatchKey } from './entity-resolution';
+import { normalizeMetadata, generateMatchKey, generateWorkKey, isGenericTitle, primaryAuthorKey, volumesConflict } from './entity-resolution';
+import { parseMarkup } from './epub/structure/markup';
+import { parsePackageMetadata, principalAuthor } from './epub/structure/packageMetadata';
 
 describe('entity-resolution', () => {
 
@@ -417,5 +419,118 @@ describe('entity-resolution', () => {
             // Solving this requires "Author - Title" pattern detection, a different algorithm.
             expect(key1).not.toBe(key2);
         });
+    });
+});
+
+describe('primaryAuthorKey', () => {
+    it.each([
+        'Ada B. Marsh',
+        'Marsh, Ada B.',
+        'ADA B. MARSH',
+        'Ada B. Marsh and Bo Quill',
+        'Ada B. Marsh, Bo Quill, and Cy Reed',
+        'Marsh, Ada B. & Quill, Bo',
+        'Ada B. Marsh; Bo Quill, gen. ed.',
+        'Edited by Ada B. Marsh',
+        'Ada B. Marsh, eds.',
+        'Ada B. Marsh, MD',
+        'Ada B. Marsh Jr.',
+    ])('is the same person: %s', (author) => {
+        expect(primaryAuthorKey(author)).toBe('ada b marsh');
+    });
+
+    it('keeps different people, scripts and surnames with particles apart', () => {
+        expect(primaryAuthorKey('Bo Quill and Ada B. Marsh')).not.toBe(primaryAuthorKey('Ada B. Marsh'));
+        expect(primaryAuthorKey('van der Berg, Ada')).toBe(primaryAuthorKey('Ada van der Berg'));
+        expect(primaryAuthorKey('Zoë Marsh')).toBe(primaryAuthorKey('Zoe Marsh'));
+        expect(primaryAuthorKey('林小雨、陳大文')).toBe(primaryAuthorKey('林小雨'));
+    });
+
+    it('regression: takes Ed for a person and "ed." for a role', () => {
+        expect(primaryAuthorKey('Marsh, Ed')).toBe('ed marsh');
+        expect(primaryAuthorKey('Ed Marsh')).toBe('ed marsh');
+        expect(primaryAuthorKey('Ada Marsh, ed.')).toBe('ada marsh');
+        expect(primaryAuthorKey('Ada Marsh, gen ed')).toBe('ada marsh');
+        expect(primaryAuthorKey('Ada Marsh and Bo Quill, eds')).toBe('ada marsh');
+    });
+
+    // Rows written by an earlier build hold the declared string, rows of this one the derived name.
+    it.each([
+        'Ada B. Marsh, Bo Quill, general editor',
+        'Marsh, Ada B. & Quill, Bo C.',
+        'Marsh, Ed',
+        'Marsh, Ed.',
+        'Marsh, Jr., Ada',
+        'Marsh Jr., Ada Bell',
+        'Marsh, Ada, Jr.',
+        'Ada Marsh, M.D.',
+        'Ada Marsh, MPH, BSN',
+        'Marsh, Ada, 1950-2001',
+        'Marsh Quill, Ada',
+        'van der Berg, Ada',
+        'Plato, Cicero, and Seneca',
+        'Ada Marsh (Author), Bo Quill (Illustrator)',
+        'Ada Marsh [author], Bo Quill [editor]',
+        'Ada Marsh, translated by Bo Quill',
+        'Ada Marsh w/ Bo Quill',
+        'Ada Marsh; translated from the German by Bo Quill',
+        'Ada Q. Marsh, Senior Pastor',
+        'Ada Marsh, MD/PhD',
+        'Ward, JR',
+        'Homer, Bo Quill',
+        'by Ada Marsh',
+        '林小雨、陳大文',
+    ])('regression: is the same before and after the import reads "%s"', (declared) => {
+        const opf = `<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:creator>${declared.replace('&', '&amp;')}</dc:creator></metadata></package>`;
+        const { author } = principalAuthor(parsePackageMetadata(parseMarkup(opf)));
+        expect(primaryAuthorKey(author!)).toBe(primaryAuthorKey(declared));
+    });
+
+    it.each(['(', '[', '(a) ', ', ', 'by ', '.', 'book '])('regression: a line of %j is keyed in no time', (part) => {
+        const text = part.repeat(30_000);
+        const started = performance.now();
+        generateWorkKey(text, 'Ada Marsh');
+        generateMatchKey(text, text);
+        primaryAuthorKey(text);
+        volumesConflict(text, 'vol 2');
+        expect(performance.now() - started).toBeLessThan(500);
+    });
+
+    it('is empty for nobody', () => {
+        expect(primaryAuthorKey('')).toBe('');
+        expect(primaryAuthorKey('Unknown Author')).toBe('');
+    });
+});
+
+describe('isGenericTitle', () => {
+    it('knows what stands for no title at all', () => {
+        expect(['Untitled', ' unknown ', 'Title', ''].filter((t) => !isGenericTitle(t))).toEqual([]);
+        expect(['Untitled Lives', 'The Unknown', 'Harbor_v3.indd'].filter(isGenericTitle)).toEqual([]);
+    });
+});
+
+describe('generateWorkKey', () => {
+    it('needs both halves', () => {
+        expect(generateWorkKey('The Tide', '')).toBe('');
+        expect(generateWorkKey('', 'Ada Marsh')).toBe('');
+        expect(generateWorkKey('The Tide', 'Unknown Author')).toBe('');
+    });
+
+    it('survives an author list, a sort form and a title cut off in a parenthesis', () => {
+        const key = generateWorkKey('Neap (Harbor Light Novella 1)', 'Ada Marsh and Bo Quill');
+        expect(generateWorkKey('Neap (Harbor Light', 'Marsh, Ada')).toBe(key);
+        expect(generateWorkKey('Spring', 'Ada Marsh')).not.toBe(key);
+    });
+});
+
+describe('volumesConflict', () => {
+    it('is true only when both name a volume and the volumes differ', () => {
+        expect(volumesConflict('Harbor - Book 1.epub', 'Harbor - Book 2.epub')).toBe(true);
+        expect(volumesConflict('Harbor Vol. II.epub', 'Harbor, Volume 6.epub')).toBe(true);
+        expect(volumesConflict('Harbor Vol. II.epub', 'harbor_volume_2.epub')).toBe(false);
+        expect(volumesConflict('Harbor Vol. IV.epub', 'harbor_volume_2.epub')).toBe(true);
+        expect(volumesConflict('Harbor - Book 2.5.epub', 'Harbor - Book 2.epub')).toBe(true);
+        expect(volumesConflict('Harbor - Book 1.epub', 'harbor.epub')).toBe(false);
+        expect(volumesConflict('The Book Thief.epub', 'The Book Lover.epub')).toBe(false);
     });
 });

@@ -21,8 +21,9 @@
  * file instead of retrying it forever.
  */
 
-// Type-only: the cover resolvers load on first preview (this module rides
-// the eager Drive/library graph, so they stay out of it via dynamic import).
+// Type-only: the package and cover resolvers load on first use (this module
+// rides the eager Drive/library graph, so they stay out of it via dynamic
+// import).
 import type { ArchivePort } from './structure/bookStructure';
 import type { ImageProbe } from './structure/coverResolver';
 
@@ -66,8 +67,10 @@ export class UnextractableEpubError extends Error {
 }
 
 /** Cover search budget beyond the OPF: content documents opened, images read. */
-const MAX_TEXT_READS = 2;
+const MAX_TEXT_READS = 6;
 const MAX_IMAGE_READS = 3;
+/** Budget for a title or author the OPF does not supply: NCX, copyright page, title page. */
+const MAX_IDENTITY_READS = 5;
 
 // ── ZIP structural constants ────────────────────────────────────────────────
 const SIG_LOCAL = 0x04034b50; // PK\x03\x04
@@ -81,12 +84,37 @@ const TAIL_FETCH = EOCD_MIN_SIZE + ZIP_MAX_COMMENT;
 /** Slack added past the local-header estimate to grab the entry in one read. */
 const LOCAL_EXTRA_SLACK = 512;
 
-interface CentralEntry {
+/** One file of a ZIP, as its central directory records it. */
+export interface ZipEntry {
+  /** Entry name with `/` separators. */
   name: string;
+  /** Entry name as stored: some archivers write `\\`. */
+  storedName: string;
+  /** General-purpose flags: bit 0 encrypted, bit 3 sizes follow the data, bit 11 UTF-8 name. */
+  flags: number;
   method: number;
+  /** MS-DOS time and date, as one little-endian 32-bit value. */
+  modified: number;
+  crc32: number;
   compressedSize: number;
   uncompressedSize: number;
+  externalAttributes: number;
+  /** Offset of the local header from the start of the file. */
   localHeaderOffset: number;
+}
+
+export interface ZipDirectory {
+  entries: ZipEntry[];
+  /** Foreign bytes in front of the archive (e.g. a kept download header); normally 0. */
+  prefix: number;
+}
+
+/** A {@link RangeReader} over bytes already on this device. */
+export function blobRangeReader(blob: Blob): RangeReader {
+  return {
+    size: blob.size,
+    readRange: (start, end) => blob.slice(start, end + 1).arrayBuffer(),
+  };
 }
 
 function dv(buf: ArrayBuffer): DataView {
@@ -120,60 +148,101 @@ async function inflate(bytes: Uint8Array, method: number): Promise<ArrayBuffer> 
   }
 }
 
+interface EndOfCentralDirectory {
+  cdOffset: number;
+  cdSize: number;
+  entryCount: number;
+  /** Position of the record within the tail. */
+  position: number;
+}
+
 /** Locate + parse the EOCD record within the fetched tail buffer. */
-function parseEocd(
-  tail: ArrayBuffer,
-): { cdOffset: number; cdSize: number; entryCount: number } {
+function parseEocd(tail: ArrayBuffer): EndOfCentralDirectory {
   const view = dv(tail);
+  let position = -1;
   // Scan backwards for the EOCD signature (a ZIP comment may follow it).
   for (let i = tail.byteLength - EOCD_MIN_SIZE; i >= 0; i--) {
     if (view.getUint32(i, true) !== SIG_EOCD) continue;
-    const entryCount = view.getUint16(i + 10, true);
-    const cdSize = view.getUint32(i + 12, true);
-    const cdOffset = view.getUint32(i + 16, true);
-    const commentLen = view.getUint16(i + 20, true);
-    // Sanity: the record + its comment should reach the end of the tail.
-    if (i + EOCD_MIN_SIZE + commentLen !== tail.byteLength) continue;
-    // ZIP64 sentinels — bail (we don't parse the ZIP64 records).
-    if (entryCount === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
-      throw new UnextractableEpubError('zip64-unsupported');
+    const end = i + EOCD_MIN_SIZE + view.getUint16(i + 20, true);
+    // The record + its comment should reach the end of the file; failing
+    // that, take the last one that fits (bytes were appended after it).
+    if (end === tail.byteLength) {
+      position = i;
+      break;
     }
-    // A ZIP64 EOCD locator immediately precedes a real ZIP64 EOCD.
-    if (i >= 20 && view.getUint32(i - 20, true) === SIG_ZIP64_LOCATOR) {
-      throw new UnextractableEpubError('zip64-unsupported');
-    }
-    return { cdOffset, cdSize, entryCount };
+    if (position < 0 && end < tail.byteLength) position = i;
   }
-  throw new UnextractableEpubError('eocd-not-found');
+  if (position < 0) throw new UnextractableEpubError('eocd-not-found');
+
+  const entryCount = view.getUint16(position + 10, true);
+  const cdSize = view.getUint32(position + 12, true);
+  const cdOffset = view.getUint32(position + 16, true);
+  // ZIP64 sentinels, or a ZIP64 locator right before the record — bail (we
+  // don't parse the ZIP64 records).
+  const zip64 =
+    entryCount === 0xffff ||
+    cdSize === 0xffffffff ||
+    cdOffset === 0xffffffff ||
+    (position >= 20 && view.getUint32(position - 20, true) === SIG_ZIP64_LOCATOR);
+  if (zip64) throw new UnextractableEpubError('zip64-unsupported');
+  return { cdOffset, cdSize, entryCount, position };
 }
 
-/** Parse the central directory bytes into a name→entry map. */
-function parseCentralDirectory(cd: ArrayBuffer, entryCount: number): Map<string, CentralEntry> {
+/** Parse the central directory bytes. `prefix` is added to every stored offset. */
+function parseCentralDirectory(cd: ArrayBuffer, entryCount: number, prefix: number): ZipEntry[] {
   const view = dv(cd);
   const decoder = new TextDecoder();
-  const entries = new Map<string, CentralEntry>();
+  const entries: ZipEntry[] = [];
   let offset = 0;
   for (let n = 0; n < entryCount; n++) {
     if (offset + 46 > cd.byteLength || view.getUint32(offset, true) !== SIG_CENTRAL) {
       throw new UnextractableEpubError('bad-central-directory', `entry ${n} at ${offset}`);
     }
-    const method = view.getUint16(offset + 10, true);
-    const compressedSize = view.getUint32(offset + 20, true);
-    const uncompressedSize = view.getUint32(offset + 24, true);
     const nameLen = view.getUint16(offset + 28, true);
     const extraLen = view.getUint16(offset + 30, true);
     const commentLen = view.getUint16(offset + 32, true);
-    const localHeaderOffset = view.getUint32(offset + 42, true);
-    const nameBytes = new Uint8Array(cd, offset + 46, nameLen);
-    const name = decoder.decode(nameBytes);
-    entries.set(name, { name, method, compressedSize, uncompressedSize, localHeaderOffset });
+    const storedName = decoder.decode(new Uint8Array(cd, offset + 46, nameLen));
+    entries.push({
+      name: storedName.replace(/\\/g, '/'),
+      storedName,
+      flags: view.getUint16(offset + 8, true),
+      method: view.getUint16(offset + 10, true),
+      modified: view.getUint32(offset + 12, true),
+      crc32: view.getUint32(offset + 16, true),
+      compressedSize: view.getUint32(offset + 20, true),
+      uncompressedSize: view.getUint32(offset + 24, true),
+      externalAttributes: view.getUint32(offset + 38, true),
+      localHeaderOffset: view.getUint32(offset + 42, true) + prefix,
+    });
     offset += 46 + nameLen + extraLen + commentLen;
   }
   return entries;
 }
 
-/** Read + inflate one central-directory entry through the range port. */
-async function readEntry(port: RangeReader, entry: CentralEntry): Promise<ArrayBuffer> {
+/** Read a ZIP's file list from its tail: one or two ranged reads. */
+export async function readZipDirectory(port: RangeReader): Promise<ZipDirectory> {
+  if (port.size <= 0) throw new UnextractableEpubError('eocd-not-found', 'empty file');
+  const tailStart = Math.max(0, port.size - TAIL_FETCH);
+  const tail = await port.readRange(tailStart, port.size - 1);
+  const { cdOffset, cdSize, entryCount, position } = parseEocd(tail);
+
+  const read = async (start: number): Promise<ArrayBuffer> =>
+    start >= tailStart
+      ? tail.slice(start - tailStart, start - tailStart + cdSize)
+      : port.readRange(start, start + cdSize - 1);
+  // Bytes in front of the archive shift everything in it: the directory then
+  // sits right before its end record rather than at the recorded offset.
+  const recorded = await read(cdOffset);
+  const adjacent = tailStart + position - cdSize;
+  const shifted =
+    adjacent > cdOffset && (recorded.byteLength < 4 || dv(recorded).getUint32(0, true) !== SIG_CENTRAL);
+  if (!shifted) return { entries: parseCentralDirectory(recorded, entryCount, 0), prefix: 0 };
+  const prefix = adjacent - cdOffset;
+  return { entries: parseCentralDirectory(await read(adjacent), entryCount, prefix), prefix };
+}
+
+/** Read + inflate one entry through the range port. */
+export async function readZipEntry(port: RangeReader, entry: ZipEntry): Promise<ArrayBuffer> {
   if (entry.compressedSize === 0) return new ArrayBuffer(0);
 
   // One optimistic read: local header (30 + name + a slack for the extra field)
@@ -202,17 +271,64 @@ async function readEntry(port: RangeReader, entry: CentralEntry): Promise<ArrayB
   return inflate(compressed, entry.method);
 }
 
-// ── XML helpers (DOMParser; no namespace assumptions) ───────────────────────
+// ── The package ─────────────────────────────────────────────────────────────
 
-function parseXml(bytes: ArrayBuffer): Document {
-  const text = new TextDecoder().decode(bytes);
-  return new DOMParser().parseFromString(text, 'application/xml');
+/** An EPUB opened through a range port: its OPF located, its files readable by zip path. */
+interface RemoteEpub {
+  opfPath: string;
+  readText(zipPath: string): Promise<string | undefined>;
+  readBytes(zipPath: string): Promise<ArrayBuffer | undefined>;
 }
 
-function firstText(doc: Document | Element, localName: string): string | undefined {
-  const el = (doc as Element).getElementsByTagNameNS?.('*', localName)?.[0];
-  const text = el?.textContent?.trim();
-  return text ? text : undefined;
+/**
+ * Open an EPUB through the range port. Archives whose container file is
+ * missing, sits one folder down, or misspells the OPF's path are read as
+ * they are — see `locatePackage`.
+ */
+async function openRemoteEpub(port: RangeReader): Promise<RemoteEpub> {
+  const { entries } = await readZipDirectory(port);
+  const byName = new Map(entries.map((entry) => [entry.name, entry]));
+  const { CONTAINER_PATH, locatePackage } = await import('./structure/packageModel');
+  const { entryFinder } = await import('./structure/paths');
+  const find = entryFinder([...byName.keys()]);
+
+  const readBytes = async (zipPath: string): Promise<ArrayBuffer | undefined> => {
+    const entry = byName.get(find(zipPath) ?? '');
+    return entry && readZipEntry(port, entry);
+  };
+  const readText = async (zipPath: string): Promise<string | undefined> => {
+    const bytes = await readBytes(zipPath);
+    return bytes && new TextDecoder().decode(bytes);
+  };
+
+  const location = await locatePackage([...byName.keys()], readText);
+  if (!location) {
+    throw new UnextractableEpubError(byName.has(CONTAINER_PATH) ? 'missing-opf' : 'missing-container');
+  }
+  return { opfPath: location.opf, readText, readBytes };
+}
+
+/** Open the EPUB and parse its OPF. */
+async function openPackage(port: RangeReader) {
+  const epub = await openRemoteEpub(port);
+  const opfText = await epub.readText(epub.opfPath);
+  if (!opfText) throw new UnextractableEpubError('missing-opf', epub.opfPath);
+  const { parseMarkup } = await import('./structure/markup');
+  const { escapeStrayAmpersands, parsePackageDocument } = await import('./structure/packageModel');
+  const { PackageIndex } = await import('./structure/packageIndex');
+  const opf = parseMarkup(escapeStrayAmpersands(opfText));
+  return { epub, opfText, opf, index: new PackageIndex(parsePackageDocument(opf, epub.opfPath)) };
+}
+
+/** `read`, answering `undefined` once `limit` files were fetched. Paths not in the archive are free. */
+function budgeted<T>(limit: number, read: (zipPath: string) => Promise<T | undefined>) {
+  let reads = 0;
+  return async (zipPath: string): Promise<T | undefined> => {
+    if (reads >= limit) return undefined;
+    const content = await read(zipPath);
+    if (content !== undefined) reads++;
+    return content;
+  };
 }
 
 /**
@@ -224,50 +340,31 @@ export async function readRemoteEpubPreview(
   port: RangeReader,
   options: { probe?: ImageProbe } = {},
 ): Promise<RemoteEpubPreview> {
-  if (port.size <= 0) throw new UnextractableEpubError('eocd-not-found', 'empty file');
-
-  // 1. Tail → EOCD → central directory.
-  const tailLen = Math.min(port.size, TAIL_FETCH);
-  const tailStart = port.size - tailLen;
-  const tail = await port.readRange(tailStart, port.size - 1);
-  const { cdOffset, cdSize, entryCount } = parseEocd(tail);
-
-  let cdBuf: ArrayBuffer;
-  if (cdOffset >= tailStart && cdOffset + cdSize <= port.size) {
-    cdBuf = tail.slice(cdOffset - tailStart, cdOffset - tailStart + cdSize);
-  } else {
-    cdBuf = await port.readRange(cdOffset, cdOffset + cdSize - 1);
-  }
-  const entries = parseCentralDirectory(cdBuf, entryCount);
-
-  // 2. container.xml → OPF path.
-  const containerEntry = entries.get('META-INF/container.xml');
-  if (!containerEntry) throw new UnextractableEpubError('missing-container');
-  const containerXml = parseXml(await readEntry(port, containerEntry));
-  const rootfile = containerXml.getElementsByTagNameNS('*', 'rootfile')[0];
-  const opfPath = rootfile?.getAttribute('full-path');
-  if (!opfPath) throw new UnextractableEpubError('missing-opf', 'no rootfile full-path');
-
-  // 3. OPF → metadata + cover reference.
-  const opfEntry = entries.get(opfPath);
-  if (!opfEntry) throw new UnextractableEpubError('missing-opf', opfPath);
-  const opfBytes = await readEntry(port, opfEntry);
-  const opfText = new TextDecoder().decode(opfBytes);
-  const opf = parseXml(opfBytes);
-
-  const identifiers = Array.from(opf.getElementsByTagNameNS('*', 'identifier'))
+  const { epub, opfText, opf, index } = await openPackage(port);
+  const { opfPath } = epub;
+  const { byLocalName } = await import('./structure/markup');
+  const identifiers = byLocalName(opf, 'identifier')
     .map((el) => el.textContent?.trim())
     .filter((v): v is string => !!v);
 
+  // 1. Title and author. Nearly every package states them; the exceptions
+  //    may cost a few small reads of the book's own front matter.
+  const { resolveTitleAndAuthor } = await import('./structure/copyrightPage');
+  const readFrontMatter = budgeted(MAX_IDENTITY_READS, epub.readText);
+  const { title, author } = await resolveTitleAndAuthor({
+    index,
+    readText: (path) => readFrontMatter(index.toZipPath(path)).catch(() => undefined),
+  });
+
   const preview: RemoteEpubPreview = {
-    title: firstText(opf, 'title'),
-    author: firstText(opf, 'creator'),
-    description: firstText(opf, 'description'),
-    language: firstText(opf, 'language'),
+    title,
+    author,
+    description: index.model.metadata?.description,
+    language: index.model.metadata?.language,
     identifiers,
   };
 
-  // 4. Cover — best effort; a missing/failed cover never fails the preview.
+  // 2. Cover — best effort; a missing/failed cover never fails the preview.
   //    The shared resolver (@lib/epub/structure) handles the malformed
   //    shapes (cover only in a cover page, meta naming an href, encoded
   //    names, corrupt declared files). Reads are capped: the OPF is cached,
@@ -275,24 +372,13 @@ export async function readRemoteEpubPreview(
   //    fetched, so a pathological book costs a bounded number of ranges.
   try {
     const { readBookStructure, resolveStructureCover } = await import('./structure/bookStructure');
-    const { safeDecode } = await import('./structure/paths');
-    let textReads = 0;
-    let imageReads = 0;
-    const entryFor = (zipPath: string) => entries.get(zipPath) ?? entries.get(safeDecode(zipPath));
+    const readText = budgeted(MAX_TEXT_READS, epub.readText);
+    const readImage = budgeted(MAX_IMAGE_READS, epub.readBytes);
     const archive: ArchivePort = {
-      async readText(zipPath) {
-        if (zipPath === opfPath) return opfText;
-        const entry = entryFor(zipPath);
-        if (!entry || textReads >= MAX_TEXT_READS) return undefined;
-        textReads++;
-        return new TextDecoder().decode(await readEntry(port, entry));
-      },
+      readText: async (zipPath) => (zipPath === opfPath ? opfText : readText(zipPath)),
       async readBlob(zipPath, mediaType) {
-        const entry = entryFor(zipPath);
-        if (!entry || imageReads >= MAX_IMAGE_READS) return undefined;
-        imageReads++;
-        const bytes = await readEntry(port, entry);
-        return bytes.byteLength > 0 ? new Blob([bytes], { type: mediaType }) : undefined;
+        const bytes = await readImage(zipPath);
+        return bytes?.byteLength ? new Blob([bytes], { type: mediaType }) : undefined;
       },
     };
     const structure = await readBookStructure(archive, opfPath, { toc: false });
@@ -308,4 +394,31 @@ export async function readRemoteEpubPreview(
   }
 
   return preview;
+}
+
+export interface EpubIdentity {
+  title?: string;
+  author?: string;
+  /** The first title and creator as the package writes them. */
+  declared: { title?: string; author?: string };
+}
+
+/**
+ * Title and author of an EPUB on this device, derived exactly as an import
+ * derives them but without opening the book in epub.js: usually the zip's
+ * tail and the OPF are all that is read.
+ */
+export async function readEpubIdentity(file: Blob): Promise<EpubIdentity> {
+  const { epub, index } = await openPackage(blobRangeReader(file));
+  const { resolveTitleAndAuthor } = await import('./structure/copyrightPage');
+  const { title, author } = await resolveTitleAndAuthor({
+    index,
+    readText: (path) => epub.readText(index.toZipPath(path)).catch(() => undefined),
+  });
+  const { titles, credits } = index.model.metadata!;
+  return {
+    title,
+    author,
+    declared: { title: titles[0]?.text, author: credits.find((c) => c.element === 'creator')?.name },
+  };
 }

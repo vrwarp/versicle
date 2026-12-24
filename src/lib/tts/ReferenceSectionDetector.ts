@@ -2,9 +2,9 @@
  * ReferenceSectionDetector — the reference-section ("endnotes tail")
  * detection strategy.
  *
- *  - Strategies: `deterministic` (the enumerator-run detector, always
- *    available) | GenAI (through the EngineContext GenAI port), which also
- *    shadow-runs the deterministic detector for telemetry.
+ *  - Strategies: `deterministic` (structure alone, always available) |
+ *    GenAI (through the EngineContext GenAI port), which is asked only what
+ *    structure leaves open.
  *  - Owns the persisted retry/timeout state machine and the concurrent
  *    promise dedup.
  *  - Telemetry is an INJECTED observer ({@link DetectionTelemetry}); the
@@ -16,11 +16,12 @@
  *    millisecond at a 5-requests-per-minute pool, and the Jul–Sep 2026 export
  *    showed one of each such pair dying without an answer), and sections too
  *    small to hold a reference tail never reach the model at all.
- *  - A LINKED NOTE TAIL is decided locally, with no model call: the trailing
- *    run of groups that open with a citation marker linking back to the body
- *    ({@link findLeadingMarkerRun}). On the Oct 2026 export that run started
- *    exactly where the model put the boundary in both answered sections, and
- *    would have answered three of the seven sections that never got one.
+ *  - A section whose structure settles the question is answered locally, with
+ *    no model call, in either direction: a note block that answers the
+ *    section's own references ({@link findNoteTail}), or a section holding
+ *    nothing that could be a reference block ({@link hasNoteTraces}). The
+ *    model is left the cases in between, such as a bibliography without a
+ *    heading.
  *  - Every model failure reaches the telemetry observer too, with the
  *    section's full marker/group structure, so a section that never gets an
  *    answer is diagnosable offline (the export would otherwise hold only its
@@ -28,7 +29,9 @@
  */
 import type { CitationMarker } from '~types/cache';
 import type { CfiGroup } from '@kernel/cfi';
-import { attributeMarkersToGroups } from '@kernel/cfi';
+import { attributeMarkersToGroups, elementPath, parseCfiRange } from '@kernel/cfi';
+import { findNoteTail, findNumberedTail, hasNoteTraces } from './noteTail';
+import type { NoteTail } from './noteTail';
 import { findTocItem } from '../reader/titleResolver';
 import { generateSecureId } from '../crypto';
 import { ensureGenAIReady } from './genaiReady';
@@ -46,19 +49,6 @@ export const REFERENCE_ENUMERATOR_RE = /^\s*(?:\[(\d+)\]|(\d+)[.)]\s|(\d+)\s+[A-
  */
 export const MAX_GROUPS_FOR_DETERMINISTIC_ONLY = 5;
 
-/**
- * The position floor for the linked-note-tail answer ({@link runLeadingMarkerDetector}):
- * the run must start at or past this fraction of the section's groups to be
- * decided locally. Without a floor a scripture chapter whose every verse
- * opens with a linked number would be silenced whole; with it, a section
- * that IS all notes starts below the floor and goes to the model with the
- * run as a hint instead. Lower than the enumerator detector's 60%: a 57-note
- * tail on the Oct 2026 export began at 59.9% of its chapter, and a run that
- * reaches the last group with every entry linked is far stronger evidence
- * than a run of text enumerators.
- */
-export const LEADING_MARKER_MIN_POSITION = 0.5;
-
 /** The narrow port slice the detector needs (injected; tests pass fakes). */
 export interface DetectorPorts {
     genAI: GenAIPort;
@@ -75,7 +65,7 @@ export interface LeadingMarkerRun {
 }
 
 /** Who decided the boundary — or that nobody did (the model call failed). */
-type DetectionSource = 'model' | 'leading-marker' | 'failure';
+type DetectionSource = 'model' | 'note-tail' | 'no-traces' | 'failure';
 
 /**
  * A model failure as the telemetry records it. Duck-typed off the C10 error
@@ -116,10 +106,10 @@ export interface DetectionObservation {
     positionFraction: number | null;
     detShadowCfi: string | null;
     enumeratorCandidateIndex: number;
+    /** The note block the section's structure proves, or null. */
+    noteTail: NoteTail | null;
     /** The trailing run of linked-leading-marker groups at ANY position, or null. */
     leadingMarkerRun: LeadingMarkerRun | null;
-    /** That run's start when it qualifies as the local answer (see LEADING_MARKER_MIN_POSITION), else -1. */
-    leadingMarkerCandidateIndex: number;
     markerDropoffIndex: number;
     /** null when no deterministic hint was given (nothing to agree with), or no model ran. */
     agreedWithHeuristic: boolean | null;
@@ -132,9 +122,9 @@ export interface DetectionObservation {
 /** The deterministic signals, computed once per detection and shared by every path. */
 interface DeterministicShadow {
     markerGroupIndex: number[];
+    noteTail: NoteTail | null;
     enumeratorCandidateIndex: number;
     leadingMarkerRun: LeadingMarkerRun | null;
-    leadingMarkerCandidateIndex: number;
     markerDropoffIndex: number;
 }
 
@@ -219,43 +209,39 @@ export class ReferenceSectionDetector {
         // The deterministic signals are computed ONCE here: every path below
         // uses them — as the answer, as the model's hints, or as the fallback
         // when the model call fails.
-        const shadow = computeDeterministicShadow(groups, citationMarkers);
+        const shadow = computeDeterministicShadow(groups, citationMarkers, sectionId);
 
         // Deterministic-only path: the configured strategy, or a section too
-        // small to be worth a model call. A linked note tail outranks a run of
-        // text enumerators (it is the stronger evidence); either is persisted.
+        // small to be worth a model call. A note block that answers the text
+        // outranks a mere run of numbered entries; either is persisted.
         if (strategy === 'deterministic' || groups.length <= MAX_GROUPS_FOR_DETERMINISTIC_ONLY) {
-            const detIndex = shadow.leadingMarkerCandidateIndex >= 0
-                ? shadow.leadingMarkerCandidateIndex
-                : shadow.enumeratorCandidateIndex;
+            const detIndex = shadow.noteTail?.start ?? shadow.enumeratorCandidateIndex;
             const detCfi = shadowCfi(groups, detIndex);
             await contentAnalysis.saveReferenceStartCfi(bookId, sectionId, detCfi ?? undefined);
             return detCfi ?? undefined;
         }
 
-        // Fast path: a linked note tail is decided locally — no model call, no
+        // Fast paths: the structure settles it, so there is no model call, no
         // quota, no wait, and no dependence on a model that may be answering
-        // 503 all day. Reported to telemetry like a model answer, so the
-        // export shows what the heuristic decided and a wrong call is
-        // reviewable offline.
-        if (shadow.leadingMarkerCandidateIndex >= 0) {
-            const index = shadow.leadingMarkerCandidateIndex;
-            const referenceStartCfi = groups[index]?.rootCfi;
-            const length = shadow.leadingMarkerRun?.length ?? 0;
+        // 503 all day. Both are reported to telemetry like a model answer, so
+        // the export shows what was decided and a wrong call is reviewable.
+        if (shadow.noteTail || !hasNoteTraces(groups, citationMarkers, sectionId)) {
+            const { noteTail } = shadow;
+            const referenceStartCfi = noteTail ? groups[noteTail.start]?.rootCfi : undefined;
             this.telemetry?.onDetection({
                 bookId, sectionId, correlationId: generateSecureId(), groups, markers: citationMarkers,
                 markerGroupIndex: shadow.markerGroupIndex,
-                source: 'leading-marker',
+                source: noteTail ? 'note-tail' : 'no-traces',
                 referenceStartCfi,
-                referenceStartIndex: index,
-                positionFraction: index / groups.length,
+                referenceStartIndex: noteTail?.start ?? -1,
+                positionFraction: noteTail ? noteTail.start / groups.length : null,
                 detShadowCfi: shadowCfi(groups, shadow.enumeratorCandidateIndex),
+                noteTail,
                 enumeratorCandidateIndex: shadow.enumeratorCandidateIndex,
                 leadingMarkerRun: shadow.leadingMarkerRun,
-                leadingMarkerCandidateIndex: index,
                 markerDropoffIndex: shadow.markerDropoffIndex,
                 agreedWithHeuristic: null,
-                justification: `Linked note tail: ${length} groups from group ${index} to the end each open with a citation marker that links back to the text.`,
+                justification: describeLocalAnswer(noteTail),
             });
             await contentAnalysis.saveReferenceStartCfi(bookId, sectionId, referenceStartCfi);
             return referenceStartCfi;
@@ -296,9 +282,9 @@ export class ReferenceSectionDetector {
                 bookId, sectionId, correlationId, groups, markers, markerGroupIndex,
                 positionFraction: index !== null && index >= 0 && groups.length > 0 ? index / groups.length : null,
                 detShadowCfi,
+                noteTail: shadow.noteTail,
                 enumeratorCandidateIndex,
                 leadingMarkerRun,
-                leadingMarkerCandidateIndex: shadow.leadingMarkerCandidateIndex,
                 markerDropoffIndex,
                 ...outcome,
             });
@@ -333,8 +319,9 @@ export class ReferenceSectionDetector {
                 {
                     enumeratorCandidate: enumeratorCandidateIndex,
                     // A linked run that reaches the model did NOT qualify as the
-                    // local answer (it starts below the position floor): the
-                    // model decides whether the section is all notes.
+                    // local answer (nothing in the section refers to it, and it
+                    // starts too early to be trusted alone): the model decides
+                    // whether the section is all notes.
                     leadingMarkerCandidate: leadingMarkerRun ? leadingMarkerRun.start : -1,
                 },
                 // bookId rides to the egress consent gate.
@@ -404,53 +391,11 @@ export class ReferenceSectionDetector {
 }
 
 /**
- * Deterministic reference-section detector.
- * Finds the longest tail run of consecutive groups that match enumerator patterns
- * (e.g., "[1] Author", "1. Author", "1 Smith") starting at or past 60% of chapter length.
- * Returns the group index of the first group in that run, or -1 if none found.
- */
-export function runDeterministicDetector(groups: ReadonlyArray<{ fullText: string }>): number {
-    let bestRunStart = -1;
-    let bestRunLen = 0;
-    let runStart = -1;
-    let runLen = 0;
-
-    for (let i = 0; i < groups.length; i++) {
-        if (REFERENCE_ENUMERATOR_RE.test(groups[i].fullText)) {
-            if (runLen === 0) runStart = i;
-            runLen++;
-            if (runLen > bestRunLen) {
-                bestRunLen = runLen;
-                bestRunStart = runStart;
-            }
-        } else {
-            runLen = 0;
-        }
-    }
-
-    if (bestRunLen >= 2 && bestRunStart >= groups.length * 0.6) {
-        return bestRunStart;
-    }
-    return -1;
-}
-
-/**
- * Finds the trailing run of groups that OPEN with a citation marker carrying a
- * link target — the shape of a note block whose entries each begin with a
- * superscript number linking back to the body
- * (`<sup><a href="#t1">1</a></sup> Francis Collins et al., …`). Extraction
- * suppresses that number from the spoken text, so {@link runDeterministicDetector}
- * sees "Francis Collins et al., …" and never fires: on the Oct 2026 export it
- * found nothing in any of nine sections, while this run started exactly where
- * the model placed the boundary in both answered ones (173 of 262, 20 of 23).
- *
- * The link target is what separates a note head from a verse number: the body
- * of the same chapter had twelve groups opening with a superscript (block-quoted
- * scripture), none of them linked, while all 89 note markers were. The run is
- * the longest stretch of such groups ending at the LAST group — a gap means
- * the model decides (the Church Fathers chapters on that export had holes in
- * their note blocks and are left to it). Returns null when the last group does
- * not open with a linked marker.
+ * Finds the trailing run of groups that each OPEN with a linked citation
+ * marker, wherever it starts. When {@link findNoteTail} could not use it, it is
+ * offered to the model as a hint: the section is either all notes or a passage
+ * whose every entry carries a linked number, such as scripture. Returns null
+ * when the last group does not open with a linked marker.
  */
 export function findLeadingMarkerRun(
     groups: ReadonlyArray<unknown>,
@@ -468,33 +413,28 @@ export function findLeadingMarkerRun(
     return start < n ? { start, length: n - start } : null;
 }
 
-/** The run start when it may be decided locally (at or past the position floor), else -1. */
-function leadingMarkerCandidate(run: LeadingMarkerRun | null, groupCount: number): number {
-    return run && run.start >= groupCount * LEADING_MARKER_MIN_POSITION ? run.start : -1;
+/** The one-line account of a local decision, in place of a model's reasoning. */
+function describeLocalAnswer(noteTail: NoteTail | null): string {
+    if (!noteTail) return 'Nothing in the section could belong to a reference block.';
+    switch (noteTail.evidence) {
+        case 'paired':
+            return `Note block from group ${noteTail.start}: its entries answer ${noteTail.pairs} references made above it.`;
+        case 'heading':
+            return `Note block from group ${noteTail.start}: a notes heading followed by numbered entries to the end.`;
+        case 'linked-run':
+            return `Note block from group ${noteTail.start}: every group to the end opens with a marker that links back.`;
+        case 'bibliography':
+            return `Bibliography from group ${noteTail.start}: its heading is followed by source entries to the end.`;
+    }
 }
 
-/**
- * Linked-note-tail detector: the {@link findLeadingMarkerRun} start when the
- * run begins at or past {@link LEADING_MARKER_MIN_POSITION} of the section,
- * or -1. A single trailing group counts: a last paragraph that opens with a
- * linked citation marker is a lone endnote, not body text.
- */
-export function runLeadingMarkerDetector(
-    groups: ReadonlyArray<unknown>,
-    markers: ReadonlyArray<Pick<CitationMarker, 'leading' | 'targetHref'>>,
-    markerGroupIndex: ReadonlyArray<number>,
-): number {
-    return leadingMarkerCandidate(findLeadingMarkerRun(groups, markers, markerGroupIndex), groups.length);
-}
-
-function computeDeterministicShadow(groups: CfiGroup[], markers: CitationMarker[]): DeterministicShadow {
+function computeDeterministicShadow(groups: CfiGroup[], markers: CitationMarker[], sectionId: string): DeterministicShadow {
     const markerGroupIndex = attributeMarkersToGroups(groups, markers);
-    const leadingMarkerRun = findLeadingMarkerRun(groups, markers, markerGroupIndex);
     return {
         markerGroupIndex,
-        enumeratorCandidateIndex: runDeterministicDetector(groups),
-        leadingMarkerRun,
-        leadingMarkerCandidateIndex: leadingMarkerCandidate(leadingMarkerRun, groups.length),
+        noteTail: findNoteTail(groups, markers, markerGroupIndex, sectionId),
+        enumeratorCandidateIndex: findNumberedTail(groups),
+        leadingMarkerRun: findLeadingMarkerRun(groups, markers, markerGroupIndex),
         markerDropoffIndex: computeMarkerDropoffIndex(groups, markers, markerGroupIndex),
     };
 }
@@ -547,29 +487,45 @@ export function computeMarkerDropoffIndex(
     return -1;
 }
 
+/** True when one of two elements, given by their steps, is the other or inside it. Both are in the body. */
+function isSamePlace(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
+    const depth = Math.min(a.length, b.length);
+    return depth > 1 && a.slice(0, depth).every((step, i) => step === b[i]);
+}
+
 /**
  * Maps a detected reference-start root CFI to the raw sentence indices of the
  * reference tail (that group and everything after it). Pure — the skip-mask
  * currency is `sourceIndices` (raw extraction indices).
+ *
+ * The stored CFI spells out where the group's SPOKEN text began, so it changes
+ * when a book is extracted again and the note's number is no longer read out.
+ * A CFI that names no group is therefore traced to the group now standing in
+ * the same place, rather than letting the stored answer lapse. Where that
+ * group ENDS must not have changed, unless the stored one was the number
+ * alone, which is a marker now: when the file was replaced by another edition,
+ * the same place may hold a paragraph of the chapter.
  */
 export function collectReferenceTailIndices(
     groups: ReadonlyArray<CfiGroup>,
-    referenceStartCfi: string | undefined | null
+    referenceStartCfi: string | undefined | null,
+    markers: ReadonlyArray<CitationMarker>,
 ): Set<number> {
     const indicesToSkip = new Set<number>();
     if (!referenceStartCfi) return indicesToSkip;
 
-    let isReferenceSection = false;
-    for (const g of groups) {
-        if (g.rootCfi === referenceStartCfi) {
-            isReferenceSection = true;
-        }
-        if (isReferenceSection) {
-            for (const segment of g.segments) {
-                if (segment.sourceIndices) {
-                    segment.sourceIndices.forEach(idx => indicesToSkip.add(idx));
-                }
-            }
+    let start = groups.findIndex(g => g.rootCfi === referenceStartCfi);
+    if (start < 0) {
+        [start] = attributeMarkersToGroups(groups, [{ cfi: referenceStartCfi, leading: true }]);
+        const end = parseCfiRange(referenceStartCfi)?.fullEnd;
+        if (start < 0 || !end) return indicesToSkip;
+        const isNumber = (m: CitationMarker) => m.leading && isSamePlace(elementPath(m.cfi), elementPath(referenceStartCfi));
+        if (parseCfiRange(groups[start].rootCfi)?.fullEnd !== end && !markers.some(isNumber)) return indicesToSkip;
+    }
+
+    for (const g of groups.slice(start)) {
+        for (const segment of g.segments) {
+            segment.sourceIndices?.forEach(idx => indicesToSkip.add(idx));
         }
     }
     return indicesToSkip;

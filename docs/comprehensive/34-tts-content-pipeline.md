@@ -112,11 +112,13 @@ A critical implementation detail: `<PRE>` blocks bypass newline normalization. T
 
 Before text from inline elements is appended to the buffer, `detectCitationMarkerElement()` classifies each inline `SUP`, `SUB`, `A`, and `SPAN`. The classification logic is layered:
 
-1. The element's text content must match `CITATION_TEXT_RE`: bare/bracketed numbers, parenthesized numbers, or symbol markers (`*`, `†`, `‡`, `§`, `¶`).
+1. The element's text content must match `CITATION_TEXT_RE`: bare/bracketed numbers, parenthesized numbers, or symbol markers (`*`, `†`, `‡`, `§`, `¶`). Labels that look like ordinary text (`LINKED_LABEL_RE`: `12.`, `12)`, `1024`, `[a]`) qualify only when declared a `noteref` or proven by `linksToSameLabel()` (below).
 2. Elements inside MathML (`math`, `[role="math"]`, `.MathJax`, `.MathJax_Preview`) are always excluded — superscript numbers there are exponents.
 3. `SUP`/`SUB` tags are unconditionally `isSuper = true`.
-4. `A` tags are citations if they carry `epub:type="noteref"`, `role="doc-noteref"`, or their `href` starts with `#` or matches `/notes|endnote|footnote/i`.
+4. `A` tags are citations if they carry `epub:type="noteref"`, `role="doc-noteref"` or `role="doc-biblioref"` (the last not for a year, which the sentence needs: "Hale (1931)"); if their `href` starts with `#`, leads into a notes file, or ends in an id that names a note (`NOTE_ID_RE`, such as `app2.xhtml#fn12` or `#rch4fn1`); if they link a symbol; if they stand glued to the end of a sentence (`isGluedToSentence()`); if `linksToSameLabel()` holds; or if a stylesheet raises them off the line, as a superscript or by a distance and in smaller type. Page numbers in an index match none of these and stay spoken. Unless raised or declared a note, a number also stays spoken when the sentence needs it (`namesPlace()`): after a word naming a place (`PLACE_WORDS`, in several languages: "see chapter 4", "Kapitel 4"; only an abbreviation may have a full stop, as in "chap. 4"), in a list such a word opens ("chapters 3 and 4"), or when its link names a page, a verse or an index entry (`PLACE_ID_RE`). A link whose id names a note, or that leads to a note linking back to it (`isAnswered()`), keeps its number only after a word for a note ("see note 12"), or where it names the paragraph it opens, though the answer links back to it ("Exercise 4.").
 5. Other inline elements (typically `SPAN`) require `getComputedStyle` to confirm `verticalAlign: super/sub` or a font-size ratio below 0.85 relative to their parent.
+
+`linksToSameLabel()` recognizes the two ends of a note however the publisher spelled them: the link must stay in the section being extracted (`ExtractionOptions.sectionHref`; every chapter of a Bible may have its own `v20`) and lead to the same label there (punctuation aside), and that label must itself be a link or a superscript. This covers links that repeat the file's own name (`chapter3.xhtml#d12e40`) and entries numbered `1.` for a reference written `[1]`, and rejects a contents list or a cross-reference, whose links land on headings (`opensHeading()`). `targetHref` is taken from the element, an anchor inside it, or the anchor around it.
 
 A qualifying citation element is **always suppressed** from the text buffer even if CFI generation fails; it is only recorded as a `CitationMarker` when a CFI can be computed. This keeps the suppression semantics independent from position tracking.
 
@@ -215,7 +217,8 @@ Section title resolution is handled by `resolveSectionTitle()` in [`src/lib/tts/
 1. AI-extracted title from `contentAnalysis.getContentAnalysis()` — only when `resolveSyntheticPreference(metadata)` returns true (the book's metadata prefers synthetic TOC).
 2. Label from the stored TOC — either the synthetic TOC from `metadata.syntheticToc` or the real `structure.toc`, resolved via `findTocItem(toc, sectionId)`.
 3. Spine-provided title (passed as `spineTitle` argument).
-4. Generic fallback: `Section N` — generated inside `buildSectionQueue` itself when `options.sectionTitle` is undefined.
+4. Label of the nearest earlier file that has a TOC entry (`enclosingTocItem`), since a long chapter may be split into several files.
+5. Generic fallback: `Section N` — generated inside `buildSectionQueue` itself when `options.sectionTitle` is undefined.
 
 ### Preroll generation
 
@@ -451,7 +454,8 @@ stateDiagram-v2
     CheckErrorStatus --> ReturnNull: error within 5min
     CheckErrorStatus --> ComputeShadow: retry window elapsed
     ComputeShadow --> Persist: strategy == deterministic, or ≤ 5 groups
-    ComputeShadow --> Persist: linked note tail at ≥ 50% (fast path, no model call)
+    ComputeShadow --> Persist: note tail proven by structure (fast path, no model call)
+    ComputeShadow --> Persist: no trace of notes (fast path, no model call)
     ComputeShadow --> CheckGenAI: otherwise
     CheckGenAI --> ReturnNull: !isEnabled or !apiKey
     CheckGenAI --> MarkLoading: isConfigured
@@ -460,48 +464,71 @@ stateDiagram-v2
     Telemetry --> Persist: saveReferenceStartCfi()
     Persist --> [*]
     RunGenAI --> FailureTelemetry: exception → onDetection() source "failure"
-    FailureTelemetry --> Persist: GENAI_INVALID_RESPONSE → the shadow answer is terminal
+    FailureTelemetry --> Persist: GENAI_INVALID_RESPONSE → the numbered-tail answer is terminal
     FailureTelemetry --> MarkError: transient (503, timeout, offline)
-    MarkError --> ReturnShadow: the enumerator shadow answers THIS playback, or null
+    MarkError --> ReturnShadow: the numbered-tail answer serves THIS playback, or null
     ReturnShadow --> [*]
 ```
 
 ### Deterministic detectors
 
-Both deterministic signals (plus the marker attribution and `markerDropoffIndex`) are computed **once** per detection, before any path is chosen, and every path uses them — as the answer, as the model's hints, or as the fallback.
+The deterministic signals (plus the marker attribution and `markerDropoffIndex`) are computed **once** per detection, before any path is chosen, and every path uses them — as the answer, as the model's hints, or as the fallback. They live in `src/lib/tts/noteTail.ts`.
 
 ```typescript
-export function runDeterministicDetector(groups: ReadonlyArray<{ fullText: string }>): number
+export function findNoteTail(groups, markers, markerGroupIndex, sectionId): NoteTail | null
+// NoteTail = { start: number; evidence: 'paired' | 'heading' | 'linked-run' | 'bibliography'; pairs: number }
 ```
 
-Finds the longest consecutive run of groups matching the enumerator pattern:
+**`findNoteTail`** looks for the block of entries that answers the section's own references. An *entry* is a group that opens with a label, either a leading citation marker or a number still in the text; a *reference* is any other marker. Each reference is matched to exactly one entry: the one its link lands on, where the CFIs show it, or else the one carrying its label. The block starts at the cut that puts the most references before it and their entries after it. Because the evidence is the matching, the block needs no position floor, and may contain entries of several paragraphs or entries whose number was lost.
+
+The two possible mistakes do not cost the same. Everything from the start on is skipped, so a wrong start silences the author's text, while a tail that is not reported goes to the model or is merely read out. Mixed evidence therefore yields `null`.
+
+Evidence is tried from strongest to weakest and never mixed:
+
+1. `paired`: entries that link back into the section; then linked references answered by plain numbers; then numbers alone, which must answer most of the references and name a source in half the entries.
+2. `heading`: a "Notes" or "Endnotes" heading followed by entries counting from 1 to the end of the section, or one that opens a section made mostly of entries. Its numbers may link into other files, as they do in a chapter of notes at the back of a book. A quarter of the entries must cite something the way notes do (`cites`): an essay titled "Notes" may be written in numbered paragraphs too, and a sentence such as "In 1961 the boats came back" does not count. Under a heading such as "Notes for Leaders" only sources count, not verses or times of day.
+3. `linked-run`: an unbroken run of linked entries reaching the last group, in the second half of the section only.
+4. `bibliography`: a "Bibliography" or "Further Reading" heading (also in German, French, Spanish, Russian and Chinese) over entries of which 80% name a source. The last entry must name one too, or open as an entry does ("Hale, Cora."), and a heading near the end must stand over entries, not over a page about the author. An introduction of two or more paragraphs is left out of the tail. A bibliography that stands directly above the notes is added to the tail found by the other three.
+
+**The end is checked as well** (`closesSection`), because a section may continue after its notes with a response, study questions or a sidebar. What follows the last entry must lie in the element that holds the notes and not the text above them (`ownContainer`); on a page without one, the last note may run only as long as the longest note before it. A short line that may open a new part (`mayOpenPart`: "Response", "Appendix 1") with more text below it disqualifies the tail. The same is checked between two entries (`afterInterruptions`): where a paragraph refers to a later note, or a heading stands over a paragraph, the block starts after it. Text counts as text in every script; only a line without letters or digits, or a plain "Back to text", is passed over.
+
+Four kinds of text imitate notes and are kept out on purpose. *Numbered paragraphs* (rules, statutes, church documents) point forward to one another: when the entry numbered one less stands anywhere above the block, the count began in the text itself and the model decides. It also decides when the block begins in the first half of the section, unless a "Notes" heading stands above it or half of its entries cite something: a contents list or an introduction may point into numbered paragraphs in any form. *A table of contents* or a list of questions above such paragraphs cites them line after line (`readsAsListed`). *Numbered lists* (study questions, steps) lose to the last list carrying the same labels, since notes come last. *Scripture* opens its verses with numbers that look exactly like labels; unlinked entries therefore have to answer the references in counting order, which verse numbers do not. *Navigation* is a row of numbers in one paragraph (chapters, questions, verses) or numbered sections that a road map points to: notes are cited from many paragraphs, and seldom run longer than two. Links into another file are ignored, since their notes are elsewhere, and a link whose target id appears in a CFI must land on the entry it is matched with.
 
 ```typescript
-export const REFERENCE_ENUMERATOR_RE = /^\s*(?:\[(\d+)\]|(\d+)[.)]\s|(\d+)\s+[A-Z])/;
+export function hasNoteTraces(groups, markers, sectionId): boolean
 ```
 
-This catches `[1] Author`, `1. Author`, `1 Smith`. The run must start at or past 60% of the total group count (`bestRunStart >= groups.length * 0.6`) and have at least 2 consecutive matches. Returns the group index of the first entry in the run, or -1.
+**`hasNoteTraces`** settles the opposite answer. When a section has no unexplained marker, at most one numbered group in its last 40%, no heading that announces sources, and neither a number nor anything like a citation in its closing three groups, it holds no reference block. Most chapters of a novel or memoir are answered this way.
+
+```typescript
+export function findNumberedTail(groups): number
+```
+
+**`findNumberedTail`** is the weakest signal: a closing run of numbered groups that nothing refers to and no heading announces. It must count up by one, lie in the last 40% of the section, ask mostly no questions, and either use the bracketed `[1]` style or name a source in half its entries. It is the model's HINT A and the fallback when the model fails.
 
 ```typescript
 export function findLeadingMarkerRun(groups, markers, markerGroupIndex): LeadingMarkerRun | null
-export function runLeadingMarkerDetector(groups, markers, markerGroupIndex): number
 ```
 
-The **linked-note-tail detector**. Most EPUB endnotes number their entries with a superscript back-link (`<sup><a href="#t1">1</a></sup> Francis Collins et al., …`); extraction suppresses that number from the spoken text, so the enumerator regex never sees it (on the Oct 2026 activity-log export it found nothing in any of nine sections). `findLeadingMarkerRun` returns the trailing run of groups that each open with a citation marker carrying a link target (`leading && targetHref`), ending at the **last** group — a gap means the model decides. The link target is what separates a note head from a block-quoted verse number (leading, but linked to nothing). `runLeadingMarkerDetector` accepts the run when it starts at or past `LEADING_MARKER_MIN_POSITION` (50%): without a floor a scripture chapter whose every verse opens with a linked number would be silenced whole; a section that IS all notes starts below the floor and goes to the model with the run as HINT B instead. A single trailing group counts (a lone endnote).
+**`findLeadingMarkerRun`** (in `ReferenceSectionDetector.ts`) returns the trailing run of groups that each open with a linked marker, at any position. When `findNoteTail` could not use it, it is offered to the model as HINT B.
+
+#### Attributing markers to groups
+
+`attributeMarkersToGroups()` (`src/kernel/cfi/group.ts`) decides which group each marker belongs to, by structure first (the innermost group root that contains the marker), then by CFI position, and finally by succession: a number standing in a paragraph or table cell of its own goes to the group after it, and a reference following wholly italic text goes to that text, the only group inside the element around it. Position alone loses every marker at the edge of its block, because epub.js numbers text nodes by their rank among text nodes, so a note's text sorts before the anchor that precedes it.
 
 ### GenAI strategy with deterministic shadow
 
 When GenAI is available, the detector:
 
-1. Computes the shadow once: `attributeMarkersToGroups()`, `enumeratorCandidateIndex` (`runDeterministicDetector`), the leading-marker run and its qualified index, and `markerDropoffIndex` via `computeMarkerDropoffIndex` (scans backward from the last group looking for the rightmost window, 5 groups wide, with at least 2 superscript markers; -1 when fewer than 3 total superscript markers exist).
-2. **Fast path**: a qualified linked note tail is persisted as the answer with no model call, reported to telemetry with `source: 'leading-marker'`. On the Oct 2026 export this would have answered five of nine sections locally — including three whose model calls never got an answer.
+1. Computes the shadow once: `attributeMarkersToGroups()`, the note tail (`findNoteTail`), `enumeratorCandidateIndex` (`findNumberedTail`), the leading-marker run, and `markerDropoffIndex` via `computeMarkerDropoffIndex` (scans backward from the last group looking for the rightmost window, 5 groups wide, with at least 2 superscript markers; -1 when fewer than 3 total superscript markers exist).
+2. **Fast paths**: a note tail, or a section without any trace of notes, is persisted as the answer with no model call and reported to telemetry with `source: 'note-tail'` or `'no-traces'`.
 3. Otherwise builds the `nodesToDetect` array for the GenAI prompt, with `leadsWithMarker` computed per-group from the attribution.
-4. Calls `genAI.detectContentTypes(nodesToDetect, {enumeratorCandidate, leadingMarkerCandidate}, {bookId, bookTitle, sectionTitle, correlationId})`. `leadingMarkerCandidate` is the run start when a run exists but began before the floor (HINT B), else -1.
+4. Calls `genAI.detectContentTypes(nodesToDetect, {enumeratorCandidate, leadingMarkerCandidate}, {bookId, bookTitle, sectionTitle, correlationId})`. `leadingMarkerCandidate` is the run start when a run exists but did not decide the answer (HINT B), else -1.
 5. Finds the first result with `type === 'reference'`, maps its `id` back to the group's `rootCfi`.
 6. Fires the injected `DetectionTelemetry.onDetection()` observer with the full observation payload (`source: 'model'`).
 7. Persists the result.
 
-When the model call throws, the observer is fired **too** (`source: 'failure'`, with the error's code / HTTP status and the section's full marker/group structure — the export used to hold only the failed section's prompt). A `GENAI_INVALID_RESPONSE` persists the enumerator shadow as the terminal answer, as before; a transient failure (a 503, a timeout, offline) marks the section `status: 'error'` for the 5-minute retry **and returns the enumerator shadow answer for this playback** when there is one, rather than `null`.
+When the model call throws, the observer is fired **too** (`source: 'failure'`, with the error's code / HTTP status and the section's full marker/group structure — the export used to hold only the failed section's prompt). A `GENAI_INVALID_RESPONSE` persists the numbered-tail answer as terminal, as before; a transient failure (a 503, a timeout, offline) marks the section `status: 'error'` for the 5-minute retry **and returns the numbered-tail answer for this playback** when there is one, rather than `null`.
 
 ### Concurrent request dedup
 
@@ -512,11 +539,14 @@ When the model call throws, the observer is fired **too** (`source: 'failure'`, 
 ```typescript
 export function collectReferenceTailIndices(
     groups: ReadonlyArray<CfiGroup>,
-    referenceStartCfi: string | undefined | null
+    referenceStartCfi: string | undefined | null,
+    markers: ReadonlyArray<CitationMarker>,
 ): Set<number>
 ```
 
-Iterates groups in order; once `g.rootCfi === referenceStartCfi`, sets a flag and begins collecting `segment.sourceIndices` from that group and all subsequent groups. Returns the union as a `Set<number>`. This set is passed to `QueueModel.applySkippedMask()`.
+The stored CFI records where the group's spoken text began, so it can change when a book is extracted again. A CFI that matches no group is traced to the group now standing in the same place, but only if that group still ends at the same point, or if the stored one held nothing but the number of the first note, which has since become a citation marker at that very place. If the file was replaced by another edition, a paragraph of the chapter may stand there instead, and the stored answer is ignored.
+
+Collects `segment.sourceIndices` from that group and all subsequent groups and returns the union as a `Set<number>`. This set is passed to `QueueModel.applySkippedMask()`.
 
 ### Detection telemetry
 
@@ -524,7 +554,7 @@ Iterates groups in order; once `g.rootCfi === referenceStartCfi`, sets a flag an
 
 - `fractionFromEnd`: position relative to the last group — a float in (0, 1].
 - `enumeratorType` / `enumeratorValue`: which branch of `REFERENCE_ENUMERATOR_RE` matched.
-- `leadsWithMarker` / `leadsWithLinkedMarker`: whether a leading marker — and a leading marker WITH a link target — attributed to the group (the latter is what the linked-note-tail detector keys on).
+- `leadsWithMarker` / `leadsWithLinkedMarker`: whether a leading marker — and a leading marker WITH a link target — attributed to the group (a verse number leads but does not link; the latter is the strongest sign of a note for `findNoteTail`).
 - Body (first 60% of groups) vs tail (last 40%) marker overlap: `bodyMarkerSet` ∩ `tailEnumeratorSet` measures how many numeric markers in the body correspond to enumerators in the tail, expressed as `setOverlapFraction`.
 - `longestTailEnumeratorRun`: the longest consecutive run of enumerator-matched groups in the tail.
 

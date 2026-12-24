@@ -63,6 +63,12 @@ export function sanitizeString(input: string, maxLength: number = 255): string {
   return text.trim().slice(0, maxLength);
 }
 
+/** A title as stored: sanitized, at most 500 characters. */
+export const sanitizeTitle = (title: string): string => sanitizeString(title, 500);
+
+/** An author line as stored: sanitized, at most 255 characters. */
+export const sanitizeAuthor = (author: string): string => sanitizeString(author, 255);
+
 export interface SanitizationResult {
   sanitized: BookMetadata;
   wasModified: boolean;
@@ -80,14 +86,14 @@ export function getSanitizedBookMetadata(data: unknown): SanitizationResult | nu
 
   const modifications: string[] = [];
 
-  const titleSanitized = sanitizeString(data.title, 500);
+  const titleSanitized = sanitizeTitle(data.title);
   if (titleSanitized !== data.title) {
     modifications.push(
       `Title sanitized (HTML removed or truncated by ${data.title.length - titleSanitized.length} characters)`,
     );
   }
 
-  const authorSanitized = sanitizeString(data.author, 255);
+  const authorSanitized = sanitizeAuthor(data.author);
   if (authorSanitized !== data.author) {
     modifications.push(
       `Author sanitized (HTML removed or truncated by ${data.author.length - authorSanitized.length} characters)`,

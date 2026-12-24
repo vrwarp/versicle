@@ -4,15 +4,35 @@
  * pure SectionQueueBuilder.
  *
  * Priority: AI-extracted title (when synthetic TOC preferred) → stored TOC
- * label (synthetic or real) → the spine-provided title.
+ * label (synthetic or real) → the spine-provided title → the TOC label of the
+ * chapter this file continues.
  */
 import { findTocItem, resolveSyntheticPreference } from '../reader/titleResolver';
-import type { BookMetadata } from '~types/book';
+import type { BookMetadata, NavigationItem } from '~types/book';
 import type { ContentAnalysisPort, BookContentPort } from './engine/EngineContext';
 
 export interface SectionTitlePorts {
     contentAnalysis: Pick<ContentAnalysisPort, 'getContentAnalysis'>;
     content: Pick<BookContentPort, 'getBookStructure'>;
+}
+
+/**
+ * The entry in force at a file the TOC does not list: the one of the nearest
+ * file before it that has one. A long chapter is often cut into several files,
+ * and a TOC names only the first. `spineItems` may leave out files that are
+ * not in the TOC, but not `sectionId`.
+ */
+export function enclosingTocItem(
+    toc: NavigationItem[],
+    spineItems: readonly { id: string; index: number }[],
+    sectionId: string,
+): NavigationItem | null {
+    const order = [...spineItems].sort((a, b) => a.index - b.index).map((item) => item.id);
+    for (let i = order.indexOf(sectionId) - 1; i >= 0; i--) {
+        const entry = findTocItem(toc, order[i]);
+        if (entry) return entry;
+    }
+    return null;
 }
 
 export async function resolveSectionTitle(
@@ -29,6 +49,7 @@ export async function resolveSectionTitle(
     const { bookId, sectionId, metadata, spineTitle } = args;
 
     let title: string | undefined = undefined;
+    let enclosingTitle: string | undefined = undefined;
 
     const useSynthetic = resolveSyntheticPreference(metadata);
 
@@ -52,6 +73,8 @@ export async function resolveSectionTitle(
 
         if (tocEntry) {
             title = tocEntry.label;
+        } else if (tocSource) {
+            enclosingTitle = enclosingTocItem(tocSource, structure?.spineItems ?? [], sectionId)?.label;
         }
     }
 
@@ -60,5 +83,5 @@ export async function resolveSectionTitle(
         title = spineTitle;
     }
 
-    return title;
+    return title || enclosingTitle;
 }

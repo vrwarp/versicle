@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import {
+  readEpubIdentity,
   readRemoteEpubPreview,
   UnextractableEpubError,
   type RangeReader,
@@ -255,5 +256,134 @@ describe('regression: percent-encoded cover href / cover via XHTML', () => {
   it('C7: skips a corrupt declared cover and a logo within the read budget', async () => {
     const result = await preview('cover-meta-href-corrupt', { probe: probePngHeader });
     expect(new Uint8Array(result.cover!.bytes)).toEqual(coverBytes('cover-meta-href-corrupt', 'OEBPS/Images/front.png'));
+  });
+
+  it('opens at most six documents and three images in search of a cover', async () => {
+    const numbers = Array.from({ length: 12 }, (_, i) => i);
+    // Longer than what is read of the next file along with one.
+    const filling = ' '.repeat(4000);
+    const page = (body: string) => `<html xmlns="http://www.w3.org/1999/xhtml">${filling}<body>${body}</body></html>`;
+    const opf = `<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The Tide</dc:title><dc:creator>Ada Marsh</dc:creator></metadata>
+      <manifest>
+        <item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>
+        ${numbers.map((i) => `<item id="p${i}" href="p${i}.xhtml" media-type="application/xhtml+xml"/><item id="i${i}" href="i${i}.png" media-type="image/png"/>`).join('')}
+        <item id="spare" href="front.png" media-type="image/png"/>
+      </manifest>
+      <spine><itemref idref="cover"/>${numbers.map((i) => `<itemref idref="p${i}"/>`).join('')}</spine>
+    </package>`;
+    const zip = new JSZip();
+    zip.file('META-INF/container.xml', CONTAINER_XML);
+    zip.file('OEBPS/content.opf', opf);
+    zip.file('OEBPS/cover.xhtml', page(`<!--document c-->${numbers.map((i) => `<img src="i${i}.png"/>`).join('')}`));
+    for (const i of numbers) {
+      zip.file(`OEBPS/p${i}.xhtml`, page(`<!--document ${i}--><p>Nothing to see.</p>`));
+      zip.file(`OEBPS/i${i}.png`, `${filling}picture ${i};`);
+    }
+    zip.file('OEBPS/front.png', `${filling}picture spare;`);
+    // The end of the archive is read in one piece: keep everything else out of it.
+    zip.file('OEBPS/padding.bin', new Uint8Array(200_000));
+    const reader = bufferReader(await zip.generateAsync({ type: 'arraybuffer', compression: 'STORE' }));
+
+    const fetched = new Set<string>();
+    const recording: RangeReader = {
+      size: reader.size,
+      async readRange(start, end) {
+        const bytes = await reader.readRange(start, end);
+        for (const [mark] of new TextDecoder().decode(bytes).matchAll(/(?:document|picture) \w+/g)) fetched.add(mark);
+        return bytes;
+      },
+    };
+    const preview = await readRemoteEpubPreview(recording, { probe: async () => ({ width: 40, height: 40 }) });
+    expect(preview.cover).toBeUndefined();
+    const count = (kind: string) => [...fetched].filter((mark) => mark.startsWith(kind)).length;
+    expect({ documents: count('document'), pictures: count('picture') }).toEqual({ documents: 6, pictures: 3 });
+  });
+});
+
+describe('regression: archives and metadata that are not laid out by the book', () => {
+  /** An EPUB from explicit files; `opf` metadata is written as given. */
+  const zipOf = (files: Record<string, string>): Promise<ArrayBuffer> => {
+    const zip = new JSZip();
+    for (const [name, text] of Object.entries(files)) zip.file(name, text, { createFolders: false });
+    return zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
+  };
+  const opfWith = (metadata: string, items = '', refs = '') =>
+    `<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">${metadata}</metadata>` +
+    `<manifest>${items}</manifest><spine>${refs}</spine></package>`;
+  const TIDE = opfWith('<dc:title>The Tide</dc:title><dc:creator>Ada Marsh</dc:creator>');
+  const previewOf = async (files: Record<string, string>) => readRemoteEpubPreview(bufferReader(await zipOf(files)));
+
+  it('reads a book zipped inside its folder', async () => {
+    const preview = await previewOf({
+      '__MACOSX/The Tide/._mimetype': 'x',
+      'The Tide/META-INF/container.xml': CONTAINER_XML,
+      'The Tide/OEBPS/content.opf': TIDE,
+    });
+    expect(preview).toMatchObject({ title: 'The Tide', author: 'Ada Marsh' });
+  });
+
+  it('reads a book whose container file is missing or misspells the OPF path', async () => {
+    expect(await previewOf({ 'OPS/tide.opf': TIDE })).toMatchObject({ title: 'The Tide' });
+    for (const path of ['/OEBPS/content.opf', 'oebps/CONTENT.opf', 'OEBPS\\content.opf']) {
+      const container = CONTAINER_XML.replace('OEBPS/content.opf', path);
+      expect(await previewOf({ 'META-INF/container.xml': container, 'OEBPS/content.opf': TIDE })).toMatchObject({ title: 'The Tide' });
+    }
+  });
+
+  it('still reports an archive with no package, or two', async () => {
+    await expect(previewOf({ 'readme.txt': 'x' })).rejects.toMatchObject({ reason: 'missing-container' });
+    await expect(previewOf({ 'META-INF/container.xml': CONTAINER_XML, 'x.txt': 'x' })).rejects.toMatchObject({ reason: 'missing-opf' });
+    await expect(previewOf({ 'a/one.opf': TIDE, 'b/two.opf': TIDE })).rejects.toMatchObject({ reason: 'missing-container' });
+  });
+
+  it('reads past bytes added in front of the archive or after it', async () => {
+    const zip = new Uint8Array(await zipOf({ 'META-INF/container.xml': CONTAINER_XML, 'OEBPS/content.opf': TIDE }));
+    const front = new TextEncoder().encode('HTTP/1.1 200 OK\r\n\r\n');
+    for (const parts of [[front, zip], [zip, front], [front, zip, front]]) {
+      const bytes = await new Blob(parts as BlobPart[]).arrayBuffer();
+      expect(await readRemoteEpubPreview(bufferReader(bytes))).toMatchObject({ title: 'The Tide', author: 'Ada Marsh' });
+    }
+  });
+
+  it('shows the principal authors, as an import would', async () => {
+    const metadata =
+      '<dc:title>The Tide : Its Causes</dc:title><dc:creator id="a">Marsh, Ada</dc:creator><dc:creator id="b">Bo Quill</dc:creator>' +
+      '<dc:creator id="c">Cy Reed</dc:creator><meta refines="#b" property="role">aut</meta><meta refines="#c" property="role">ill</meta>';
+    const preview = await previewOf({ 'META-INF/container.xml': CONTAINER_XML, 'OEBPS/content.opf': opfWith(metadata) });
+    expect(preview).toMatchObject({ title: 'The Tide: Its Causes', author: 'Ada Marsh and Bo Quill' });
+  });
+
+  it('looks for a missing author in a bounded number of reads', async () => {
+    const pages = Array.from({ length: 30 }, (_, i) => `ch${i}.xhtml`);
+    const opf = opfWith(
+      '<dc:title>The Tide</dc:title>',
+      pages.map((name, i) => `<item id="p${i}" href="${name}" media-type="application/xhtml+xml"/>`).join(''),
+      pages.map((_, i) => `<itemref idref="p${i}"/>`).join(''),
+    );
+    const body = (text: string) => `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>${text}</p></body></html>`;
+    const files = {
+      'META-INF/container.xml': CONTAINER_XML,
+      'OEBPS/content.opf': opf,
+      ...Object.fromEntries(pages.map((name) => [`OEBPS/${name}`, body('Nothing to see.')])),
+    };
+    const buf = await zipOf({ ...files, 'OEBPS/ch2.xhtml': body('Copyright © 2015 by Ada Marsh') });
+    expect((await readRemoteEpubPreview(bufferReader(buf))).author).toBe('Ada Marsh');
+
+    let ranges = 0;
+    const reader = bufferReader(await zipOf(files));
+    const counting: RangeReader = { size: reader.size, readRange: (a, b) => (ranges++, reader.readRange(a, b)) };
+    expect((await readRemoteEpubPreview(counting)).author).toBeUndefined();
+    expect(ranges).toBeLessThanOrEqual(12);
+  });
+
+  it('readEpubIdentity reports what an import derives beside what the package declares', async () => {
+    const metadata = '<dc:title>The Tide, eBook</dc:title><dc:creator opf:role="aut" xmlns:opf="http://www.idpf.org/2007/opf">Marsh, Ada</dc:creator><dc:creator opf:role="aut" xmlns:opf="http://www.idpf.org/2007/opf">Bo Quill</dc:creator>';
+    const buf = await zipOf({ 'META-INF/container.xml': CONTAINER_XML, 'OEBPS/content.opf': opfWith(metadata) });
+    expect(await readEpubIdentity(new Blob([buf]))).toEqual({
+      title: 'The Tide',
+      author: 'Ada Marsh and Bo Quill',
+      declared: { title: 'The Tide, eBook', author: 'Marsh, Ada' },
+    });
   });
 });

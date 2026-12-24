@@ -8,8 +8,8 @@
  *
  * Reading-list join order: the `bookId` FK written at registration time (and
  * backfilled by the v8 one-time linker) wins; exact `sourceFilename` next;
- * the fuzzy title+author key LAST — the fallback for entries that carry no
- * FK.
+ * the fuzzy title+author keys LAST — the fallback for entries that carry no
+ * FK ({@link findReadingListEntry}).
  */
 import { useMemo, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
@@ -21,7 +21,7 @@ import { useLocalHistoryStore } from './useLocalHistoryStore';
 import type { BookMetadata, NavigationItem } from '~types/book';
 import type { UserInventoryItem, UserProgress, ReadingListEntry } from '~types/user-data';
 import { getDeviceId } from '@lib/device-id';
-import { generateMatchKey } from '@lib/entity-resolution';
+import { generateMatchKey, generateWorkKey } from '@lib/entity-resolution';
 import { coverUrl as buildCoverUrl } from '@data/covers';
 
 /** The typed view row of the library projection. */
@@ -68,6 +68,83 @@ function resolveProgress(
   return local || null;
 }
 
+// ── The reading-list join (shared by the projection and useBook) ──────────
+
+/**
+ * perf: the reading-list join, indexed. Walking the whole entries map per
+ * book and re-parsing every title/author on EVERY store notification would
+ * be costly, and the reader plus the app-wide control bar hold several such
+ * selectors. The maps are rebuilt only when the entries map's identity moves.
+ * The first entry wins in each, so the library card and the reader resolve
+ * the same one.
+ */
+interface ReadingListIndex {
+  entries: Record<string, ReadingListEntry> | undefined;
+  byBookId: Map<string, ReadingListEntry>;
+  byTitleAuthor: Map<string, ReadingListEntry>;
+  /** Unlinked entries only, by title and first author. */
+  byWork: Map<string, ReadingListEntry>;
+}
+
+let joinIndex: ReadingListIndex = {
+  entries: undefined,
+  byBookId: new Map(),
+  byTitleAuthor: new Map(),
+  byWork: new Map(),
+};
+
+function readingListIndex(entries: Record<string, ReadingListEntry>): ReadingListIndex {
+  if (joinIndex.entries === entries) return joinIndex;
+  const index: ReadingListIndex = { entries, byBookId: new Map(), byTitleAuthor: new Map(), byWork: new Map() };
+  const add = (map: Map<string, ReadingListEntry>, key: string | undefined, entry: ReadingListEntry) => {
+    if (key && !map.has(key)) map.set(key, entry);
+  };
+  for (const filename in entries) {
+    if (!Object.prototype.hasOwnProperty.call(entries, filename)) continue;
+    const entry = entries[filename];
+    add(index.byBookId, entry.bookId, entry);
+    add(index.byTitleAuthor, generateMatchKey(entry.title, entry.author), entry);
+    if (!entry.bookId) add(index.byWork, generateWorkKey(entry.title, entry.author), entry);
+  }
+  joinIndex = index;
+  return index;
+}
+
+/** One way a book is titled and credited. */
+interface BookNames {
+  title?: string;
+  author?: string;
+}
+
+/**
+ * The reading-list entry of a book: `bookId` FK first, exact filename next,
+ * then title+author — as displayed, then as in the synced snapshot, because
+ * an entry written by another device or an earlier build repeats whichever
+ * strings that one derived. Lists typed by hand or exported elsewhere name
+ * only the first author, so title and first author are tried last.
+ */
+function findReadingListEntry(
+  entries: Record<string, ReadingListEntry>,
+  bookId: string | null,
+  sourceFilename: string | undefined,
+  names: readonly BookNames[],
+): ReadingListEntry | undefined {
+  const index = readingListIndex(entries);
+  const linked = bookId ? index.byBookId.get(bookId) : undefined;
+  if (linked) return linked;
+  if (sourceFilename && entries[sourceFilename]) return entries[sourceFilename];
+  for (const { title = '', author = '' } of names) {
+    const match = index.byTitleAuthor.get(generateMatchKey(title, author));
+    if (match) return match;
+  }
+  if (index.byWork.size === 0) return undefined;
+  for (const { title = '', author = '' } of names) {
+    const match = index.byWork.get(generateWorkKey(title, author));
+    if (match) return match;
+  }
+  return undefined;
+}
+
 // ── Memoization caches (written off-render only) ──────────────────────────
 
 type BaseBook = Omit<LibraryBook, 'progress' | 'currentCfi' | 'lastRead' | 'allProgress' | 'readingListEntry'>;
@@ -87,9 +164,6 @@ const caches = {
     staticMetadata: undefined as Record<string, BookMetadata> | undefined,
     offloadedBookIds: undefined as ReadonlySet<string> | undefined,
   },
-  matchMap: new Map<string, ReadingListEntry>(),
-  fkMap: new Map<string, ReadingListEntry>(),
-  lastEntries: undefined as Record<string, ReadingListEntry> | undefined,
   resultCache: new Map<string, ResultCacheEntry>(),
   lastPhase2: {
     baseBooks: undefined as BaseBook[] | undefined,
@@ -166,25 +240,6 @@ function recomputeLibraryView(): void {
     caches.lastPhase1 = { books, staticMetadata, offloadedBookIds };
   }
 
-  // Reading-list join maps — FK first, fuzzy fallback precomputed once per
-  // entries change (no O(N·M) render-time parsing).
-  if (caches.lastEntries !== entries) {
-    const fkMap = new Map<string, ReadingListEntry>();
-    const matchMap = new Map<string, ReadingListEntry>();
-    for (const key in entries) {
-      if (!Object.prototype.hasOwnProperty.call(entries, key)) continue;
-      const entry = entries[key];
-      // First match wins — same as readingListIndex (useBook) and matchMap, so
-      // the library card and the reader resolve the same entry.
-      if (entry.bookId && !fkMap.has(entry.bookId)) fkMap.set(entry.bookId, entry);
-      const matchKey = generateMatchKey(entry.title, entry.author);
-      if (matchKey && !matchMap.has(matchKey)) matchMap.set(matchKey, entry);
-    }
-    caches.fkMap = fkMap;
-    caches.matchMap = matchMap;
-    caches.lastEntries = entries;
-  }
-
   // Phase 2 — progress + reading-list merge (frequent: every page turn).
   const phase2Changed =
     caches.lastPhase2.baseBooks !== caches.baseBooks ||
@@ -199,15 +254,7 @@ function recomputeLibraryView(): void {
 
   const result = caches.baseBooks.map((base) => {
     const rawBookProgress = progressMap[base.id];
-    // FK join wins; exact filename next; fuzzy LAST (pre-linking fallback).
-    let rawReadingListEntry: ReadingListEntry | undefined = caches.fkMap.get(base.id);
-    if (!rawReadingListEntry && base.sourceFilename) {
-      rawReadingListEntry = entries[base.sourceFilename];
-    }
-    if (!rawReadingListEntry && (base.title || base.author)) {
-      const bookKey = generateMatchKey(base.title || '', base.author || '');
-      if (bookKey) rawReadingListEntry = caches.matchMap.get(bookKey);
-    }
+    const rawReadingListEntry = findReadingListEntry(entries, base.id, base.sourceFilename, [base, books[base.id] ?? base]);
 
     const prev = caches.resultCache.get(base.id);
     if (
@@ -332,39 +379,6 @@ function subscribeToLibraryView(listener: () => void): () => void {
 // ── Consumer hooks ─────────────────────────────────────────────────────────
 
 /**
- * perf: the per-book reading-list join, indexed. Walking the whole entries map
- * inside `useBook`'s selector (up to twice — once for the FK, once for the
- * fuzzy key, re-parsing every title/author) on EVERY store notification would
- * be costly, and the reader plus the app-wide control bar hold several of
- * those selectors. The maps are rebuilt only when the entries map's identity
- * moves; join ORDER (FK → exact filename → fuzzy, first match wins) matches
- * the projection's.
- */
-const perBookJoin = {
-  entries: undefined as Record<string, ReadingListEntry> | undefined,
-  fkMap: new Map<string, ReadingListEntry>(),
-  matchMap: new Map<string, ReadingListEntry>(),
-};
-
-function readingListIndex(entries: Record<string, ReadingListEntry>) {
-  if (perBookJoin.entries !== entries) {
-    const fkMap = new Map<string, ReadingListEntry>();
-    const matchMap = new Map<string, ReadingListEntry>();
-    for (const key in entries) {
-      if (!Object.prototype.hasOwnProperty.call(entries, key)) continue;
-      const item = entries[key];
-      if (item.bookId && !fkMap.has(item.bookId)) fkMap.set(item.bookId, item);
-      const matchKey = generateMatchKey(item.title, item.author);
-      if (matchKey && !matchMap.has(matchKey)) matchMap.set(matchKey, item);
-    }
-    perBookJoin.entries = entries;
-    perBookJoin.fkMap = fkMap;
-    perBookJoin.matchMap = matchMap;
-  }
-  return perBookJoin;
-}
-
-/**
  * The CHROME projection for a book: identity, display strings and the
  * synthetic-TOC preference — no progress and no reading-list join.
  *
@@ -442,28 +456,19 @@ export const useBook = (id: string | null) => {
   // Subscribe to progress changes ONLY for this specific book
   const bookProgressMap = useReadingStateStore(state => id && state.progress ? state.progress[id] : undefined);
 
-  // Get reading list entry — join order: bookId FK first (written at
-  // registration, backfilled by the v8 linker), exact filename next, the
-  // fuzzy title+author key LAST (fallback for FK-less entries). One combined
+  // The joined reading-list entry (see findReadingListEntry). One combined
   // selector so the component subscribes to the RESOLVED entry, not the
   // whole entries map.
-  const sourceFilename = book?.sourceFilename;
-  const readingListEntry = useReadingListStore(state => {
-    if (!state.entries) return undefined;
-    const index = readingListIndex(state.entries);
-    if (id) {
-      const byFk = index.fkMap.get(id);
-      if (byFk) return byFk;
-    }
-    if (sourceFilename && state.entries[sourceFilename]) {
-      return state.entries[sourceFilename];
-    }
-    if (book?.title || book?.author) {
-      const bookKey = generateMatchKey(book.title || '', book.author || '');
-      if (bookKey) return index.matchMap.get(bookKey);
-    }
-    return undefined;
-  });
+  const names = useMemo<BookNames[]>(
+    () =>
+      book
+        ? [{ title: book.customTitle || staticMeta?.title || book.title, author: book.customAuthor || staticMeta?.author || book.author }, book]
+        : [],
+    [book, staticMeta],
+  );
+  const readingListEntry = useReadingListStore((state) =>
+    state.entries ? findReadingListEntry(state.entries, id, book?.sourceFilename, names) : undefined,
+  );
 
   // Get resolved progress (Local > Recent) across all devices for this book
   const progress = useMemo(() => {

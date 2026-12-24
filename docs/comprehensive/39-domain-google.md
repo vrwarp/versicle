@@ -713,7 +713,7 @@ The prompt uses asymmetric truncation (a named keeper from the legacy `GenAIServ
 
 This minimizes token usage while retaining the information most relevant to detecting where references begin. A `leadsWithMarker: true` flag is included for groups that start with a citation anchor (e.g. `[1]`, `*`), providing a strong signal for endnote blocks.
 
-The prompt also includes the deterministic heuristic hints (`ReferenceDetectionHints`, each -1 when absent): HINT A with the `enumeratorCandidate` index, and HINT B with the `leadingMarkerCandidate` index — the start of a trailing run of groups that each open with a linked citation marker, which the detector did **not** decide locally because it begins before half the section (the model must say whether the section is all notes or merely linked verses):
+The prompt also includes the deterministic heuristic hints (`ReferenceDetectionHints`, each -1 when absent): HINT A with the `enumeratorCandidate` index, and HINT B with the `leadingMarkerCandidate` index — the start of a trailing run of groups that each open with a linked citation marker, which the detector did **not** decide locally because nothing in the section refers to it and it begins before half the section (the model must say whether the section is all notes or merely linked verses):
 
 ```
 HINT A (enumerated bibliography): Group N starts a consecutive run of numbered
@@ -728,7 +728,7 @@ In your justification, explicitly state whether you agree or disagree with
 each hint and why.
 ```
 
-This forced agree/disagree justification was a named keeper from the legacy analysis; `agreedWithHeuristic` is required in the response schema whenever either hint is present. A linked note tail that starts at or past 50% of the section never reaches the prompt at all: the detector answers it locally (see [34-tts-content-pipeline.md](34-tts-content-pipeline.md)).
+This forced agree/disagree justification was a named keeper from the legacy analysis; `agreedWithHeuristic` is required in the response schema whenever either hint is present. A note block that answers the section's own references never reaches the prompt at all, and neither does a section without any trace of notes: the detector answers both locally (see [34-tts-content-pipeline.md](34-tts-content-pipeline.md)).
 
 #### Validation (GG-5 fix)
 
@@ -757,7 +757,7 @@ The range clamp `[-1, nodeCount - 1]` is the regression fix for the GG-5 critica
 
 ### TOC title generation
 
-[src/domains/google/genai/features/tocTitles.ts](../../src/domains/google/genai/features/tocTitles.ts) generates concise titles for sections that lack them in the EPUB's table of contents.
+[src/domains/google/genai/features/tocTitles.ts](../../src/domains/google/genai/features/tocTitles.ts) generates concise titles for sections that lack them in the EPUB's table of contents. The caller (`useSmartTOC`, through `planTitleRequests`) sends only the junk labels when a book has some, and otherwise every entry. Each entry goes out with its opening lines, its current label and the labels around it, at most 40 entries per request.
 
 For non-English books (language code not starting with `en`), the prompt includes a bilingual title constraint:
 

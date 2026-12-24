@@ -5,7 +5,9 @@
  * ContentMissing restore, ReprocessingInterstitial, and the reader-side
  * reprocess calls) enqueues jobs here. Stages per import job:
  *
- *   validate → identify (one metadata-depth extractBook: contentHash +
+ *   repair (a zip that holds an EPUB but does not open as one is rewritten
+ *   here, so everything after this point — hashes, stored binary, reader —
+ *   sees a conforming file) → validate → identify (one metadata-depth extractBook: contentHash +
  *   legacy fingerprint + ghost-probe metadata from a single epubjs open) →
  *   policy (filename duplicate, then ghost matching — on the batch path
  *   too) → extract (full, reusing the probe preamble)
@@ -23,6 +25,7 @@ import type { UserInventoryItem } from '~types/user-data';
 import type { StaticManifestRow } from '@data/rows/static';
 import { AppError, StorageFullError } from '~types/errors';
 import { createLogger } from '@lib/logger';
+import { isGenericTitle, primaryAuthorKey, volumesConflict } from '@lib/entity-resolution';
 import { measureSince } from '@lib/perf';
 import type { KeyedMutex } from '../mutex';
 import type {
@@ -55,7 +58,7 @@ export interface RestoreOptions {
   /**
    * Accept a file whose content hash does NOT match the offloaded book's
    * stored manifest — the "updated the EPUB on purpose" override behind the
-   * mismatch warning. Skips the {@link verifyRestoreAcceptance} gate and
+   * mismatch warning. Skips the {@link acceptedForRestore} gate and
    * re-derives the book under its existing id (the same path a synced
    * download with no local manifest takes), so the derived content matches
    * the new binary while reading progress and notes are preserved.
@@ -86,7 +89,15 @@ export interface ImportOrchestratorDeps {
    * drives exactly the code production runs.
    */
   listZipEpubs?: typeof realListZipEpubEntries;
+  /** Container repair: returns the same File when there is nothing to repair. */
+  repairContainer?: (file: File) => Promise<File>;
   now?: () => number;
+}
+
+/** Loaded on first import: the package parser stays off the eager library graph. */
+async function realRepairContainer(file: File): Promise<File> {
+  const { repairEpubContainer } = await import('./epubContainer');
+  return repairEpubContainer(file);
 }
 
 /**
@@ -108,6 +119,7 @@ interface QueueJob {
 export class ImportOrchestrator {
   private readonly extract: typeof realExtractBook;
   private readonly listZipEpubs: typeof realListZipEpubEntries;
+  private readonly repairContainer: (file: File) => Promise<File>;
   private readonly now: () => number;
   private normalQueue: QueueJob[] = [];
   private idleQueue: QueueJob[] = [];
@@ -116,6 +128,7 @@ export class ImportOrchestrator {
   constructor(private readonly deps: ImportOrchestratorDeps) {
     this.extract = deps.extract ?? realExtractBook;
     this.listZipEpubs = deps.listZipEpubs ?? realListZipEpubEntries;
+    this.repairContainer = deps.repairContainer ?? realRepairContainer;
     this.now = deps.now ?? Date.now;
   }
 
@@ -259,15 +272,17 @@ export class ImportOrchestrator {
    * routes through the same full re-derivation, rebuilding the book's
    * content from the new binary while its progress and notes are preserved.
    */
-  restore(bookId: string, file: File, opts: RestoreOptions = {}): Promise<void> {
+  restore(bookId: string, original: File, opts: RestoreOptions = {}): Promise<void> {
     return this.enqueue('restore', async () => {
       const { projection, persistence } = this.deps;
       projection.importStarted();
       try {
+        // The stored hashes are usually the repaired file's; the user hands back
+        // the original. Repair is deterministic, so the two meet again here.
+        const file = await this.repairContainer(original);
         const manifest = await persistence.getManifest(bookId);
         if (manifest && !opts.allowContentMismatch) {
-          await this.verifyRestoreAcceptance(bookId, manifest, file);
-          await persistence.restoreResource(bookId, file);
+          await persistence.restoreResource(bookId, await this.acceptedForRestore(bookId, manifest, new Set([file, original])));
           await this.deps.mutex.run(bookId, async () => {
             // I-3: re-validate existence inside the mutexed register step.
             if (!this.deps.inventory.get(bookId)) return;
@@ -336,16 +351,16 @@ export class ImportOrchestrator {
 
   // ── Import pipeline stages ──────────────────────────────────────────────
 
-  private async runImport(file: File, policy: ImportPolicy): Promise<ImportJobResult> {
+  private async runImport(original: File, policy: ImportPolicy): Promise<ImportJobResult> {
     try {
       // policy: filename duplicate (inventory first — synchronous, races
       // with recent adds excluded — then the DB index backstop).
-      const existingId = this.findExistingBookIdByFilename(file.name);
-      if (existingId) {
-        if (policy.onDuplicate === 'ask') return { status: 'duplicate', existingBookId: existingId };
-        if (policy.onDuplicate === 'skip') return { status: 'skipped', filename: file.name };
-        return await this.replaceExisting(existingId, file);
-      }
+      const existingId = this.findExistingBookIdByFilename(original.name);
+      if (existingId && policy.onDuplicate === 'ask') return { status: 'duplicate', existingBookId: existingId };
+      if (existingId && policy.onDuplicate === 'skip') return { status: 'skipped', filename: original.name };
+
+      const file = await this.repairContainer(original);
+      if (existingId) return await this.replaceExisting(existingId, file);
 
       // identify + ghost probe: ONE metadata-depth extraction.
       let probe: BookMetadataExtraction | undefined;
@@ -359,7 +374,7 @@ export class ImportOrchestrator {
           logger.warn('Smart matching check failed, proceeding with standard import', e);
         }
 
-        const ghost = probe ? this.findGhost(probe) : undefined;
+        const ghost = probe ? this.findGhost(probe, file.name) : undefined;
         if (ghost) {
           logger.info(
             `Found Ghost Book match by metadata for file "${file.name}": "${ghost.title}" (${ghost.bookId}). Linking binary file to existing record...`,
@@ -515,32 +530,58 @@ export class ImportOrchestrator {
     return this.deps.persistence.getBookIdByFilename(filename);
   }
 
-  /** Ghost = inventory entry with NO local static metadata, matched by trimmed title+author. */
-  private findGhost(probe: BookMetadataExtraction): UserInventoryItem | undefined {
+  /**
+   * Ghost = inventory entry with NO local static metadata. Matched by
+   * trimmed title+author, in order of certainty: the strings this build
+   * derives; the package's strings as earlier builds stored them (the entry
+   * may come from one, here or on another device); the same title with the
+   * same first author. File names that say "Book 1" and "Book 2" keep
+   * identically labeled volumes apart, and "Untitled" identifies no book.
+   */
+  private findGhost(probe: BookMetadataExtraction, filename: string): UserInventoryItem | undefined {
     const books = this.deps.inventory.all();
     const staticIds = this.deps.projection.staticIds();
     const title = probe.title.trim();
     const author = probe.author.trim();
-    if (!title || !author) return undefined;
+    if (!author) return undefined;
+    const titles = new Set([title, probe.declared?.title.trim() ?? ''].filter((t) => !isGenericTitle(t)));
+    const authors = new Set([author, probe.declared?.author.trim()]);
+    const persons = new Set([...authors].map((a) => primaryAuthorKey(a ?? '')).filter(Boolean));
 
+    let best: UserInventoryItem | undefined;
+    let bestRank = Infinity;
     for (const key in books) {
       if (!Object.prototype.hasOwnProperty.call(books, key)) continue;
       const b = books[key];
-      if (!b || !b.bookId) continue;
-      const isGhost = !staticIds.has(b.bookId);
-      const isMatch = !!b.title && !!b.author && b.title.trim() === title && b.author.trim() === author;
-      if (isGhost && isMatch) return b;
+      if (!b?.bookId || !b.title || !b.author || staticIds.has(b.bookId)) continue;
+      const ghostTitle = b.title.trim();
+      const ghostAuthor = b.author.trim();
+      if (!titles.has(ghostTitle)) continue;
+      let rank: number;
+      if (ghostTitle === title && ghostAuthor === author) rank = 0;
+      else if (authors.has(ghostAuthor)) rank = 1;
+      else if (persons.has(primaryAuthorKey(ghostAuthor))) rank = 2;
+      else continue;
+      if (rank < bestRank && !volumesConflict(filename, b.sourceFilename ?? '')) {
+        best = b;
+        bestRank = rank;
+      }
     }
-    return undefined;
+    return best;
   }
 
-  private async verifyRestoreAcceptance(
+  /**
+   * The one of `candidates` that is the book's own binary, or a throw. Both the
+   * repaired and the original file qualify: an earlier build may have imported
+   * as it was what this one repairs, and such a book keeps the file it has.
+   */
+  private async acceptedForRestore(
     bookId: string,
     manifest: StaticManifestRow,
-    file: File,
-  ): Promise<void> {
+    candidates: ReadonlySet<File>,
+  ): Promise<File> {
     if (manifest.contentHash) {
-      if ((await computeContentHash(file)) === manifest.contentHash) return;
+      for (const file of candidates) if ((await computeContentHash(file)) === manifest.contentHash) return file;
       throw new AppError('File verification failed: content hash mismatch.', {
         code: 'INGEST_FILE_MISMATCH',
         context: { bookId },
@@ -549,17 +590,22 @@ export class ImportOrchestrator {
 
     // Manifest without a contentHash: accept via the filename-independent
     // legacy tail (renamed files restore), then lazily upgrade the manifest.
-    if (manifest.fileHash && !(await matchesLegacyFingerprint(manifest.fileHash, file))) {
+    let accepted: File | undefined;
+    for (const file of candidates) {
+      if (!manifest.fileHash || (await matchesLegacyFingerprint(manifest.fileHash, file))) accepted ??= file;
+    }
+    if (!accepted) {
       throw new AppError('File verification failed: fingerprint mismatch.', {
         code: 'INGEST_FILE_MISMATCH',
         context: { bookId },
       });
     }
     try {
-      await this.deps.persistence.writeContentHash(bookId, await computeContentHash(file));
+      await this.deps.persistence.writeContentHash(bookId, await computeContentHash(accepted));
     } catch (e) {
       logger.warn('Lazy contentHash manifest upgrade failed (will retry next restore):', e);
     }
+    return accepted;
   }
 
   private async expandToSources(files: File[], summary: BatchImportSummary): Promise<ImportSource[]> {

@@ -11,6 +11,7 @@ import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useBookStore } from '@store/useBookStore';
 import { persistStoredToc, useSmartTOC } from '@hooks/useSmartTOC';
 import { findTocItem } from '@lib/reader/titleResolver';
+import { enclosingTocItem } from '@lib/tts/sectionTitle';
 import { tocEquals } from '@lib/epub/structure/tocResolver';
 import { createLogger } from '@lib/logger';
 
@@ -24,6 +25,19 @@ const logger = createLogger('useTocController');
  * no synthetic TOC. With one shared reference React bails out instead.
  */
 const NO_SYNTHETIC_TOC: NavigationItem[] = [];
+
+/** The files a TOC points into, one per entry. */
+const listedFiles = (toc: NavigationItem[]): string[] =>
+  toc.flatMap((item) => [item.href?.split('#')[0] ?? '', ...listedFiles(item.subitems ?? [])]);
+
+/** The entry of the chapter that `sectionId`, a file without an entry, continues. Playback titles the file the same way. */
+function continuedTocItem(toc: NavigationItem[], engine: ReaderEngine, sectionId: string): NavigationItem | null {
+  const places = [sectionId, ...listedFiles(toc)].flatMap((id) => {
+    const section = engine.resolveSection(id);
+    return section ? [{ id, index: section.index }] : [];
+  });
+  return enclosingTocItem(toc, places, sectionId);
+}
 
 export interface TocController {
   toc: NavigationItem[];
@@ -68,14 +82,18 @@ export function useTocController(opts: {
   }, [engine, toc, storedToc]);
 
   // Determine active TOC item based on currentSectionId (href), refined to
-  // the sub-section entry (`file#anchor`) the reader has reached.
+  // the sub-section entry (`file#anchor`) the reader has reached. A file
+  // without an entry goes on with the chapter before it.
   const activeTocId = useMemo(() => {
     if (!currentSectionId) return null;
     const currentToc = useSyntheticToc ? syntheticToc : toc;
     const anchored = currentSectionAnchor ? findTocItem(currentToc, `${currentSectionId}#${currentSectionAnchor}`) : null;
-    const resolvedItem = anchored ?? findTocItem(currentToc, currentSectionId);
+    const resolvedItem =
+      anchored ??
+      findTocItem(currentToc, currentSectionId) ??
+      (engine ? continuedTocItem(currentToc, engine, currentSectionId) : null);
     return resolvedItem ? resolvedItem.id : null;
-  }, [toc, syntheticToc, useSyntheticToc, currentSectionId, currentSectionAnchor]);
+  }, [engine, toc, syntheticToc, useSyntheticToc, currentSectionId, currentSectionAnchor]);
 
   // Keep currentSectionTitle in sync with the active TOC item when preference changes
   useEffect(() => {
