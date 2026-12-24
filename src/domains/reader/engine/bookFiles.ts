@@ -70,32 +70,45 @@ const NOT_TEXT = /[^\P{Cc}\t-\r]|\uFFFD/gu;
 const SCRAMBLED_SHARE = 0.1;
 const SCRAMBLED_SAMPLE = 4096;
 
-const countNotText = (text: string) => text.match(NOT_TEXT)?.length ?? 0;
+/** Markup an encrypted page does not have, though one in an encoding nobody declared does. */
+const MARKUP = /<(?:\?xml|!doctype|html|head|body|div|p)\b/i;
 
 function isScrambled(text: string): boolean {
   const sample = text.slice(0, SCRAMBLED_SAMPLE);
-  return countNotText(sample) > sample.length * SCRAMBLED_SHARE;
+  return !MARKUP.test(sample) && (sample.match(NOT_TEXT)?.length ?? 0) > sample.length * SCRAMBLED_SHARE;
 }
 
-/** The encoding of a file that is not UTF-8: from its byte order mark, its first character, or its own declaration. */
-function encodingOf(bytes: Uint8Array, text: string): string | undefined {
-  const [first, second] = bytes;
+/** UTF-16 by the byte order mark, or by a `<` that takes two bytes. */
+function wideEncodingOf([first, second]: Uint8Array): string | undefined {
   if ((first === 0xff && second === 0xfe) || (first === 0x3c && second === 0)) return 'utf-16le';
   if ((first === 0xfe && second === 0xff) || (first === 0 && second === 0x3c)) return 'utf-16be';
-  return /\b(?:encoding|charset)\s*=\s*["']?([\w-]+)/i.exec(text.slice(0, 1024))?.[1];
+  return undefined;
 }
 
-/** `text`, which was read as UTF-8, or a better reading of the same bytes. */
-async function decodeAsDeclared(text: string, readBytes: () => Promise<Blob> | undefined): Promise<string> {
-  if (!text.includes('\uFFFD')) return text;
+/**
+ * The text of a file. Judged by its bytes, because JSZip's own decoder does not
+ * say when they are no UTF-8: it swallows what follows, or makes up characters.
+ * A file that is UTF-8, but for a few bad bytes, is read as such even if it
+ * declares something else, since old declarations survive a conversion. Text
+ * in another encoding has at least twice as many bad characters as sound ones.
+ */
+function decodeText(bytes: Uint8Array): string {
+  const wide = wideEncodingOf(bytes);
+  if (wide) return new TextDecoder(wide).decode(bytes);
   try {
-    const bytes = new Uint8Array((await (await readBytes())?.arrayBuffer()) ?? new ArrayBuffer(0));
-    const encoding = encodingOf(bytes, text);
-    const decoded = encoding ? new TextDecoder(encoding).decode(bytes) : text;
-    return countNotText(decoded) < countNotText(text) ? decoded : text;
-  } catch (error) {
-    // An encoding no browser knows.
-    logger.debug('Read as UTF-8 after all:', error);
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    // Not UTF-8, or not all of it.
+  }
+  const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
+  const bad = text.match(/\uFFFD/g)?.length ?? 0;
+  const sound = (text.match(/\P{ASCII}/gu)?.length ?? 0) - bad;
+  const declared = /\b(?:encoding|charset)\s*=\s*["']?([\w-]+)/i.exec(text.slice(0, 1024))?.[1];
+  if (!declared || /^(?:utf|ucs)/i.test(declared) || sound >= bad) return text;
+  try {
+    return new TextDecoder(declared).decode(bytes);
+  } catch {
+    logger.debug(`Unknown encoding: ${declared}`);
     return text;
   }
 }
@@ -141,7 +154,7 @@ export function tolerateBadFiles<T>(book: T): T {
   archive.getText = (url) => {
     const file = locate(url);
     if (file === undefined) return undefined;
-    return getText.call(archive, file)?.then((text) => decodeAsDeclared(text, () => getBlob.call(archive, file)));
+    return getBlob.call(archive, file)?.then(async (blob) => decodeText(new Uint8Array(await blob.arrayBuffer())));
   };
 
   archive.getBlob = (url, mediaType) => {

@@ -6,15 +6,14 @@ const NEVER = new Promise<never>(() => {});
 
 /** A book whose archive behaves like epub.js's: parser by extension, silence on failure. */
 function openBook(files: Record<string, string | Error> = {}, spine = Object.keys(files)) {
+  const read = (url: string): Promise<string> | undefined => {
+    const text = files[url];
+    if (text === undefined) return undefined;
+    return text instanceof Error ? Promise.reject(text) : Promise.resolve(text);
+  };
   const archive = {
-    getText(url: string): Promise<string> | undefined {
-      const text = files[url];
-      if (text === undefined) return undefined;
-      return text instanceof Error ? Promise.reject(text) : Promise.resolve(text);
-    },
-    getBlob(url: string, type?: string): Promise<Blob> | undefined {
-      return this.getText(url)?.then((text) => new Blob([text], { type }));
-    },
+    getText: read,
+    getBlob: (url: string, type?: string): Promise<Blob> | undefined => read(url)?.then((text) => new Blob([text], { type })),
     handleResponse(response: unknown, type: string): unknown {
       const mime = type === 'html' || type === 'htm' ? 'text/html' : type === 'xhtml' ? 'application/xhtml+xml' : null;
       return mime ? new DOMParser().parseFromString(response as string, mime) : response;
@@ -113,7 +112,8 @@ describe('tolerateBadFiles', () => {
     const has = (url: string) => decodeURIComponent(url.slice(1)) in entries;
     const archive = {
       zip: { files: entries },
-      getText: (url: string): Promise<string> | undefined => (has(url) ? inflate(url).then((bytes) => new TextDecoder().decode(bytes)) : undefined),
+      // In a browser JSZip makes up characters for bytes that are no UTF-8, and does not say so.
+      getText: (url: string): Promise<string> | undefined => (has(url) ? inflate(url).then(() => 'misread') : undefined),
       getBlob: (url: string, type?: string): Promise<Blob> | undefined => (has(url) ? inflate(url).then((bytes) => new Blob([bytes], { type })) : undefined),
       handleResponse: (response: unknown) => response,
       request(url: string): Promise<unknown> {
@@ -165,6 +165,24 @@ describe('tolerateBadFiles', () => {
     expect(await read(book, '/big.xhtml')).toBe('caf\u00e9');
     expect(await read(book, '/latin.xhtml')).toBe('caf\u00e9');
     expect(await read(book, '/unknown.xhtml')).toBe('caf\uFFFD');
+  });
+
+  it('regression: a UTF-8 page is read as one, whatever it declares and however it was damaged', async () => {
+    const text = 'Le caf\u00e9 est ferm\u00e9. La mar\u00e9e monte \u00e0 c\u00f4t\u00e9 du phare, \u00e0 l\u2019\u00e9t\u00e9, d\u00e9j\u00e0.';
+    const old = (body: string) => new TextEncoder().encode(page('<meta http-equiv="Content-Type" content="text/html; charset=windows-1252"/>', `<p>${body}</p>`));
+    const stray = old(`${text}#`);
+    stray[stray.lastIndexOf(0x23)] = 0x92;
+    const book = openZip({ '1.xhtml': old(`${text}\uFFFD`), '2.xhtml': stray }, ['/1.xhtml', '/2.xhtml']);
+    expect(await read(book, '/1.xhtml')).toBe(`${text}\uFFFD`);
+    expect(await read(book, '/2.xhtml')).toBe(`${text}\uFFFD`);
+  });
+
+  it('regression: a page in an encoding nobody declared is not taken for an encrypted one', async () => {
+    const kana = Uint8Array.from({ length: 3000 }, (_, i) => (i % 2 ? 0xa1 + (i % 80) : 0xa4));
+    const wrap = page('<title>t</title>', '<p>#</p>').split('#').map((part) => new TextEncoder().encode(part));
+    const book = openZip({ '1.xhtml': new Uint8Array([...wrap[0], ...kana, ...wrap[1]]) }, ['/1.xhtml']);
+    expect(await read(book, '/1.xhtml')).not.toBe('');
+    expect(() => requireReadablePages(book)).not.toThrow();
   });
 
   it('regression: encrypted pages are blank, and a book made of them is refused', async () => {

@@ -164,9 +164,12 @@ export interface BookPreamble {
 export async function extractPreamble(file: Blob, options: PreambleOptions): Promise<BookPreamble> {
   throwIfAborted(options.signal);
 
-  const { default: ePub } = await import('epubjs');
+  const [{ default: ePub }, { tolerateBadFiles }] = await Promise.all([
+    import('epubjs'),
+    import('@domains/reader/engine/bookFiles'),
+  ]);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const book = (ePub as any)(file, { replacements: 'none' });
+  const book = tolerateBadFiles((ePub as any)(file, { replacements: 'none' }));
   try {
     await whenBookReady(book, { signal: options.signal });
 
