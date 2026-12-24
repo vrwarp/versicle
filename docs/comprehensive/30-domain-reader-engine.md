@@ -255,7 +255,7 @@ A damaged picture or font counts as an empty file, because epub.js waits for all
 
 Files are found even if the archive spells their names in another case, with decomposed accents or with percent escapes (`entryFinder` in [paths.ts](../../src/lib/epub/structure/paths.ts)), as long as only one entry can be meant. Import and the Drive preview look their files up the same way.
 
-After the last chapter, the import calls `requireReadablePages(book)`. It throws `INGEST_PROTECTED_FILE` when more than half of the pages are encrypted, which is how copy-protected books look, and `INGEST_INVALID_FILE` when every page is missing or damaged. A page counts as encrypted when over 10% of its first 4,096 characters are no text and there is no markup among them.
+After the last chapter, the import calls `requireReadablePages(book)`. It throws `INGEST_PROTECTED_FILE` when more than half of the pages are encrypted, which is how copy-protected books look, and `INGEST_INVALID_FILE` when every page is missing or damaged. A page counts as encrypted when over 10% of its first 4,096 characters are no text and there is no markup among them (`<p` does not count, since three random bytes may spell it).
 
 Every other page is parsed exactly as before, so stored CFIs stay valid. If a page cannot be displayed for any other reason, the import fails with an error; epub.js by itself would only emit `displayerror` and leave the caller waiting.
 
