@@ -50,14 +50,23 @@ export const BOOK_CJK = 'fixture-book-hongloumeng';
  * preference husks are still POPULATED (v6 copied without clearing) and
  * every preferences map — husk and folded alike — still carries the
  * `activeContext` key (no longer a synced key, but v8-era docs were written
- * while it was): exactly the residue the v9 step clears/prunes. */
+ * while it was): exactly the residue the v9 step clears/prunes.
+ *
+ * Era 9 (for the v10 reading-list finish-date backfill): the TERMINAL v9
+ * shape — era 8 after the v9 cleanup: the legacy per-device husks are EMPTY,
+ * `activeContext` is pruned from the folded device maps, `meta` carries the
+ * version (9) alone and the library stamp is FROZEN at 8 (the dual write
+ * retired at v9). No reading-list entry in the shared set is Read, so the
+ * v10 backfill adds no `finishedAt` to it and every era still terminates
+ * canonically equal; the backfill itself is exercised on purpose-built docs
+ * in src/app/migrations.finishDates.test.ts. */
 
 /** Era-plausible fixed timestamps (ms). */
 const T0 = 1740000000000; // base
 const T1 = 1740000600000;
 const T2 = 1740001200000;
 
-export type FixtureEra = 1 | 2 | 4 | 5 | 6 | 7 | 8;
+export type FixtureEra = 1 | 2 | 4 | 5 | 6 | 7 | 8 | 9;
 
 export interface EraSeed {
   /** Y.Map name → plain-JSON content to encode with the era's string mapping. */
@@ -191,11 +200,16 @@ const fontProfiles = {
   zh: { fontSize: 120, lineHeight: 1.8 },
 };
 
-const preferencesFor = (era: FixtureEra, device: string) => ({
-  ...basePreferences,
-  fontFamily: device === DEVICE_A ? 'Literata' : 'Bookerly',
-  ...(era >= 5 ? { fontProfiles } : {}),
-});
+const preferencesFor = (era: FixtureEra, device: string) => {
+  const preferences: Record<string, unknown> = {
+    ...basePreferences,
+    fontFamily: device === DEVICE_A ? 'Literata' : 'Bookerly',
+    ...(era >= 5 ? { fontProfiles } : {}),
+  };
+  // v9 pruned the de-synced activeContext key from every device map.
+  if (era >= 9) delete preferences.activeContext;
+  return preferences;
+};
 
 /**
  * Reading-list entries (same set in EVERY era; no entry carries `bookId` —
@@ -318,7 +332,9 @@ const devices = {
 /** Build the per-map JSON for one era. Pure data — encoding happens in the capture script. */
 export const seedFor = (era: FixtureEra): EraSeed => ({
   maps: {
-    library: { __schemaVersion: era, books },
+    // The library stamp froze at 8: v9 retired the dual write (meta alone
+    // carries the version from there on).
+    library: { __schemaVersion: Math.min(era, 8), books },
     progress: { progress: progressFor(era) },
     annotations: {
       annotations,
@@ -327,8 +343,9 @@ export const seedFor = (era: FixtureEra): EraSeed => ({
       ...(era === 4 || era === 5 ? { popover: stalePopover } : {}),
     },
     // The legacy per-device maps survive v6 as husks (copy-without-clear).
-    [`preferences/${DEVICE_A}`]: preferencesFor(era, DEVICE_A),
-    [`preferences/${DEVICE_B}`]: preferencesFor(era, DEVICE_B),
+    // …until v9 EMPTIED them (the top-level shares remain, contentless).
+    [`preferences/${DEVICE_A}`]: era >= 9 ? {} : preferencesFor(era, DEVICE_A),
+    [`preferences/${DEVICE_B}`]: era >= 9 ? {} : preferencesFor(era, DEVICE_B),
     // v6+: the folded keyed map + the staged meta surface.
     ...(era >= 6
       ? {
@@ -347,4 +364,4 @@ export const seedFor = (era: FixtureEra): EraSeed => ({
   },
 });
 
-export const FIXTURE_ERAS: readonly FixtureEra[] = [1, 2, 4, 5, 6, 7, 8];
+export const FIXTURE_ERAS: readonly FixtureEra[] = [1, 2, 4, 5, 6, 7, 8, 9];

@@ -27,6 +27,7 @@
  */
 import type { Rendition, Contents } from 'epubjs';
 import { internals } from './epubjsInternals';
+import { displayExact } from './displayExact';
 import { iframeHighlightThemeCss } from './highlightStyles';
 
 /**
@@ -201,6 +202,15 @@ const safeInjectStyles = (doc: Document, css: string, styleId: string) => {
   }
 };
 
+/**
+ * Link colour applies to real hyperlinks only. A bare `a` selector also
+ * matches destination anchors (`<a id="chap01"/>`), and epub.js parses
+ * `.html` spine items as text/html — where a self-closed `<a/>` is an OPEN
+ * tag that swallows the rest of the chapter. Every Project Gutenberg book
+ * has those, so `a { color }` painted whole chapters link-blue.
+ */
+const LINK_SELECTOR = 'a:any-link';
+
 /** Registers the built-in light/dark/sepia themes. */
 export function registerBaseThemes(rendition: Rendition): void {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -208,17 +218,17 @@ export function registerBaseThemes(rendition: Rendition): void {
   themes.register('light', {
     'body': { 'background': '#ffffff !important', 'color': '#000000 !important' },
     'p, div, span, h1, h2, h3, h4, h5, h6': { 'color': 'inherit !important', 'background': 'transparent !important' },
-    'a': { 'color': '#0000ee !important' }
+    [LINK_SELECTOR]: { 'color': '#0000ee !important' }
   });
   themes.register('dark', {
     'body': { 'background': '#1a1a1a !important', 'color': '#f5f5f5 !important' },
     'p, div, span, h1, h2, h3, h4, h5, h6': { 'color': 'inherit !important', 'background': 'transparent !important' },
-    'a': { 'color': '#6ab0f3 !important' }
+    [LINK_SELECTOR]: { 'color': '#6ab0f3 !important' }
   });
   themes.register('sepia', {
     'body': { 'background': '#f4ecd8 !important', 'color': '#5b4636 !important' },
     'p, div, span, h1, h2, h3, h4, h5, h6': { 'color': 'inherit !important', 'background': 'transparent !important' },
-    'a': { 'color': '#0000ee !important' }
+    [LINK_SELECTOR]: { 'color': '#0000ee !important' }
   });
 }
 
@@ -354,7 +364,7 @@ export function buildForcedStylesCss(spec: ReaderThemeSpec, finalFSScalePct: num
                 color: ${linkColor} !important;
                 text-decoration: none !important;
               }
-              a:hover, a:hover * {
+              a:any-link:hover, a:any-link:hover * {
                 text-decoration: underline !important;
               }
             `;
@@ -382,7 +392,7 @@ export function applyReaderTheme(
   themes.register('custom', {
     'body': { 'background': `${spec.customTheme?.bg || '#ffffff'} !important`, 'color': `${spec.customTheme?.fg || '#000000'} !important` },
     'p, div, span, h1, h2, h3, h4, h5, h6': { 'color': 'inherit !important', 'background': 'transparent !important' },
-    'a': { 'color': `${spec.customTheme?.fg || '#0000ee'} !important` }
+    [LINK_SELECTOR]: { 'color': `${spec.customTheme?.fg || '#0000ee'} !important` }
   });
 
   // Highlight theme rules from the ONE styles registry (highlightStyles.ts).
@@ -417,7 +427,9 @@ export function applyReaderTheme(
 
     // Restore location if available
     if (currentLoc) {
-      rendition.display(currentLoc);
+      void displayExact(rendition, currentLoc).catch(() => {
+        // Torn down mid-switch: nothing to restore.
+      });
     }
   }
 

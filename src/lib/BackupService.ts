@@ -1,3 +1,4 @@
+import { setPostReloadNotice, takePostReloadNotice } from './postReloadNotice';
 import JSZip from 'jszip';
 // Type-only on purpose (just the Y.Map cast): the snapshot primitives live in
 // YjsSnapshotService — keep yjs out of this module's runtime graph.
@@ -154,7 +155,13 @@ export class BackupService {
     });
   }
 
-  async createFullBackup(onProgress?: (percent: number, message: string) => void): Promise<void> {
+  /**
+   * @returns how many of the library's books have NO file in the archive
+   *   (offloaded, missing or unreadable) — the caller must say so rather
+   *   than report an incomplete backup as complete.
+   */
+  async createFullBackup(onProgress?: (percent: number, message: string) => void): Promise<{ omittedFiles: number }> {
+    let omittedFiles = 0;
     onProgress?.(0, 'Preparing manifest...');
     const manifest = await this.generateManifest();
     const zip = new JSZip();
@@ -183,6 +190,7 @@ export class BackupService {
     for (const bookId of bookIds) {
       if (offloadedBookIds.has(bookId)) {
         logger.warn(`Skipping offloaded book ${bookId} in full backup`);
+        omittedFiles++;
         processed++;
         continue;
       }
@@ -193,9 +201,11 @@ export class BackupService {
           filesFolder.file(`${bookId}.epub`, fileData);
         } else {
           logger.error(`Missing file for book ${bookId}`);
+          omittedFiles++;
         }
       } catch (e) {
         logger.error(`Failed to export file for book ${bookId}`, e);
+        omittedFiles++;
       }
 
       processed++;
@@ -218,6 +228,7 @@ export class BackupService {
     });
 
     onProgress?.(100, 'Done!');
+    return { omittedFiles };
   }
 
   /**
@@ -396,8 +407,9 @@ export class BackupService {
     // Dynamic import to keep CheckpointService (and its sync deps) out of this
     // module's eager import graph, mirroring the semantic-tree import above.
     const { CheckpointService } = await import('@domains/sync/checkpoints/CheckpointService');
+    let checkpointId: number;
     try {
-      const checkpointId = await CheckpointService.createCheckpoint('pre-restore');
+      checkpointId = await CheckpointService.createCheckpoint('pre-restore');
       logger.info(`Created pre-restore checkpoint #${checkpointId}`);
     } catch (e) {
       logger.error('Failed to create pre-restore checkpoint; aborting restore', e);
@@ -405,6 +417,40 @@ export class BackupService {
     }
 
     // === Phase 3: Destructive replacement (only reachable after validation + checkpoint) ===
+    try {
+      await this.applyBackup(manifest, zip, stateUpdate, onProgress);
+    } catch (error) {
+      // The saved library has already been replaced by the time most of
+      // this can fail (storage full while writing book files, say), but the
+      // page still shows the old one and nothing it does would be saved.
+      // Do not leave it half-restored: go back to the checkpoint taken above
+      // (which reloads the page).
+      logger.error('Restore failed after the library was replaced; rolling back to the pre-restore checkpoint', error);
+      const reason = error instanceof Error ? error.message : String(error);
+      const outcome = `Restore failed (${reason}). Your previous library was put back.`;
+      // Restoring the checkpoint RELOADS the page, which would wipe any
+      // message shown now: leave it for the app to show once it is back.
+      setPostReloadNotice(outcome);
+      try {
+        await CheckpointService.restoreCheckpoint(checkpointId);
+      } catch (rollbackError) {
+        logger.error('Rollback to the pre-restore checkpoint failed', rollbackError);
+        takePostReloadNotice(); // not true after all
+        throw new Error(
+          `Restore failed (${reason}) and the automatic rollback failed too. Reload, then restore the "pre-restore" checkpoint from Settings, Recovery.`,
+        );
+      }
+      throw new Error(outcome);
+    }
+  }
+
+  /** The destructive half of a restore: replace the saved library, then write the static rows and files. */
+  private async applyBackup(
+    manifest: Parameters<BackupService['processManifest']>[0],
+    zip: Parameters<BackupService['processManifest']>[1],
+    stateUpdate: Uint8Array,
+    onProgress?: (percent: number, message: string) => void,
+  ): Promise<void> {
     onProgress?.(10, 'Applying Yjs snapshot...');
 
     // CRDT Issue: If we apply snapshot to current doc, deleted items remain deleted (Delete wins).
@@ -450,9 +496,25 @@ export class BackupService {
       // writer is a synchronous gated transaction).
       const existingRows = ((await bookContent.listManifests()) ?? []) as unknown as BackupManifestRow[];
       const existingByBookId = new Map(existingRows.map(row => [row.bookId, row]));
-      const sanitized = incomingManifests.map(row =>
-        this.sanitizeManifestRow(row, existingByBookId.get(row.bookId))
-      );
+      const sanitized = incomingManifests.map(row => {
+        const existing = existingByBookId.get(row.bookId);
+        const clean = this.sanitizeManifestRow(row, existing);
+        // A backup carries the book file and its metadata, NOT the derived
+        // caches (the prepared speech text, the search corpus). A book that
+        // is new to this device therefore arrives looking fully processed
+        // while Play has nothing to read. Marking it as an old processing
+        // version sends its first open through the existing reprocess step,
+        // which rebuilds them. Books already here keep their caches.
+        //
+        // A book that IS here keeps the lower of the two versions: the local
+        // row may itself be a not-yet-reprocessed restore (version 0), and
+        // taking the backup's current version over it — a second restore
+        // before the book was ever opened — cancelled the pending rebuild.
+        if (!existing) return { ...clean, schemaVersion: 0 };
+        const local = (existing as { schemaVersion?: number }).schemaVersion ?? 0;
+        const incoming = (clean as { schemaVersion?: number }).schemaVersion ?? 0;
+        return { ...clean, schemaVersion: Math.min(local, incoming) };
+      });
 
       await bookContent.putManifests(sanitized as unknown as StaticManifestRow[]);
     }

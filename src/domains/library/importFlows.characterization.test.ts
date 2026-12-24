@@ -202,6 +202,10 @@ describe('import flows characterization', () => {
       useBookStore.setState({
         books: { existing: makeInventoryItem({ bookId: 'existing', sourceFilename: 'test.epub' }) },
       });
+      // A true duplicate: this device has the book's content. (An entry
+      // WITHOUT local content is a synced book taking its file — see the
+      // orchestrator units.)
+      useLibraryStore.setState({ staticMetadata: { existing: { id: 'existing', title: 't', author: 'a', addedAt: 0 } } });
 
       const result = await orchestrator.importFile(epubFile(), { onDuplicate: 'skip' });
 
@@ -257,6 +261,7 @@ describe('import flows characterization', () => {
       useBookStore.setState({
         books: { dup: makeInventoryItem({ bookId: 'dup', sourceFilename: 'dup.epub' }) },
       });
+      useLibraryStore.setState({ staticMetadata: { dup: { id: 'dup', title: 't', author: 'a', addedAt: 0 } } });
 
       const summary = await orchestrator.importFiles([
         epubFile('a.epub'),

@@ -45,7 +45,7 @@ export interface PendingWorkspaceMigration {
   backupCheckpointId: number;
 }
 
-export type BootHaltReason = 'restoring-backup' | 'applying-staged-switch';
+export type BootHaltReason = 'restoring-backup' | 'applying-staged-switch' | 'adopting-device-id';
 
 interface BootContext {
   /** Surface a human-readable boot progress message (loading screen). */

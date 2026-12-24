@@ -57,10 +57,16 @@ export async function initializeLocations(deps: InitLocationsDeps): Promise<void
   book.locations.generate(1000).then(async () => {
     measureSince('reader:locations-generate', generateStart);
     if (!isCurrent()) return; // cancelled/destroyed
-    const locationStr = book.locations.save();
-    await bookContent.saveLocations(bookId, locationStr);
-    if (!isCurrent()) return;
+    // Ready FIRST: the registry is usable from memory the moment it is
+    // generated. Persisting it is only a head start for the next open — when
+    // that write failed (storage full) the reader never learned percentages
+    // were available, and the book sat at 0% however far it was read.
     onReady();
+    try {
+      await bookContent.saveLocations(bookId, book.locations.save());
+    } catch (e) {
+      logger.warn('Could not save the location registry; it will be regenerated next time', e);
+    }
   }).catch((e) => {
     logger.warn('Location generation failed', e);
   });

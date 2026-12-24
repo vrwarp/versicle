@@ -59,6 +59,77 @@ describe('CSV Util', () => {
         expect(imported[0].filename).toBe('isbn-0812550706');
     });
 
+    describe('regression: non-Latin titles without ISBN or Filename stay distinct', () => {
+        it('keeps three Chinese classics as three entries', () => {
+            const csv = 'Title,Author,ISBN\n红楼梦,曹雪芹,\n西游记,吴承恩,\n水浒传,施耐庵,';
+            const keys = parseReadingListCSV(csv).map((e) => e.filename);
+            expect(new Set(keys).size).toBe(3);
+        });
+
+        it('keeps titles apart that share only an ASCII digit', () => {
+            const csv = 'Title,Author\n活着1,余华\n家春1,巴金';
+            const keys = parseReadingListCSV(csv).map((e) => e.filename);
+            expect(new Set(keys).size).toBe(2);
+        });
+
+        it('leaves the key of a Latin title unchanged', () => {
+            const [entry] = parseReadingListCSV('Title,Author\nJane Eyre,Charlotte Brontë');
+            expect(entry.filename).toBe('jane_eyre_charlotte_bront_');
+        });
+    });
+
+    describe('regression: a finish date survives a round trip in the local time zone', () => {
+        it('exports and re-imports the same local calendar day', () => {
+            // 23:30 local: the UTC date is already "tomorrow" west of Greenwich.
+            const finished = new Date(2024, 0, 15, 23, 30).getTime();
+            const csv = exportReadingListToCSV([
+                { filename: 'a.epub', title: 'A', author: 'B', percentage: 1, lastUpdated: finished, status: 'read' },
+            ]);
+            expect(csv).toContain('2024-01-15');
+
+            const [entry] = parseReadingListCSV(csv);
+            const back = new Date(entry.lastUpdated);
+            expect([back.getFullYear(), back.getMonth(), back.getDate()]).toEqual([2024, 0, 15]);
+        });
+    });
+
+    describe('regression: Date Read is the finish date, not the last-read date', () => {
+        it('exports finishedAt and reads it back, leaving lastUpdated out of it', () => {
+            const finishedAt = new Date(2024, 0, 15, 12).getTime();
+            const reopened = new Date(2025, 5, 1, 12).getTime();
+            const csv = exportReadingListToCSV([
+                { filename: 'a.epub', title: 'A', author: 'B', percentage: 0.02, lastUpdated: reopened, finishedAt, status: 'read' },
+            ]);
+            expect(csv).toContain('2024-01-15');
+            expect(csv).not.toContain('2025-06-01');
+
+            const [entry] = parseReadingListCSV(csv);
+            const back = new Date(entry.finishedAt!);
+            expect([back.getFullYear(), back.getMonth(), back.getDate()]).toEqual([2024, 0, 15]);
+        });
+
+        it('falls back to lastUpdated for a Read entry from before finish dates existed', () => {
+            const csv = exportReadingListToCSV([
+                { filename: 'a.epub', title: 'A', author: 'B', percentage: 1, lastUpdated: new Date(2023, 2, 3, 12).getTime(), status: 'read' },
+            ]);
+            expect(csv).toContain('2023-03-03');
+        });
+
+        it('keeps a Read row with no Date Read as finished, date unknown — and exports it without a date', () => {
+            const [entry] = parseReadingListCSV('Title,Author,Exclusive Shelf,Date Read\nA,B,read,');
+            expect(entry.status).toBe('read');
+            expect(entry.finishedAt).toBe(0);
+
+            const csv = exportReadingListToCSV([entry]);
+            expect(csv.split('\n')[1]).toMatch(/,read,,/);
+        });
+
+        it('gives no finish date to a row that is not Read', () => {
+            const [entry] = parseReadingListCSV('Title,Author,Exclusive Shelf,Date Read\nA,B,currently-reading,2024-01-15');
+            expect(entry.finishedAt).toBeUndefined();
+        });
+    });
+
     describe('regression: unparseable numeric/date cells never produce NaN', () => {
         const header = 'Title,Author,ISBN,My Rating,Exclusive Shelf,Date Read,Filename,Percentage';
 

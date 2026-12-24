@@ -99,7 +99,7 @@ export class MockBackend implements SyncBackend {
     logger.info(`[Mock] Created workspace: ${meta.name} (${meta.workspaceId})`);
   }
 
-  async listWorkspaces(opts?: { includeDeleted?: boolean }): Promise<WorkspaceMetadata[]> {
+  async listWorkspaces(opts?: { includeDeleted?: boolean; authoritative?: boolean }): Promise<WorkspaceMetadata[]> {
     const all = observeWorkspaceMetadata(readWorkspaces(), 'mock.listWorkspaces');
     return opts?.includeDeleted ? all : all.filter((ws) => !ws.deletedAt);
   }

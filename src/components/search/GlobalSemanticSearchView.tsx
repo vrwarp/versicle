@@ -70,7 +70,7 @@ const SearchHistorySection = React.memo<SearchHistorySectionProps>(({ onPillClic
               </button>
               <button
                 onClick={() => toggleSaved(item.query)}
-                className="ml-1.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-0.5 rounded-full hover:bg-yellow-500/20 transition-all"
+                className="ml-1.5 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 focus-visible:opacity-100 p-0.5 rounded-full hover:bg-yellow-500/20 transition-all"
                 title="Unstar search"
                 aria-label={`Unstar search ${item.query}`}
               >
@@ -98,7 +98,7 @@ const SearchHistorySection = React.memo<SearchHistorySectionProps>(({ onPillClic
               </button>
               <button
                 onClick={() => deleteQuery(item.query)}
-                className="ml-1.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-0.5 rounded-full hover:bg-muted-foreground/15 transition-all text-muted-foreground"
+                className="ml-1.5 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 focus-visible:opacity-100 p-0.5 rounded-full hover:bg-muted-foreground/15 transition-all text-muted-foreground"
                 title="Delete from history"
                 aria-label={`Delete ${item.query} from history`}
               >

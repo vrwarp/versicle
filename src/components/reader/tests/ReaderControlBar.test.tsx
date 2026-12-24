@@ -488,6 +488,40 @@ describe('ReaderControlBar', () => {
     });
   });
 
+  describe('regression: clearing a note and saving removes it', () => {
+    it('updates the annotation back to a plain highlight instead of ignoring the save', () => {
+      const mockUpdate = vi.fn();
+      const target = {
+        id: 'ann-1', bookId: '123', cfiRange: 'epubcfi(/6/4!/4/2)', text: 'quote',
+        type: 'note' as const, color: 'blue', note: 'old thought', created: 1,
+      };
+      mockUseAnnotationStore.mockImplementation((selector: any) =>
+        selector({ annotations: { 'ann-1': target }, add: vi.fn(), update: mockUpdate, remove: vi.fn() }),
+      );
+      mockUseToastStore.mockImplementation((selector: any) => selector({ showToast: vi.fn() }));
+      mockUseReaderUIStore.mockImplementation((selector: any) =>
+        selector(
+          readerUIState({
+            currentBookId: '123',
+            compass: {
+              mode: 'annotation',
+              selection: { x: 0, y: 0, cfiRange: target.cfiRange, text: target.text, annotationId: 'ann-1' },
+            },
+          }),
+        ),
+      );
+
+      render(<ReaderControlBar />);
+      if (!screen.queryByPlaceholderText('Add a note...')) {
+        fireEvent.click(screen.getByTestId('popover-add-note-button'));
+      }
+      fireEvent.change(screen.getByPlaceholderText('Add a note...'), { target: { value: '' } });
+      fireEvent.click(screen.getByText('Save'));
+
+      expect(mockUpdate).toHaveBeenCalledWith('ann-1', { note: '', type: 'highlight' });
+    });
+  });
+
   describe('regression: annotation delete Undo action, SummaryPill restore gate, and pillVisible sync', () => {
     it('attaches an Undo action on annotation delete that re-adds the deleted annotation', () => {
       const mockAdd = vi.fn();

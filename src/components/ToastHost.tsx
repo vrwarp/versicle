@@ -2,6 +2,7 @@ import React from 'react';
 import { useToastStore } from '@store/useToastStore';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { cn } from '@lib/utils';
+import { takePostReloadNotice } from '@lib/postReloadNotice';
 import { Toast } from './ui/Toast';
 
 /**
@@ -26,6 +27,13 @@ export const ToastHost: React.FC = () => {
   const toasts = useToastStore((state) => state.toasts);
   const dismissToast = useToastStore((state) => state.dismissToast);
   const pillVisible = useReaderUIStore((state) => state.pillVisible);
+
+  // A message left by something that had to reload the page to recover
+  // (see postReloadNotice): shown once, and kept up long enough to read.
+  React.useEffect(() => {
+    const notice = takePostReloadNotice();
+    if (notice) useToastStore.getState().showToast(notice, 'error', 20000);
+  }, []);
 
   const errors = toasts.filter((t) => t.type === 'error');
   const others = toasts.filter((t) => t.type !== 'error');

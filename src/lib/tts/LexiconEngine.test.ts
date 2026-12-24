@@ -351,6 +351,17 @@ describe('regression: LexiconServiceInitialisms', () => {
         it('handles middle initials like "John F. Kennedy"', () => {
             expect(processInitialisms('John F. Kennedy')).toBe('John F Kennedy');
         });
+
+        describe('regression: a one-letter word ending a sentence keeps its stop', () => {
+            it.each([
+                ['So did I. He left.', 'So did I. He left.'],
+                ['Plan A. The next step.', 'Plan A. The next step.'],
+                ['I. M. Pei designed it.', 'I M Pei designed it.'],
+                ['A. Lincoln spoke.', 'Eigh Lincoln spoke.'],
+            ])('%s', (input, expected) => {
+                expect(processInitialisms(input)).toBe(expected);
+            });
+        });
     });
 
     describe('edge cases - no false positives', () => {
@@ -358,8 +369,10 @@ describe('regression: LexiconServiceInitialisms', () => {
             const text = 'A man walked into a room.';
             expect(processInitialisms(text)).toBe(text);
         });
-        it('maps a sentence-final single letter followed by a Title Case word', () => {
-            expect(processInitialisms('The answer is A. We continue here.')).toBe('The answer is Eigh We continue here.');
+        it('does NOT alter a sentence-final single letter followed by a sentence starter', () => {
+            // Formerly pinned as "…is Eigh We continue here." — the known false positive.
+            const text = 'The answer is A. We continue here.';
+            expect(processInitialisms(text)).toBe(text);
         });
         it('does NOT alter lowercase initials', () => {
             expect(processInitialisms('a. w. tozer')).toBe('a. w. tozer');

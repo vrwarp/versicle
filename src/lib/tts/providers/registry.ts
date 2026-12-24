@@ -91,7 +91,8 @@ export const PROVIDERS = [
         kind: 'device',
         requiresApiKey: false,
         platforms: ['native'],
-        capabilities: { downloadableVoices: false, localeAware: false },
+        // localeAware: with no voice chosen it speaks in the book's language.
+        capabilities: { downloadableVoices: false, localeAware: true },
         build: () => new CapacitorTTSProvider(),
     },
     {
@@ -230,7 +231,7 @@ export interface VoiceDownloadable {
     isVoiceDownloaded(voiceId: string): Promise<boolean>;
 }
 
-/** Providers that segment text and therefore need the active locale. */
+/** Providers that need the active locale: to segment text, or to pick a default voice language. */
 export interface LocaleAware {
     setLocale(locale: string): void;
 }

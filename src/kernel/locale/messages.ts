@@ -125,6 +125,8 @@ export const messages = {
   'sync.saveRejected.maxRetries': 'Sync save failed: Max retries exceeded. Check connection.',
   'sync.persistenceUnavailable': 'Offline sync unavailable (persistence failed)',
   'sync.workspacePurged': 'Remote workspace data purged ({docs}, {blobs}).',
+  'sync.accountChanged':
+    'You signed in with a different account. Sync is paused: choose or create a library for this account in Settings, Sync & Cloud.',
   'sync.epochChanged':
     'Sync storage was rebuilt on another device. Reload the app to pick up the optimized library.',
   'sync.epochChanged.self':
@@ -167,7 +169,9 @@ export const messages = {
     'This will regenerate all book metadata and content structure from the stored files. This may take a while. Continue?',
   'data.restoreBackup.title': 'Restore backup?',
   'data.restoreBackup.body':
-    'Restoring a backup will merge data into your library. Existing books will be updated. Continue?',
+    'Restoring a backup replaces the library on this device with what is in the backup. Books, notes and progress that are not in the backup will be removed. A checkpoint of your current library is saved first; you can return to it from Settings, Recovery. Continue?',
+  'data.restoreBackup.bodySynced':
+    'Restoring a backup replaces the library on this device with what is in the backup. Books, notes and progress that are not in the backup will be removed. Because cloud sync is on, the restored library goes into a NEW cloud library; your current one is left as it is, and your other devices keep using it until you switch them in Settings, Sync & Cloud. A checkpoint of your current library is saved first; you can return to it from Settings, Recovery. Continue?',
   'data.downloadRecovery.failed': 'Failed to download data.',
 
   // --- confirms/alerts: settings panels --------------------------------

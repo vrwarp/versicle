@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
-import { cleanupOutdatedCaches, precacheAndRoute } from 'workbox-precaching'
+import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching'
 import { clientsClaim } from 'workbox-core'
-import { registerRoute } from 'workbox-routing'
+import { NavigationRoute, registerRoute } from 'workbox-routing'
 import { CacheFirst } from 'workbox-strategies'
 import { ExpirationPlugin } from 'workbox-expiration'
 import type { WorkboxPlugin } from 'workbox-core/types'
@@ -70,6 +70,25 @@ if (servedFromDevice(self.location)) {
   })
 } else {
   precacheAndRoute(appShell)
+
+  // Deep links are client-side routes: /read/<id>, /notes, /settings have no
+  // file behind them, and the precache only answers "/" (its directory
+  // index). Without this, reloading anywhere but the library while offline
+  // went to the network and failed. Serve the precached shell for every
+  // navigation, except the paths that are real server endpoints.
+  // Only when the shell IS precached: the dev service worker has an empty
+  // manifest, and createHandlerBoundToURL throws for a URL that is not in it
+  // — which failed the whole worker's evaluation (and with it cover serving).
+  const shellPrecached = appShell.some((entry) =>
+    (typeof entry === 'string' ? entry : entry.url) === 'index.html',
+  )
+  if (shellPrecached) {
+    registerRoute(
+      new NavigationRoute(createHandlerBoundToURL('index.html'), {
+        denylist: [/\/__\//, /\/__versicle__\//],
+      }),
+    )
+  }
 }
 
 /**

@@ -78,7 +78,8 @@ describe('ydoc fixture manifest guard', () => {
     const doc = loadDoc(`v${era}.update.bin`);
 
     const library = doc.getMap('library');
-    expect(library.get('__schemaVersion')).toBe(era);
+    // The library stamp froze at 8 (v9 retired the dual write).
+    expect(library.get('__schemaVersion')).toBe(Math.min(era, 8));
     const books = (library.get('books') as Y.Map<unknown>).toJSON() as Record<
       string,
       { title: string }
@@ -111,7 +112,8 @@ describe('ydoc fixture manifest guard', () => {
     expect(doc.getMap('annotations').has('popover')).toBe(era === 4 || era === 5);
 
     // fontProfiles exists from v5 on (the v4→v5 backfill).
-    expect(doc.getMap(`preferences/${DEVICE_A}`).has('fontProfiles')).toBe(era >= 5);
+    // (…until v9 emptied the legacy husk maps.)
+    expect(doc.getMap(`preferences/${DEVICE_A}`).has('fontProfiles')).toBe(era >= 5 && era < 9);
 
     // v6/v7: terminal era shapes — folded preferences + staged meta surface.
     // v6 carries TRADITIONAL vocabulary keys incl. the 紅/红 duplicate pair
@@ -145,10 +147,18 @@ describe('ydoc fixture manifest guard', () => {
       expect(Object.values(entries).some((entry) => 'bookId' in entry)).toBe(false);
     }
 
-    // Eras ≥ 6 (era 8 is the v9 husk-clear INPUT): the legacy husks are still
+    // Era 9 is the v9 OUTPUT (and the v10 finish-date backfill INPUT): husks
+    // emptied, activeContext pruned, and no entry carries a finish date yet.
+    if (era >= 9) {
+      expect(doc.getMap(`preferences/${DEVICE_A}`).size).toBe(0);
+      expect((doc.getMap('preferences').get(DEVICE_A) as Y.Map<unknown>).has('activeContext')).toBe(false);
+      expect(Object.values(entries).some((entry) => 'finishedAt' in entry)).toBe(false);
+    }
+
+    // Eras 6–8 (era 8 is the v9 husk-clear INPUT): the legacy husks are still
     // populated and every preferences map still carries the de-synced
     // activeContext.
-    if (era >= 6) {
+    if (era >= 6 && era < 9) {
       expect((doc.getMap(`preferences/${DEVICE_A}`).toJSON() as Record<string, unknown>)['activeContext']).toBe('library');
       expect(((doc.getMap('preferences').get(DEVICE_A) as Y.Map<unknown>).toJSON())['activeContext']).toBe('library');
     }

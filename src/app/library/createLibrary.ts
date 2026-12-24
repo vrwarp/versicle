@@ -14,12 +14,13 @@ import type { InventoryPort, ReadingListPort, LibraryProjectionPort } from '@dom
 import { useBookStore } from '@store/useBookStore';
 import { useReadingListStore } from '@store/useReadingListStore';
 import { useLibraryStore } from '@store/useLibraryStore';
+import { useContentAnalysisStore } from '@store/useContentAnalysisStore';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { useGenAIStore } from '@store/useGenAIStore';
 import { bookRepository } from '@app/repositories/BookRepository';
 import { bookContent } from '@data/repos/bookContent';
 import { contentKey, CURRENT_QUANT } from '@domains/search';
-import { TTS_EXTRACTION_VERSION } from '@lib/ingestion/sentence-extraction';
+import { TTS_EXTRACTION_VERSION } from '@lib/ingestion/extraction-version';
 import { peekSyncOrchestrator } from '@app/sync/createSync';
 import { createLogger } from '@lib/logger';
 
@@ -145,6 +146,8 @@ export function getLibrary(): LibraryComposition {
     extractionOptions: () => ({
       sanitizationEnabled: useTTSSettingsStore.getState().sanitizationEnabled,
     }),
+    // The saved AI analysis describes the OLD file's sections and tables.
+    onContentReplaced: (bookId) => useContentAnalysisStore.getState().deleteBookAnalysis(bookId),
   });
 
   const service = new LibraryService({

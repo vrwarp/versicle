@@ -17,12 +17,24 @@ import {
   AUDIO_BOOKMARK_PENDING_CLASS,
 } from '@domains/reader/engine/highlightStyles';
 import { useAnnotationStore } from '@store/useAnnotationStore';
+import type { UserAnnotation } from '~types/user-data';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useCfiCoordinates } from '@hooks/useCfiCoordinates';
 import { createLogger } from '@lib/logger';
 import { AnnotationMarkerOverlay } from '../AnnotationMarkerOverlay';
 
 const logger = createLogger('AnnotationLayer');
+
+/**
+ * The store's CURRENT copy of a tapped annotation. A highlight's click
+ * handler is attached once and only re-attached when its colour or range
+ * changes, so the object it closed over goes stale as soon as the note text
+ * is edited: tapping then opened the old note, and saving wrote it back over
+ * the newer one.
+ */
+function latestAnnotation(captured: UserAnnotation): UserAnnotation {
+  return useAnnotationStore.getState().annotations[captured.id] ?? captured;
+}
 
 export interface AnnotationLayerProps {
   bookId: string | undefined;
@@ -96,6 +108,16 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
         }
       });
 
+      // 1b. The highlight layer holds ONE drawing per passage. When two
+      // annotations share a passage, removing one (above, or the recolor
+      // path below) takes the shared drawing with it — while the other is
+      // still marked as drawn here and would stay invisible until the book
+      // was reopened. Forget any annotation whose drawing is gone, so step 2
+      // draws it again.
+      addedAnnotations.current.forEach((handle, id) => {
+        if (!highlights.has('annotation', handle.cfi)) addedAnnotations.current.delete(id);
+      });
+
       // 2. Add new annotations (and re-draw any whose color or range changed)
       annotationList.forEach(annotation => {
         const className = annotation.type === 'audio-bookmark'
@@ -132,7 +154,7 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
                   // debounced selection emit lands.
                   useReaderUIStore.getState().dispatchCompass({
                     type: 'AUDIO_BOOKMARK_TAPPED',
-                    annotation,
+                    annotation: latestAnnotation(annotation),
                   });
                 }, 50);
               },
@@ -157,7 +179,7 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
                 // tapped annotation as the payload.
                 useReaderUIStore.getState().dispatchCompass({
                   type: 'ANNOTATION_TAPPED',
-                  annotation,
+                  annotation: latestAnnotation(annotation),
                   x,
                   y,
                 });

@@ -73,25 +73,68 @@ const sameCfiRanges = (a: string[], b: string[]): boolean =>
  * `useBook` reading-list join off its O(1) FK lookup and back onto the O(M)
  * scans.
  */
-function syncReadingListEntry(bookId: string, percentage: number, now: number): void {
+/** Progress beyond which the mirror counts a book as read. */
+const READ_THRESHOLD = 0.98;
+/** The largest step into the end that still counts as reading there (a short book's last page turn). */
+const FINISHING_STEP_MAX = 0.25;
+
+function syncReadingListEntry(bookId: string, percentage: number, now: number, byJump?: boolean): void {
     const book = useBookStore.getState().books?.[bookId];
     if (!book || !book.sourceFilename) return;
 
     const { staticMetadata } = useLibraryStore.getState();
     const meta = staticMetadata[bookId];
 
+    const existing = useReadingListStore.getState().entries?.[book.sourceFilename];
+
+    // The entry is the ONLY home of what the reading list's edit dialog and a
+    // CSV import put on it — rating, ISBN, an edited title/author, a manual
+    // "Read" mark — nothing writes those to the inventory
+    // row. The mirror therefore updates progress ON TOP of the existing entry
+    // instead of rebuilding it from the book: a rebuild erased them on the
+    // next page turn.
+    const finished = percentage > READ_THRESHOLD;
+    // A finish is REAL — and gets a finish date — when the reader got to the
+    // end BY READING: turning pages, scrolling, or audio carrying the page
+    // along. A jump there (contents, search, a link to an endnote, opening
+    // the book) still shows Read while the last page is open, but gets no
+    // finish date, so going back un-marks it: a peek at the ending must not
+    // mark a book Read for good.
+    //
+    // The reader says which it was (`byJump`). Callers that cannot say (a
+    // bare location update) are judged by distance instead: crossing into
+    // the end from within a page-turn's reach.
+    const previous = existing?.percentage;
+    const crossedIntoEnd = previous !== undefined && previous <= READ_THRESHOLD;
+    //
+    // Either way the move must CROSS into the end from before it. After a
+    // jump into the last pages, turning a page there is reading, but it is
+    // not reading the book to its end: no finish until the reader has gone
+    // back and read into it.
+    const arrivedByReading =
+        crossedIntoEnd &&
+        (byJump === undefined ? percentage - (previous ?? 0) <= FINISHING_STEP_MAX : !byJump);
+    const finishedAt = existing?.finishedAt ?? (finished && arrivedByReading ? now : undefined);
+    // A Read with a finish date sticks, however the reader moves afterwards
+    // (reopening a finished book at page one keeps both the mark and the
+    // date). So does one set by hand before finish dates existed (read while
+    // short of the end).
+    const markedReadByHand = existing?.status === 'read' && existing.percentage <= READ_THRESHOLD;
+    const status = finished || finishedAt !== undefined || markedReadByHand ? 'read' : 'currently-reading';
+
     const next: ReadingListEntry = {
+        ...existing,
         filename: book.sourceFilename,
         bookId,
-        title: meta?.title || book.title || 'Unknown',
-        author: meta?.author || book.author || 'Unknown',
+        title: existing?.title || meta?.title || book.title || 'Unknown',
+        author: existing?.author || meta?.author || book.author || 'Unknown',
         percentage,
         lastUpdated: now,
-        status: percentage > 0.98 ? 'read' : 'currently-reading',
-        rating: book.rating
+        status,
+        rating: existing?.rating ?? book.rating,
+        ...(finishedAt !== undefined ? { finishedAt } : {}),
     };
 
-    const existing = useReadingListStore.getState().entries?.[next.filename];
     if (
         existing &&
         // `lastUpdated` is not compared (it moves on every call by definition),
@@ -102,6 +145,7 @@ function syncReadingListEntry(bookId: string, percentage: number, now: number): 
         existing.author === next.author &&
         existing.status === next.status &&
         existing.rating === next.rating &&
+        existing.finishedAt === next.finishedAt &&
         Math.round(existing.percentage * PERCENTAGE_COMPARE_SCALE) ===
             Math.round(next.percentage * PERCENTAGE_COMPARE_SCALE)
     ) {
@@ -164,7 +208,9 @@ interface ReadingState {
         bookId: string,
         currentCfi: string,
         percentage: number,
-        updates: SessionUpdate[]
+        updates: SessionUpdate[],
+        /** How the position was reached, when the caller knows (see syncReadingListEntry). */
+        arrival?: { byJump?: boolean }
     ) => void;
 
     /**
@@ -355,7 +401,7 @@ export const useReadingStateStore = create<ReadingState>()(
                 });
             },
 
-            updateReadingSession: (bookId, currentCfi, percentage, updates) => {
+            updateReadingSession: (bookId, currentCfi, percentage, updates, arrival) => {
                 const deviceId = getDeviceId();
                 const now = Date.now();
                 useLocalHistoryStore.getState().setLastReadBookId(bookId);
@@ -448,7 +494,7 @@ export const useReadingStateStore = create<ReadingState>()(
                     };
                 });
 
-                syncReadingListEntry(bookId, percentage, now);
+                syncReadingListEntry(bookId, percentage, now, arrival?.byJump);
             },
 
             updatePlaybackPosition: (bookId, lastPlayedCfi) => {

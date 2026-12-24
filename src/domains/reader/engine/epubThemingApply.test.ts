@@ -162,9 +162,26 @@ describe('registerBaseThemes', () => {
     registerBaseThemes(r.rendition);
 
     const links = r.themes.registered.map(
-      ([, rules]) => (rules as Record<string, Record<string, string>>).a.color
+      ([, rules]) => (rules as Record<string, Record<string, string>>)['a:any-link'].color
     );
     expect(links).toEqual(['#0000ee !important', '#6ab0f3 !important', '#0000ee !important']);
+  });
+});
+
+describe('regression: link colour must not paint destination anchors', () => {
+  // `<a id="chap01"/>` in a text/html-parsed section becomes an open <a>
+  // wrapping the rest of the chapter; a bare `a` rule turned it all link-blue.
+  it('no registered theme styles a bare `a`', () => {
+    const r = makeRendition();
+
+    registerBaseThemes(r.rendition);
+    applyReaderTheme(r.rendition, spec({ currentTheme: 'light' }), { flowModeChanged: false });
+
+    expect(r.themes.registered).toHaveLength(4);
+    for (const [, rules] of r.themes.registered) {
+      expect(Object.keys(rules)).not.toContain('a');
+      expect(Object.keys(rules)).toContain('a:any-link');
+    }
   });
 });
 
@@ -200,7 +217,7 @@ describe('applyReaderTheme — what reaches epub.js', () => {
       color: '#000000 !important',
     });
     // The link fallback is the built-in blue, NOT the body foreground default.
-    expect(rules.a).toEqual({ color: '#0000ee !important' });
+    expect(rules['a:any-link']).toEqual({ color: '#0000ee !important' });
   });
 
   it('uses the custom FOREGROUND for links when one is set', () => {
@@ -211,7 +228,7 @@ describe('applyReaderTheme — what reaches epub.js', () => {
     });
 
     const rules = r.themes.registered[0][1] as Record<string, Record<string, string>>;
-    expect(rules.a).toEqual({ color: '#abcdef !important' });
+    expect(rules['a:any-link']).toEqual({ color: '#abcdef !important' });
   });
 
   it('pushes the NORMALIZED font family', () => {

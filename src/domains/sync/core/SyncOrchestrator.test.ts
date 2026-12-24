@@ -264,6 +264,27 @@ describe('SyncOrchestrator', () => {
             expect(onAuthStateChanged).toHaveBeenCalled();
         });
 
+        describe('regression: prepareRestoreFork is only for a device that has a cloud library', () => {
+            it('is a no-op (null) when sync is off', async () => {
+                const orchestrator = makeOrchestrator(undefined, { isEnabled: () => false });
+                await expect(orchestrator.prepareRestoreFork('Restored')).resolves.toBeNull();
+            });
+
+            it('is a no-op (null) when no cloud library is selected', async () => {
+                const orchestrator = makeOrchestrator(undefined, {
+                    syncState: { ...syncState, getActiveWorkspaceId: () => null },
+                });
+                await expect(orchestrator.prepareRestoreFork('Restored')).resolves.toBeNull();
+            });
+
+            it('refuses when a cloud library is tied to the device but nobody is signed in', async () => {
+                const orchestrator = makeOrchestrator(undefined, {
+                    syncState: { ...syncState, getActiveWorkspaceId: () => 'ws_old' },
+                });
+                await expect(orchestrator.prepareRestoreFork('Restored')).rejects.toThrow(/not signed in/);
+            });
+        });
+
         it('should skip the auth session entirely when the enablement gate is off (§D2)', async () => {
             const { onAuthStateChanged } = await import('firebase/auth');
 

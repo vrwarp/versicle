@@ -11,6 +11,7 @@ import { TextSegmenter } from './TextSegmenter';
 import type { SentenceNode } from '~types/tts-content';
 import type { TTSQueueItem } from '~types/tts';
 import { emptySectionMessage } from './emptySectionMessages';
+import { Sanitizer } from './processors/Sanitizer';
 
 export interface QueueBuildSettings {
     /** Merged custom + (when enabled) Bible abbreviations — see AbbreviationMerger. */
@@ -20,6 +21,8 @@ export interface QueueBuildSettings {
     minSentenceLength: number;
     /** Book language (BCP-47 or bare code) — drives segmentation + filler locale. */
     language: string;
+    /** The "Skip URLs & Citations" setting (default off = sentences as stored). */
+    sanitize?: boolean;
 }
 
 export interface QueueBuildOptions {
@@ -52,6 +55,20 @@ export function buildSectionQueue(
     const title = options.sectionTitle || `Section ${options.sectionIndex + 1}`;
     const queue: TTSQueueItem[] = [];
 
+    // "Skip URLs & Citations", applied at PLAY time as well as at import.
+    // Import bakes the setting into the stored sentences, so switching it on
+    // later did nothing for books already in the library. Sanitizing is
+    // idempotent, so sentences that were cleaned at import pass unchanged.
+    // (Switching it OFF still needs a re-import: removed text is not stored.)
+    if (settings.sanitize) {
+        sentences = sentences
+            .map((s) => {
+                const text = Sanitizer.sanitize(s.text);
+                return text === s.text ? s : { ...s, text };
+            })
+            .filter((s) => s.text.trim().length > 0);
+    }
+
     if (sentences.length > 0) {
         // Dynamic Refinement: merge segments based on current settings.
         const finalSentences = TextSegmenter.refineSegments(
@@ -64,7 +81,9 @@ export function buildSectionQueue(
         );
 
         if (options.prerollEnabled) {
-            const prerollText = generatePreroll(title, Math.round(options.characterCount / 5), options.speed);
+            const prerollText = isChinese(settings.language)
+                ? generateChinesePreroll(title, options.characterCount, options.speed)
+                : generatePreroll(title, Math.round(options.characterCount / 5), options.speed);
             queue.push({
                 text: prerollText,
                 cfi: null,
@@ -110,4 +129,20 @@ export function generatePreroll(chapterTitle: string, wordCount: number, speed: 
     const adjustedWpm = WORDS_PER_MINUTE * speed;
     const minutes = Math.max(1, Math.round(wordCount / adjustedWpm));
     return `${chapterTitle}. Estimated reading time: ${minutes} minute${minutes === 1 ? '' : 's'}.`;
+}
+
+const isChinese = (language: string | undefined): boolean =>
+    (language || '').toLowerCase().split(/[-_]/)[0] === 'zh';
+
+/**
+ * The Chinese announcement. The English one was spoken by a zh voice in
+ * Chinese books, and its estimate divided characters by 5 to get "words" —
+ * a Chinese character is roughly a word, so the time came out several times
+ * too short. 300 characters a minute matches the remaining-time estimate the
+ * audio pill shows for CJK (useSectionDuration).
+ */
+function generateChinesePreroll(chapterTitle: string, characterCount: number, speed: number = 1.0): string {
+    const CHARACTERS_PER_MINUTE = 300;
+    const minutes = Math.max(1, Math.round(characterCount / (CHARACTERS_PER_MINUTE * speed)));
+    return `${chapterTitle}。預計朗讀時間：${minutes} 分鐘。`;
 }

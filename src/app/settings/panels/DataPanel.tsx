@@ -13,6 +13,7 @@ import { useBookStore } from '@store/useLibraryStore';
 import { maintenanceService } from '@lib/MaintenanceService';
 import { backupService } from '@lib/BackupService';
 import { wipeAllData } from '@data/wipe';
+import { restoreWillUseNewCloudLibrary, runWithRestoreFork } from '@app/sync/restoreFork';
 import { exportReadingListToCSV, parseReadingListCSV } from '@lib/csv';
 import { exportFile } from '@lib/export';
 import { Button } from '@components/ui/Button';
@@ -133,12 +134,46 @@ const DataPanel: React.FC = () => {
         }
 
         for (const entry of entries) {
-          store.upsertEntry(entry);
-          if (entry.percentage !== undefined) {
-            const bookId = filenameToBookId[entry.filename];
-            const targetId = bookId || entry.filename;
+          const bookId = filenameToBookId[entry.filename];
+          const targetId = bookId || entry.filename;
+          // A CSV row carries a percentage but no position. A book this
+          // device is already reading has an exact one (a CFI), and it is
+          // the truth here: writing the row's percentage over it — the only
+          // thing updateLocation can do without a CFI — blanked the position
+          // and, for an older export, sent the reader back to where the file
+          // was written.
+          const current = rsStore.getProgress(targetId);
+          const hasLocalPosition = !!current?.currentCfi;
+          const unchanged =
+            current != null && current.percentage.toFixed(4) === entry.percentage.toFixed(4);
+          if (!hasLocalPosition && !unchanged) {
             rsStore.updateLocation(targetId, '', entry.percentage);
           }
+          // Entry LAST: updateLocation mirrors progress into the reading
+          // list, re-deriving status and stamping lastUpdated = now. The
+          // imported row is the authority for those (and for the rating);
+          // its percentage yields to the local position when there is one.
+          //
+          // It is MERGED onto the entry already here, not swapped in: a row
+          // from an older export knows nothing of a finish made since, and
+          // replacing the entry with it erased the Read mark and finish
+          // date. A finish on this device stands unless the row brings a
+          // finish DATE of its own.
+          const existingEntry = useReadingListStore.getState().entries[entry.filename];
+          const row = Object.fromEntries(
+            Object.entries(entry).filter(([, value]) => value !== undefined),
+          ) as typeof entry;
+          const keepsLocalFinish =
+            existingEntry?.status === 'read' &&
+            existingEntry.finishedAt !== undefined &&
+            !row.finishedAt;
+          store.upsertEntry({
+            ...existingEntry,
+            ...row,
+            ...(bookId ? { bookId } : {}),
+            ...(hasLocalPosition ? { percentage: current.percentage } : {}),
+            ...(keepsLocalFinish ? { status: 'read' as const, finishedAt: existingEntry.finishedAt } : {}),
+          });
         }
 
         setCsvImportMessage(`Successfully imported ${entries.length} entries.`);
@@ -256,10 +291,15 @@ const DataPanel: React.FC = () => {
   const handleExportFull = async () => {
     try {
       setBackupStatus('Starting full backup...');
-      await backupService.createFullBackup((percent, msg) => {
+      const { omittedFiles } = await backupService.createFullBackup((percent, msg) => {
         setBackupStatus(`Backup: ${percent}% - ${msg} `);
       });
-      setTimeout(() => setBackupStatus('Full backup complete.'), 2000);
+      // A book whose file is offloaded or unreadable is in the backup as
+      // metadata only. Saying "complete" hid that until a restore.
+      const outcome = omittedFiles > 0
+        ? `Full backup saved, but ${omittedFiles} book file${omittedFiles === 1 ? ' was' : 's were'} not included (offloaded or missing).`
+        : 'Full backup complete.';
+      setTimeout(() => setBackupStatus(outcome), 2000);
     } catch (error) {
       logger.error('Export full failed', error);
       setBackupStatus('Full backup failed. Check console.');
@@ -267,17 +307,32 @@ const DataPanel: React.FC = () => {
   };
 
   const handleRestoreBackupFile = async (file: File) => {
-    if (!(await confirm({ titleKey: 'data.restoreBackup.title', bodyKey: 'data.restoreBackup.body', confirmKey: 'common.continue' }))) {
+    // With sync on the restored library goes into a new cloud library (the
+    // old one would undo the restore on the next sync) — say so up front.
+    let synced = false;
+    try {
+      synced = await restoreWillUseNewCloudLibrary();
+    } catch (error) {
+      logger.warn('Could not read sync state before restore', error);
+    }
+    const bodyKey = synced ? 'data.restoreBackup.bodySynced' : 'data.restoreBackup.body';
+    if (!(await confirm({ titleKey: 'data.restoreBackup.title', bodyKey, confirmKey: 'common.continue' }))) {
       return;
     }
 
     try {
       setBackupStatus('Starting restore...');
-      await backupService.restoreBackup(file, (percent, msg) => {
-        setBackupStatus(`Restore: ${percent}% - ${msg} `);
-      });
-      setBackupStatus('Restore complete! Reloading...');
-      setTimeout(() => window.location.reload(), 500);
+      const newCloudLibrary = await runWithRestoreFork(() =>
+        backupService.restoreBackup(file, (percent, msg) => {
+          setBackupStatus(`Restore: ${percent}% - ${msg} `);
+        }),
+      );
+      setBackupStatus(
+        newCloudLibrary
+          ? `Restore complete! Now syncing to a new cloud library, "${newCloudLibrary}". Reloading...`
+          : 'Restore complete! Reloading...',
+      );
+      setTimeout(() => window.location.reload(), newCloudLibrary ? 2500 : 500);
     } catch (error) {
       logger.error('Restore failed', error);
       setBackupStatus(`Restore failed: ${error instanceof Error ? error.message : 'Unknown error'} `);

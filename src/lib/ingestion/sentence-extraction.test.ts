@@ -133,6 +133,82 @@ describe('extractSentencesFromNode', () => {
   });
 });
 
+describe('regression: raised and lowered numbers that are part of the text are spoken', () => {
+  const spoken = (html: string): string => {
+    const div = document.createElement('div');
+    div.innerHTML = html;
+    document.body.appendChild(div);
+    try {
+      return extractSentencesFromNode(div, () => 'cfi').sentences.map((s) => s.text).join(' ');
+    } finally {
+      div.remove();
+    }
+  };
+
+  it('says an exponent after a number as a power, not as digits joined to it', () => {
+    expect(spoken('<p>About 10<sup>6</sup> cells were counted.</p>')).toContain('10 to the 6 cells');
+    expect(spoken('<p>It weighed 5 x 10<sup>3</sup> grams.</p>')).toContain('5 x 10 cubed grams');
+    expect(spoken('<p>One chance in 10<sup>77</sup>.</p>')).toContain('10 to the 77.');
+    expect(spoken('<p>A rate of 10<sup>−6</sup> per second.</p>')).toContain('10 to the minus 6 per');
+  });
+
+  it('keeps subscripts, and says unit exponents', () => {
+    const text = spoken('<p>H<sub>2</sub>O covers 40 m<sup>2</sup> of the floor.</p>');
+    expect(text).toContain('H2O');
+    expect(text).toContain('40 m squared of');
+  });
+
+  it('skips a note number after a year', () => {
+    const text = spoken('<p>He was born in 1776<sup>12</sup> and died young.</p>');
+    expect(text).toContain('born in 1776 and died');
+  });
+
+  it('words powers for the book language', () => {
+    const zh = (html: string) => {
+      const div = document.createElement('div');
+      div.innerHTML = html;
+      return extractSentencesFromNode(div, () => 'cfi', { locale: 'zh-TW' }).sentences.map((s) => s.text).join('');
+    };
+    expect(zh('<p>大約有10<sup>77</sup>個。</p>')).toContain('10的77次方個');
+    expect(zh('<p>面積是40 m<sup>2</sup>。</p>')).toContain('m的平方');
+  });
+
+  it('still measures the sentence against the PRINTED text (highlight and play-from-here)', () => {
+    const div = document.createElement('div');
+    div.innerHTML = '<p>About 10<sup>6</sup> cells were counted. Then we left.</p>';
+    document.body.appendChild(div);
+    const ranges: string[] = [];
+    const { sentences } = extractSentencesFromNode(div, (range) => {
+      ranges.push(range.toString());
+      return `cfi-${ranges.length}`;
+    });
+    div.remove();
+
+    expect(sentences[0].text).toBe('About 10 to the 6 cells were counted.');
+    expect(ranges[0].trim()).toBe('About 106 cells were counted.');
+    expect(ranges[1].trim()).toBe('Then we left.');
+  });
+
+  it('still drops a footnote marker after a word, after punctuation, or when it is a link', () => {
+    expect(spoken('<p>This is a sentence.<sup>1</sup> This is another.</p>')).not.toMatch(/\d/);
+    expect(spoken('<p>A claim worth checking<sup>12</sup> was made here.</p>')).not.toMatch(/\d/);
+    expect(spoken('<p>It grew to 10<sup><a href="#fn3">3</a></sup> by then.</p>')).toContain('10 by then');
+  });
+});
+
+describe('regression: ruby annotations are not read after the characters they annotate', () => {
+  it('skips <rt> and <rp>', () => {
+    const div = document.createElement('div');
+    div.innerHTML = '<p><ruby>漢<rp>(</rp><rt>hàn</rt><rp>)</rp>字<rp>(</rp><rt>zì</rt><rp>)</rp></ruby>很有意思。</p>';
+    document.body.appendChild(div);
+    const text = extractSentencesFromNode(div, () => 'cfi').sentences.map((s) => s.text).join('');
+    div.remove();
+
+    expect(text).toContain('漢字很有意思');
+    expect(text).not.toMatch(/hàn|zì|\(/);
+  });
+});
+
 describe('citation marker leading flag', () => {
   // Any non-empty CFI string marks the citation as captured (so the marker object is built).
   const cfiGen = (range: Range) => `cfi(${range.startOffset})`;
@@ -468,7 +544,8 @@ describe('extraction v3 — raw at rest (5c-PR4; phase5-tts-strangler.md §5c.1)
   };
 
   it('pins the version constant (rows written from here on are unrefined)', () => {
-    expect(TTS_EXTRACTION_VERSION).toBe(3);
+    // v4: exponents/subscripts spoken, ruby annotations skipped. v5: powers worded.
+    expect(TTS_EXTRACTION_VERSION).toBe(5);
   });
 
   it.each([
@@ -503,7 +580,7 @@ describe('extraction v3 — raw at rest (5c-PR4; phase5-tts-strangler.md §5c.1)
     const v1Row = { id: 'b-s', bookId: 'b', sectionId: 's', sentences: [] } as CacheTtsPreparation;
     const v3Row = { ...v1Row, extractionVersion: TTS_EXTRACTION_VERSION } as CacheTtsPreparation;
     expect(v1Row.extractionVersion).toBeUndefined();
-    expect(v3Row.extractionVersion).toBe(3);
+    expect(v3Row.extractionVersion).toBe(5);
   });
 });
 

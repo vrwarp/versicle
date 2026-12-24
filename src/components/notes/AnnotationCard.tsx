@@ -132,7 +132,7 @@ export const AnnotationCard: React.FC<AnnotationCardProps> = ({ annotation, onNa
                 )}
             </div>
 
-            <div className="flex flex-col gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+            <div className="flex flex-col gap-1 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
                 <Button
                     variant="ghost"
                     size="icon"

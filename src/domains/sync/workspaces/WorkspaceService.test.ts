@@ -219,6 +219,100 @@ describe('WorkspaceService.create', () => {
   });
 });
 
+describe('regression: a restore goes into a NEW workspace (the old one would undo it)', () => {
+  it('creates the workspace up front but switches nothing until activate()', async () => {
+    const h = makeHarness();
+    const created: unknown[] = [];
+    const backend = makeBackend({
+      createWorkspace: async (meta) => {
+        created.push(meta);
+      },
+    });
+
+    const fork = await h.service.prepareRestoreFork(backend, 'uid-42', 'Restored 2026-12-23');
+
+    expect(fork.workspaceId).toMatch(/^ws/);
+    expect(created).toEqual([
+      expect.objectContaining({ workspaceId: fork.workspaceId, name: 'Restored 2026-12-23', schemaVersion: SCHEMA_VERSION }),
+    ]);
+    expect(h.calls).toEqual([]);
+    expect(h.activeWorkspaceId()).toBe('ws_before');
+
+    fork.activate();
+
+    expect(h.calls).toEqual(['disconnect', `setActiveWorkspaceId:${fork.workspaceId}`]);
+    expect(h.activeWorkspaceId()).toBe(fork.workspaceId);
+  });
+
+  it('abandon() puts the old workspace back, retires the unused one and reconnects', async () => {
+    const h = makeHarness();
+    const tombstoned: string[] = [];
+    const backend = makeBackend({
+      tombstoneWorkspace: async (id) => {
+        tombstoned.push(id);
+      },
+    });
+    const fork = await h.service.prepareRestoreFork(backend, 'uid-42', 'Restored');
+    fork.activate();
+
+    await fork.abandon();
+
+    expect(h.activeWorkspaceId()).toBe('ws_before');
+    expect(tombstoned).toEqual([fork.workspaceId]);
+    expect(h.calls.at(-1)).toBe('reconnect:uid-42');
+  });
+
+  describe('regression: an offline restore is refused, not left waiting', () => {
+    it('does not even try to create a workspace when the server cannot be read', async () => {
+      const h = makeHarness();
+      const createWorkspace = vi.fn();
+      const backend = makeBackend({
+        listWorkspaces: async (opts) => {
+          if (opts?.authoritative) throw new Error('unavailable');
+          return [];
+        },
+        createWorkspace,
+      });
+
+      await expect(h.service.prepareRestoreFork(backend, 'uid-42', 'Restored')).rejects.toThrow('unavailable');
+      expect(createWorkspace).not.toHaveBeenCalled();
+      expect(h.activeWorkspaceId()).toBe('ws_before');
+    });
+
+    it('gives up after the time limit when the create never comes back (a queued offline write)', async () => {
+      vi.useFakeTimers();
+      try {
+        const h = makeHarness();
+        const backend = makeBackend({ createWorkspace: () => new Promise<void>(() => undefined) });
+
+        const attempt = h.service.prepareRestoreFork(backend, 'uid-42', 'Restored');
+        const outcome = expect(attempt).rejects.toThrow(/restore was not started/);
+        await vi.advanceTimersByTimeAsync(16_000);
+        await outcome;
+
+        expect(h.calls).toEqual([]);
+        expect(h.activeWorkspaceId()).toBe('ws_before');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it('rejects, touching nothing, when the new workspace cannot be created (offline)', async () => {
+    const h = makeHarness();
+    const backend = makeBackend({
+      createWorkspace: async () => {
+        throw new Error('offline');
+      },
+    });
+
+    await expect(h.service.prepareRestoreFork(backend, 'uid-42', 'Restored')).rejects.toThrow('offline');
+
+    expect(h.calls).toEqual([]);
+    expect(h.activeWorkspaceId()).toBe('ws_before');
+  });
+});
+
 describe('WorkspaceService.switch — provider option plumbing', () => {
   it('falls back to a 2000ms provider debounce when no test override is armed', async () => {
     const h = makeHarness({ debounceOverrideMs: () => 0, maxUpdatesThreshold: () => 50 });
@@ -364,6 +458,33 @@ describe('WorkspaceService.switch — commit and abort', () => {
     ]);
     expect(h.activeWorkspaceId()).toBe('ws_before');
     expect(h.events.at(-1)).toEqual({ type: 'switch', phase: 'failed-aborted' });
+  });
+
+  describe('regression: a download that never finishes aborts the switch', () => {
+    it('does not stage whatever partial state arrived before the timeout', async () => {
+      vi.useFakeTimers();
+      try {
+        const h = makeHarness();
+        const backend = makeBackend({
+          // Some of the library arrives, then the connection stalls: no 'synced'.
+          connect: (doc) => {
+            Y.applyUpdate(doc, buildUpdate(SCHEMA_VERSION));
+            return { on: () => undefined, off: () => undefined, destroy: () => undefined };
+          },
+        });
+
+        const attempt = h.service.switch(backend, 'ws_target');
+        const outcome = expect(attempt).rejects.toThrow(/timed out/);
+        await vi.advanceTimersByTimeAsync(16_000);
+        await outcome;
+
+        expect(h.calls.some((c) => c.startsWith('setStaged'))).toBe(false);
+        expect(h.activeWorkspaceId()).toBe('ws_before');
+        expect(reloadSpy).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('logs the failure with the underlying error attached', async () => {

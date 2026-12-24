@@ -43,6 +43,7 @@ export const ReaderViewport: React.FC<ReaderViewportProps> = ({
   useReaderPageTurnShortcuts({
     handlePrev: commands.prevPage,
     handleNext: commands.nextPage,
+    direction,
   });
   useReaderEngineKeyBridge(engine);
 

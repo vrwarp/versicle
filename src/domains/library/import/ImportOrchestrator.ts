@@ -47,6 +47,9 @@ import { computeContentHash, matchesLegacyFingerprint } from './identity';
 
 const logger = createLogger('ImportOrchestrator');
 
+/** What extract.ts substitutes when an EPUB declares no creator. */
+const PLACEHOLDER_AUTHOR = 'Unknown Author';
+
 export type ImportJobKind = 'import' | 'restore' | 'reprocess' | 'reingest';
 
 export interface ImportPolicy {
@@ -80,6 +83,14 @@ export interface ImportOrchestratorDeps {
   projection: LibraryProjectionPort;
   persistence: LibraryPersistence;
   extractionOptions: ExtractionOptionsProvider;
+  /**
+   * Called after a book's content was REPLACED by another file (not for a
+   * ghost adoption or a restore of the same file). Whatever was derived
+   * from the old text and lives outside this domain goes stale with it —
+   * the AI content analysis above all: its table descriptions are applied
+   * by position, and after a new edition they were read over ordinary text.
+   */
+  onContentReplaced?: (bookId: string) => void;
   /** Pure-function seams (default real; injected by tests). */
   extract?: typeof realExtractBook;
   /**
@@ -357,6 +368,44 @@ export class ImportOrchestrator {
       // with recent adds excluded — then the DB index backstop).
       const existingId = this.findExistingBookIdByFilename(original.name);
       if (existingId && policy.onDuplicate === 'ask') return { status: 'duplicate', existingBookId: existingId };
+      if (
+        existingId &&
+        policy.onDuplicate === 'skip' &&
+        policy.adoptGhosts &&
+        !this.deps.projection.staticIds().has(existingId)
+      ) {
+        // The library knows this book (same file name) but THIS device has
+        // no content for it — a book that arrived by sync. The file being
+        // imported is its missing file, not a duplicate: skipping it made a
+        // second device pass over every synced book it was handed. (Only
+        // the silent 'skip' policy needs this: 'ask' offers Replace, which
+        // supplies the file too.)
+        //
+        // A file name alone is not an identity, though ("book.epub"): the
+        // file must also BE that book, or a different book would inherit the
+        // synced one's notes and progress. When title and author do not
+        // match, it stays an ordinary duplicate and is skipped.
+        let candidate: File | undefined;
+        try {
+          candidate = await this.repairContainer(original);
+          const probe = await this.extract(candidate, { depth: 'metadata' });
+          if (!this.isSameBook(this.deps.inventory.get(existingId), probe)) candidate = undefined;
+        } catch (e) {
+          candidate = undefined;
+          logger.warn(`Could not read "${original.name}" to match it against synced book ${existingId}`, e);
+        }
+        if (candidate) {
+          logger.info(`"${original.name}" supplies the missing file for synced book ${existingId}; linking.`);
+          this.deps.projection.importProgress(0, 'Linking to existing entry...');
+          const extraction = await this.extract(candidate, {
+            depth: 'full',
+            extraction: this.deps.extractionOptions(),
+            onProgress: (p, m) => this.deps.projection.importProgress(p, m),
+          });
+          await this.registerWithExistingId(existingId, extraction, 'ghost', candidate.name);
+          return { status: 'imported', bookId: existingId, adoptedGhost: true };
+        }
+      }
       if (existingId && policy.onDuplicate === 'skip') return { status: 'skipped', filename: original.name };
 
       const file = await this.repairContainer(original);
@@ -436,6 +485,7 @@ export class ImportOrchestrator {
   ): Promise<void> {
     const retargeted = retargetExtraction(extraction, bookId);
     await this.deps.persistence.ingest(retargeted, { mode: 'overwrite' });
+    if (flavor === 'replace') this.deps.onContentReplaced?.(bookId);
 
     await this.deps.mutex.run(bookId, () => {
       const { inventory, readingList, projection } = this.deps;
@@ -528,6 +578,28 @@ export class ImportOrchestrator {
       }
     }
     return this.deps.persistence.getBookIdByFilename(filename);
+  }
+
+  /**
+   * Whether a file that already shares the entry's FILE NAME is that book:
+   * the titles agree (trimmed, case-insensitive) and are real, and the
+   * authors do not disagree. An author that is missing or the extractor's
+   * placeholder on either side settles nothing — plenty of books list none,
+   * and requiring one left such a synced book without its file — but two
+   * real, different authors are a different book.
+   */
+  private isSameBook(item: UserInventoryItem | undefined, probe: BookMetadataExtraction): boolean {
+    const norm = (value: string | undefined) => (value ?? '').trim().toLowerCase();
+    const realAuthor = (value: string | undefined) => {
+      const author = norm(value);
+      return author && author !== PLACEHOLDER_AUTHOR.toLowerCase() ? author : null;
+    };
+    const title = norm(probe.title);
+    if (!item || !title || isGenericTitle(probe.title.trim())) return false;
+    if (norm(item.title) !== title) return false;
+    const mine = realAuthor(item.author);
+    const theirs = realAuthor(probe.author);
+    return mine === null || theirs === null || mine === theirs;
   }
 
   /**

@@ -11,6 +11,8 @@ interface CheckpointDiffViewProps {
   onCancel: () => void;
   onBackup: () => void;
   isRestoring: boolean;
+  /** Sync is on: the restore goes into a new cloud library — say so. */
+  usesNewCloudLibrary?: boolean;
 }
 
 export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
@@ -18,6 +20,7 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
   onConfirm,
   onCancel,
   onBackup,
+  usesNewCloudLibrary = false,
   isRestoring
 }) => {
   const [expandedStores, setExpandedStores] = useState<Set<string>>(new Set());
@@ -66,7 +69,7 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-5 w-5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none transition-opacity hover:bg-primary/20 rounded"
+                  className="h-5 w-5 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none transition-opacity hover:bg-primary/20 rounded"
                   onClick={() => setSelectedDiff({ title: key, old: value.old, new: value.new })}
                   title="View detailed diff"
                   aria-label={`View detailed diff for ${key}`}
@@ -99,6 +102,13 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
           <h3 className="text-lg font-semibold">Checkpoint Inspection</h3>
           <p className="text-sm text-muted-foreground">
             Review changes before restoring. This action will overwrite your current library.
+            {usesNewCloudLibrary && (
+              <>
+                {' '}Because cloud sync is on, the restored library goes into a new cloud library. Your
+                current one is left as it is, and your other devices keep using it until you switch them
+                in Sync &amp; Cloud.
+              </>
+            )}
           </p>
         </div>
 

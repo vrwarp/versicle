@@ -19,7 +19,8 @@ import { v4 as uuidv4 } from 'uuid';
 import type { NavigationItem, SectionMetadata, StaticBookManifest, StaticResource, PerceptualPalette } from '~types/book';
 import type { UserInventoryItem, UserProgress, UserOverrides, ReadingListEntry } from '~types/user-data';
 import type { CacheTtsPreparation, TableImage } from '~types/cache';
-import { TTS_EXTRACTION_VERSION, type ExtractionOptions } from '@lib/ingestion/sentence-extraction';
+import { TTS_EXTRACTION_VERSION } from '@lib/ingestion/extraction-version';
+import type { ExtractionOptions } from '@lib/ingestion/sentence-extraction';
 import type { ProcessedChapter } from '@domains/reader/engine/offscreen/offscreen-renderer';
 import { CancellationError } from '@lib/cancellable-task-runner';
 import { CURRENT_BOOK_VERSION } from '@lib/constants';
@@ -231,7 +232,12 @@ export async function extractPreamble(file: Blob, options: PreambleOptions): Pro
         thumbnailBlob = await imageCompression(coverBlob as File, {
           maxSizeMB: 0.1,
           maxWidthOrHeight: 600,
-          useWebWorker: true,
+          // Main thread on purpose: the library's worker bootstraps by
+          // importScripts()-ing ITSELF from cdn.jsdelivr.net. The production
+          // CSP blocks that (so the worker only ever failed over to the main
+          // thread anyway), and where it is not blocked it is a third-party
+          // request from a local-first app on every import.
+          useWebWorker: false,
           fileType: 'image/webp',
         });
       } catch (error) {

@@ -18,6 +18,15 @@ import { ThemeSelector } from "../ThemeSelector";
  *
  * @returns The VisualSettings component.
  */
+/** "French" for `fr`; the tag itself when the runtime cannot name it. */
+function languageLabel(tag: string): string {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(tag) ?? tag;
+  } catch {
+    return tag;
+  }
+}
+
 export const VisualSettings = () => {
   const {
     currentTheme, setTheme,
@@ -88,6 +97,12 @@ export const VisualSettings = () => {
           <SelectContent>
             <SelectItem value="en">English (en)</SelectItem>
             <SelectItem value="zh">Chinese (zh)</SelectItem>
+            {/* The book's own language when it is neither of the two above —
+                without a matching item the trigger rendered blank for a
+                French or Spanish book. */}
+            {bookLang !== 'en' && bookLang !== 'zh' && (
+              <SelectItem value={bookLang}>{languageLabel(bookLang)} ({bookLang})</SelectItem>
+            )}
           </SelectContent>
         </Select>
       </div>

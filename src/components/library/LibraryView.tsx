@@ -349,10 +349,35 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
     e.stopPropagation();
     setDragActive(false);
 
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 1) {
+      // Several files dropped at once: batch-import all of them (the same
+      // path the empty-library uploader takes). Taking only files[0]
+      // silently discarded the rest.
+      const dropped = Array.from(e.dataTransfer.files);
+      const supported = dropped.filter((f) => /\.(epub|zip)$/i.test(f.name));
+      if (supported.length < dropped.length) {
+        showToast(`Skipped ${dropped.length - supported.length} unsupported file(s)`, "error");
+      }
+      if (supported.length > 0) {
+        controller.importFiles(supported).catch((err) => {
+          showToast(`Import failed: ${presentError(err)}`, "error");
+        });
+      }
+      return;
+    }
+
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       const file = e.dataTransfer.files[0];
+      if (file.name.toLowerCase().endsWith('.zip')) {
+        // A lone archive takes the same batch path a multi-file drop does;
+        // it used to be refused here while "a .zip plus anything" was accepted.
+        controller.importFiles([file]).catch((err) => {
+          showToast(`Import failed: ${presentError(err)}`, "error");
+        });
+        return;
+      }
       if (!file.name.toLowerCase().endsWith('.epub')) {
-        showToast("Only .epub files are supported", "error");
+        showToast("Only .epub and .zip files are supported", "error");
         return;
       }
 
@@ -400,7 +425,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
   const filteredAndSortedBooks = useMemo(() => {
     if (context !== 'library') return books;
     // BOLT OPTIMIZATION: Use debounced search query to prevent filtering/sorting on every keystroke
-    const query = debouncedSearchQuery.toLowerCase();
+    const query = debouncedSearchQuery.trim().toLowerCase();
     const isDownloadedFilter = libraryFilterMode === 'downloaded';
 
     // 1 & 2. Mapless single-pass filter to prevent intermediate array allocations and GC thrashing
@@ -420,7 +445,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
       if (isMatch) {
         // The "On Device" filter keeps only books whose file is present, i.e.
         // that have a staticMetadata entry; ghost and offloaded books are dropped.
-        if (isDownloadedFilter && !staticMetadata[book.id]) {
+        // (An offloaded book KEEPS its staticMetadata row — only the file
+        // is gone — so it needs its own check.)
+        if (
+          isDownloadedFilter &&
+          (!staticMetadata[book.id] || book.isOffloaded || offloadedBookIds.has(book.id))
+        ) {
           continue;
         }
         filtered.push(book);
@@ -448,7 +478,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
           return 0;
       }
     });
-  }, [context, books, debouncedSearchQuery, librarySortOrder, libraryFilterMode, staticMetadata]);
+  }, [context, books, debouncedSearchQuery, librarySortOrder, libraryFilterMode, staticMetadata, offloadedBookIds]);
 
   // Paging: only `visibleCount` books are mounted; the rest page in as the
   // sentinel scrolls into range (the Drive shelf's pattern). The state is

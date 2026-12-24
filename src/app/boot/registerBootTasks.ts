@@ -24,6 +24,7 @@ import { whenHydratedTask, hydrateStaticMetadataTask } from './whenHydrated';
 import { crdtMigrationsTask } from './crdtMigrations';
 import { syncInitTask } from './syncInit';
 import { ttsInitializeTask, deviceRegistrationTask } from './deviceRegistration';
+import { deviceCopyGuardTask } from './deviceCopyGuard';
 import { deviceHeartbeatTask, driveAutoScanTask, driveTrickleTask, audioCacheEvictionTask, embeddingCacheEvictionTask, reingestWaveTask } from './backgroundTasks';
 import { embeddingBackfillTask } from './embeddingBackfill';
 import { coverBackfillTask } from './coverBackfill';
@@ -72,6 +73,9 @@ export function registerAppBootTasks(): void {
     stop: () => disconnectYjs(),
   });
 
+  // First: a phone whose data was copied from another takes its own device
+  // ID (and reloads) before anything reads or writes under the old one.
+  registerBootTask('interceptMigration', deviceCopyGuardTask);
   registerBootTask('interceptMigration', migrationInterceptorTask);
   registerBootTask('openDB', openDatabaseTask);
   registerBootTask('startYjsPersistence', yjsPersistenceTask);

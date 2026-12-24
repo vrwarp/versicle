@@ -15,6 +15,7 @@
  * declarations; the untyped internals come from `./epubjsInternals` — see
  * its header for the decision record.
  */
+import { markNavigationJump, markNavigationReading } from '../session/navigationIntent';
 import ePub, { type Book, type Contents, type Rendition, type Location } from 'epubjs';
 import { createLogger } from '@lib/logger';
 import { CfiComparator, tryParseCfiPoint, type ParsedCfiPoint } from '@kernel/cfi';
@@ -31,6 +32,7 @@ import { collectTextBlocks } from '@lib/epub/structure/textBlocks';
 import { HighlightLayerManager, type AnnotatingRendition } from './HighlightLayerManager';
 import { tolerateBadFiles } from './bookFiles';
 import { markProgrammaticSelection } from './selectionBridge';
+import { displayExact } from './displayExact';
 import type {
   ContentView,
   EngineLocation,
@@ -76,6 +78,27 @@ export function createEpubJsBook(data: ArrayBuffer | Blob | File): Book {
   // Upstream types ePub() as (string | ArrayBuffer) but the runtime openEpub
   // path accepts Blob/File equally — one documented widening.
   return tolerateBadFiles(ePub(data as ArrayBuffer));
+}
+
+/**
+ * Destroy a book made by {@link createEpubJsBook}, releasing the blob URLs it
+ * created. Opening an archived book makes one `blob:` URL per image, font and
+ * stylesheet, and epub.js's own `destroy()` only forgets the list — it never
+ * revokes them — so every open of an illustrated book kept its whole asset
+ * set alive until the tab closed.
+ */
+export function destroyEpubJsBook(book: Book): void {
+  const resources = (book as unknown as { resources?: { replacementUrls?: unknown } }).resources;
+  const urls = Array.isArray(resources?.replacementUrls)
+    ? resources.replacementUrls.filter(
+        (url): url is string => typeof url === 'string' && url.startsWith('blob:'),
+      )
+    : [];
+  try {
+    book.destroy();
+  } finally {
+    for (const url of urls) URL.revokeObjectURL(url);
+  }
 }
 
 export interface EpubJsEngineDeps {
@@ -168,14 +191,19 @@ export class EpubJsEngine implements ReaderEngine {
   // --- navigation & position -------------------------------------------
 
   display(target: string): Promise<void> {
-    return Promise.resolve(this.deps.rendition.display(this.resolveTarget(target)));
+    // Every display() is a jump to a place (contents, search, restore, …);
+    // reading moves through next()/prev() and scrolling instead.
+    markNavigationJump();
+    return displayExact(this.deps.rendition, this.resolveTarget(target));
   }
 
   next(): Promise<void> {
+    markNavigationReading();
     return Promise.resolve(this.deps.rendition.next());
   }
 
   prev(): Promise<void> {
+    markNavigationReading();
     return Promise.resolve(this.deps.rendition.prev());
   }
 

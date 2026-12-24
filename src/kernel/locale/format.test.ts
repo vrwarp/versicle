@@ -137,3 +137,12 @@ describe('kernel/locale message catalog (i18n ADR §2)', () => {
     expect(ERROR_MESSAGE_KEYS).toHaveLength(APP_ERROR_CODES.length);
   });
 });
+
+describe('regression: the restore confirmation says what a restore does', () => {
+  it('states that the library is replaced, not merged, and names the way back', () => {
+    const body = messages['data.restoreBackup.body'];
+    expect(body).toMatch(/replaces the library/i);
+    expect(body).not.toMatch(/merge/i);
+    expect(body).toMatch(/checkpoint/i);
+  });
+});

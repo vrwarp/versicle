@@ -697,6 +697,152 @@ describe('useReadingStateStore - Per-Device Progress', () => {
      *    the comparison to whole percents would let the exported column trail
      *    visibly.
      */
+    describe('regression: a page turn must not erase the rating / Read mark set in the reading list', () => {
+        it('keeps the user-set rating and status when progress moves', async () => {
+            const { useBookStore } = await import('./useBookStore');
+            const { useReadingListStore } = await import('./useReadingListStore');
+            useBookStore.setState({
+                books: {
+                    rated: {
+                        bookId: 'rated', title: 'T', author: 'A', addedAt: 0, lastInteraction: 0,
+                        sourceFilename: 'rated.epub', tags: [], status: 'reading' as const,
+                    }
+                }
+            });
+            useReadingListStore.setState({
+                entries: {
+                    'rated.epub': {
+                        filename: 'rated.epub', bookId: 'rated', title: 'T', author: 'A',
+                        percentage: 0.1, lastUpdated: 1, status: 'read', rating: 5,
+                    }
+                }
+            });
+
+            useReadingStateStore.getState().updateReadingSession('rated', 'epubcfi(/6/4)', 0.2, [
+                { range: 'epubcfi(/6/4)', type: 'page' as const },
+            ]);
+
+            const entry = useReadingListStore.getState().entries['rated.epub'];
+            expect(entry.percentage).toBe(0.2);
+            expect(entry.rating).toBe(5);
+            expect(entry.status).toBe('read');
+        });
+    });
+
+    describe('regression: a page turn keeps everything the user put on the entry', () => {
+        const seed = async (entry: Record<string, unknown>) => {
+            const { useBookStore } = await import('./useBookStore');
+            const { useReadingListStore } = await import('./useReadingListStore');
+            useBookStore.setState({
+                books: {
+                    kept: {
+                        bookId: 'kept', title: 'Inventory Title', author: 'Inventory Author', addedAt: 0,
+                        lastInteraction: 0, sourceFilename: 'kept.epub', tags: [], status: 'reading' as const,
+                    }
+                }
+            });
+            useReadingListStore.setState({
+                entries: {
+                    'kept.epub': {
+                        filename: 'kept.epub', bookId: 'kept', title: 'Inventory Title', author: 'Inventory Author',
+                        percentage: 0.3, lastUpdated: 1, status: 'currently-reading', ...entry,
+                    } as never
+                }
+            });
+            (globalThis as { __rl?: unknown }).__rl = useReadingListStore;
+            return () => useReadingListStore.getState().entries['kept.epub'];
+        };
+        /** Ages the stored stamp so the next write is observably newer. */
+        const useReadingListStore_setStale = () => {
+            const store = (globalThis as { __rl?: typeof import('./useReadingListStore').useReadingListStore }).__rl!;
+            const current = store.getState().entries['kept.epub'];
+            store.setState({ entries: { 'kept.epub': { ...current, lastUpdated: 1 } } });
+        };
+        const turnPageTo = (percentage: number) =>
+            useReadingStateStore.getState().updateReadingSession('kept', `epubcfi(/6/${Math.round(percentage * 100)})`, percentage, []);
+
+        it('keeps the ISBN and an edited title and author', async () => {
+            const entry = await seed({ isbn: '9780141439518', title: 'My Title', author: 'My Author' });
+            turnPageTo(0.4);
+            expect(entry()).toMatchObject({ isbn: '9780141439518', title: 'My Title', author: 'My Author', percentage: 0.4 });
+        });
+
+        it('un-marks a Read that came from JUMPING to the last page, and dates nothing', async () => {
+            const entry = await seed({});
+            turnPageTo(0.99); // from 30%: a peek, not a finish
+            expect(entry().status).toBe('read');
+            expect(entry().finishedAt).toBeUndefined();
+            turnPageTo(0.3);
+            expect(entry().status).toBe('currently-reading');
+        });
+
+        it('dates a finish reached by reading, and keeps mark and date when the book is reopened', async () => {
+            const entry = await seed({ percentage: 0.95 });
+            turnPageTo(0.99);
+            const finishedAt = entry().finishedAt;
+            expect(entry().status).toBe('read');
+            expect(finishedAt).toBeTypeOf('number');
+
+            // Reopen at the start and read on: Last Read moves, the finish stays.
+            useReadingListStore_setStale();
+            turnPageTo(0.02);
+            expect(entry()).toMatchObject({ status: 'read', finishedAt, percentage: 0.02 });
+            expect(entry().lastUpdated).toBeGreaterThan(1);
+        });
+
+        describe('regression: finishing is judged by HOW the reader got to the end', () => {
+            const move = (percentage: number, byJump: boolean) =>
+                useReadingStateStore.getState().updateReadingSession(
+                    'kept', `epubcfi(/6/${Math.round(percentage * 100)})`, percentage, [], { byJump },
+                );
+
+            it('a link to an endnote from 80% does not finish the book', async () => {
+                const entry = await seed({ percentage: 0.8 });
+                move(0.99, true);
+                expect(entry().status).toBe('read'); // while the last page is open
+                expect(entry().finishedAt).toBeUndefined();
+                move(0.8, true); // back to the text
+                expect(entry().status).toBe('currently-reading');
+            });
+
+            it('a page turn made after jumping into the last pages does not finish it either', async () => {
+                const entry = await seed({ percentage: 0.1 });
+                move(0.985, true); // link to an index entry near the end
+                move(0.99, false); // one page turned there
+                expect(entry().finishedAt).toBeUndefined();
+                move(0.1, true); // back to where they were
+                expect(entry().status).toBe('currently-reading');
+
+                // Reading into the end later is still a finish.
+                move(0.97, true);
+                move(0.99, false);
+                expect(entry().status).toBe('read');
+                expect(entry().finishedAt).toBeTypeOf('number');
+            });
+
+            it('reading into the end finishes it, however far the last step was', async () => {
+                const entry = await seed({ percentage: 0.3 });
+                move(0.99, false); // e.g. audio carried the page there
+                expect(entry().status).toBe('read');
+                expect(entry().finishedAt).toBeTypeOf('number');
+            });
+        });
+
+        describe('regression: a Read with no known date is still a finish', () => {
+            it('keeps the mark when a book imported as Read (no Date Read) is opened and read', async () => {
+                const entry = await seed({ status: 'read', percentage: 1, finishedAt: 0 });
+                turnPageTo(0.02);
+                expect(entry()).toMatchObject({ status: 'read', finishedAt: 0, percentage: 0.02 });
+            });
+        });
+
+        it('still keeps a Read the user set by hand', async () => {
+            const entry = await seed({ status: 'read', percentage: 0.1 });
+            turnPageTo(0.2);
+            expect(entry().status).toBe('read');
+        });
+    });
+
     describe('regression: the reading-list mirror skip is bounded in time and precision', () => {
         const BOOK_ID = 'book-reading-list-bounds';
         const FILENAME = 'reading-list-bounds.epub';

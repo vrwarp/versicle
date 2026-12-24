@@ -60,7 +60,13 @@ export type SyncEvent =
    * staged-swap machinery is the intended vehicle) and reconnect.
    */
   | { type: 'epoch-changed'; epoch: number; previousEpoch: number; self: boolean }
-  | { type: 'local-persistence-unavailable' };
+  | { type: 'local-persistence-unavailable' }
+  /**
+   * A different account signed in than the one the active workspace belongs
+   * to. The tie was dropped and nothing was connected; the user chooses (or
+   * creates) a library for this account in Sync settings.
+   */
+  | { type: 'account-changed' };
 
 export interface SyncEventBus {
   emit(event: SyncEvent): void;

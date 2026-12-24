@@ -233,6 +233,57 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: a paused position survives browsing to another chapter and back', () => {
+        it('reloads the chapter at the sentence it was paused on, not sentence 1', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [
+                { sectionId: 's0', title: 'One', characterCount: 100 },
+                { sectionId: 's1', title: 'Two', characterCount: 100 },
+            ];
+            const sentences = (id: string) => [0, 1, 2, 3].map((i) => ({ text: `${id} sentence ${i}.`, cfi: `${id}-${i}` }));
+            ctx.ttsContent['book1/s0'] = { sentences: sentences('s0') };
+            ctx.ttsContent['book1/s1'] = { sentences: sentences('s1') };
+            const { svc } = makeEngine(ctx);
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const index = () => (svc as any).stateManager.currentIndex as number;
+
+            void svc.setBookId('book1');
+            await svc.loadSection(0, false);
+            await svc.jumpTo(2);
+            await svc.pause();
+            expect(index()).toBe(2);
+
+            // What the idle queue sync does when the reader turns to the next
+            // chapter and back while audio is paused.
+            await svc.loadSectionBySectionId('s1', false);
+            expect(index()).toBe(0);
+            await svc.loadSectionBySectionId('s0', false);
+
+            expect(svc.getQueue()[index()].cfi).toBe('s0-2');
+        });
+    });
+
+    describe('regression: a restored queue index from another device is kept in range', () => {
+        it('starts at the first item instead of pointing past the end of the local queue', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [];
+            ctx.sessions['book1'] = {
+                bookId: 'book1',
+                playbackQueue: [{ text: 'Local one.', cfi: 'a' }, { text: 'Local two.', cfi: 'b' }],
+                updatedAt: 1,
+            } as never;
+            // Another device is far ahead; this device has no progress of its own.
+            ctx.progress['book1'] = { currentQueueIndex: 250, currentSectionIndex: 30 } as never;
+            const { svc } = makeEngine(ctx);
+
+            await svc.setBookId('book1');
+            await vi.waitFor(() => expect(svc.getQueue()).toHaveLength(2));
+
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            expect((svc as any).stateManager.currentIndex).toBe(0);
+        });
+    });
+
     describe('session persistence (the SessionStore single owner; moved from QueueModel.test)', () => {
         it('persists queue content once per queueId; index moves do not re-save; masks do', async () => {
             const ctx = new FakeEngineContext();

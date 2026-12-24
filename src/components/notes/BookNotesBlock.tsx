@@ -5,6 +5,7 @@ import { AnnotationCard } from './AnnotationCard';
 import { Download, BookOpen, Link } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { exportNotesToMarkdown } from '@lib/export-notes';
+import { useToastStore } from '@store/useToastStore';
 import { BookCover } from '../library/BookCover';
 import { ReassignBookDialog } from './ReassignBookDialog';
 import { useAnnotationStore } from '@store/useAnnotationStore';
@@ -30,7 +31,9 @@ export const BookNotesBlock: React.FC<BookNotesBlockProps> = ({ group, onNavigat
 
     const handleExport = (e: React.MouseEvent) => {
         e.stopPropagation();
-        exportNotesToMarkdown(title, group.annotations);
+        exportNotesToMarkdown(title, group.annotations).catch(() => {
+            useToastStore.getState().showToast('Could not export notes', 'error');
+        });
     };
 
     const handleCoverClick = (e: React.MouseEvent | React.KeyboardEvent) => {

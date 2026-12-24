@@ -8,6 +8,7 @@ import type { ReadingListEntry } from '~types/user-data';
 import { ArrowUpDown, Trash2, Edit2, Download, ArrowUp, ArrowDown, BookOpen, Wand2 } from 'lucide-react';
 import { EditReadingListEntryDialog } from './EditReadingListEntryDialog';
 import { exportFile } from '@lib/export';
+import { exportReadingListToCSV } from '@lib/csv';
 import { formatDate } from '@kernel/locale/format';
 import { useGenAIStore } from '@store/useGenAIStore';
 import { getGenAIClient } from '@domains/google';
@@ -56,6 +57,9 @@ const ReadingListRow = React.memo(({ entry, isSelected, onToggleSelection, onEdi
             </td>
             <td className="px-4 py-3 text-muted-foreground whitespace-nowrap">
                 {formatDate(entry.lastUpdated)}
+            </td>
+            <td className="px-4 py-3 text-muted-foreground whitespace-nowrap">
+                {entry.finishedAt ? formatDate(entry.finishedAt) : <span className="text-muted-foreground">-</span>}
             </td>
             <td className="px-4 py-3 text-right">
                 <div className="flex items-center justify-end gap-2">
@@ -124,6 +128,13 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
             if (aVal === undefined && bVal === undefined) return 0;
             if (aVal === undefined) return 1;
             if (bVal === undefined) return -1;
+
+            // Text sorts the way a reader expects: `<` on strings is code-unit
+            // order, which put every lowercase or accented title after "Z".
+            if (typeof aVal === 'string' && typeof bVal === 'string') {
+                const order = aVal.localeCompare(bVal, undefined, { sensitivity: 'base', numeric: true });
+                return sortDirection === 'asc' ? order : -order;
+            }
 
             if (aVal < bVal) return sortDirection === 'asc' ? -1 : 1;
             if (aVal > bVal) return sortDirection === 'asc' ? 1 : -1;
@@ -202,27 +213,16 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
 
     /**
      * Exports selected entries to a CSV file.
-     * Escapes quotes in fields to ensure valid CSV format.
      */
     const handleExportCSV = async () => {
         const entriesToExport = entries.filter(e => selectedEntries.has(e.filename));
         if (entriesToExport.length === 0) return;
 
-        const headers = ['Title', 'Author', 'Status', 'Progress', 'Rating', 'Last Read', 'ISBN'];
-        const csvContent = [
-            headers.join(','),
-            ...entriesToExport.map(e => [
-                `"${e.title.replace(/"/g, '""')}"`,
-                `"${e.author.replace(/"/g, '""')}"`,
-                e.status || '',
-                `${Math.round(e.percentage * 100)}%`,
-                e.rating || '',
-                new Date(e.lastUpdated).toISOString(),
-                `"${(e.isbn || '').replace(/"/g, '""')}"`
-            ].join(','))
-        ].join('\n');
-
-        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        // The SAME format Settings exports and "Import CSV" reads. The dialog
+        // used to write its own columns (no Filename, a "Progress" header the
+        // parser does not know), so importing its file added every book a
+        // second time, at 0%.
+        const blob = new Blob([exportReadingListToCSV(entriesToExport)], { type: 'text/csv;charset=utf-8;' });
         await exportFile({
             filename: 'reading_list.csv',
             data: blob,
@@ -292,7 +292,8 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
                                             { id: 'status', label: 'Status' },
                                             { id: 'percentage', label: 'Progress' },
                                             { id: 'rating', label: 'Rating' },
-                                            { id: 'lastUpdated', label: 'Last Read' }
+                                            { id: 'lastUpdated', label: 'Last Read' },
+                                            { id: 'finishedAt', label: 'Finished' }
                                         ].map((column) => (
                                             <th
                                                 key={column.id}

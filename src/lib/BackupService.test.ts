@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   },
   checkpointMock: {
     createCheckpoint: vi.fn<(trigger: string) => Promise<number>>(async () => 1),
+    restoreCheckpoint: vi.fn<(id: number) => Promise<void>>(async () => undefined),
   }
 }));
 
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@domains/sync/checkpoints/CheckpointService', () => ({
   CheckpointService: {
     createCheckpoint: (trigger: string) => mocks.checkpointMock.createCheckpoint(trigger),
+    restoreCheckpoint: (id: number) => mocks.checkpointMock.restoreCheckpoint(id),
   },
 }));
 
@@ -467,6 +469,24 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
     });
   });
 
+  describe('regression: a full backup reports the book files it left out', () => {
+    it('counts books whose file is missing or unreadable', async () => {
+      const booksMap = mockYDoc.getMap('library').get('books');
+      for (const id of ['ok', 'missing', 'broken']) booksMap.set(id, { bookId: id, title: id, author: 'A' });
+      vi.mocked(bookContent.listManifests).mockResolvedValue([]);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (bookContent.getBookFile as any).mockImplementation(async (id: string) => {
+        if (id === 'ok') return new ArrayBuffer(10);
+        if (id === 'broken') throw new Error('unreadable');
+        return undefined;
+      });
+
+      const { omittedFiles } = await service.createFullBackup();
+
+      expect(omittedFiles).toBe(2);
+    });
+  });
+
   describe('restoreBackup', () => {
     it('leaves local data untouched when a .json.gz backup is truncated', async () => {
       vi.mocked(bookContent.listManifests).mockResolvedValue([]);
@@ -688,6 +708,42 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
       expect(checkpointOrder).toBeLessThan(clearOrder);
     });
 
+    describe('regression: a restore that fails after the swap is rolled back', () => {
+      const backupFile = () =>
+        new File(
+          [JSON.stringify({
+            version: 2, timestamp: '2023-01-01', yjsSnapshot: makeSnapshotBase64(),
+            staticManifests: [{ bookId: 'b1', title: 'T', author: 'A' }], locations: [],
+          })],
+          'backup.json',
+        );
+
+      it('returns to the pre-restore checkpoint when writing the restored data fails', async () => {
+        mocks.checkpointMock.createCheckpoint.mockResolvedValueOnce(42);
+        mocks.checkpointMock.restoreCheckpoint.mockClear();
+        vi.mocked(bookContent.listManifests).mockResolvedValue([]);
+        vi.mocked(bookContent.putManifests).mockRejectedValueOnce(new Error('QuotaExceededError'));
+
+        await expect(service.restoreBackup(backupFile())).rejects.toThrow(/previous library was put back/);
+
+        expect(mocks.persistenceMock.clearData).toHaveBeenCalled(); // the swap had happened
+        expect(mocks.checkpointMock.restoreCheckpoint).toHaveBeenCalledWith(42);
+        // The rollback reloads the page: the explanation is left for after it.
+        expect(sessionStorage.getItem('versicle-post-reload-notice')).toMatch(/previous library was put back/);
+        sessionStorage.clear();
+      });
+
+      it('says where the checkpoint is when even the rollback fails', async () => {
+        mocks.checkpointMock.createCheckpoint.mockResolvedValueOnce(42);
+        mocks.checkpointMock.restoreCheckpoint.mockRejectedValueOnce(new Error('idb gone'));
+        vi.mocked(bookContent.listManifests).mockResolvedValue([]);
+        vi.mocked(bookContent.putManifests).mockRejectedValueOnce(new Error('QuotaExceededError'));
+
+        await expect(service.restoreBackup(backupFile())).rejects.toThrow(/Settings, Recovery/);
+        expect(sessionStorage.getItem('versicle-post-reload-notice')).toBeNull();
+      });
+    });
+
     it('aborts the restore (data untouched) when the pre-restore checkpoint cannot be created', async () => {
       mocks.checkpointMock.createCheckpoint.mockRejectedValueOnce(new Error('disk full'));
       const file = new File(
@@ -745,6 +801,54 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
       const b2 = putRows.find(r => r.bookId === 'b2');
       expect('coverBlob' in b2).toBe(false);
       expect(b2.coverPalette).toEqual(palette);
+    });
+  });
+
+  describe('regression: restored books rebuild their speech text before Play', () => {
+    it('marks books new to this device for reprocessing and leaves existing ones alone', async () => {
+      vi.mocked(bookContent.listManifests).mockResolvedValue([
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        { bookId: 'here', title: 'Here', schemaVersion: 7 } as any,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        { bookId: 'new', title: 'New', schemaVersion: 7 } as any,
+      ]);
+      await service.createLightBackup();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data } = (exportFile as any).mock.calls[0][0];
+
+      // Restore onto a device that only has `here` (with its caches).
+      vi.mocked(bookContent.listManifests).mockResolvedValue([
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        { bookId: 'here', title: 'Here', schemaVersion: 7 } as any,
+      ]);
+      await service.restoreBackup(new File([data as string], 'backup.json'));
+
+      const putRows = manifestPutRows();
+      // The backup has the file and metadata but not the derived caches, so
+      // the first open must go through the reprocess gate (version < current).
+      expect(putRows.find(r => r.bookId === 'new').schemaVersion).toBe(0);
+      expect(putRows.find(r => r.bookId === 'here').schemaVersion).toBe(7);
+    });
+  });
+
+  describe('regression: a second restore does not cancel a pending rebuild', () => {
+    it('keeps a restored-but-never-opened book marked for reprocessing', async () => {
+      vi.mocked(bookContent.listManifests).mockResolvedValue([
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        { bookId: 'b', title: 'B', schemaVersion: 7 } as any,
+      ]);
+      await service.createLightBackup();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data } = (exportFile as any).mock.calls[0][0];
+
+      // The device after a FIRST restore: the row is there at version 0.
+      vi.mocked(bookContent.listManifests).mockResolvedValue([
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        { bookId: 'b', title: 'B', schemaVersion: 0 } as any,
+      ]);
+      await service.restoreBackup(new File([data as string], 'backup.json'));
+
+      expect(manifestPutRows().find(r => r.bookId === 'b').schemaVersion).toBe(0);
     });
   });
 

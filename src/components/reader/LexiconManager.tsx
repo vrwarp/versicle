@@ -307,14 +307,12 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
             if (text) {
                 const newRules = LexiconCSV.parse(text);
 
-                // Delete existing rules for the current scope before importing
-                let rulesToDelete: LexiconRule[] = [];
-                if (scope === 'global') {
-                    rulesToDelete = await lexiconService.getRules();
-                } else if (currentBookId) {
-                    const all = await lexiconService.getRules(currentBookId);
-                    rulesToDelete = all.filter(r => r.bookId === currentBookId);
-                }
+                // Replace exactly the rules this view is showing: the user's own
+                // rules for the scope AND language filter. Asking the service
+                // instead returned the compiled set, which counted the built-in
+                // Bible rules as "to be replaced" and deleted every other
+                // language's rules along with the filtered one.
+                const rulesToDelete: LexiconRule[] = rules;
 
                 const proceed = await confirm({
                     titleKey: 'lexicon.import.replace.title',

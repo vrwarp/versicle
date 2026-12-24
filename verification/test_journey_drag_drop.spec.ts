@@ -73,7 +73,7 @@ test('Drag and Drop Import Journey', async ({ page }) => {
   });
 
   // Verify Error Toast
-  await expect(page.getByText('Only .epub files are supported')).toBeVisible();
+  await expect(page.getByText('Only .epub and .zip files are supported')).toBeVisible();
   await utils.captureScreenshot(page, 'drag_drop_3_error');
 
   console.log('Drag and Drop Journey Passed!');

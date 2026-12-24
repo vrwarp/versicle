@@ -205,6 +205,31 @@ describe('SearchEngine', () => {
         });
     });
 
+    describe('regression: typed queries match typeset text (quotes, wrapped lines)', () => {
+        const text = 'Alice said “I don’t know” to her sister on the\n bank, and of having nothing to do. (x.*y)';
+        beforeEach(() => engine.indexBook('q', [{ id: '1', href: 'c.html', text }]));
+        const hit = (query: string) => {
+            const { results } = engine.searchDetailed('q', query);
+            return results.map((r) => text.substring(r.charOffset, r.charOffset + r.matchLength));
+        };
+
+        it('a straight apostrophe finds the curly one, and vice versa', () => {
+            expect(hit("don't")).toEqual(['don’t']);
+            expect(hit('don’t')).toEqual(['don’t']);
+            expect(hit('"I don\'t know"')).toEqual(['“I don’t know”']);
+        });
+
+        it('a phrase matches across a line break / repeated spaces', () => {
+            expect(hit('sister on the bank,   and of')).toEqual(['sister on the\n bank, and of']);
+        });
+
+        it('still treats the query as a literal, not a pattern', () => {
+            expect(hit('x.*y')).toEqual(['x.*y']);
+            expect(hit('.*')).toEqual(['.*']);
+            expect(hit('[a-z]')).toEqual([]);
+        });
+    });
+
     describe('searchDetailed (Phase 7 §F: per-occurrence offsets + honest truncation)', () => {
         it('reports charOffset/matchLength/occurrence against the ORIGINAL string', () => {
             const text = 'Apple banana apple orange Apple.';

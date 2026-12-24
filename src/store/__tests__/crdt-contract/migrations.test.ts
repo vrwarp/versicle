@@ -24,14 +24,14 @@ import { DEVICE_A, DEVICE_B, BOOK_EN, BOOK_CJK } from '@test/fixtures/ydoc/seed'
  * Migration coordinator suite (phase2-fork-surgery.md §5, contract cases
  * F.2/F.3 plus the coordinator invariants):
  *
- *  - F.3 fixture matrix: v1/v2/v4/v5/v6/v7/v8 → v9 terminate in
+ *  - F.3 fixture matrix: v1/v2/v4/v5/v6/v7/v8/v9 → v10 terminate in
  *    canonically-equal doc JSON; re-running is a no-op; two clients
  *    migrating concurrently converge (determinism + LWW).
  *  - F.2 two-client quarantine (program rule 6 — one case per bump): a
  *    pre-bump stack receiving a migrated doc fires onObsolete(version)
  *    BEFORE any store patch, halts outbound, and the known D5 residual
  *    (Y-level merge already happened on unguarded maps) is pinned. Four
- *    standing pairings: v5-vs-v6, v6-vs-v7, v7-vs-v8, and v8-vs-v9 —
+ *    standing pairings: v5-vs-v6, v6-vs-v7, v7-vs-v8, v8-vs-v9, v9-vs-v10 —
  *    where the enforcement layer CHANGES: the v9 bump retired the
  *    library.__schemaVersion dual write, so the middleware per-map pill
  *    stays silent by design and the doc-level meta layers own the
@@ -45,7 +45,7 @@ import { DEVICE_A, DEVICE_B, BOOK_EN, BOOK_CJK } from '@test/fixtures/ydoc/seed'
 // resolve from the repo root instead (vitest always runs from it).
 const fixtureDir = join(process.cwd(), 'src', 'test', 'fixtures', 'ydoc');
 
-const loadDoc = (era: 1 | 2 | 4 | 5 | 6 | 7 | 8): Y.Doc => {
+const loadDoc = (era: 1 | 2 | 4 | 5 | 6 | 7 | 8 | 9): Y.Doc => {
   const doc = new Y.Doc();
   Y.applyUpdate(doc, new Uint8Array(readFileSync(join(fixtureDir, `v${era}.update.bin`))));
   return doc;
@@ -88,21 +88,21 @@ afterEach(() => {
 
 // ─── F.3: fixture migration matrix ───────────────────────────────────────────
 
-describe('F.3 migration matrix — committed era fixtures → v9', () => {
-  const eras = [1, 2, 4, 5, 6, 7, 8] as const;
+describe('F.3 migration matrix — committed era fixtures → v10', () => {
+  const eras = [1, 2, 4, 5, 6, 7, 8, 9] as const;
 
-  it.each(eras)('v%i → v9: post-migration invariants hold', async (era) => {
+  it.each(eras)('v%i → v10: post-migration invariants hold', async (era) => {
     const doc = loadDoc(era);
     const result = await migrate(doc, 8);
 
-    expect(result).toEqual({ status: 'migrated', from: era, to: 9, checkpointId: 8 });
+    expect(result).toEqual({ status: 'migrated', from: era, to: 10, checkpointId: 8 });
 
     // meta is the sole version authority from v9 on; the library stamp is
     // FROZEN at 8 (the last dual-written bump) as the pre-meta-era
     // poison-pill tripwire — never deleted, never advanced.
-    expect(doc.getMap('meta').get('schemaVersion')).toBe(9);
+    expect(doc.getMap('meta').get('schemaVersion')).toBe(10);
     expect(doc.getMap('library').get('__schemaVersion')).toBe(8);
-    expect(readDocSchemaVersion(doc)).toBe(9);
+    expect(readDocSchemaVersion(doc)).toBe(10);
 
     // v6 scope 1: the residual popover key is gone; annotations intact.
     expect(doc.getMap('annotations').has('popover')).toBe(false);
@@ -176,6 +176,11 @@ describe('F.3 migration matrix — committed era fixtures → v9', () => {
     expect(entries['hong-lou-meng (1).epub'].bookId).toBe(BOOK_CJK);
     expect(entries['frankenstein.epub'].bookId).toBeUndefined();
     expect(entries['alice.epub'].title).toBe('Alice in Wonderland'); // additive: nothing else touched
+
+    // v10 scope: the finish-date backfill dates only entries that are Read.
+    // None in the shared set is, so no entry gains a `finishedAt` (the
+    // backfill's own cases live in src/app/migrations.finishDates.test.ts).
+    expect(Object.values(entries).some((entry) => 'finishedAt' in entry)).toBe(false);
   });
 
   it('all eras terminate in canonically-equal doc JSON', async () => {
@@ -203,7 +208,7 @@ describe('F.3 migration matrix — committed era fixtures → v9', () => {
       },
     });
     expect(second.status).toBe('noop');
-    expect(second.from).toBe(9);
+    expect(second.from).toBe(10);
     expect(checkpointAgain).not.toHaveBeenCalled(); // no checkpoint on a no-op
     expect(docJson(doc)).toEqual(after);
   });
@@ -231,7 +236,7 @@ describe('F.3 migration matrix — committed era fixtures → v9', () => {
     // v9 ran in both clients concurrently: husks cleared, prune converged.
     expect(docA.getMap(`preferences/${DEVICE_A}`).size).toBe(0);
     expect((docA.getMap('preferences').get(DEVICE_A) as Y.Map<unknown>).has('activeContext')).toBe(false);
-    expect(readDocSchemaVersion(docA)).toBe(9);
+    expect(readDocSchemaVersion(docA)).toBe(10);
   });
 
   it('v1 + v5 clients: staggered-era migrations merge to the same terminal state', async () => {
@@ -366,7 +371,7 @@ describe('coordinator invariants', () => {
     // re-run (after the cause is fixed) picks up from the same version.
     expect(readDocSchemaVersion(doc)).toBe(5);
     const recovery = await migrate(doc);
-    expect(recovery).toMatchObject({ status: 'migrated', from: 5, to: 9 });
+    expect(recovery).toMatchObject({ status: 'migrated', from: 5, to: 10 });
   });
 
   it('a version gap fails loudly (no silent skip)', async () => {
@@ -395,10 +400,11 @@ describe('coordinator invariants', () => {
 
     await migrate(doc);
 
-    // The v5 fixture needs four steps (5→6, 6→7, 7→8, 8→9) → exactly four
-    // transactions, each carrying its transform + bump atomically (dual
-    // bump through v8; meta-only at v9).
+    // The v5 fixture needs five steps (5→6, 6→7, 7→8, 8→9, 9→10) → exactly
+    // five transactions, each carrying its transform + bump atomically
+    // (dual bump through v8; meta-only from v9).
     expect(origins).toEqual([
+      MIGRATION_ORIGIN,
       MIGRATION_ORIGIN,
       MIGRATION_ORIGIN,
       MIGRATION_ORIGIN,
@@ -407,7 +413,7 @@ describe('coordinator invariants', () => {
     expect(popoverGoneWhenBumped).toBe(true);
   });
 
-  it('the v9 step never touches the library map: the dual write is retired, the stamp frozen at 8', async () => {
+  it('the v9 and v10 steps never touch the library map: the dual write is retired, the stamp frozen at 8', async () => {
     const doc = loadDoc(8);
     let libraryEvents = 0;
     doc.getMap('library').observeDeep(() => {
@@ -416,14 +422,14 @@ describe('coordinator invariants', () => {
 
     await migrate(doc);
 
-    // Zero library transactions across the whole v8 → v9 run: the frozen
+    // Zero library transactions across the whole v8 → v10 run: the frozen
     // stamp is untouched residue, not a rewrite — clients that predate the
     // doc-level meta layers keep their poison-pill tripwire (8 > v≤7) and
     // v8-era clients are caught by those meta layers (the F.2 v9 case pins
     // both halves).
     expect(libraryEvents).toBe(0);
     expect(doc.getMap('library').get('__schemaVersion')).toBe(8);
-    expect(doc.getMap('meta').get('schemaVersion')).toBe(9);
+    expect(doc.getMap('meta').get('schemaVersion')).toBe(10);
   });
 
   it('runCrdtMigrations() runs once per tab: repeated calls share the same promise', async () => {
@@ -816,9 +822,10 @@ describe('F.2 two-client quarantine — v8 stack vs migrated v9 doc', () => {
   }
 
   it('the middleware pill stays silent (library frozen at 8); the P4 doc-level meta layers quarantine instead', async () => {
-    // Client A: the current stack migrates the captured v8 doc to v9.
+    // Client A: a v9 stack migrates the captured v8 doc to v9 (the target is
+    // pinned: this pairing is about the v9 bump, whatever is current now).
     const docA = loadDoc(8);
-    await migrate(docA);
+    await migrate(docA, 1, { targetVersion: 9 });
     const v9Update = Y.encodeStateAsUpdate(docA);
 
     // §D5 layer 1 — the pre-apply scratch check: a downloaded v9 blob
@@ -896,6 +903,75 @@ describe('F.2 two-client quarantine — v8 stack vs migrated v9 doc', () => {
 
     // Severing is the subscriber's job; the connection object still detaches
     // cleanly (and in production wireSyncEvents already destroyed it).
+    connection.detach();
+    expect(destroyed).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ─── F.2 (v10): two-client quarantine — v9 stack vs migrated v10 doc ────────
+// Program rule 6 is STANDING: every schema bump ships its own two-client
+// upgrade test. v10 = the reading-list finish date. Like v9 it is a
+// meta-only bump (the library stamp stays frozen at 8), so the per-map
+// middleware pill is blind to it by construction and the doc-level `meta`
+// layers — carried by every build since before v7 — are what lock a v9
+// client out. That lock is the point of the bump: a v9 client rebuilds whole
+// reading-list entries on every page turn and would drop `finishedAt`.
+
+describe('F.2 two-client quarantine — v9 stack vs migrated v10 doc', () => {
+  it('a v9 client is quarantined by the doc-level meta layers before it can rebuild an entry without finishedAt', async () => {
+    // Client A: the current stack, with a finished book in its reading list,
+    // migrates the captured v9 doc to v10.
+    const docA = loadDoc(9);
+    const finished = 1740002000000;
+    const entriesA = docA.getMap('reading-list').get('entries') as Y.Map<Y.Map<unknown>>;
+    docA.transact(() => {
+      entriesA.get('alice.epub')!.set('status', 'read');
+      entriesA.get('alice.epub')!.set('lastUpdated', finished);
+    });
+    const result = await migrate(docA);
+    expect(result).toMatchObject({ status: 'migrated', from: 9, to: 10 });
+    expect(entriesA.get('alice.epub')!.get('finishedAt')).toBe(finished);
+    const v10Update = Y.encodeStateAsUpdate(docA);
+
+    // §D5 layer 1 — the pre-apply scratch check reads the version off a
+    // throwaway doc before any byte reaches the live one.
+    expect(readUpdateSchemaVersion(v10Update)).toBe(10);
+
+    // Client B: a v9-era stack on its own copy of the v9 doc, with the live
+    // `meta` observer attached (ProviderConnection, currentSchemaVersion 9).
+    const docB = loadDoc(9);
+    const docLevelObsolete = vi.fn();
+    const destroyed = vi.fn();
+    const connection = new ProviderConnection({
+      events: getSyncEventBus(),
+      doc: () => docB,
+      currentSchemaVersion: 9,
+      onObsolete: docLevelObsolete,
+      setStatus: () => undefined,
+    });
+    connection.attach(
+      {
+        connect: () => ({ on: () => undefined, off: () => undefined, destroy: destroyed }),
+      } as Pick<SyncBackend, 'connect'> as SyncBackend,
+      'fixture-workspace',
+      { maxWaitTimeMs: 100, maxUpdatesThreshold: 10 },
+    );
+    expect(docLevelObsolete).not.toHaveBeenCalled(); // a v9 doc attaches fine
+
+    // The v10 doc arrives.
+    Y.applyUpdate(docB, v10Update);
+
+    // §D5 layer 2 — the live observer fires synchronously, with the version.
+    expect(docLevelObsolete).toHaveBeenCalledTimes(1);
+    expect(docLevelObsolete).toHaveBeenCalledWith(10);
+
+    // The merge residual: B's local doc carries the finish date and the v10
+    // stamp; the library stamp is still frozen at 8.
+    const entriesB = docB.getMap('reading-list').get('entries') as Y.Map<Y.Map<unknown>>;
+    expect(entriesB.get('alice.epub')!.get('finishedAt')).toBe(finished);
+    expect(docB.getMap('meta').get('schemaVersion')).toBe(10);
+    expect(docB.getMap('library').get('__schemaVersion')).toBe(8);
+
     connection.detach();
     expect(destroyed).toHaveBeenCalledTimes(1);
   });

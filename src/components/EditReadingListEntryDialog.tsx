@@ -48,6 +48,17 @@ export const EditReadingListEntryDialog: React.FC<EditReadingListEntryDialogProp
             status,
             rating,
             lastUpdated: Date.now(),
+            // CHANGING the status to Read is a finish, dated now. An entry
+            // that was already Read keeps what it has — editing its rating
+            // must not date the finish today — or, with nothing recorded,
+            // becomes "finished, date unknown" (0). Taking the mark away
+            // takes the date with it.
+            finishedAt:
+                status !== 'read'
+                    ? undefined
+                    : entry.status === 'read'
+                        ? (entry.finishedAt ?? 0)
+                        : Date.now(),
         };
         onSave(updatedEntry);
         onOpenChange(false);

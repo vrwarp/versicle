@@ -22,17 +22,24 @@ import { useShortcut } from './useShortcut';
 export interface ReaderPageTurnHandlers {
   handlePrev: () => void;
   handleNext: () => void;
+  /**
+   * Reading direction. In a right-to-left book the page progression is
+   * mirrored, so ArrowLeft is "next" — the same way the on-screen edge
+   * buttons (PageTurnRails) already behave.
+   */
+  direction?: 'ltr' | 'rtl';
 }
 
 /** ArrowLeft/ArrowRight page turns — scope 'reader'. */
-export function useReaderPageTurnShortcuts({ handlePrev, handleNext }: ReaderPageTurnHandlers): void {
+export function useReaderPageTurnShortcuts({ handlePrev, handleNext, direction = 'ltr' }: ReaderPageTurnHandlers): void {
+  const isRtl = direction === 'rtl';
   useShortcut({
     id: 'reader.prevPage',
     key: 'ArrowLeft',
     scope: 'reader',
     preventDefault: true,
     descriptionKey: 'shortcuts.reader.prevPage',
-    handler: () => handlePrev(),
+    handler: () => (isRtl ? handleNext() : handlePrev()),
   });
   useShortcut({
     id: 'reader.nextPage',
@@ -40,7 +47,7 @@ export function useReaderPageTurnShortcuts({ handlePrev, handleNext }: ReaderPag
     scope: 'reader',
     preventDefault: true,
     descriptionKey: 'shortcuts.reader.nextPage',
-    handler: () => handleNext(),
+    handler: () => (isRtl ? handlePrev() : handleNext()),
   });
 }
 
@@ -58,6 +65,23 @@ function ttsOwnsKeys(): boolean {
 }
 
 /**
+ * The next queue item in `direction` that playback would actually speak, or
+ * -1. Items content skipping has masked (`isSkipped`: tables, footnotes, …)
+ * are stepped over — jumping straight onto one played exactly what the
+ * setting says to leave out.
+ */
+function nearestSpokenIndex(
+  queue: ReadonlyArray<{ isSkipped?: boolean }>,
+  from: number,
+  direction: 1 | -1,
+): number {
+  for (let i = from + direction; i >= 0 && i < queue.length; i += direction) {
+    if (!queue[i].isSkipped) return i;
+  }
+  return -1;
+}
+
+/**
  * TTS playback keys — scope 'tts-active'. While playing|paused these win
  * the arrows from the reader scope (sentence jumps, not page turns);
  * in every other status the `when()` predicate stands down and the keys
@@ -71,8 +95,9 @@ export function useTtsPlaybackShortcuts({ play, pause, stop, jumpTo }: TtsPlayba
     when: ttsOwnsKeys,
     descriptionKey: 'shortcuts.tts.prevSentence',
     handler: () => {
-      const { currentIndex } = useTTSPlaybackStore.getState();
-      if (currentIndex > 0) jumpTo(currentIndex - 1);
+      const { currentIndex, queue } = useTTSPlaybackStore.getState();
+      const target = nearestSpokenIndex(queue, currentIndex, -1);
+      if (target !== -1) jumpTo(target);
     },
   });
   useShortcut({
@@ -83,7 +108,8 @@ export function useTtsPlaybackShortcuts({ play, pause, stop, jumpTo }: TtsPlayba
     descriptionKey: 'shortcuts.tts.nextSentence',
     handler: () => {
       const { currentIndex, queue } = useTTSPlaybackStore.getState();
-      if (currentIndex < queue.length - 1) jumpTo(currentIndex + 1);
+      const target = nearestSpokenIndex(queue, currentIndex, 1);
+      if (target !== -1) jumpTo(target);
     },
   });
   useShortcut({

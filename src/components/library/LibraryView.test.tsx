@@ -57,7 +57,8 @@ vi.mock('@store/useToastStore', () => ({
 }));
 
 // Import/restore/offload workflows live on the shared controller — mock it.
-const { mockImportFile, mockRestoreBook } = vi.hoisted(() => ({
+const { mockImportFile, mockImportFiles, mockRestoreBook } = vi.hoisted(() => ({
+    mockImportFiles: vi.fn().mockResolvedValue({}),
     mockImportFile: vi.fn().mockResolvedValue({ status: 'imported', bookId: 'x' }),
     mockRestoreBook: vi.fn().mockResolvedValue(undefined),
 }));
@@ -65,7 +66,7 @@ vi.mock('@app/library/useImportController', () => {
     const controller = {
         importFile: mockImportFile,
         replaceFile: vi.fn(),
-        importFiles: vi.fn(),
+        importFiles: mockImportFiles,
         restoreBook: mockRestoreBook,
         removeBook: vi.fn(),
         offloadBook: vi.fn(),
@@ -270,6 +271,67 @@ describe('LibraryView', () => {
         });
     });
 
+    describe('regression: surrounding whitespace in the search query', () => {
+        it('still matches when the query has leading/trailing spaces (mobile autocomplete appends one)', async () => {
+            useBookStore.setState({
+                books: {
+                    '1': { bookId: '1', title: 'The Great Gatsby', author: 'F. Scott Fitzgerald', addedAt: 100, lastInteraction: 100, tags: [], status: 'unread' as const },
+                    '2': { bookId: '2', title: 'Jane Eyre', author: 'Charlotte Brontë', addedAt: 100, lastInteraction: 100, tags: [], status: 'unread' as const }
+                }
+            });
+
+            render(
+                <MemoryRouter>
+                    <LibraryView />
+                </MemoryRouter>
+            );
+
+            fireEvent.change(screen.getByTestId('library-search-input'), { target: { value: '  gatsby ' } });
+
+            await waitFor(() => {
+                const cards = screen.getAllByTestId('book-card');
+                expect(cards).toHaveLength(1);
+                expect(cards[0]).toHaveTextContent('The Great Gatsby');
+            });
+        });
+    });
+
+    describe('regression: dropping several books imports all of them', () => {
+        it('hands every supported file to the batch import, not just the first', async () => {
+            mockImportFile.mockClear();
+            mockImportFiles.mockClear();
+            render(
+                <MemoryRouter>
+                    <LibraryView />
+                </MemoryRouter>
+            );
+            const a = new File(['a'], 'a.epub');
+            const b = new File(['b'], 'b.EPUB');
+            const c = new File(['c'], 'notes.txt');
+
+            fireEvent.drop(screen.getByTestId('library-view'), { dataTransfer: { files: [a, b, c] } });
+
+            await waitFor(() => expect(mockImportFiles).toHaveBeenCalledWith([a, b]));
+            expect(mockImportFile).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('regression: a single dropped ZIP is imported like any other archive', () => {
+        it('goes through the batch import instead of being refused', async () => {
+            mockImportFiles.mockClear();
+            render(
+                <MemoryRouter>
+                    <LibraryView />
+                </MemoryRouter>
+            );
+            const archive = new File(['z'], 'books.zip');
+
+            fireEvent.drop(screen.getByTestId('library-view'), { dataTransfer: { files: [archive] } });
+
+            await waitFor(() => expect(mockImportFiles).toHaveBeenCalledWith([archive]));
+        });
+    });
+
     it('handles drag and drop import', async () => {
         mockImportFile.mockResolvedValue({ status: 'imported', bookId: 'x' });
 
@@ -317,7 +379,7 @@ describe('LibraryView', () => {
 
         await waitFor(() => {
             expect(mockImportFile).not.toHaveBeenCalled();
-            expect(mockShowToast).toHaveBeenCalledWith(expect.stringContaining('Only .epub files'), 'error');
+            expect(mockShowToast).toHaveBeenCalledWith(expect.stringContaining('Only .epub and .zip files'), 'error');
         });
     });
 
@@ -430,6 +492,37 @@ describe('LibraryView', () => {
  * libraryViewStore projection — which reads the same map off-render — so the
  * counter that follows can only be the view's own per-book work.
  */
+describe('regression: the On Device filter hides offloaded books', () => {
+    it('drops a book whose file was offloaded even though its metadata row remains', async () => {
+        const item = (id: string, title: string): UserInventoryItem => ({
+            bookId: id, title, author: 'A', addedAt: 1, lastInteraction: 1, tags: [], status: 'unread' as const,
+        });
+        useBookStore.setState({ books: { kept: item('kept', 'Kept Book'), gone: item('gone', 'Offloaded Book') } });
+        useLibraryStore.setState({
+            staticMetadata: {
+                kept: { id: 'kept', title: 'Kept Book', author: 'A', addedAt: 1 },
+                gone: { id: 'gone', title: 'Offloaded Book', author: 'A', addedAt: 1 },
+            },
+            offloadedBookIds: new Set(['gone']),
+        });
+        usePreferencesStore.setState({ libraryFilterMode: 'downloaded', librarySortOrder: 'title' });
+
+        render(
+            <MemoryRouter>
+                <LibraryView />
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            const cards = screen.getAllByTestId('book-card');
+            expect(cards).toHaveLength(1);
+            expect(cards[0]).toHaveTextContent('Kept Book');
+        });
+        usePreferencesStore.setState({ libraryFilterMode: 'all' });
+        useLibraryStore.setState({ staticMetadata: {}, offloadedBookIds: new Set<string>() });
+    });
+});
+
 describe('regression: does not build book items outside the library context', () => {
     const BOOK_COUNT = 50;
 

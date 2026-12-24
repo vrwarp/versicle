@@ -4,6 +4,7 @@ import {
   isHeavyMediaAsset,
   tableMarkupOf,
   referencesAssetFile,
+  withinChapterTimeLimit,
 } from './offscreen-renderer';
 import ePub from 'epubjs';
 import { snapdom } from '@zumer/snapdom';
@@ -771,5 +772,26 @@ describe('extractContentOffscreen', () => {
       // Same matcher serves stylesheet text.
       expect(referencesAssetFile('td{background-image:url(../i/bg.png)}', 'i/bg.png')).toBe(true);
     });
+  });
+});
+
+describe('regression: a chapter that never renders cannot freeze the import queue', () => {
+  it('rejects, naming the chapter, when display() does not settle in time', async () => {
+    vi.useFakeTimers();
+    try {
+      const never = new Promise<void>(() => {});
+      const outcome = expect(withinChapterTimeLimit(never, 'missing.xhtml', 1000)).rejects.toThrow(
+        /missing\.xhtml.*could not be rendered/,
+      );
+      await vi.advanceTimersByTimeAsync(1001);
+      await outcome;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('passes a prompt result and a real failure straight through', async () => {
+    await expect(withinChapterTimeLimit(Promise.resolve('ok'), 'a.xhtml', 1000)).resolves.toBe('ok');
+    await expect(withinChapterTimeLimit(Promise.reject(new Error('404')), 'a.xhtml', 1000)).rejects.toThrow('404');
   });
 });

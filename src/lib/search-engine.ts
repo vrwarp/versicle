@@ -20,7 +20,8 @@ export function getExcerpt(text: string, index: number, length: number, context 
 
 /**
  * In-memory full-text scan over a book's plain text (one entry per spine
- * section). Matching is a case-insensitive escaped-literal scan against the
+ * section). Matching is a case-insensitive escaped-literal scan (quote- and
+ * whitespace-tolerant, see `literalPattern`) against the
  * ORIGINAL string: an escaped literal cannot backtrack — ReDoS is a hazard of
  * query-derived *patterns*, which this engine never builds — and
  * original-string offsets mean excerpts and `charOffset` stay aligned even
@@ -85,6 +86,25 @@ export class SearchEngine {
     }
 
     /**
+     * The query as an escaped LITERAL — user input is never interpreted as a
+     * pattern — loosened in exactly two typed-vs-typeset ways:
+     *  - a straight or curly quote matches any quote of its kind (books
+     *    typeset `don’t`; keyboards type `don't`);
+     *  - a run of whitespace matches any run of whitespace (a phrase that
+     *    wraps across a line break in the source still matches).
+     * Neither can backtrack: a character class is one character, and `\s+`
+     * is always followed by a non-space literal or the end of the pattern.
+     */
+    private static literalPattern(query: string): string {
+        return query
+            .replace(/\s+/gu, ' ')
+            .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+            .replace(/['\u2018\u2019\u02bc]/g, "['\u2018\u2019\u02bc]")
+            .replace(/["\u201c\u201d]/g, '["\u201c\u201d]')
+            .replace(/ /g, '\\s+');
+    }
+
+    /**
      * Per-occurrence search: every hit carries `charOffset`, `matchLength` and
      * a per-section `occurrence` ordinal so navigation can land on the EXACT
      * match; `truncated` reports when the result cap was hit.
@@ -99,9 +119,7 @@ export class SearchEngine {
         if (!bookStore || !trimmed) return { results: [], truncated: false };
 
         const limit = opts.limit ?? SearchEngine.DEFAULT_LIMIT;
-        // Escaped LITERAL: user input is never interpreted as a pattern.
-        const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const pattern = new RegExp(escaped, 'giu');
+        const pattern = new RegExp(SearchEngine.literalPattern(trimmed), 'giu');
 
         const results: DetailedSearchResult[] = [];
         let truncated = false;

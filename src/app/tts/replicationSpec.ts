@@ -19,6 +19,7 @@ import { useGenAIStore } from '@store/useGenAIStore';
 import { useContentAnalysisStore } from '@store/useContentAnalysisStore';
 import { useBookStore } from '@store/useBookStore';
 import { useReadingStateStore } from '@store/useReadingStateStore';
+import { engineProgress } from './engineProgress';
 import type { EngineStateUpdate, ProgressEngineView } from '@lib/tts/engine/WorkerEngineContext';
 import type { TTSSettingsData, Progress, SectionAnalysis } from '@lib/tts/engine/EngineContext';
 
@@ -284,7 +285,7 @@ const SLICE_BUILDERS: Record<
             return useReadingStateStore.subscribe(() => {
                 const bookId = deps.getCurrentBookId();
                 if (!bookId) return;
-                const progress = toProgressEngineView(useReadingStateStore.getState().getProgress(bookId));
+                const progress = toProgressEngineView(engineProgress(bookId));
                 const view = JSON.stringify(progress);
                 if (last.get(bookId) === view) return;
                 last.set(bookId, view);
@@ -345,7 +346,7 @@ export function createReplicatedSlices(deps: ReplicationDeps): ReplicatedSliceSp
  */
 export function bookSnapshotUpdates(bookId: string): EngineStateUpdate[] {
     const lang = useBookStore.getState().books[bookId]?.language || 'en';
-    const progress = useReadingStateStore.getState().getProgress(bookId);
+    const progress = engineProgress(bookId);
     // This push is the OTHER writer of the worker's bookLanguage cache: record it, or the
     // slice's echo guard keeps comparing against a value the worker no longer holds.
     replicatedBookLanguage.set(bookId, lang);

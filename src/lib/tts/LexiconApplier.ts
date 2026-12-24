@@ -23,14 +23,30 @@ const INITIALISM_PHONETIC_MAP: Record<string, string> = {
     // Future additions mapped here only as specific failures are identified
 };
 
+/** Capitalized words that open a sentence far more often than they are a surname. */
+const SENTENCE_STARTERS = new Set([
+    'The', 'A', 'An', 'He', 'She', 'It', 'We', 'They', 'You', 'I', 'His', 'Her', 'Its', 'Our', 'Their', 'My',
+    'This', 'That', 'These', 'Those', 'There', 'Then', 'When', 'Where', 'What', 'Why', 'How', 'Who',
+    'And', 'But', 'Or', 'So', 'If', 'In', 'On', 'At', 'As', 'For', 'To', 'Of', 'By', 'No', 'Not', 'Now', 'Yet',
+]);
+
 /**
  * Transforms initialisms to prevent prosodic breaks and phonetic errors.
  * Example: "A. W. Tozer" -> "Eigh W Tozer"
  */
 export function processInitialisms(text: string): string {
-    const initialismRegex = /\b([A-Z])\.\s*(?=[A-Z])/g;
+    const initialismRegex = /\b([A-Z])\.\s*(?=([A-Z])(\.|[a-z]*))/g;
 
-    return text.replace(initialismRegex, (_match, letter) => {
+    return text.replace(initialismRegex, (match, letter: string, nextLetter: string, nextRest: string) => {
+        // A capital + period is ALSO how a sentence ends on a one-letter word
+        // ("So did I. He left", "Plan A. The next…"). Unless another initial
+        // follows ("A. W. Tozer"), leave the stop alone when the letter is the
+        // pronoun "I" or the next word is one that starts sentences, not names.
+        const anotherInitialFollows = nextRest === '.';
+        if (!anotherInitialFollows && (letter === 'I' || SENTENCE_STARTERS.has(nextLetter + nextRest))) {
+            return match;
+        }
+
         const replacement = INITIALISM_PHONETIC_MAP[letter];
         if (replacement) {
             // Replace the letter and strip the period, maintaining the trailing space
@@ -66,6 +82,9 @@ interface ApplyLexiconOptions {
     initialisms?: boolean;
 }
 
+/** Id prefix systemLexicon.ts gives every shipped Bible rule. */
+const BIBLE_RULE_ID_PREFIX = 'bible-';
+
 class LexiconApplier {
     // Fast path cache for stable rule arrays (O(1) lookup).
     private compiledRulesCache = new WeakMap<ReadonlyArray<LexiconRule>, CompiledLexiconRule[]>();
@@ -79,7 +98,11 @@ class LexiconApplier {
         let regex: RegExp;
 
         if (effectiveMatchType === 'regex') {
-            regex = new RegExp(normalizedOriginal, 'gi');
+            // System Bible rules match book abbreviations AS WRITTEN (`Is 42`,
+            // `Am 3`): case-insensitively they also rewrote ordinary prose —
+            // "the answer is 42" → "Isaiah 42", "I am 30" → "Amos 30",
+            // "pp. 475" → "Philippians 475". User regex rules keep `i`.
+            regex = new RegExp(normalizedOriginal, rule.id?.startsWith(BIBLE_RULE_ID_PREFIX) ? 'g' : 'gi');
         } else {
             const escapedOriginal = normalizedOriginal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             const startIsWord = /^\w/.test(normalizedOriginal);

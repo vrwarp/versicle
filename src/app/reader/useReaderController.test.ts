@@ -209,3 +209,54 @@ describe('regression: missing-file redirect and empty-queue Play from here feedb
     expect(block).toContain("'Preparing audio for this chapter — try again in a moment.'");
   });
 });
+
+describe('regression: a consumed ?cfi= deep link does not pin the reader on reload', () => {
+  it('drops the cfi param (replace, not push) once a relocation has been recorded', () => {
+    const recorded = CONTROLLER.indexOf('if (recorded === false) return;');
+    expect(recorded, 'onLocationChange was restructured — update this gate').toBeGreaterThan(-1);
+    const afterRecord = CONTROLLER.slice(recorded, CONTROLLER.indexOf('setCurrentSection(title, sectionId, anchor);', recorded));
+    expect(afterRecord).toContain('clearCfiDeepLinkRef.current()');
+
+    const clear = CONTROLLER.slice(CONTROLLER.indexOf('clearCfiDeepLinkRef.current = () => {'));
+    const body = clear.slice(0, clear.indexOf('};'));
+    expect(body).toContain("next.delete('cfi')");
+    expect(body).toMatch(/navigate\(\{ search: next\.toString\(\) \}, \{ replace: true \}\)/);
+  });
+});
+
+describe('regression: Play from here works when audio is on another chapter', () => {
+  it('loads the displayed chapter and jumps once its queue arrives, instead of doing nothing', () => {
+    const start = CONTROLLER.indexOf('const handlePlayFromSelection = useCallback(');
+    const block = CONTROLLER.slice(start, CONTROLLER.indexOf('const commands = useMemo<ReaderCommands>(', start));
+    const fallback = block.slice(block.indexOf('if (bestIndex !== -1) {'));
+    expect(fallback).toContain('useTTSPlaybackStore.subscribe(');
+    expect(fallback).toContain('audio.loadSectionBySectionId(currentSectionId, false');
+    // The displayed section comes from the reader, not the UI store the audio
+    // engine also writes as it auto-advances.
+    expect(fallback).toContain('currentEngine.resolveSection(shown.sectionHref)');
+    expect(fallback).toContain('indexForSelection(state.queue)');
+    // The wait is bounded: the subscription is always torn down.
+    expect(fallback).toContain('setTimeout(stopWaiting, PLAY_FROM_HERE_QUEUE_WAIT_MS)');
+  });
+});
+
+describe('regression: external links in a book open from the app', () => {
+  it('recognizes http(s) links, including from a child of the anchor', async () => {
+    const { externalLinkHref } = await import('./useReaderController');
+    document.body.innerHTML =
+      '<a id="ext" href="https://www.gutenberg.org/"><i id="inner">Gutenberg</i></a>' +
+      '<a id="internal" href="chapter2.xhtml#x">next</a><p id="plain">text</p>';
+    expect(externalLinkHref(document.getElementById('inner'))).toBe('https://www.gutenberg.org/');
+    expect(externalLinkHref(document.getElementById('ext'))).toBe('https://www.gutenberg.org/');
+    expect(externalLinkHref(document.getElementById('internal'))).toBeNull();
+    expect(externalLinkHref(document.getElementById('plain'))).toBeNull();
+    expect(externalLinkHref(null)).toBeNull();
+  });
+
+  it('is wired into the reader click handler before the tap-away dismissal', () => {
+    const start = CONTROLLER.indexOf('onClick: (e: MouseEvent) => {');
+    const block = CONTROLLER.slice(start, CONTROLLER.indexOf('onError:', start));
+    expect(block).toContain("window.open(externalHref, '_blank', 'noopener,noreferrer')");
+    expect(block.indexOf('window.open(')).toBeLessThan(block.indexOf('OUTSIDE_TAP'));
+  });
+});

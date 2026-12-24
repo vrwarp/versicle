@@ -29,7 +29,7 @@
  * `reprocessBookContent({ verifyDerived })`); a failed re-extract degrades
  * to current behavior, never worse.
  */
-import { TTS_EXTRACTION_VERSION } from '@lib/ingestion/sentence-extraction';
+import { TTS_EXTRACTION_VERSION } from '@lib/ingestion/extraction-version';
 import { createLogger } from '@lib/logger';
 import type { CacheTtsPreparationRow } from '@data/rows/cache';
 import type { ChapterMapping } from './import/extract';

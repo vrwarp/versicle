@@ -328,6 +328,167 @@ describe('SyncOrchestrator — auth state changes', () => {
     );
   });
 
+  describe('regression: a saved library is only used by the account it belongs to', () => {
+    /** Harness whose sync state also remembers the library's owner. */
+    const withOwner = (owner: string | null) => {
+      let stored = owner;
+      const h = build({
+        backend: { listWorkspaces: async () => [] },
+        deps: {},
+      });
+      // The harness builds syncState inline; widen it through the orchestrator's deps.
+      const deps = (h.orchestrator as unknown as { deps: SyncOrchestratorDeps }).deps;
+      deps.syncState.getActiveWorkspaceOwner = () => stored;
+      deps.syncState.setActiveWorkspaceOwner = (uid) => {
+        stored = uid;
+      };
+      return { h, owner: () => stored };
+    };
+
+    it('drops the tie and connects NOTHING when a different account signs in', async () => {
+      const { h, owner } = withOwner('uid-first');
+
+      await h.signIn(user('uid-second'));
+
+      expect(h.orchestrator.getActiveWorkspaceId()).toBeNull();
+      expect(owner()).not.toBe('uid-first');
+      expect(h.calls.some((c) => c.startsWith('connect:'))).toBe(false);
+      // Not even auto-provisioned: this device still holds the FIRST account's library.
+      expect(h.calls).not.toContain('createWorkspace:My Library');
+      expect(h.events).toContainEqual({ type: 'account-changed' });
+      expect(h.orchestrator.getStatus()).toBe('disconnected');
+    });
+
+    it('still creates nothing on the NEXT start or a repeated sign-in report (the account has no library)', async () => {
+      const { h } = withOwner('uid-first');
+      await h.signIn(user('uid-second'));
+      h.events.length = 0;
+
+      // What the next app start looks like: no library id, same second account.
+      await h.signIn(user('uid-second'));
+      await h.signIn(user('uid-second'));
+
+      expect(h.calls).not.toContain('createWorkspace:My Library');
+      expect(h.calls.some((c) => c.startsWith('connect:'))).toBe(false);
+      expect(h.orchestrator.getActiveWorkspaceId()).toBeNull();
+      expect(h.events).toContainEqual({ type: 'account-changed' });
+    });
+
+    it('lets the user create a library for the new account themselves, and then syncs normally', async () => {
+      const { h, owner } = withOwner('uid-first');
+      await h.signIn(user('uid-second'));
+
+      await h.orchestrator.createWorkspace('Second account library');
+
+      expect(h.calls).toContain('createWorkspace:Second account library');
+      expect(owner()).toBe('uid-second');
+    });
+
+    describe('regression: going back to the first account resumes its library', () => {
+      it('reconnects to the same library by a normal (merging) connect, with no switch', async () => {
+        const { h, owner } = withOwner('uid-first');
+        await h.signIn(user('uid-second'));
+        expect(h.orchestrator.getActiveWorkspaceId()).toBeNull();
+
+        await h.signIn(user('uid-first'));
+
+        expect(h.orchestrator.getActiveWorkspaceId()).toBe('ws_1');
+        expect(owner()).toBe('uid-first');
+        expect(h.calls).toContain('connect:ws_1');
+        expect(h.calls.some((c) => c.startsWith('switch'))).toBe(false);
+        expect(h.calls).not.toContain('createWorkspace:My Library');
+      });
+
+      it('never hands the parked library to a third account', async () => {
+        const { h } = withOwner('uid-first');
+        await h.signIn(user('uid-second'));
+        await h.signIn(user('uid-third'));
+
+        expect(h.orchestrator.getActiveWorkspaceId()).toBeNull();
+        expect(h.calls.some((c) => c.startsWith('connect:'))).toBe(false);
+      });
+
+      it('says why sync is paused when the other account HAS libraries to choose from', async () => {
+        const { h } = withOwner('uid-first');
+        await h.signIn(user('uid-second'));
+        h.backend.listWorkspaces = async () => [
+          { workspaceId: 'ws_b', name: 'B', createdAt: 1, schemaVersion: 1 },
+        ];
+        h.events.length = 0;
+
+        await h.signIn(user('uid-second'));
+
+        expect(h.events).toContainEqual({ type: 'account-changed' });
+        expect(h.orchestrator.getActiveWorkspaceId()).toBeNull();
+      });
+    });
+
+    it('connects as usual for the same account', async () => {
+      const { h } = withOwner('uid-1');
+
+      await h.signIn(user('uid-1'));
+
+      expect(h.calls).toContain('connect:ws_1');
+      expect(h.events).not.toContainEqual({ type: 'account-changed' });
+    });
+
+    it('adopts a tie saved before owners were recorded', async () => {
+      const { h, owner } = withOwner(null);
+
+      await h.signIn(user('uid-1'));
+
+      expect(h.calls).toContain('connect:ws_1');
+      expect(owner()).toBe('uid-1');
+    });
+  });
+
+  describe('regression: sign-in never starts a second library by mistake', () => {
+    it('does NOT provision when the library list cannot be read from the server', async () => {
+      const asked: unknown[] = [];
+      const h = build({
+        activeWorkspaceId: null,
+        backend: {
+          listWorkspaces: async (opts?: { authoritative?: boolean }) => {
+            asked.push(opts);
+            // What a slow or offline connection used to look like: an
+            // empty list. An authoritative read rejects instead.
+            if (opts?.authoritative) throw new Error('unavailable');
+            return [];
+          },
+        },
+      });
+
+      await h.signIn();
+
+      expect(asked).toEqual([{ authoritative: true }]);
+      expect(h.calls).not.toContain('createWorkspace:My Library');
+      expect(h.orchestrator.getActiveWorkspaceId()).toBeNull();
+      expect(h.orchestrator.getStatus()).toBe('disconnected');
+    });
+
+    it('provisions ONE library when the same sign-in is reported twice', async () => {
+      const pending: Array<(value: never[]) => void> = [];
+      const h = build({
+        activeWorkspaceId: null,
+        backend: {
+          listWorkspaces: () =>
+            new Promise<never[]>((resolve) => {
+              pending.push(resolve);
+            }),
+        },
+      });
+
+      // Both reports land while the first list read is still in flight.
+      await Promise.all([h.signIn(), h.signIn()]);
+      expect(pending).toHaveLength(1); // the second pass stood down
+      pending.forEach((resolve) => resolve([]));
+      await vi.waitFor(() => expect(h.calls).toContain('createWorkspace:My Library'));
+      await new Promise((r) => setTimeout(r, 0));
+
+      expect(h.calls.filter((c) => c === 'createWorkspace:My Library')).toHaveLength(1);
+    });
+  });
+
   it('HALTS for user selection when several remote workspaces exist', async () => {
     const h = build({
       activeWorkspaceId: null,

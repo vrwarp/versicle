@@ -91,6 +91,7 @@ describe('characterization: mock-path workspace lifecycle (P4 entry gate)', () =
     MockFireProvider.setSyncDelay(1);
     MockFireProvider.clearMockStorage();
     localStorage.removeItem(WORKSPACES_KEY);
+    localStorage.removeItem('versicle-active-workspace-owner');
     MigrationStateService.clear();
 
     stopSyncForWipe();
@@ -119,6 +120,7 @@ describe('characterization: mock-path workspace lifecycle (P4 entry gate)', () =
     MigrationStateService.clear();
     MockFireProvider.clearMockStorage();
     localStorage.removeItem(WORKSPACES_KEY);
+    localStorage.removeItem('versicle-active-workspace-owner');
     delete window.__VERSICLE_MOCK_FIRESTORE__;
     delete window.__VERSICLE_MOCK_USER_ID__;
     delete window.__VERSICLE_FIRESTORE_DEBOUNCE_MS__;

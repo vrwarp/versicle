@@ -41,6 +41,21 @@ describe('Bible Lexicon Rules', () => {
         expect(result).toBe(text);
     });
 
+    describe('regression: ordinary lowercase words before a number are not Bible books', () => {
+        it.each([
+            'The answer is 42.',
+            'I am 30 years old.',
+            'See pp. 475 for more.',
+            'There were so 5 of them, and he 3 times refused the job 2 days running.',
+        ])('%s', (text) => {
+            expect(lexiconApplier.applyLexicon(text, rules)).toBe(text);
+        });
+
+        it('still expands real, capitalized references', () => {
+            expect(lexiconApplier.applyLexicon('See Is 42 and Am. 3', rules)).toBe('See Isaiah 42 and Amos 3');
+        });
+    });
+
     it('does not affect times like 1 a.m.', () => {
         const text = "It was 1 a.m.";
         const result = lexiconApplier.applyLexicon(text, rules);

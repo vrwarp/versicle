@@ -15,24 +15,7 @@ const logger = createLogger('TTS-Utils');
 // the extractor); re-exported for ingestion-side callers.
 export type { SentenceNode, ExtractionResult };
 
-/**
- * Version of the sentence-extraction algorithm, stamped onto newly written
- * `cache_tts_preparation` rows (`CacheTtsPreparation.extractionVersion`).
- *
- * v3 ("raw at rest"): rows store UNREFINED sentences — no ingest-time
- * refineSegments pass bakes the import-time abbreviation/starter settings into
- * persisted rows. Playback always refines against the CURRENT settings
- * (SectionQueueBuilder), so v1/v2 rows keep working — they were simply refined
- * once more than necessary. Old rows are retained until the re-ingestion wave
- * (`src/domains/library/reingest.ts`) replaces them.
- *
- * v2: segmentation offsets are computed against the RAW text (NFKD applies only
- * to the outbound sentence text), so Range/CFI positions are correct for
- * non-ASCII books. Rows without a version (implicit v1) were segmented against
- * NFKD-normalized text and may carry drifted CFIs wherever decomposable
- * characters (é, ﬁ, …) precede a sentence start.
- */
-export const TTS_EXTRACTION_VERSION = 3;
+export { TTS_EXTRACTION_VERSION } from './extraction-version';
 
 // Font-size ratio below which an inline element is treated as superscript/subscript.
 // Used as a fixed diagnostic threshold — not a tuning target.
@@ -314,6 +297,81 @@ function isRaised(el: Element, doc: Document): boolean {
     }
 }
 
+/** The element is, contains or sits inside a link, or is marked as a note reference. */
+function isNoteReference(el: Element): boolean {
+    if (el.tagName.toUpperCase() === 'A' || el.querySelector('a') || el.closest('a')) return true;
+    const marked = (node: Element) =>
+        node.getAttribute('epub:type') === 'noteref' || node.getAttribute('role') === 'doc-noteref';
+    return marked(el) || Array.from(el.children).some(marked);
+}
+
+/** Units a raised number commonly follows: m², cm³, km², ft², s⁻¹ … */
+const UNIT_BEFORE_EXPONENT_RE = /(?:^|[\s\d(/·×*])(?:[mcdkµn]?m|km|ft|in|yd|mi|s|g|kg|[mk]?[lL]|[kM]?[WVAJN]|Hz|Pa)$/;
+
+/** True when the text right before `el` ends in a digit, or in a unit that itself follows a number. */
+function followsDigitOrUnit(el: Element): boolean {
+    const previous = el.previousSibling;
+    if (!previous || previous.nodeType !== 3) return false;
+    const before = previous.textContent ?? '';
+    if (before === '' || /\s$/.test(before)) return false;
+    if (/\d$/.test(before)) return true;
+    return UNIT_BEFORE_EXPONENT_RE.test(before) && /\d[\s\u00a0]?[^\s\d]*$/.test(before.slice(-12));
+}
+
+/** A raised number that can be an exponent: "6", "-6", "−12". */
+const EXPONENT_TEXT_RE = /^[-−–+]?\d{1,3}$/;
+
+/**
+ * The exponent a raised element writes, or null when it is not one.
+ *
+ * A raised number is a POWER when it directly follows a number ("10⁶",
+ * "5 × 10³") or a unit after a number ("40 m²") and is not a link or marked
+ * as a note. One exception: a raised number after a YEAR ("born in 1776¹²")
+ * is a note marker — four digits standing alone, 1000–2999.
+ */
+function exponentOf(el: Element): string | null {
+    const text = (el.textContent ?? '').trim();
+    if (!EXPONENT_TEXT_RE.test(text)) return null;
+    if (isNoteReference(el) || !followsDigitOrUnit(el)) return null;
+    const before = el.previousSibling?.textContent ?? '';
+    const base = /(?:^|[^\d.,])(\d+)$/.exec(before);
+    if (base && base[1].length === 4 && Number(base[1]) >= 1000 && Number(base[1]) <= 2999) return null;
+    return text.replace(/[−–]/, '-').replace(/^\+/, '');
+}
+
+/**
+ * How a power is SAID, appended to its base ("10" + " to the 6"). Printed, an
+ * exponent is only raised digits; handed to a voice as they stand they join
+ * the base — "10⁷⁷" was read "one thousand seventy-seven".
+ */
+function spokenExponent(exponent: string, locale: string | undefined): string {
+    const negative = exponent.startsWith('-');
+    const n = negative ? exponent.slice(1) : exponent;
+    const lang = (locale ?? 'en').toLowerCase().split(/[-_]/)[0];
+    switch (lang) {
+        case 'zh':
+            if (!negative && n === '2') return '的平方';
+            if (!negative && n === '3') return '的立方';
+            return `的${negative ? '负' : ''}${n}次方`;
+        case 'ja':
+            return `の${negative ? 'マイナス' : ''}${n}乗`;
+        case 'es':
+        case 'pt':
+            return ` elevado a ${negative ? 'menos ' : ''}${n}`;
+        case 'fr':
+            return ` puissance ${negative ? 'moins ' : ''}${n}`;
+        case 'de':
+            return ` hoch ${negative ? 'minus ' : ''}${n}`;
+        case 'en':
+            if (!negative && n === '2') return ' squared';
+            if (!negative && n === '3') return ' cubed';
+            return ` to the ${negative ? 'minus ' : ''}${n}`;
+        default:
+            // No wording for this language: at least keep base and exponent apart.
+            return ` ^ ${exponent}`;
+    }
+}
+
 /**
  * Classifies an inline element as a citation marker and captures its metadata.
  * Handles <sup>, <sub>, <a> with note-link semantics, and CSS superscripts.
@@ -337,6 +395,14 @@ function detectCitationMarkerElement(
 
     const isNumeric = /\d/.test(text);
 
+    // LOWERED text is never a note marker: a subscript is part of what the
+    // sentence says (H₂O, x₁). Dropping it read "H2O" as "HO".
+    if (tagName === 'SUB') return NO_CITATION;
+
+    // A RAISED number is a note marker — unless it is an exponent (see
+    // exponentOf). Dropping those read "10⁶ cells" as "10 cells".
+    if (exponentOf(el) !== null) return NO_CITATION;
+
     // The link may be the element itself, inside it, or around it.
     const anchor = tagName === 'A' ? el : el.querySelector('a[href]') ?? el.closest('a[href]');
     const href = anchor?.getAttribute('href') || '';
@@ -346,7 +412,7 @@ function detectCitationMarkerElement(
 
     if (!isPlainLabel && !isDeclaredNote && !linksToSameLabel(href, text, el, lookup)) return NO_CITATION;
 
-    let isSuper = tagName === 'SUP' || tagName === 'SUB';
+    let isSuper = tagName === 'SUP';
     let fontSizeRatio: number | undefined;
 
     if (!isSuper) {
@@ -366,7 +432,8 @@ function detectCitationMarkerElement(
             try {
                 const style = win.getComputedStyle(el);
                 const va = style.verticalAlign;
-                if (va === 'super' || va === 'sub') {
+                if (va === 'sub') return NO_CITATION; // lowered: part of the text (see SUB above)
+                if (va === 'super') {
                     isSuper = true;
                 } else if (el.parentElement) {
                     const parentStyle = win.getComputedStyle(el.parentElement);
@@ -406,7 +473,7 @@ function detectCitationMarkerElement(
         marker: {
             cfi,
             markerText: text,
-            super: tagName === 'SUP' || tagName === 'SUB' || isSuper,
+            super: tagName === 'SUP' || isSuper,
             numeric: isNumeric,
             glued: !!glued,
             leading: isLeadingInBlock(el),
@@ -437,6 +504,10 @@ const BLOCK_TAGS = new Set([
 const IGNORED_TAGS = new Set([
     'SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'IMG', 'VIDEO', 'AUDIO', 'IFRAME',
     'OBJECT', 'TITLE', 'META', 'LINK', 'BASE', 'HEAD',
+    // Ruby annotations: the reading printed OVER the characters (pinyin,
+    // furigana) and its fallback parentheses. Spoken, "漢字" came out as
+    // "漢hàn字zì" — every word read twice.
+    'RT', 'RP',
 ]);
 
 /** Cooperative-yield seam for {@link extractSentencesFromNodeAsync}. */
@@ -478,11 +549,19 @@ function createExtractionRun(
 
     let textBuffer = '';
     let textNodes: { node: Node, length: number }[] = [];
+    /**
+     * Exponents in the buffer: [start, end) is the raised digits as PRINTED,
+     * `spoken` what to say in their place. Only the sentence TEXT changes —
+     * ranges and CFIs are still measured against the printed text, so
+     * highlighting and "play from here" land where they did.
+     */
+    let exponents: { start: number; end: number; spoken: string }[] = [];
 
     const flushBuffer = () => {
         if (!textBuffer.trim()) {
             textBuffer = '';
             textNodes = [];
+            exponents = [];
             return;
         }
 
@@ -521,6 +600,14 @@ function createExtractionRun(
 
         for (const segment of segments) {
             let processedText = segment.text;
+
+            // Say exponents as powers (last first, so earlier offsets hold).
+            for (let i = exponents.length - 1; i >= 0; i--) {
+                const { start: from, end: to, spoken } = exponents[i];
+                if (from < segment.index || to > segment.index + segment.length) continue;
+                processedText =
+                    processedText.slice(0, from - segment.index) + spoken + processedText.slice(to - segment.index);
+            }
 
             if (sanitizationEnabled) {
                 processedText = Sanitizer.sanitize(processedText);
@@ -568,6 +655,7 @@ function createExtractionRun(
 
         textBuffer = '';
         textNodes = [];
+        exponents = [];
     };
 
     function* traverse(node: Node): Generator<void, void, void> {
@@ -587,6 +675,17 @@ function createExtractionRun(
                 if (isCitation) {
                     if (marker) citationMarkers.push(marker);
                     return; // suppress from spoken text
+                }
+            }
+
+            // A raised exponent: buffered as printed, spoken as a power.
+            if (tagName === 'SUP') {
+                const exponent = exponentOf(el);
+                if (exponent !== null) {
+                    const start = textBuffer.length;
+                    for (const child of node.childNodes) yield* traverse(child);
+                    exponents.push({ start, end: textBuffer.length, spoken: spokenExponent(exponent, options.locale) });
+                    return;
                 }
             }
 

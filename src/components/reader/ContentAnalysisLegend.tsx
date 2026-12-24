@@ -353,6 +353,10 @@ export const ContentAnalysisLegend: React.FC<ContentAnalysisLegendProps> = ({ en
                                                     alt="Table snapshot"
                                                     className="w-full h-full object-cover"
                                                 />
+                                                {/* Hover-only on purpose, touch included: this overlay
+                                                    covers the WHOLE snapshot, so showing it wherever
+                                                    hover is unavailable would hide every picture. It
+                                                    stays tappable while transparent. */}
                                                 <button
                                                     onClick={() => jumpToTable(img.cfi)}
                                                     className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center text-white font-bold transition-opacity"

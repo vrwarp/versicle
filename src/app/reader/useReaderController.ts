@@ -50,10 +50,24 @@ import { createSearchNavigator, type SearchNavigator } from '@app/reader/searchN
 import { ColdOpenResumeGuard } from '@app/reader/coldOpenResumeGuard';
 import { isYjsSyncSettled, flushYjsPersistence } from '@store/yjs-provider';
 import { getActiveReaderEngine } from '@domains/reader/engine/activeEngineRegistry';
+import { arrivedByJump, markNavigationJump } from '@domains/reader/session/navigationIntent';
 import { CURRENT_BOOK_VERSION } from '@lib/constants';
 import { createLogger } from '@lib/logger';
 
 const logger = createLogger('ReaderController');
+
+/**
+ * The http(s) URL of the link a click landed on, or null. Duck-typed: the
+ * target lives in the book iframe's realm, so `instanceof Element` is false.
+ */
+export function externalLinkHref(target: EventTarget | null): string | null {
+  const element = target as { closest?: (selector: string) => Element | null } | null;
+  const href = element?.closest?.('a[href]')?.getAttribute('href') ?? '';
+  return /^https?:\/\//i.test(href) ? href : null;
+}
+
+/** How long "Play from here" waits for the displayed chapter's queue to load. */
+const PLAY_FROM_HERE_QUEUE_WAIT_MS = 5000;
 
 const DEFAULT_CUSTOM_THEME = { bg: '#ffffff', fg: '#000000' };
 
@@ -345,6 +359,17 @@ export function useReaderController(
     depsRef.current = deps;
   }, [deps]);
 
+  // Drops a consumed `?cfi=` deep link from the URL (see onLocationChange).
+  const clearCfiDeepLinkRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    clearCfiDeepLinkRef.current = () => {
+      if (!searchParams.has('cfi')) return;
+      const next = new URLSearchParams(searchParams);
+      next.delete('cfi');
+      navigate({ search: next.toString() }, { replace: true });
+    };
+  }, [searchParams, navigate]);
+
   // --- Setup useEpubReader Hook ---
   const readerOptions = useMemo<EpubReaderOptions>(() => ({
     viewMode: readerViewMode,
@@ -390,8 +415,18 @@ export function useReaderController(
         title,
         viewMode: readerViewMode,
         at: Date.now(),
+        // (Audio carrying the page along cancels the mark itself — see
+        // ReaderTTSController — so a contents jump made WHILE audio plays
+        // is still a jump.)
+        byJump: arrivedByJump(),
       });
       if (recorded === false) return;
+
+      // The position is now recorded, so a `?cfi=` deep link (opening a
+      // note from the Notes page) has done its job. Left in the URL it
+      // outranks saved progress on every reload, snapping the reader back
+      // to the note however far they have read since.
+      clearCfiDeepLinkRef.current();
 
       setCurrentSection(title, sectionId, anchor);
     },
@@ -439,6 +474,22 @@ export function useReaderController(
       // Indexing is deferred until search is opened
     },
     onClick: (e: MouseEvent) => {
+      // A tap on a link in the book is a jump (to another chapter, or to an
+      // endnote at the end of this one); epub.js follows it without going
+      // through the engine's display().
+      if ((e.target as { closest?: (s: string) => Element | null } | null)?.closest?.('a[href]')) {
+        markNavigationJump();
+      }
+      // External links. epub.js gives them target="_blank", which the book
+      // iframe's sandbox (no allow-popups, deliberately) drops — so tapping
+      // an https link did nothing. Open it from the app instead, leaving the
+      // sandbox as strict as it was.
+      const externalHref = externalLinkHref(e.target);
+      if (externalHref) {
+        e.preventDefault();
+        window.open(externalHref, '_blank', 'noopener,noreferrer');
+        return;
+      }
       const selection = e.view?.getSelection();
       if (!selection || selection.isCollapsed) {
         useReaderUIStore.getState().dispatchCompass({ type: 'OUTSIDE_TAP' });
@@ -670,12 +721,14 @@ export function useReaderController(
       store: {
         getCurrentCfi: () =>
           useReadingStateStore.getState().getProgress(bookId)?.currentCfi,
+        getCurrentPercentage: () =>
+          useReadingStateStore.getState().getProgress(bookId)?.percentage,
         // Both writers are choked while the cold-open guard has the store
         // quarantined: nothing may commit over a position that may still be
         // loading — including flushSync's unmount drain and final segment.
-        updateReadingSession: (id, cfi, pct, updates) => {
+        updateReadingSession: (id, cfi, pct, updates, arrival) => {
           if (coldOpenGuard.writesBlocked) return;
-          useReadingStateStore.getState().updateReadingSession(id, cfi, pct, updates);
+          useReadingStateStore.getState().updateReadingSession(id, cfi, pct, updates, arrival);
         },
         addCompletedRange: (id, range, type, label) => {
           if (coldOpenGuard.writesBlocked) return;
@@ -809,15 +862,18 @@ export function useReaderController(
       return;
     }
 
-    try {
+    // Index of the queue item the selection starts in, or -1 when no item
+    // of `items` resolves in the rendered section (the queue is another
+    // chapter's).
+    const indexForSelection = (items: typeof queue): number => {
       // Get range for selection (sync, rendered-content range — the
       // queue covers the displayed section)
       const selectionRange = currentEngine.getRenderedRange(cfiRange);
-      if (!selectionRange) return;
+      if (!selectionRange) return -1;
 
       let bestIndex = -1;
-      for (let i = 0; i < queue.length; i++) {
-        const item = queue[i];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
         if (!item.cfi) continue;
 
         // Get range for item
@@ -835,10 +891,46 @@ export function useReaderController(
           break;
         }
       }
+      return bestIndex;
+    };
 
+    try {
+      const bestIndex = indexForSelection(queue);
       if (bestIndex !== -1) {
         audio.jumpTo(bestIndex);
+        return;
       }
+
+      // Audio is live on ANOTHER chapter (the idle sync in useTTS only
+      // follows the page while nothing is playing), so nothing matched and
+      // the command used to do nothing at all. Bring the displayed chapter's
+      // queue in, then jump once it has replicated into the store.
+      // The section ON SCREEN, asked of the reader itself: the UI store's
+      // currentSectionId is also written by the audio engine as it advances
+      // on its own, so after an auto-advance it names the chapter being read
+      // aloud, not the one the selection is in.
+      const shown = currentEngine.currentLocation();
+      const shownSection = shown ? currentEngine.resolveSection(shown.sectionHref) : null;
+      const currentSectionId = shownSection?.href ?? useReaderUIStore.getState().currentSectionId;
+      const currentSectionTitle = shownSection?.label;
+      if (!currentSectionId) return;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const unsubscribe = useTTSPlaybackStore.subscribe((state) => {
+        if (state.queue === queue || state.queue.length === 0) return;
+        stopWaiting();
+        try {
+          const index = indexForSelection(state.queue);
+          if (index !== -1) audio.jumpTo(index);
+        } catch (e) {
+          logger.error('Error matching CFI for playback', e);
+        }
+      });
+      const stopWaiting = () => {
+        unsubscribe();
+        if (timer !== null) clearTimeout(timer);
+      };
+      timer = setTimeout(stopWaiting, PLAY_FROM_HERE_QUEUE_WAIT_MS);
+      audio.loadSectionBySectionId(currentSectionId, false, currentSectionTitle || undefined);
     } catch (e) {
       logger.error('Error matching CFI for playback', e);
     }

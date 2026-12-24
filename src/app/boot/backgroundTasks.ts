@@ -18,7 +18,7 @@ import { audioCache } from '@data/repos/audioCache';
 import { embeddingsRepo } from '@data/repos/embeddings';
 import { bookContent } from '@data/repos/bookContent';
 import { contentKey, CURRENT_QUANT } from '@domains/search';
-import { TTS_EXTRACTION_VERSION } from '@lib/ingestion/sentence-extraction';
+import { TTS_EXTRACTION_VERSION } from '@lib/ingestion/extraction-version';
 import { peekSyncOrchestrator } from '@app/sync/createSync';
 import { useGenAIStore } from '@store/useGenAIStore';
 import { useReadingStateStore, getMostRecentProgress } from '@store/useReadingStateStore';

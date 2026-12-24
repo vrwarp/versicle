@@ -97,7 +97,7 @@ describe('runReingestWave', () => {
             ['v1-ascii', 1], // implicit v1, NFKD-invariant → restamp fast path
             ['v1-drifted', 1], // v1 with decomposable chars → reingest
             ['v2-book', 2], // raw-at-rest convergence → reingest
-            ['v3-book', 3], // current → untouched
+            ['v3-book', TTS_EXTRACTION_VERSION], // current → untouched
           ]),
       ),
       listRows: vi.fn(async (bookId: string) =>
@@ -152,7 +152,7 @@ describe('runReingestWave', () => {
         versions.set(bookId, version);
       }),
       reingest: vi.fn(async (bookId: string) => {
-        versions.set(bookId, 3);
+        versions.set(bookId, TTS_EXTRACTION_VERSION);
       }),
     });
 
@@ -231,7 +231,7 @@ describe('runReingestWave', () => {
   it('a wave that did nothing at all logs nothing', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     info.mockClear();
-    const deps = makeDeps({ listVersions: vi.fn(async () => new Map([['v3', 3]])) });
+    const deps = makeDeps({ listVersions: vi.fn(async () => new Map([['v3', TTS_EXTRACTION_VERSION]])) });
 
     const report = await runReingestWave(deps);
 

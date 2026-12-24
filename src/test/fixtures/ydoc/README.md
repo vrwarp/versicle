@@ -1,4 +1,4 @@
-# Captured Y.Doc fixtures (schema eras v1 / v2 / v4 / v5 / v6 / v7)
+# Captured Y.Doc fixtures (schema eras v1 / v2 / v4 / v5 / v6 / v7 / v8 / v9)
 
 Committed binary Y.Doc snapshots of the **historical CRDT formats** Versicle
 clients have written, one per schema era that matters
@@ -16,6 +16,8 @@ all run against these bytes.
 | `v5.update.bin` | v5 | v4 + `fontProfiles` (the v4→v5 backfill applied); still carries `popover` |
 | `v6.update.bin` | v6 | Terminal v6 shape: `meta` map present, preferences folded WITH the legacy per-device husks (copy-without-clear), `popover` deleted; vocabulary carries TRADITIONAL keys incl. the 紅/红 duplicate pair — the v7 canonicalization input |
 | `v7.update.bin` | v7 | Terminal v7 shape: v6 with the vocabulary CANONICALIZED (simplified keys, duplicate pair min-merged); reading-list entries carry NO `bookId` — the v8 linker input |
+| `v8.update.bin` | v8 | Terminal v8 shape: v7 with the reading-list matches LINKED (`bookId`); legacy preference husks still populated and `activeContext` still present — the v9 cleanup input |
+| `v9.update.bin` | v9 | Terminal v9 shape: v8 after the cleanup — husks EMPTY, `activeContext` pruned, `meta` alone carrying the version (library stamp frozen at 8); no reading-list entry Read or carrying `finishedAt` — the v10 finish-date backfill input |
 
 Every era shares one reading-list entry set (exact-filename match, fuzzy
 title+author match, orphan), none carrying `bookId`: the FK is born at the

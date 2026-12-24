@@ -99,6 +99,10 @@ export function wireSyncEvents(): () => void {
         toast('sync.persistenceUnavailable', 'error');
         break;
 
+      case 'account-changed':
+        toast('sync.accountChanged', 'info', 12000);
+        break;
+
       case 'epoch-changed':
         // y-cinder epoch squash: the provider fenced itself; the local doc
         // must be rebuilt from the new epoch's snapshot before syncing can

@@ -30,7 +30,7 @@ import { uploadMissingState, type UploadMissingStateResult } from './uploadMissi
 import { readDocSchemaVersion, readUpdateSchemaVersion } from './quarantine';
 import { AuthSession, type AuthChangeCallback } from './AuthSession';
 import { ProviderConnection } from './ProviderConnection';
-import { WorkspaceService } from '../workspaces/WorkspaceService';
+import { WorkspaceService, type RestoreFork } from '../workspaces/WorkspaceService';
 import type { SyncBackendSelection, SyncOrchestratorConfig, SyncOrchestratorDeps } from './ports';
 
 const logger = createLogger('SyncOrchestrator');
@@ -42,6 +42,28 @@ const DEFAULT_CONFIG: Required<SyncOrchestratorConfig> = {
   maxUpdatesThreshold: 50,
 };
 
+
+/**
+ * Saved in place of the library's owner once a DIFFERENT account has signed
+ * in on this device: no cloud library may be made or joined for it until the
+ * user creates or picks one (both stamp the real owner over this).
+ */
+const LIBRARY_CHOICE_OWED = '(choice-owed)';
+
+/** The owed marker, carrying the tie it replaced: which account, which library. */
+function parkTie(uid: string, workspaceId: string): string {
+  return `${LIBRARY_CHOICE_OWED}|${uid}|${workspaceId}`;
+}
+
+function isChoiceOwed(owner: string | null | undefined): boolean {
+  return typeof owner === 'string' && owner.startsWith(LIBRARY_CHOICE_OWED);
+}
+
+function parkedTie(owner: string | null | undefined): { uid: string; workspaceId: string } | null {
+  if (!isChoiceOwed(owner)) return null;
+  const [, uid, workspaceId] = (owner as string).split('|');
+  return uid && workspaceId ? { uid, workspaceId } : null;
+}
 export class SyncOrchestrator {
   private readonly config: Required<SyncOrchestratorConfig>;
   private backendSelection: SyncBackendSelection;
@@ -50,6 +72,8 @@ export class SyncOrchestrator {
   private statusCallbacks: Set<StatusChangeCallback> = new Set();
   private currentApp: FirebaseApp | null = null;
   private started = false;
+  /** A routeUnassignedClient pass is in flight (see handleAuthStateChange). */
+  private routingUnassigned = false;
 
   private readonly auth: AuthSession;
   private readonly provider: ProviderConnection;
@@ -137,26 +161,61 @@ export class SyncOrchestrator {
       // status/email mirrors ride the `auth` SyncEvent → wireSyncEvents).
       this.deps.syncState.setFirebaseEnabled(true);
 
-      const currentWorkspace = this.getActiveWorkspaceId();
+      let currentWorkspace = this.getActiveWorkspaceId();
+
+      // The saved library belongs to ANOTHER account (a different Google
+      // account signed in, or the Firebase project changed). Its id would
+      // resolve inside THIS account, and connecting would upload the first
+      // account's library into the second. Drop the tie and stop: nothing is
+      // provisioned or connected until the user picks a library for this
+      // account in Sync settings.
+      const owner = this.deps.syncState.getActiveWorkspaceOwner?.() ?? null;
+      if (currentWorkspace && owner && owner !== user.uid) {
+        logger.warn('Signed in with a different account than the active library belongs to; sync is paused until a library is chosen.');
+        this.provider.detach();
+        this.deps.syncState.setActiveWorkspaceId(null);
+        // NOT cleared to "no owner": with neither id nor owner the next
+        // start looked like a device that had never synced, and an account
+        // with no library got "My Library" made for it — with the first
+        // account's library uploaded into it. Remember that a choice is owed.
+        // The tie itself is PARKED with its account rather than dropped: if
+        // that account signs back in, the device goes back to syncing with
+        // its library (below), and what was read meanwhile merges into it.
+        this.deps.syncState.setActiveWorkspaceOwner?.(parkTie(owner, currentWorkspace));
+        this.setStatus('disconnected');
+        this.deps.events.emit({ type: 'account-changed' });
+        return;
+      }
+      // The account a parked tie belongs to is back: pick it up again. It
+      // used to be gone for good, leaving sync off with nothing said, and
+      // re-picking the library by hand REPLACES the device's copy — losing
+      // what was read and noted in between. A normal connect merges.
+      const parked = currentWorkspace ? null : parkedTie(owner);
+      if (parked && parked.uid === user.uid) {
+        logger.info('The account this device was syncing with signed back in; resuming its library.');
+        this.deps.syncState.setActiveWorkspaceId(parked.workspaceId);
+        currentWorkspace = parked.workspaceId;
+      }
+      if (currentWorkspace) {
+        // Stamp (or adopt, for a tie saved before owners were recorded).
+        this.deps.syncState.setActiveWorkspaceOwner?.(user.uid);
+      }
+      currentWorkspace = this.getActiveWorkspaceId();
 
       // Smart Routing: Handle unassigned clients
       if (!currentWorkspace) {
-        logger.info('No active workspace assigned. Querying remote...');
-        const availableWorkspaces = await this.listWorkspaces();
-
-        if (availableWorkspaces.length === 0) {
-          logger.info('Zero remote workspaces found. Auto-provisioning "My Library"...');
-          // createWorkspace automatically sets activeWorkspaceId and connects.
-          await this.createWorkspace('My Library');
-          return;
-        } else {
-          logger.info(
-            `${availableWorkspaces.length} workspaces found. Halting connection until user selection.`
-          );
-          // Leave activeWorkspaceId as null. The UI must prompt them to choose.
-          this.setStatus('disconnected');
-          return;
+        // One routing pass at a time: auth can report the same sign-in more
+        // than once, and two passes that both saw "no libraries" each made
+        // one — the account then had two "My Library" and devices split
+        // between them.
+        if (this.routingUnassigned) return;
+        this.routingUnassigned = true;
+        try {
+          await this.routeUnassignedClient(user);
+        } finally {
+          this.routingUnassigned = false;
         }
+        return;
       }
 
       // Only connect if we have a defined destination.
@@ -167,6 +226,52 @@ export class SyncOrchestrator {
       logger.info('User signed out');
       this.auth.setAuthStatus('signed-out');
       this.provider.detach();
+    }
+  }
+
+  /**
+   * A signed-in client with no cloud library tied to it: make the first one
+   * if the account has none, otherwise wait for the user to choose.
+   */
+  private async routeUnassignedClient(user: User): Promise<void> {
+    logger.info('No active workspace assigned. Querying remote...');
+    let availableWorkspaces: WorkspaceMetadata[];
+    try {
+      // AUTHORITATIVE: "none" must be the server's answer. A failed or
+      // offline read also looks like an empty list, and provisioning on
+      // that gave an account that already had a library a second one.
+      availableWorkspaces = await this.getBackend(user.uid).listWorkspaces({ authoritative: true });
+    } catch (error) {
+      logger.warn('Could not list cloud libraries; not creating one. Will retry on the next sign-in or start.', error);
+      this.setStatus('disconnected');
+      return;
+    }
+
+    if (availableWorkspaces.length === 0) {
+      // The library on this device came from another account (see
+      // handleAuthStateChange): never upload it into this one unasked. It
+      // stays paused until the user creates or picks a library themselves.
+      if (isChoiceOwed(this.deps.syncState.getActiveWorkspaceOwner?.())) {
+        logger.info('No cloud library in this account, and the local one came from another account: waiting for the user to choose.');
+        this.setStatus('disconnected');
+        this.deps.events.emit({ type: 'account-changed' });
+        return;
+      }
+      logger.info('Zero remote workspaces found. Auto-provisioning "My Library"...');
+      // createWorkspace automatically sets activeWorkspaceId and connects.
+      await this.createWorkspace('My Library');
+      return;
+    }
+
+    logger.info(
+      `${availableWorkspaces.length} workspaces found. Halting connection until user selection.`
+    );
+    // Leave activeWorkspaceId as null. The UI must prompt them to choose.
+    this.setStatus('disconnected');
+    // Paused because the device's library came from another account: say so
+    // on every start, or sync is simply off with no reason given.
+    if (isChoiceOwed(this.deps.syncState.getActiveWorkspaceOwner?.())) {
+      this.deps.events.emit({ type: 'account-changed' });
     }
   }
 
@@ -385,12 +490,35 @@ export class SyncOrchestrator {
   async createWorkspace(name: string): Promise<string> {
     const user = this.getCurrentUser();
     if (!user) throw new Error('Must be signed in to create a workspace');
-    return this.workspaces.create(this.getBackend(user.uid), user.uid, name);
+    const workspaceId = await this.workspaces.create(this.getBackend(user.uid), user.uid, name);
+    this.deps.syncState.setActiveWorkspaceOwner?.(user.uid);
+    return workspaceId;
+  }
+
+  /**
+   * The cloud side of a restore: a fresh workspace for the restored library
+   * (WorkspaceService.prepareRestoreFork has the why).
+   *
+   * - `null` when no cloud library is in play (sync off, or none selected):
+   *   the restore proceeds exactly as it does without sync.
+   * - Rejects when a cloud library IS tied to this device but the new one
+   *   cannot be made (signed out, offline) — the caller must not restore,
+   *   or the next sync would undo it.
+   */
+  async prepareRestoreFork(name: string): Promise<RestoreFork | null> {
+    if (!this.deps.isEnabled() || !this.getActiveWorkspaceId()) return null;
+    const user = this.getCurrentUser();
+    if (!user) {
+      throw new Error('Cloud sync is on but you are not signed in. Sign in, or turn sync off, before restoring.');
+    }
+    return this.workspaces.prepareRestoreFork(this.getBackend(user.uid), user.uid, name);
   }
 
   async switchWorkspace(targetWorkspaceId: string): Promise<void> {
     const user = this.getCurrentUser();
     if (!user) throw new Error('Must be signed in to switch workspaces');
+    // Stamped up front: the switch commits by reloading the page.
+    this.deps.syncState.setActiveWorkspaceOwner?.(user.uid);
     return this.workspaces.switch(this.getBackend(user.uid), targetWorkspaceId);
   }
 

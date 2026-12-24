@@ -25,6 +25,26 @@ import { stageWorkspaceState, pauseIfArmed } from './stagedSwap';
 
 const logger = createLogger('WorkspaceService');
 
+/** How long each cloud step of a restore fork may take before it is refused. */
+const RESTORE_FORK_STEP_TIMEOUT_MS = 15_000;
+
+/** Rejects with `message` if `step` has not settled within `timeoutMs`. */
+function withinTimeLimit<T>(step: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    step.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 export interface WorkspaceServiceDeps {
   events: SyncEventBus;
   syncState: SyncStatePort;
@@ -44,6 +64,16 @@ export interface WorkspaceServiceDeps {
   disconnect: () => void;
   /** Re-run the connect sequence for the given uid (after create). */
   reconnect: (uid: string) => Promise<void>;
+}
+
+/** A new workspace prepared for a restore — see {@link WorkspaceService.prepareRestoreFork}. */
+export interface RestoreFork {
+  workspaceId: string;
+  name: string;
+  /** Sever the live connection and tie this device to the new workspace. */
+  activate(): void;
+  /** Undo `activate()` and retire the unused workspace (the restore failed). */
+  abandon(): Promise<void>;
 }
 
 export class WorkspaceService {
@@ -75,6 +105,81 @@ export class WorkspaceService {
     await this.deps.reconnect(uid);
 
     return workspaceId;
+  }
+
+  /**
+   * Prepare a FRESH workspace for a restore (a backup or a checkpoint).
+   *
+   * Restoring an older snapshot into the workspace it came from does not
+   * hold: the restored items are the very CRDT items the cloud already
+   * marked deleted or overwrote, so the first sync re-applies those changes
+   * and the restore is silently undone. A new, empty workspace has no such
+   * history — the restored library becomes its source of truth, and the old
+   * workspace (which the other devices keep using) is left untouched.
+   *
+   * Two-phase so nothing is switched until the caller is committed to the
+   * restore, and a failed restore puts everything back:
+   *  - the workspace is created HERE, and a failure (offline) rejects before
+   *    anything destructive ran — the restore must not go ahead and then
+   *    quietly reconnect to the old workspace;
+   *  - `activate()` severs the live connection and points this device at the
+   *    new workspace (call it right before the restore);
+   *  - `abandon()` reverts the tie, retires the unused workspace and
+   *    reconnects (call it if the restore then fails).
+   */
+  async prepareRestoreFork(backend: SyncBackend, uid: string, name: string): Promise<RestoreFork> {
+    const previousWorkspaceId = this.deps.syncState.getActiveWorkspaceId();
+    const workspaceId = generateSecureId('ws');
+
+    // Prove the server is reachable FIRST, and bound every step in time.
+    // An offline write does not fail — it queues and resolves whenever the
+    // connection returns — so an unbounded await here left the restore
+    // hanging with no error and then ran it minutes or hours later, over
+    // whatever had been done in between. A server READ rejects when offline;
+    // after the limit the restore is refused for good (the caller never
+    // gets a fork to activate).
+    await withinTimeLimit(
+      backend.listWorkspaces({ authoritative: true }),
+      RESTORE_FORK_STEP_TIMEOUT_MS,
+      'The cloud could not be reached, so the restore was not started. Check your connection and try again.',
+    );
+    await withinTimeLimit(
+      backend.createWorkspace({
+        workspaceId,
+        name,
+        createdAt: Date.now(),
+        schemaVersion: this.deps.currentSchemaVersion,
+      }),
+      RESTORE_FORK_STEP_TIMEOUT_MS,
+      'A new cloud library could not be created in time, so the restore was not started. Check your connection and try again.',
+    );
+    logger.info(`Created workspace for restore: ${name} (${workspaceId})`);
+
+    return {
+      workspaceId,
+      name,
+      activate: () => {
+        this.deps.disconnect();
+        this.deps.syncState.setActiveWorkspaceId(workspaceId);
+      },
+      abandon: async () => {
+        this.deps.syncState.setActiveWorkspaceId(previousWorkspaceId);
+        try {
+          await withinTimeLimit(
+            backend.tombstoneWorkspace(workspaceId),
+            RESTORE_FORK_STEP_TIMEOUT_MS,
+            'timed out',
+          );
+        } catch (e) {
+          logger.warn(`Could not retire the unused restore workspace ${workspaceId}`, e);
+        }
+        try {
+          await this.deps.reconnect(uid);
+        } catch (e) {
+          logger.warn('Could not reconnect after an abandoned restore', e);
+        }
+      },
+    };
   }
 
   /**
@@ -119,9 +224,10 @@ export class WorkspaceService {
       logger.info(`Pre-migration checkpoint created: #${backupId}`);
 
       // Step 3: Download — a pure read into a temp doc. A synchronous
-      // connect failure rejects (routed to the non-destructive catch
-      // below); a timeout resolves with whatever synced
-      // (downloadWorkspaceState's default).
+      // connect failure rejects, and so does a timeout (both routed to the
+      // non-destructive catch below). Resolving on timeout "with whatever
+      // synced" staged a PARTIAL library on a slow connection, and the
+      // switch then committed to it as if it were the whole workspace.
       logger.info('Downloading remote workspace state...');
       events.emit({ type: 'switch', phase: 'downloading' });
 
@@ -131,6 +237,7 @@ export class WorkspaceService {
         maxUpdatesThreshold: this.deps.maxUpdatesThreshold(),
         timeoutMs: 15000,
         onAttachError: 'reject',
+        onTimeout: 'reject',
       });
 
       // Step 4: Verify on a scratch doc — quarantine layer 1 for the

@@ -319,6 +319,8 @@ describe('ImportOrchestrator.importFile — the duplicate policy', () => {
   const withDuplicate = (): Harness => {
     const h = build();
     h.inventory['existing'] = item();
+    // A true duplicate: this device HAS the book's content.
+    h.statics.set('existing', { id: 'existing' } as BookMetadata);
     return h;
   };
 
@@ -341,6 +343,27 @@ describe('ImportOrchestrator.importFile — the duplicate policy', () => {
     expect(h.extract).not.toHaveBeenCalled();
   });
 
+  describe('regression: replacing a book reports it, so analysis of the old text can be dropped', () => {
+    it("fires onContentReplaced for a replace, and not for a ghost adoption", async () => {
+      const replaced: string[] = [];
+      const h = build({ onContentReplaced: (id: string) => replaced.push(id) });
+      h.inventory['existing'] = item();
+      h.statics.set('existing', { id: 'existing' } as BookMetadata);
+
+      await h.orchestrator.importFile(epubFile('book.epub'), { onDuplicate: 'replace' });
+      expect(replaced).toEqual(['existing']);
+
+      h.inventory['ghost'] = item({ bookId: 'ghost', sourceFilename: 'other.epub', title: 'G', author: 'H' });
+      h.extract.mockImplementation(async (_f: File, opts: { depth: string }) =>
+        opts.depth === 'metadata'
+          ? ({ depth: 'metadata', title: 'G', author: 'H' } as BookMetadataExtraction)
+          : extraction()
+      );
+      await h.orchestrator.importFile(epubFile('new-name.epub'));
+      expect(replaced).toEqual(['existing']);
+    });
+  });
+
   it("re-derives under the existing id under 'replace'", async () => {
     const h = withDuplicate();
 
@@ -353,10 +376,123 @@ describe('ImportOrchestrator.importFile — the duplicate policy', () => {
     const h = build();
     h.filenameIndex.set('book.epub', 'from-index');
     h.inventory['from-index'] = item({ bookId: 'from-index', sourceFilename: 'other.epub' });
+    h.statics.set('from-index', { id: 'from-index' } as BookMetadata);
 
     await expect(h.orchestrator.importFile(epubFile('book.epub'))).resolves.toEqual({
       status: 'duplicate',
       existingBookId: 'from-index',
+    });
+  });
+});
+
+describe('regression: a synced book without its file takes the file, it is not a duplicate', () => {
+  /** The metadata probe answers with `meta`; the full extraction is the default. */
+  const probing = (h: Harness, meta: { title: string; author: string }) =>
+    h.extract.mockImplementation(async (_f: File, opts: { depth: string }) =>
+      opts.depth === 'metadata'
+        ? ({ depth: 'metadata', ...meta } as BookMetadataExtraction)
+        : extraction()
+    );
+
+  it('links a same-named file of the SAME book to the entry that has no local content', async () => {
+    const h = build();
+    h.inventory['synced'] = item({ bookId: 'synced', sourceFilename: 'book.epub' });
+    probing(h, { title: ' a title ', author: 'AN AUTHOR' });
+
+    await expect(
+      h.orchestrator.importFile(epubFile('book.epub'), { onDuplicate: 'skip' })
+    ).resolves.toEqual({ status: 'imported', bookId: 'synced', adoptedGhost: true });
+    expect(h.calls).toContain('ingest:synced:overwrite');
+  });
+
+  it('gives every synced book its file in a batch instead of skipping them all', async () => {
+    const h = build();
+    h.inventory['a'] = item({ bookId: 'a', sourceFilename: 'a.epub' });
+    h.inventory['b'] = item({ bookId: 'b', sourceFilename: 'b.epub' });
+    probing(h, { title: 'A Title', author: 'An Author' });
+
+    const summary = await h.orchestrator.importFiles([epubFile('a.epub'), epubFile('b.epub')]);
+
+    expect(summary.skipped).toEqual([]);
+    expect(h.calls).toEqual(expect.arrayContaining(['ingest:a:overwrite', 'ingest:b:overwrite']));
+  });
+
+  it('does NOT link a different book that merely shares the file name', async () => {
+    const h = build();
+    h.inventory['synced'] = item({ bookId: 'synced', sourceFilename: 'book.epub' });
+    probing(h, { title: 'Another Book Entirely', author: 'Someone Else' });
+
+    await expect(
+      h.orchestrator.importFile(epubFile('book.epub'), { onDuplicate: 'skip' })
+    ).resolves.toEqual({ status: 'skipped', filename: 'book.epub' });
+    expect(h.calls.some((c) => c.startsWith('ingest:'))).toBe(false);
+  });
+});
+
+describe('regression: a synced book with no author listed still gets its file', () => {
+  const probing = (h: Harness, meta: { title: string; author: string }) =>
+    h.extract.mockImplementation(async (_f: File, opts: { depth: string }) =>
+      opts.depth === 'metadata'
+        ? ({ depth: 'metadata', ...meta } as BookMetadataExtraction)
+        : extraction()
+    );
+  const linked = { status: 'imported', bookId: 'synced', adoptedGhost: true };
+
+  it.each([
+    ['neither side lists an author', 'Unknown Author', 'Unknown Author'],
+    ['the synced entry has none', '', 'An Author'],
+    ['the file has none', 'An Author', 'Unknown Author'],
+  ])('links when the titles agree and %s', async (_label, entryAuthor, fileAuthor) => {
+    const h = build();
+    h.inventory['synced'] = item({ bookId: 'synced', sourceFilename: 'book.epub', author: entryAuthor });
+    probing(h, { title: 'A Title', author: fileAuthor });
+
+    await expect(
+      h.orchestrator.importFile(epubFile('book.epub'), { onDuplicate: 'skip' })
+    ).resolves.toEqual(linked);
+  });
+
+  it('still refuses a different title, or two real authors that differ', async () => {
+    const h = build();
+    h.inventory['synced'] = item({ bookId: 'synced', sourceFilename: 'book.epub', author: '' });
+    probing(h, { title: 'Another Book Entirely', author: 'Unknown Author' });
+    await expect(
+      h.orchestrator.importFile(epubFile('book.epub'), { onDuplicate: 'skip' })
+    ).resolves.toEqual({ status: 'skipped', filename: 'book.epub' });
+
+    const h2 = build();
+    h2.inventory['synced'] = item({ bookId: 'synced', sourceFilename: 'book.epub' });
+    probing(h2, { title: 'A Title', author: 'Someone Else' });
+    await expect(
+      h2.orchestrator.importFile(epubFile('book.epub'), { onDuplicate: 'skip' })
+    ).resolves.toEqual({ status: 'skipped', filename: 'book.epub' });
+  });
+
+  it('never links on a placeholder title', async () => {
+    const h = build();
+    h.inventory['synced'] = item({ bookId: 'synced', sourceFilename: 'book.epub', title: 'Untitled', author: '' });
+    probing(h, { title: 'Untitled', author: 'Unknown Author' });
+    await expect(
+      h.orchestrator.importFile(epubFile('book.epub'), { onDuplicate: 'skip' })
+    ).resolves.toEqual({ status: 'skipped', filename: 'book.epub' });
+  });
+});
+
+describe('regression: placeholder metadata is not an identity', () => {
+  it('does not attach an untitled book to another untitled book\'s record', async () => {
+    const h = build();
+    h.inventory['ghost-1'] = item({
+      bookId: 'ghost-1', title: 'Untitled', author: 'Unknown Author', sourceFilename: 'first.epub',
+    });
+    h.extract.mockImplementation(async (_f: File, opts: { depth: string }) =>
+      opts.depth === 'metadata'
+        ? ({ depth: 'metadata', title: 'Untitled', author: 'Unknown Author' } as BookMetadataExtraction)
+        : extraction()
+    );
+
+    await expect(h.orchestrator.importFile(epubFile('second.epub'))).resolves.toEqual({
+      status: 'imported',
+      bookId: 'new-book',
     });
   });
 });
@@ -535,6 +671,7 @@ describe('ImportOrchestrator.importFiles — batch accounting', () => {
   it("defaults duplicates to 'skip' rather than prompting mid-batch", async () => {
     const h = build();
     h.inventory['existing'] = item();
+    h.statics.set('existing', { id: 'existing' } as BookMetadata); // content is on this device
 
     const summary = await h.orchestrator.importFiles([epubFile('book.epub')]);
 
@@ -544,6 +681,7 @@ describe('ImportOrchestrator.importFiles — batch accounting', () => {
   it('warns once when the batch ends with skips or failures', async () => {
     const h = build();
     h.inventory['existing'] = item();
+    h.statics.set('existing', { id: 'existing' } as BookMetadata); // content is on this device
 
     await h.orchestrator.importFiles([epubFile('book.epub')]);
 
