@@ -106,10 +106,14 @@ function syncReadingListEntry(bookId: string, percentage: number, now: number, b
     // the end from within a page-turn's reach.
     const previous = existing?.percentage;
     const crossedIntoEnd = previous !== undefined && previous <= READ_THRESHOLD;
+    //
+    // Either way the move must CROSS into the end from before it. After a
+    // jump into the last pages, turning a page there is reading, but it is
+    // not reading the book to its end: no finish until the reader has gone
+    // back and read into it.
     const arrivedByReading =
-        byJump === undefined
-            ? crossedIntoEnd && percentage - (previous ?? 0) <= FINISHING_STEP_MAX
-            : !byJump;
+        crossedIntoEnd &&
+        (byJump === undefined ? percentage - (previous ?? 0) <= FINISHING_STEP_MAX : !byJump);
     const finishedAt = existing?.finishedAt ?? (finished && arrivedByReading ? now : undefined);
     // A Read with a finish date sticks, however the reader moves afterwards
     // (reopening a finished book at page one keeps both the mark and the

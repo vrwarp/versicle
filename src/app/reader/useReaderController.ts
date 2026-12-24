@@ -418,9 +418,10 @@ export function useReaderController(
         title,
         viewMode: readerViewMode,
         at: Date.now(),
-        // Audio carrying the page along is reading, even though it moves the
-        // page with display() like a jump does.
-        byJump: arrivedByJump() && !useTTSPlaybackStore.getState().isPlaying,
+        // (Audio carrying the page along cancels the mark itself — see
+        // ReaderTTSController — so a contents jump made WHILE audio plays
+        // is still a jump.)
+        byJump: arrivedByJump(),
       });
       if (recorded === false) return;
 

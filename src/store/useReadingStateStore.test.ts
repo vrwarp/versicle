@@ -805,6 +805,21 @@ describe('useReadingStateStore - Per-Device Progress', () => {
                 expect(entry().status).toBe('currently-reading');
             });
 
+            it('a page turn made after jumping into the last pages does not finish it either', async () => {
+                const entry = await seed({ percentage: 0.1 });
+                move(0.985, true); // link to an index entry near the end
+                move(0.99, false); // one page turned there
+                expect(entry().finishedAt).toBeUndefined();
+                move(0.1, true); // back to where they were
+                expect(entry().status).toBe('currently-reading');
+
+                // Reading into the end later is still a finish.
+                move(0.97, true);
+                move(0.99, false);
+                expect(entry().status).toBe('read');
+                expect(entry().finishedAt).toBeTypeOf('number');
+            });
+
             it('reading into the end finishes it, however far the last step was', async () => {
                 const entry = await seed({ percentage: 0.3 });
                 move(0.99, false); // e.g. audio carried the page there

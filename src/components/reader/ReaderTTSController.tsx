@@ -1,3 +1,4 @@
+import { markNavigationReading } from '@domains/reader/session/navigationIntent';
 import type React from 'react';
 import { useEffect, useRef } from 'react';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
@@ -77,6 +78,10 @@ export const ReaderTTSController: React.FC<ReaderTTSControllerProps> = ({
         engine.display(activeCfi).catch((err: unknown) => {
           console.warn("[TTS] Sync skipped", err);
         });
+        // Audio carrying the page along is READING, though it moves the page
+        // with the same call a jump uses (which marks one): take the mark
+        // back, so listening to the end of a book finishes it.
+        if (status === 'playing') markNavigationReading();
       }
 
       // Add via the manager: it runs the orphaned-SVG sweep first, then adds
