@@ -46,6 +46,8 @@ type QueueInternals = Queue & {
 interface RenditionManager {
   container: HTMLElement;
   getContents(): Contents[];
+  /** The page ↔ position mapper (epub.js `Mapping`); recreated on layout changes. */
+  mapping?: object;
 }
 
 /** A rendered view with the annotations SVG pane epub.js attaches to it. */

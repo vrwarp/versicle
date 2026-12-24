@@ -20,6 +20,7 @@
  * src/domains/chinese/engine/.
  */
 import { displayExact } from '@domains/reader/engine/displayExact';
+import { installUnspacedTextMapping } from '@domains/reader/engine/unspacedTextMapping';
 import { useState, useEffect, useRef } from 'react';
 import type { Book, Contents, Rendition } from 'epubjs';
 import { bookContent } from '@data/repos/bookContent';
@@ -150,6 +151,8 @@ export function useEpubReader(
   const [toc, setToc] = useState<NavigationItem[]>([]);
   const [error, setError] = useState<string | null>(null);
 
+  /** The position this open displayed first (the saved place, or a deep link). */
+  const openedAtRef = useRef<string | undefined>(undefined);
   const bookRef = useRef<Book | null>(null);
   const renditionRef = useRef<Rendition | null>(null);
   const engineRef = useRef<EpubJsEngine | null>(null);
@@ -315,7 +318,14 @@ export function useEpubReader(
           ? optionsRef.current.getInitialLocation() || undefined
           : optionsRef.current.initialLocation || meta?.currentCfi || undefined;
 
+        // Before any page position is read — so before the FIRST display,
+        // whose position is the one a reopened book reports and saves: make
+        // the mapper locate the first character on a page for text without
+        // spaces (see the module). It exists once a view has rendered.
+        newRendition.on('rendered', () => installUnspacedTextMapping(newRendition));
+
         const displayStart = performance.now();
+        openedAtRef.current = startLocation;
         yield displayExact(newRendition, startLocation);
         measureSince('reader:first-display', displayStart);
         measureSince('reader:open-total', openStart);
@@ -537,7 +547,15 @@ export function useEpubReader(
 
     if (isInitialApplyRef.current) {
       isInitialApplyRef.current = false;
-      const currentLoc = (r.location as typeof r.location | undefined)?.start?.cfi || options.initialLocation;
+      // Aim at the position the book was OPENED at, not at the start of
+      // whatever page is showing: the first display is laid out before these
+      // styles apply, so that page begins somewhere else (earlier) than the
+      // saved position, and re-showing ITS start walked a reader who had
+      // stopped mid-paragraph backwards on every open.
+      const currentLoc =
+        openedAtRef.current ||
+        (r.location as typeof r.location | undefined)?.start?.cfi ||
+        options.initialLocation;
       if (currentLoc) {
         const redisplayStart = performance.now();
         void displayExact(r, currentLoc)
