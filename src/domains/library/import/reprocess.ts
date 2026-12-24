@@ -84,6 +84,8 @@ export async function reprocessBookContent(
     manifest.schemaVersion = CURRENT_BOOK_VERSION;
     manifest.baseFontSize = baseFontSize;
     manifest.baseLineHeight = baseLineHeight;
+    // Counted from the text that is being replaced; the next listener recounts it.
+    delete manifest.scriptureProfile;
     if (preamble.coverPalette) manifest.coverPalette = preamble.coverPalette;
     if (preamble.perceptualPalette) manifest.perceptualPalette = preamble.perceptualPalette;
   }

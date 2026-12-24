@@ -6,6 +6,7 @@
 import { TextSegmenter } from '../tts/TextSegmenter';
 import { Sanitizer } from '../tts/processors/Sanitizer';
 import { createLogger } from '../logger';
+import { linksWithinSection } from '../epub/structure/paths';
 import type { SentenceNode, ExtractionResult, CitationMarker } from '~types/tts-content';
 
 const logger = createLogger('TTS-Utils');
@@ -58,7 +59,7 @@ const NOTE_ID_PREFIX = String.raw`(?:r|ref|rev|back)?(?:(?:c|ch|chap|chapter|cap
  * ("_x0nf79").
  */
 const NOTE_ID_RE = new RegExp(
-    String.raw`(?:^|[-_.:])${NOTE_ID_PREFIX}e?(?:foot|end|fuss)?(?:f?note|nota|nts?|fn|ftn|fnt|nf|nfin|ntf|en|anm)(?:[-_]?ref)?[-_]?\d{1,9}[a-z]?$`, 'i',
+    String.raw`(?:^|[-_.:])${NOTE_ID_PREFIX}e?(?:foot|end|fuss)?(?:f?note|nota|nts?|fn|ftn|fnt|edn|nf|nfin|ntf|en|anm)(?:[-_]?ref)?[-_]?\d{1,9}[a-z]?$`, 'i',
 );
 
 /** An id that says "footnote" in full, whatever follows it ("footnote_1f10bfd7"). */
@@ -68,7 +69,9 @@ const FOOTNOTE_ID_RE = /(?:^|[-_.:])(?:foot|end)[-_]?note(?![a-z])/i;
 const PLACE_ID_RE = /#(?:(?:.*[-_.:])?(?:(?:page|pg)[-_]?\d{1,5}|v\d{7,9})$|(?:.*[-_.:])?index[-_.:])/i;
 
 /** The words for a note, which a link to one may stand beside: "see note 12". */
-const NOTE_WORDS = '(?:foot|end)?notes?|nn?|fn|anm(?:erkung(?:en)?)?|(?:fu(?:ß|ss)|end)noten?|notas?|прим(?:ечани[еяй])?';
+const NOTE_WORDS = '(?:foot|end)?notes?|anmerkung(?:en)?|(?:fu(?:ß|ss)|end)noten?|notas?|примечани[еяй]';
+/** The same in short, with or without a full stop. After a whole word it ends the sentence: "several days. 4". */
+const NOTE_ABBREVIATIONS = 'nn?|fn|anm|прим';
 
 /**
  * Words that announce a pointer to a numbered place, whose number belongs to
@@ -76,23 +79,27 @@ const NOTE_WORDS = '(?:foot|end)?notes?|nn?|fn|anm(?:erkung(?:en)?)?|(?:fu(?:ß|
  */
 const PLACE_WORDS = [
     NOTE_WORDS,
-    'chapters?|chs?|sections?|secs?|sect|parts?|questions?|figures?|figs?|tables?|pages?|pp?|verses?|vv?|steps?|items?|lines?|lessons?',
-    'exercises?|examples?|problems?|equations?|eqs?|theorems?|appendix|vols?|volumes?|nos?|numbers?|psalms?|pss?|books?|rules?|days?|weeks?',
-    'paragraphs?|paras?|pars?|articles?|arts?|canons?|clauses?',
+    'chapters?|sections?|parts?|questions?|figures?|tables?|pages?|verses?|steps?|items?|lines?|lessons?',
+    'exercises?|examples?|problems?|equations?|theorems?|appendix|volumes?|numbers?|psalms?|books?|rules?|days?|weeks?',
+    'paragraphs?|articles?|canons?|clauses?',
     '(?:turn|go|back|return|skip) to',
-    'kapiteln?|kap|abschnitte?n?|seiten?|abb(?:ildung(?:en)?)?|tabellen?|teil|hoofdstuk(?:ken)?',
+    'kapiteln?|abschnitte?n?|seiten?|abbildung(?:en)?|tabellen?|teil|hoofdstuk(?:ken)?',
     'chapitres?|parties?|tableaux?',
-    'cap[ií]tulos?|cap|secci[oó]n(?:es)?|p[aá]ginas?|p[aá]gs?|figuras?|tablas?|partes?|capitol[oi]|sezion[ei]|se[cç][aã]o',
-    'глав[аеуыой]{0,2}|гл|раздел[аеу]?|част[ьи]|стр(?:аниц[аеуы])?|рис|табл',
+    'cap[ií]tulos?|secci[oó]n(?:es)?|p[aá]ginas?|figuras?|tablas?|partes?|capitol[oi]|sezion[ei]|se[cç][aã]o',
+    'глав[аеуыой]{0,2}|раздел[аеу]?|част[ьи]|страниц[аеуы]',
+].join('|');
+const PLACE_ABBREVIATIONS = [
+    NOTE_ABBREVIATIONS,
+    'chaps?|chs?|secs?|sect|figs?|pp?|vv?|eqs?|vols?|nos?|pss?|paras?|pars?|arts?|kap|abb|cap|p[aá]gs?|гл|стр|рис|табл',
 ].join('|');
 
 /** One of these words right before the number, or before a list the number continues: "chapters 3 and", "vv. 7,". */
-function pointerPattern(words: string): RegExp {
+function pointerPattern(words: string, abbreviations: string): RegExp {
     const listed = String.raw`\d{1,4}(?:\s?[–—-]\s?|[,;]\s+(?:and |or )?|\s+(?:and|or|to|through|und|bis|et|ou|y|o|e|и|&)\s+)`;
-    return new RegExp(String.raw`(?:(?:(?:^|[^\p{L}\p{N}])(?:${words})\.?\s+|[§¶]\s*)(?:${listed}){0,40}|第\s*)[(\[]?$`, 'iu');
+    return new RegExp(String.raw`(?:(?:(?:^|[^\p{L}\p{N}])(?:(?:${words})|(?:${abbreviations})\.?)\s+|[§¶]\s*)(?:${listed}){0,40}|第\s*)[(\[]?$`, 'iu');
 }
-const PLACE_POINTER_RE = pointerPattern(PLACE_WORDS);
-const NOTE_POINTER_RE = pointerPattern(NOTE_WORDS);
+const PLACE_POINTER_RE = pointerPattern(PLACE_WORDS, PLACE_ABBREVIATIONS);
+const NOTE_POINTER_RE = pointerPattern(NOTE_WORDS, NOTE_ABBREVIATIONS);
 
 /** How much text before a link is read for such a word. */
 const POINTER_CONTEXT = 160;
@@ -171,16 +178,19 @@ function citationCandidateText(el: Element): string | null {
     return visit(el) ? text : null;
 }
 
-type FragmentLookup = (fragment: string) => Element | null;
+type TargetLookup = (href: string) => Element | null;
 
 /**
- * Resolves link fragments within one extraction run. Ids given as `<a name>`
+ * Finds what a link leads to in the section being extracted, if it stays there:
+ * every chapter of a Bible may have its own "v3". Ids given as `<a name>`
  * are indexed once, on first need: looking one up is a full scan, and a
  * chapter can hold thousands of links.
  */
-function createFragmentLookup(doc: Document): FragmentLookup {
+function createTargetLookup(doc: Document, section: string | undefined): TargetLookup {
     let names: Map<string, Element> | undefined;
-    return (fragment) => {
+    return (href) => {
+        const fragment = href.slice(href.indexOf('#') + 1);
+        if (!href.includes('#') || !fragment || (section && !linksWithinSection(href, section))) return null;
         let id = fragment;
         try {
             id = decodeURIComponent(fragment);
@@ -211,17 +221,17 @@ function textBefore(el: Element, length: number): string {
 
 /**
  * True when the sentence needs the number: "see chapter 4". A link whose id
- * names a note is needed only where the sentence speaks of notes; after any
- * other word ("in this chapter ⁴") it is a reference. So is a number after a
- * colon ("he wrote in 1559:⁵") when the link leads to a note that links back.
+ * names a note, or leads to one that links back, is needed only where the
+ * sentence speaks of notes; after any other word ("in this chapter ⁴") or a
+ * colon ("he wrote in 1559:⁵") it is a reference.
  */
-function namesPlace(el: Element, href: string, label: string, lookup: FragmentLookup): boolean {
+function namesPlace(el: Element, href: string, label: string, lookup: TargetLookup): boolean {
     if (PLACE_ID_RE.test(href)) return true;
     const before = textBefore(el, POINTER_CONTEXT);
+    if (NOTE_POINTER_RE.test(before)) return true;
     const id = href.slice(href.lastIndexOf('#') + 1);
-    if (NOTE_ID_RE.test(id) || FOOTNOTE_ID_RE.test(id)) return NOTE_POINTER_RE.test(before);
-    return PLACE_POINTER_RE.test(before)
-        || (CHAPTER_AND_VERSE_RE.test(before) && !linksToSameLabel(href, label, el, lookup));
+    if (NOTE_ID_RE.test(id) || FOOTNOTE_ID_RE.test(id)) return false;
+    return (PLACE_POINTER_RE.test(before) || CHAPTER_AND_VERSE_RE.test(before)) && !isAnswered(href, label, el, lookup);
 }
 
 /** True for a number set against the end of a sentence without a space, as only references to notes are. */
@@ -249,28 +259,51 @@ function opensHeading(el: Element): boolean {
  * ("1", "1.", "[1]"). Neither end may be the number of a heading, which a
  * contents list or a "see chapter 7" shares with the heading's own link.
  */
-function linksToSameLabel(href: string, label: string, from: Element, lookup: FragmentLookup): boolean {
-    const hash = href.indexOf('#');
-    if (hash < 0 || hash === href.length - 1) return false;
-    const target = lookup(href.slice(hash + 1));
-    if (!target || target.contains(from) || from.contains(target) || opensHeading(from)) return false;
-    // The id may sit on the label, on an empty anchor before it, or on the
-    // block that opens with it: read the first text at or after the target.
+function linksToSameLabel(href: string, label: string, from: Element, lookup: TargetLookup): boolean {
+    return labelAtTarget(href, label, from, lookup) !== null;
+}
+
+/** The link or superscript with the same label that `href` lands on. */
+function labelAtTarget(href: string, label: string, from: Element, lookup: TargetLookup): Element | null {
+    const target = lookup(href);
+    if (!target || target.contains(from) || from.contains(target) || opensHeading(from)) return null;
+    const holder = firstTextAt(target)?.parentElement?.closest('a[href], sup');
+    if (!holder || opensHeading(holder)) return null;
+    const bare = (text: string) => text.replace(/[^\p{L}\p{N}*†‡§¶]/gu, '');
+    return bare(holder.textContent || '') === bare(label) ? holder : null;
+}
+
+/**
+ * The first text at or after a link's target. The id may sit on a label, on
+ * an empty anchor before it, or on the block that opens with it.
+ */
+function firstTextAt(target: Element): Node | null {
     const doc = target.ownerDocument;
     const walker = doc.createTreeWalker(doc.documentElement, NodeFilter.SHOW_TEXT);
     walker.currentNode = target;
     let node = walker.nextNode();
     while (node && !(node.textContent || '').trim()) node = walker.nextNode();
-    const holder = node?.parentElement?.closest('a[href], sup');
-    if (!holder || opensHeading(holder)) return false;
-    const bare = (text: string) => text.replace(/[^\p{L}\p{N}*†‡§¶]/gu, '');
-    return bare(holder.textContent || '') === bare(label);
+    return node;
 }
 
-/** True when a stylesheet lifts the element off the baseline. */
+/** True when `href` leads to the same label and that links back to this very link, as a note does and no chapter or verse. */
+function isAnswered(href: string, label: string, from: Element, lookup: TargetLookup): boolean {
+    const answer = labelAtTarget(href, label, from, lookup)?.closest('a[href]');
+    if (!answer || answer.closest('h1, h2, h3, h4, h5, h6')) return false;
+    const origin = lookup(answer.getAttribute('href') || '');
+    return !!origin && (origin.contains(from) || from.contains(firstTextAt(origin)));
+}
+
+/** True when a stylesheet lifts the element off the baseline: as a superscript, or by a distance and in small print. */
 function isRaised(el: Element, doc: Document): boolean {
     try {
-        return doc.defaultView?.getComputedStyle(el).verticalAlign === 'super';
+        const style = doc.defaultView?.getComputedStyle(el);
+        if (!style || !el.parentElement) return false;
+        const { verticalAlign } = style;
+        if (verticalAlign === 'super') return true;
+        if (!/^(?:text-)?top$/.test(verticalAlign) && !(parseFloat(verticalAlign) > 0)) return false;
+        const parentSize = parseFloat(doc.defaultView?.getComputedStyle(el.parentElement).fontSize ?? '');
+        return parseFloat(style.fontSize) < parentSize * CITATION_FONT_SIZE_RATIO;
     } catch {
         return false;
     }
@@ -284,7 +317,7 @@ function detectCitationMarkerElement(
     el: Element,
     cfiGenerator: (range: Range) => string | null,
     doc: Document,
-    lookup: FragmentLookup,
+    lookup: TargetLookup,
 ): CitationDetection {
     const tagName = el.tagName.toUpperCase();
     const candidate = citationCandidateText(el);
@@ -302,7 +335,7 @@ function detectCitationMarkerElement(
     // The link may be the element itself, inside it, or around it.
     const anchor = tagName === 'A' ? el : el.querySelector('a[href]') ?? el.closest('a[href]');
     const href = anchor?.getAttribute('href') || '';
-    const isDeclaredNote = anchor?.getAttribute('epub:type') === 'noteref' || anchor?.getAttribute('role') === 'doc-noteref';
+    const isDeclaredNote = anchor?.getAttribute('epub:type') === 'noteref' || /^doc-(?:note|biblio)ref$/.test(anchor?.getAttribute('role') ?? '');
 
     if (!isPlainLabel && !isDeclaredNote && !linksToSameLabel(href, text, el, lookup)) return NO_CITATION;
 
@@ -381,6 +414,8 @@ export interface ExtractionOptions {
     sanitizationEnabled?: boolean;
     /** Segmentation locale (book language). */
     locale?: string;
+    /** File the text comes from, to tell its own ids from those of other files. */
+    sectionHref?: string;
 }
 
 const BLOCK_TAGS = new Set([
@@ -426,7 +461,7 @@ function createExtractionRun(
     const rawSentences: SentenceNode[] = [];
     const citationMarkers: CitationMarker[] = [];
     const doc = rootNode.ownerDocument || (rootNode as Document);
-    const lookup = createFragmentLookup(doc);
+    const lookup = createTargetLookup(doc, options.sectionHref);
 
     // Default sanitization to true if not specified
     const sanitizationEnabled = options.sanitizationEnabled !== undefined ? options.sanitizationEnabled : true;

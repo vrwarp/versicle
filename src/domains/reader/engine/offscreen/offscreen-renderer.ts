@@ -400,7 +400,7 @@ export async function extractContentOffscreen(
           // contents.cfiFromRange returns the CFI for the range.
           // It should include the base CFI (spine index) if correctly initialized.
           return contents.cfiFromRange(range);
-        }, options, {
+        }, { ...options, sectionHref: item.href }, {
           shouldYield: () => shouldYieldToMainThread(lastYieldTime, performance.now()),
           yieldFn: async () => {
             const yieldStart = performance.now();

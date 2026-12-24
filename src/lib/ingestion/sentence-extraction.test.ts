@@ -266,6 +266,31 @@ describe('regression: note labels the first detector read aloud or left unlinked
     expect(byBackLink.text).toBe('He put it this way in 1559: Harbor Records, 12.');
   });
 
+  it('a verse in another file is not the note this file has under the same id', () => {
+    const html = '<p><sup id="v3">3</sup> The lamp. <sup id="v20">20</sup> The oil.</p>' +
+      '<p>Compare Luke 6:<a href="luke06.xhtml#v20">20</a>, <a href="luke06.xhtml#v22">22</a> and Rom. 8:<a href="rom08.xhtml#v3">3</a>, here 9:<a href="#v3">3</a>.</p>';
+    const read = extractSentencesFromNode(
+      new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html').body, () => 'epubcfi(/1)', { sectionHref: 'Text/acts09.xhtml' });
+    expect(read.sentences.map((s) => s.text).join(' ')).toContain('Compare Luke 6:20, 22 and Rom. 8:3, here 9:3.');
+  });
+
+  it('a note that links back is one after any word, and so is a number after the end of a sentence', () => {
+    const note = '<p id="n4"><a href="#r4">4</a> Harbor Records, 12.</p>';
+    for (const [html, spoken] of [
+      ['He wrote an earlier article <a id="r4" href="#n4">4</a> and left.', 'He wrote an earlier article and left.'],
+      ['It took several days. <a id="r4" href="#n4">(4)</a> Then it left.', 'It took several days. Then it left.'],
+      ['He knew the rules. <a href="#x4">4</a> Then he left.', 'He knew the rules. Then he left.'],
+      ['He sold many books <a href="#_edn4">4</a> and left.', 'He sold many books and left.'],
+      ['He sold many books <a role="doc-biblioref" href="#x4">4</a> and left.', 'He sold many books and left.'],
+      ['He sold many books <a class="up" href="#x4">4</a> and left.', 'He sold many books and left.'],
+      ['It is in chap. <a href="#x4">4</a> and in article <a href="#x5">5</a>.', 'It is in chap. 4 and in article 5.'],
+      ['See note <a id="r4" href="#n4">4</a> above.', 'See note 4 above.'],
+    ]) {
+      expect(extract(`<p>${html}</p>${note}`, '.up { vertical-align: 0.5em; font-size: 8px } p { font-size: 16px }').text, html)
+        .toBe(`${spoken} Harbor Records, 12.`);
+    }
+  });
+
   it('a link to a note keeps its number where the sentence speaks of the note', () => {
     for (const html of [
       '<p>See notes <a href="#fn12">12</a> and <a href="#fn14">14</a>, or footnote <a href="#fn15">15</a>.</p>',
