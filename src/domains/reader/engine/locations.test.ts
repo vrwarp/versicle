@@ -8,12 +8,14 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 const getLocations = vi.fn();
 const saveLocations = vi.fn();
+const getBookStructure = vi.fn();
 const measured: string[] = [];
 
 vi.mock('@data/repos/bookContent', () => ({
   bookContent: {
     getLocations: (...args: unknown[]) => getLocations(...args),
     saveLocations: (...args: unknown[]) => saveLocations(...args),
+    getBookStructure: (...args: unknown[]) => getBookStructure(...args),
   },
 }));
 
@@ -21,7 +23,10 @@ vi.mock('@lib/perf', () => ({
   measureSince: (label: string) => measured.push(label),
 }));
 
-const { initializeLocations } = await import('./locations');
+const { initializeLocations: initialize } = await import('./locations');
+type Deps = Parameters<typeof initialize>[0];
+const initializeLocations = (deps: Omit<Deps, 'onGenerating'> & Partial<Deps>) =>
+  initialize({ onGenerating: () => undefined, ...deps });
 
 /** A Book stub exposing just the locations surface the module touches. */
 const makeBook = (generateResult: Promise<unknown> = Promise.resolve()) => {
@@ -41,6 +46,8 @@ beforeEach(() => {
   getLocations.mockReset();
   saveLocations.mockReset();
   saveLocations.mockResolvedValue(undefined);
+  getBookStructure.mockReset();
+  getBookStructure.mockResolvedValue(undefined);
   measured.length = 0;
 });
 
@@ -179,6 +186,47 @@ describe('initializeLocations without a saved registry', () => {
 
     await new Promise((resolve) => { setTimeout(resolve, 0); });
     expect(onReady).not.toHaveBeenCalled();
+  });
+});
+
+describe('regression: progress can be estimated while the registry is generated', () => {
+  const structure = { bookId: 'b1', toc: [], spineItems: [{ id: 'a.xhtml', characterCount: 1200, index: 0 }, { id: 'b.xhtml', characterCount: 0, index: 1 }] };
+
+  it('hands over the stored section lengths before generation starts', async () => {
+    getLocations.mockResolvedValue(undefined);
+    getBookStructure.mockResolvedValue(structure);
+    const { book, generate } = makeBook(new Promise(() => {}));
+    const onGenerating = vi.fn(() => { expect(generate).not.toHaveBeenCalled(); });
+
+    await initializeLocations({ book, bookId: 'b1', isCurrent: () => true, onReady: vi.fn(), onGenerating });
+
+    expect(onGenerating).toHaveBeenCalledExactlyOnceWith(new Map([['a.xhtml', 1200], ['b.xhtml', 0]]));
+    expect(generate).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['not stored', () => getBookStructure.mockResolvedValue(undefined)],
+    ['not readable', () => getBookStructure.mockRejectedValue(new Error('storage'))],
+  ])('generates all the same when they are %s', async (_, given) => {
+    given();
+    getLocations.mockResolvedValue(undefined);
+    const { book } = makeBook();
+    const onGenerating = vi.fn();
+    const onReady = vi.fn();
+
+    await initializeLocations({ book, bookId: 'b1', isCurrent: () => true, onReady, onGenerating });
+
+    expect(onGenerating).toHaveBeenCalledExactlyOnceWith(new Map());
+    await vi.waitFor(() => { expect(onReady).toHaveBeenCalled(); });
+  });
+
+  it('does not ask for an estimate when a registry is saved, or the book was closed', async () => {
+    const onGenerating = vi.fn();
+    getLocations.mockResolvedValue({ locations: 'saved-registry' });
+    await initializeLocations({ book: makeBook().book, bookId: 'b1', isCurrent: () => true, onReady: vi.fn(), onGenerating });
+    getLocations.mockResolvedValue(undefined);
+    await initializeLocations({ book: makeBook().book, bookId: 'b1', isCurrent: () => false, onReady: vi.fn(), onGenerating });
+    expect(onGenerating).not.toHaveBeenCalled();
   });
 });
 

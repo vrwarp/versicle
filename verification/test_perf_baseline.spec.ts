@@ -168,15 +168,7 @@ test('performance baseline: boot, import, open, page turns, warm reload', async 
     });
   }
 
-  // ---- Locations registry (background generation gates the % scrubber) ----
-  // Usable: the first sections' locations have landed (scrubber can work).
-  await timed('locations-usable-after-turns', async () => {
-    await page.waitForFunction(
-      () => (window.__versicleTest?.reader?.locationsTotal?.() ?? 0) > 0,
-      null,
-      { timeout: 120000 },
-    );
-  });
+  // ---- Locations registry (percentages are estimates until it is complete) ----
   // Complete: the whole registry generated (reader:locations-generate measure
   // emitted) or loaded from cache (reader:locations-load).
   await timed('locations-complete-after-turns', async () => {

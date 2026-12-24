@@ -422,17 +422,6 @@ describe.each(MODES)('regression: serialized per-book writes (D6 fix, §6) — $
   });
 });
 
-/**
- * perf/durability: the progress store is a CRDT, and Yjs is append-only, so
- * a per-relocation `updateReadingSession` would leave ~65 bytes of PERMANENT
- * Y.Doc growth (tombstones and delete-set ranges survive `encodeStateAsUpdate`)
- * — 22ms of cold-boot `Y.applyUpdate` at 500 turns against 283ms at 40k, and a
- * document the user carries and syncs forever. Commits are merged into a time
- * window and issued as ONE write; the durability contract is what these pin.
- *
- * These run against the module's OWN default — nothing here passes
- * `commitWindowMs`, exactly as the app does not.
- */
 describe('regression: a percentage that becomes known later replaces the saved 0%', () => {
   // A long book's CFI↔percentage registry is generated in the background;
   // when it lands the reader re-reports the SAME CFI with the real value.
@@ -453,7 +442,7 @@ describe('regression: a percentage that becomes known later replaces the saved 0
 
     expect(recorded).toBe(false); // still not a move: no history, no section update
     expect(store.updateReadingSession).toHaveBeenCalledTimes(1);
-    expect(store.updateReadingSession).toHaveBeenCalledWith(expect.any(String), loc(1).startCfi, 0.5, []);
+    expect(store.updateReadingSession).toHaveBeenCalledWith(expect.any(String), loc(1).startCfi, 0.5, [], { byJump: true });
   });
 
   it('writes nothing when the percentage is unchanged or still unknown', async () => {
@@ -469,6 +458,144 @@ describe('regression: a percentage that becomes known later replaces the saved 0
   });
 });
 
+describe('regression: an estimated percentage gives way to the registry, never the other way round', () => {
+  const at = (n: number, percentage: number, over: { estimate?: boolean; byJump?: boolean } = {}) => ({
+    location: { ...loc(n), percentage, ...(over.estimate ? { percentageIsEstimate: true } : {}) },
+    percentage,
+    title: 'A',
+    viewMode: 'paginated' as const,
+    at: 100_000,
+    byJump: over.byJump,
+  });
+  /** A recorder over a store that remembers what was written to it. */
+  const recording = (saved: { cfi?: string; percentage?: number } = {}) => {
+    const built = createRecorder();
+    const state = { ...saved };
+    built.store.getCurrentCfi.mockImplementation(() => state.cfi);
+    built.store.updateReadingSession.mockImplementation((_id: string, cfi: string, percentage: number) => {
+      Object.assign(state, { cfi, percentage });
+    });
+    (built.store as Store & { getCurrentPercentage: () => number | undefined }).getCurrentPercentage = () => state.percentage;
+    return { ...built, state };
+  };
+
+  it('keeps the estimate when the reader leaves before the registry is complete', async () => {
+    const { recorder, state } = recording();
+    recorder.onRelocated(at(1, 0.42, { estimate: true }));
+    recorder.flushSync();
+    expect(state).toEqual({ cfi: loc(1).startCfi, percentage: 0.42 });
+  });
+
+  it('replaces the estimate once the registry can say, before and after the write', async () => {
+    const inWindow = recording();
+    inWindow.recorder.onRelocated(at(1, 0.42, { estimate: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    inWindow.recorder.onRelocated(at(1, 0.4));
+    await settle();
+    expect(inWindow.store.updateReadingSession).toHaveBeenCalledTimes(1);
+    expect(inWindow.state.percentage).toBe(0.4);
+
+    const written = recording();
+    written.recorder.onRelocated(at(1, 0.42, { estimate: true }));
+    await settle();
+    written.recorder.onRelocated(at(1, 0.4));
+    expect(written.state.percentage).toBe(0.4);
+  });
+
+  it('never replaces a figure with an estimate, but does fill in a missing one', async () => {
+    const known = recording({ cfi: loc(1).startCfi, percentage: 0.4 });
+    known.recorder.onRelocated(at(1, 0.42, { estimate: true }));
+    await settle();
+    expect(known.store.updateReadingSession).not.toHaveBeenCalled();
+
+    const missing = recording({ cfi: loc(1).startCfi, percentage: 0 });
+    missing.recorder.onRelocated(at(1, 0.42, { estimate: true }));
+    await settle();
+    expect(missing.state.percentage).toBe(0.42);
+  });
+
+  // The reading list gives a finish date to whoever READS past 98%. A better
+  // figure for the page being shown is not reading.
+  it.each([
+    ['read there', { byJump: false }],
+    ['jumped there', { byJump: true }],
+  ])('repeats how the position was reached: %s', async (_, arrival) => {
+    const { recorder, store } = recording();
+    recorder.onRelocated(at(1, 0.97, { estimate: true, ...arrival }));
+    await settle();
+    recorder.onRelocated(at(1, 0.99, { byJump: false }));
+    expect(store.updateReadingSession).toHaveBeenLastCalledWith('book-1', loc(1).startCfi, 0.99, [], arrival);
+  });
+
+  it.each([
+    ['before the write', 0],
+    ['after it', 10_000],
+  ])('takes pages turned after a jump for part of it until the registry is complete: %s', async (_, wait) => {
+    const { recorder, store } = recording();
+    recorder.onRelocated(at(1, 0.975, { estimate: true, byJump: true }));
+    await settle();
+    recorder.onRelocated(at(2, 0.978, { estimate: true, byJump: false }));
+    await vi.advanceTimersByTimeAsync(wait);
+    recorder.onRelocated(at(2, 0.985, { byJump: false }));
+    await settle();
+    expect(store.updateReadingSession.mock.calls.at(-1)).toEqual(['book-1', loc(2).startCfi, 0.985, expect.any(Array), { byJump: true }]);
+
+    // From a settled position on, a page turn is reading again.
+    recorder.onRelocated(at(3, 0.99, { byJump: false }));
+    await settle();
+    expect(store.updateReadingSession.mock.calls.at(-1)?.[4]).toEqual({ byJump: false });
+  });
+
+  it('still takes them for part of the jump when the book was closed and reopened in between', async () => {
+    const saved = { cfi: loc(1).startCfi, percentage: 0.965 };
+    const { recorder, store } = recording(saved);
+    recorder.onRelocated(at(1, 0.965, { estimate: true, byJump: true }));
+    recorder.onRelocated(at(2, 0.977, { estimate: true, byJump: false }));
+    await settle();
+    recorder.onRelocated(at(2, 0.996, { byJump: false }));
+    expect(store.updateReadingSession).toHaveBeenLastCalledWith('book-1', loc(2).startCfi, 0.996, [], { byJump: true });
+
+    // A saved figure of the registry's own needs no settling: pages turned from there are read.
+    const settled = recording({ ...saved, percentage: 0.96 });
+    settled.recorder.onRelocated(at(1, 0.965, { estimate: true, byJump: true }));
+    settled.recorder.onRelocated(at(2, 0.977, { estimate: true, byJump: false }));
+    await settle();
+    settled.recorder.onRelocated(at(2, 0.996, { byJump: false }));
+    expect(settled.store.updateReadingSession).toHaveBeenLastCalledWith('book-1', loc(2).startCfi, 0.996, [], { byJump: false });
+  });
+
+  // The registry gives a title page after a cover without text 0. Kept as an
+  // estimate, it would count as a place and hide the one on another device.
+  it.each([
+    ['before the write', 0],
+    ['after it', 10_000],
+  ])('lets the registry replace an estimate by 0: %s', async (_, wait) => {
+    const { recorder, state } = recording();
+    recorder.onRelocated(at(1, 0.006, { estimate: true }));
+    await vi.advanceTimersByTimeAsync(wait);
+    recorder.onRelocated(at(1, 0));
+    await settle();
+    expect(state).toEqual({ cfi: loc(1).startCfi, percentage: 0 });
+  });
+
+  it('counts a book opened at its saved place as a jump there', async () => {
+    const { recorder, store } = recording({ cfi: loc(1).startCfi, percentage: 0.97 });
+    recorder.onRelocated(at(1, 0.99));
+    expect(store.updateReadingSession).toHaveBeenCalledWith('book-1', loc(1).startCfi, 0.99, [], { byJump: true });
+  });
+});
+
+/**
+ * perf/durability: the progress store is a CRDT, and Yjs is append-only, so
+ * a per-relocation `updateReadingSession` would leave ~65 bytes of PERMANENT
+ * Y.Doc growth (tombstones and delete-set ranges survive `encodeStateAsUpdate`)
+ * — 22ms of cold-boot `Y.applyUpdate` at 500 turns against 283ms at 40k, and a
+ * document the user carries and syncs forever. Commits are merged into a time
+ * window and issued as ONE write; the durability contract is what these pin.
+ *
+ * These run against the module's OWN default — nothing here passes
+ * `commitWindowMs`, exactly as the app does not.
+ */
 describe('regression: coalesced CRDT commits', () => {
   /** A recorder with the live production window. */
   const windowed = (overrides: Partial<ReadingSessionRecorderDeps> = {}) => createRecorder(overrides);

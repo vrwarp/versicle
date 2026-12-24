@@ -338,7 +338,7 @@ excludes `src/`) defines:
 | `reader.isReady()` | `getActiveReaderEngine()?.status === 'ready'`. |
 | `reader.currentCfi()` | Current location start CFI via the active `ReaderEngine`. |
 | `reader.currentHref()` | Current section href. |
-| `reader.locationsTotal()` | Length of the epubjs locations index. |
+| `reader.locationsTotal()` | Size of the locations index; 0 until all of it is generated or loaded. |
 | `reader.hasManager()` | Whether the overlay container is mounted. |
 | `reader.highlightCount(layer)` | Count of highlights in a named layer (`annotation`, `tts`, `history`, `debug`, `search`). |
 | `reader.next()` / `reader.prev()` / `reader.display(target)` | Typed navigation commands through the active engine. |

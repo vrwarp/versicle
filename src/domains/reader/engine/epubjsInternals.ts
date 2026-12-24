@@ -80,11 +80,19 @@ type SpineSection = Section & {
 };
 
 /** Book whose spine.get() returns the label-carrying section. */
-export type BookInternals = Omit<Book, 'spine' | 'container'> & {
+export type BookInternals = Omit<Book, 'spine' | 'container' | 'locations'> & {
   spine: Omit<Book['spine'], 'get'> & {
     get(target?: string | number): SpineSection;
     items?: SpineSection[];
+    /** The sections themselves; `items` are the package entries they were made from. */
+    spineItems?: SpineSection[];
   };
+  /**
+   * Upstream leaves out `total`: the number of the last location, and 0 until
+   * generation has gone through the whole book, although `length()` grows
+   * from the first section on.
+   */
+  locations: Book['locations'] & { total?: number };
   /** Upstream declares Container without its parsed `packagePath` (the OPF's zip path). */
   container?: { packagePath?: string };
 };

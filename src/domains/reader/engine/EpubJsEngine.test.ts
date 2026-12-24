@@ -12,6 +12,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Book, Contents, Rendition } from 'epubjs';
+import JSZip from 'jszip';
 import type { ReaderEngineEvent } from './ReaderEngine';
 import type { NavigationItem } from '~types/book';
 import { generateEpubCfi } from '@kernel/cfi';
@@ -285,6 +286,97 @@ describe('EpubJsEngine — the locations facade', () => {
     expect(engine.locations.length()).toBe(0);
     expect(engine.locations.percentageFromCfi('x')).toBe(0);
     expect(engine.locations.cfiFromPercentage(0.5)).toBe('');
+  });
+});
+
+/**
+ * epub.js fills its registry section by section but sets `total`, which every
+ * answer is divided by, only after the last one. Driven over the REAL epub.js:
+ * the half-built state is its own.
+ */
+describe('regression: a position is not 0% while the registry is being generated', () => {
+  /** Section texts of very different lengths, in characters. */
+  const LENGTHS = [40, 9_000, 1_500, 30_000, 400, 12_000];
+
+  const openBook = async () => {
+    const { default: epub } = await vi.importActual<{ default: (data: ArrayBuffer, options: object) => Book }>('epubjs');
+    const zip = new JSZip();
+    zip.file('META-INF/container.xml', '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
+    const each = (render: (i: number) => string) => LENGTHS.map((_, i) => render(i)).join('');
+    zip.file(
+      'content.opf',
+      `<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title></metadata>` +
+        `<manifest>${each((i) => `<item id="s${i}" href="s${i}.xhtml" media-type="application/xhtml+xml"/>`)}</manifest><spine>${each((i) => `<itemref idref="s${i}"/>`)}</spine></package>`,
+    );
+    LENGTHS.forEach((length, i) => {
+      const paragraphs = Array.from({ length: Math.ceil(length / 200) }, () => `<p>${'word '.repeat(40)}</p>`).join('');
+      zip.file(`s${i}.xhtml`, `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>s</title></head><body>${paragraphs}</body></html>`);
+    });
+    const book = epub(await zip.generateAsync({ type: 'arraybuffer' }), { replacements: 'none' });
+    await book.ready;
+    (book.locations as unknown as { pause: number }).pause = 1;
+    return book;
+  };
+
+  /** The engine showing the first page of a section. */
+  const engineAt = (book: Book) => {
+    const rendition = makeRendition();
+    const engine = new EpubJsEngine({
+      book,
+      rendition: rendition as unknown as Rendition,
+      container: document.createElement('div'),
+      locationsReady: new Promise<void>(() => {}),
+    });
+    const showing = (index: number) => {
+      const start = { index, href: `s${index}.xhtml`, cfi: `epubcfi(/6/${2 * index + 2}!/4/2/1:0)`, displayed: { page: 1, total: 4 } };
+      rendition.location = locationAt({ start });
+      return engine.currentLocation()!;
+    };
+    return { engine, showing };
+  };
+
+  it('estimates it from the section lengths, and is close', async () => {
+    const book = await openBook();
+    const { engine, showing } = engineAt(book);
+    engine.setSectionLengths(new Map(LENGTHS.map((length, i) => [`s${i}.xhtml`, length])));
+
+    const generating = book.locations.generate(1000);
+    await vi.waitFor(() => { expect(book.locations.length()).toBeGreaterThan(0); });
+    // What epub.js itself says now, and how large the registry already looks.
+    expect(book.locations.percentageFromCfi('epubcfi(/6/8!/4/2/1:0)')).toBe(0);
+    expect(engine.locations.length()).toBe(0);
+    const estimates = LENGTHS.map((_, i) => showing(i));
+
+    await generating;
+    const exact = LENGTHS.map((_, i) => showing(i));
+    expect(engine.locations.length()).toBe(book.locations.length());
+
+    expect(estimates[0].percentage).toBe(0);
+    estimates.forEach((estimate, i) => {
+      expect(estimate.percentageIsEstimate).toBe(true);
+      expect(exact[i].percentageIsEstimate).toBeUndefined();
+      expect(Math.abs(estimate.percentage - exact[i].percentage)).toBeLessThan(0.03);
+    });
+    book.destroy();
+  });
+
+  it('goes by the number of sections when their lengths are not known', async () => {
+    const book = await openBook();
+    const { showing } = engineAt(book);
+    expect(showing(3)).toMatchObject({ percentage: 0.5, percentageIsEstimate: true });
+    book.destroy();
+  });
+
+  it('believes a complete registry of a single location', async () => {
+    const { engine, resolveLocations } = build({
+      rendition: { location: locationAt() },
+      book: { locations: { total: 0, length: () => 1, percentageFromCfi: () => 0, cfiFromPercentage: () => '' } },
+    });
+    expect(engine.locations.length()).toBe(0);
+    resolveLocations();
+    await engine.locations.whenReady();
+    expect(engine.locations.length()).toBe(1);
+    expect(engine.currentLocation()?.percentageIsEstimate).toBeUndefined();
   });
 });
 

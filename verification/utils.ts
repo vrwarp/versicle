@@ -91,6 +91,15 @@ interface ReaderSectionStore {
   subscribe(listener: (state: ReaderSectionView, previous: ReaderSectionView) => void): () => void;
 }
 
+/** One device's saved position in a book. */
+interface SavedProgress {
+  bookId: string;
+  currentCfi: string;
+  percentage: number;
+  lastRead: number;
+  completedRanges: string[];
+}
+
 declare global {
   interface Window {
     __versicleTest?: VersicleTestApi;
@@ -98,6 +107,8 @@ declare global {
     useTTSPlaybackStore?: { getState(): TtsPlaybackView };
     /** The real store, exposed by src/main.tsx. */
     useReaderUIStore?: ReaderSectionStore;
+    /** The real store: positions by book, then by device. Lets a journey play another device. */
+    useReadingStateStore?: { setState(state: { progress: Record<string, Record<string, SavedProgress>> }): void };
   }
 }
 
@@ -684,8 +695,8 @@ export async function closeSettings(page: Page) {
 /**
  * Wait until the active reader engine reports ready. epubjs is caged behind the
  * ReaderEngine port, so readiness lives on window.__versicleTest.reader. Pass
- * {locations:true} to also wait for the locations index (epubjs
- * book.locations.total() > 0).
+ * {locations:true} to also wait until the whole locations index is built
+ * (locationsTotal() is 0 until then, and percentages are estimates).
  */
 export async function waitForReaderReady(page: Page, opts: { locations?: boolean } = {}) {
   await page.waitForFunction(

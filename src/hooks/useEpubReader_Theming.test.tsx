@@ -13,6 +13,7 @@ import { vi, describe, it, expect, beforeEach } from 'vitest';
 import JSZip from 'jszip';
 import ePub from 'epubjs';
 import { bookContent } from '@data/repos/bookContent';
+import { arrivedByJump, resetNavigationIntentForTests } from '@domains/reader/session/navigationIntent';
 import { useEpubReader, type EpubReaderOptions } from './useEpubReader';
 import { usePreferencesStore } from '@store/usePreferencesStore';
 import { useBookStore } from '@store/useBookStore';
@@ -30,6 +31,8 @@ const slot = vi.hoisted(() => ({
   flow: null as ReturnType<typeof vi.fn> | null,
   display: null as ReturnType<typeof vi.fn> | null,
   select: null as ReturnType<typeof vi.fn> | null,
+  /** For each display of the book: whether the relocation it causes is a jump. */
+  jumps: [] as boolean[],
 }));
 
 vi.mock('epubjs', () => ({
@@ -38,7 +41,10 @@ vi.mock('epubjs', () => ({
       const iframe = document.createElement('iframe');
       element.appendChild(iframe);
       slot.flow = vi.fn();
-      slot.display = vi.fn().mockResolvedValue(undefined);
+      slot.display = vi.fn(async () => {
+        slot.jumps.push(arrivedByJump());
+        resetNavigationIntentForTests();
+      });
       slot.select = vi.fn();
       return {
         themes: {
@@ -123,6 +129,14 @@ describe('regression: theme change does not reflow (D5)', () => {
     expect(slot.display).toHaveBeenCalledTimes(2);
     // Verified it re-displays the current location (which defaults to book location in mock)
     expect(slot.display).toHaveBeenLastCalledWith('epubcfi(/6/4!/4/2)');
+  });
+
+  // The reading list gives a finish date to whoever reads into the last pages.
+  // Opening a note there, or the place another device was at, is not that.
+  it('regression: opening a book counts as a jump, not as reading up to there', async () => {
+    slot.jumps = [];
+    await boot();
+    await waitFor(() => expect(slot.jumps).toEqual([true, true]));
   });
 
   it('a theme-only change re-themes without flow()/display()', async () => {

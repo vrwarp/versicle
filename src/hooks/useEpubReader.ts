@@ -20,6 +20,7 @@
  * src/domains/chinese/engine/.
  */
 import { displayExact } from '@domains/reader/engine/displayExact';
+import { markNavigationJump } from '@domains/reader/session/navigationIntent';
 import { installUnspacedTextMapping } from '@domains/reader/engine/unspacedTextMapping';
 import { useState, useEffect, useRef } from 'react';
 import type { Book, Contents, Rendition } from 'epubjs';
@@ -323,6 +324,8 @@ export function useEpubReader(
 
         const displayStart = performance.now();
         openedAtRef.current = startLocation;
+        // Opening a book somewhere is not reading up to there.
+        markNavigationJump();
         yield displayExact(newRendition, startLocation);
         measureSince('reader:first-display', displayStart);
         measureSince('reader:open-total', openStart);
@@ -369,6 +372,7 @@ export function useEpubReader(
           book: newBook,
           bookId: currentBookId,
           isCurrent: () => bookRef.current === newBook,
+          onGenerating: (lengths) => newEngine.setSectionLengths(lengths),
           onReady: () => {
             resolveLocationsReady();
             setAreLocationsReady(true);
@@ -552,6 +556,7 @@ export function useEpubReader(
         options.initialLocation;
       if (currentLoc) {
         const redisplayStart = performance.now();
+        markNavigationJump(); // still the opening of the book
         void displayExact(r, currentLoc)
           .then(() => {
             measureSince('reader:initial-theme-redisplay', redisplayStart);
