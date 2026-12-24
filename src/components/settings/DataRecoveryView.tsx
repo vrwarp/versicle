@@ -4,7 +4,7 @@ import { readSnapshot } from '@data/snapshot/YjsSnapshotService';
 import { Button } from '../ui/Button';
 import { createLogger } from '@lib/logger';
 import { Download, RefreshCw, AlertCircle } from 'lucide-react';
-import { exportFile } from '@lib/export';
+import { exportGzipped } from '@lib/exportGzipped';
 import { useToastStore } from '@store/useToastStore';
 
 const logger = createLogger('DataRecoveryView');
@@ -65,10 +65,10 @@ export const DataRecoveryView: React.FC = () => {
     const handleDownload = async () => {
         if (!rawData) return;
         try {
-            const jsonString = JSON.stringify(rawData, null, 2);
+            const jsonString = JSON.stringify(rawData);
             const filename = `versicle_raw_yjs_recovery_${new Date().toISOString().split('T')[0]}.json`;
 
-            await exportFile({
+            await exportGzipped({
                 filename,
                 data: jsonString,
                 mimeType: 'application/json'

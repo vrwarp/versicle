@@ -48,6 +48,15 @@ is landed; 5b (engine decomposition) and 5c (content pipeline) follow.
     `SystemLexiconProvider` (the eager 2,899-line data file is gone — the
     build check asserts the ruleset stays out of the entry chunk). Application
     stays in the yjs-free `LexiconApplier` (the worker-safe half).
+*   **`biblePreference.ts` / `scriptureProfile.ts` / `scriptureDetector.ts` /
+    `bookScriptureProfiles.ts`**: whether the Bible rules and abbreviations
+    apply to a book. An explicit per-book on/off wins; the default is
+    automatic — the global switch, narrowed to books whose text cites
+    scripture. The detector (a lazy chunk) counts chapter-and-verse citations
+    preceded by a book name (names derived from `bible-lexicon.json`);
+    `scriptureProfile.ts` turns the counts into the yes/no. A book is scanned
+    once, on first need, from its cached TTS sentences, and the counts are
+    stored on its manifest (`scriptureProfile`).
 *   **`MediaSessionManager.ts` / `PlatformIntegration.ts` / `BackgroundAudio.ts`**:
     lock-screen metadata, hardware keys, background keep-alive (main-thread side).
 *   **`TTSFlightRecorder.ts`**: Ring-buffer diagnostics (worker export surface at 5b).

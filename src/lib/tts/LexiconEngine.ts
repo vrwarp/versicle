@@ -9,6 +9,10 @@
  * written before EVERY return path by construction — assembly is a
  * single-exit function.
  *
+ * Whether the Bible rules join a book's lexicon follows ./biblePreference:
+ * the per-book preference, automatic ('default') books narrowed by the
+ * injected `citesScripture` scan, resolved against the global flag.
+ *
  * Store access is INJECTED (AssemblerDeps): the production wiring hands in
  * useLexiconStore reads + subscription (LexiconService) and the
  * settings-store global flag (pushed by TtsController — a direct lib→store
@@ -16,7 +20,7 @@
  * plain objects.
  */
 import type { LexiconRule } from '~types/user-data';
-import type { BiblePreference } from './biblePreference';
+import { effectiveBiblePreference, type BiblePreference } from './biblePreference';
 import type { SystemLexiconProvider } from './systemLexicon';
 import { bibleLexiconProvider } from './systemLexicon';
 
@@ -43,6 +47,12 @@ export interface AssemblerDeps {
     whenReady?(): Promise<unknown>;
     /** System rule sets (defaults to the Bible provider). */
     systemProviders?: SystemLexiconProvider[];
+    /**
+     * Whether the book's text cites scripture — what an undecided ('default')
+     * per-book Bible preference resolves by. `undefined` (or no dep at all)
+     * means unknown: the global flag alone decides. Must not reject.
+     */
+    citesScripture?(bookId: string): Promise<boolean | undefined>;
 }
 
 export class LexiconAssembler {
@@ -126,10 +136,9 @@ export class LexiconAssembler {
         const highPriority = bookRules.filter(r => r.applyBeforeGlobal).sort(byOrder);
         const lowPriority = bookRules.filter(r => !r.applyBeforeGlobal).sort(byOrder);
 
-        // 3. System rules (Bible): per-book preference resolved against the global flag.
-        const pref: BiblePreference | undefined = bookId
-            ? state.settings[bookId]?.bibleLexiconEnabled
-            : undefined;
+        // 3. System rules (Bible): the per-book preference, with content
+        // detection folded in, resolved against the global flag.
+        const pref = await this.biblePreferenceFor(bookId, state);
         const systemRules: LexiconRule[] = [];
         for (const provider of this.providers) {
             if (provider.appliesTo(pref, this.globalBibleEnabled)) {
@@ -141,5 +150,18 @@ export class LexiconAssembler {
         const rules = Object.freeze([...highPriority, ...globalRules, ...systemRules, ...lowPriority]);
 
         return { rules, version, language };
+    }
+
+    /**
+     * The book's effective Bible preference. The scan behind `citesScripture`
+     * is only asked for when it can change the outcome — an explicit per-book
+     * choice or a disabled global flag already settles it.
+     */
+    private async biblePreferenceFor(bookId: string | undefined, state: LexiconStateView): Promise<BiblePreference | undefined> {
+        if (!bookId) return undefined;
+        const stored = state.settings[bookId]?.bibleLexiconEnabled;
+        const undecided = (stored ?? 'default') === 'default' && this.globalBibleEnabled;
+        if (!undecided || !this.deps.citesScripture) return stored;
+        return effectiveBiblePreference(stored, await this.deps.citesScripture(bookId));
     }
 }

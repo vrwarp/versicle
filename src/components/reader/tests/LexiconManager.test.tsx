@@ -2,8 +2,9 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { LexiconManager } from '../LexiconManager';
 import { LexiconService } from '@lib/tts/LexiconService';
 import { useReaderUIStore } from '@store/useReaderUIStore';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { useLexiconStore } from '@store/useLexiconStore';
+import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { LexiconCSV } from '@lib/tts/CsvUtils';
 import type { LexiconRule } from '~types/user-data';
 
@@ -16,8 +17,8 @@ vi.mock('@lib/tts/LexiconService', () => {
     deleteRules: vi.fn().mockResolvedValue(undefined),
      
     applyLexicon: vi.fn((text, _rules) => text),
-    getBibleLexiconPreference: vi.fn().mockResolvedValue('default'),
     setBibleLexiconPreference: vi.fn().mockResolvedValue(undefined),
+    getScriptureProfile: vi.fn().mockResolvedValue(undefined),
   };
   return {
     LexiconService: {
@@ -215,6 +216,111 @@ describe('LexiconManager', () => {
     } finally {
       useReaderUIStore.setState({ currentBookId: null });
     }
+  });
+
+  describe('per-book Bible lexicon state ("This Book" scope)', () => {
+    const SCANNED = { version: 1, chars: 400_000 };
+
+    beforeEach(() => {
+      useReaderUIStore.setState({ currentBookId: 'book1' });
+      useTTSSettingsStore.setState({ isBibleLexiconEnabled: true });
+      useLexiconStore.setState({ settings: {} });
+    });
+
+    afterEach(() => {
+      useReaderUIStore.setState({ currentBookId: null });
+      useTTSSettingsStore.setState({ isBibleLexiconEnabled: true });
+      useLexiconStore.setState({ settings: {} });
+    });
+
+    async function openBookScope(profile: unknown) {
+      vi.mocked(LexiconService.getInstance().getScriptureProfile).mockResolvedValue(profile as never);
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(await screen.findByRole('tab', { name: 'This Book' }));
+      return screen.getByTestId('lexicon-pref-status');
+    }
+
+    it('labels the undecided state "Auto" and marks it selected by default', async () => {
+      await openBookScope(undefined);
+      const auto = screen.getByTestId('lexicon-pref-default');
+      expect(auto).toHaveTextContent('Auto');
+      expect(auto).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('shows on the Auto button itself what Auto resolves to for this book', async () => {
+      await openBookScope({ ...SCANNED, references: 1240, books: 38 });
+      await waitFor(() => expect(screen.getByTestId('lexicon-pref-default')).toHaveTextContent(/^Auto · On$/));
+    });
+
+    it('shows "Auto · Off" for a book that does not cite scripture', async () => {
+      await openBookScope({ ...SCANNED, references: 0, books: 0 });
+      await waitFor(() => expect(screen.getByTestId('lexicon-pref-default')).toHaveTextContent(/^Auto · Off$/));
+    });
+
+    it('shows a bare "Auto" while the scan is still running, rather than guessing', async () => {
+      vi.mocked(LexiconService.getInstance().getScriptureProfile).mockReturnValue(new Promise(() => {}));
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(await screen.findByRole('tab', { name: 'This Book' }));
+
+      expect(screen.getByTestId('lexicon-pref-default')).toHaveTextContent(/^Auto$/);
+      expect(screen.getByTestId('lexicon-pref-status')).toHaveTextContent('Auto: checking this book for scripture references…');
+    });
+
+    it('keeps showing what Auto would do after an explicit choice overrides it', async () => {
+      useLexiconStore.setState({ settings: { book1: { bibleLexiconEnabled: 'off' } } });
+      const status = await openBookScope({ ...SCANNED, references: 1240, books: 38 });
+
+      await waitFor(() => expect(screen.getByTestId('lexicon-pref-default')).toHaveTextContent(/^Auto · On$/));
+      expect(screen.getByTestId('lexicon-pref-off')).toHaveAttribute('aria-pressed', 'true');
+      expect(status).toHaveTextContent(
+        'Off for this book. Auto would be on — 1,240 scripture references found in this book.',
+      );
+    });
+
+    it('explains an automatic "on" with the citations the scan found', async () => {
+      const status = await openBookScope({ ...SCANNED, references: 1240, books: 38 });
+      await waitFor(() => expect(status).toHaveTextContent('Auto: on — 1,240 scripture references found in this book.'));
+    });
+
+    it('explains an automatic "off" for a book that does not cite scripture', async () => {
+      const status = await openBookScope({ ...SCANNED, references: 0, books: 0 });
+      await waitFor(() => expect(status).toHaveTextContent('Auto: off — no scripture references found in this book.'));
+    });
+
+    it('says how few citations there were when they fall short', async () => {
+      const status = await openBookScope({ ...SCANNED, references: 1, books: 1 });
+      await waitFor(() => expect(status).toHaveTextContent('Auto: off — only 1 scripture reference found in this book.'));
+    });
+
+    it('stays on, and says why, when the book could not be scanned', async () => {
+      const status = await openBookScope(undefined);
+      await waitFor(() => expect(status).toHaveTextContent('Auto: on — this book could not be checked for scripture references.'));
+    });
+
+    it('reports the global switch when that is what turns an automatic book off — and still what the scan found', async () => {
+      useTTSSettingsStore.setState({ isBibleLexiconEnabled: false });
+      const status = await openBookScope({ ...SCANNED, references: 1240, books: 38 });
+      await waitFor(() => expect(status).toHaveTextContent(
+        'Auto: off — Bible abbreviations are turned off in Settings (1,240 scripture references found in this book).',
+      ));
+      expect(screen.getByTestId('lexicon-pref-default')).toHaveTextContent(/^Auto · Off$/);
+    });
+
+    it('an explicit choice is reported as such, alongside what Auto would have done', async () => {
+      useLexiconStore.setState({ settings: { book1: { bibleLexiconEnabled: 'on' } } });
+      const status = await openBookScope({ ...SCANNED, references: 0, books: 0 });
+      await waitFor(() => expect(status).toHaveTextContent(
+        'On for this book. Auto would be off — no scripture references found in this book.',
+      ));
+      expect(screen.getByTestId('lexicon-pref-on')).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('does not scan from the Global scope', async () => {
+      const getScriptureProfile = vi.mocked(LexiconService.getInstance().getScriptureProfile);
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      await screen.findByRole('tab', { name: 'This Book' });
+      expect(getScriptureProfile).not.toHaveBeenCalled();
+    });
   });
 
   it('should call exportFile when download sample button is clicked', async () => {

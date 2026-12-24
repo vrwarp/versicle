@@ -840,7 +840,7 @@ A rule without a `language` field always applies. A request without a language m
   language.toLowerCase().startsWith(r.language.toLowerCase()))
 ```
 
-A Bible rule with `language: 'zh'` applies to `'zh'`, `'zh-TW'`, `'zh-CN'`, etc. Rules with no language apply to all books, including Chinese ones. The `BiblePreference` per-book flag (`'on' | 'off' | 'default'`) lets users opt Chinese EPUB bibles into or out of the Bible lexicon. Many Chinese Christian EPUBs have embedded book-name abbreviations that need TTS expansion — this is exactly the use case.
+A Bible rule with `language: 'zh'` applies to `'zh'`, `'zh-TW'`, `'zh-CN'`, etc. Rules with no language apply to all books, including Chinese ones. The `BiblePreference` per-book flag (`'on' | 'off' | 'default'`) lets users opt Chinese EPUB bibles into or out of the Bible lexicon; left on `'default'`, a book gets it only when its text cites scripture (the scan recognises `太5:3`- and `約翰福音3:16`-style citations in both scripts), which keeps rules like `但` → `但以理書` out of ordinary Chinese prose. Many Chinese Christian EPUBs have embedded book-name abbreviations that need TTS expansion — this is exactly the use case.
 
 ### TextScanningTrie
 

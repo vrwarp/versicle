@@ -4,6 +4,7 @@
  * and the report printed (see genaiLogReplay.ts for the invocation).
  */
 import { readFileSync, writeFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
   formatReplayReport,
@@ -225,7 +226,8 @@ const LOG_PATH = process.env.GENAI_LOG_PATH;
 
 describe.skipIf(!LOG_PATH)('GenAI log replay (real export from GENAI_LOG_PATH)', () => {
   it('replays the export and prints the report', () => {
-    const entries = parseGenAILogExport(readFileSync(LOG_PATH!, 'utf8'));
+    const raw = readFileSync(LOG_PATH!);
+    const entries = parseGenAILogExport((LOG_PATH!.endsWith('.gz') ? gunzipSync(raw) : raw).toString('utf8'));
     const report = replayGenAILog(entries);
     const text = formatReplayReport(report);
     console.log(`\n${text}\n`);

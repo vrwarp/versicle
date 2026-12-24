@@ -48,9 +48,9 @@ The key module is [BackupService.ts](../../src/lib/BackupService.ts). It is a si
 
 | Method | Description |
 |--------|-------------|
-| `createLightBackup()` | Generates a manifest and downloads it as a `.json` file |
+| `createLightBackup()` | Generates a manifest and downloads it as a gzipped `.json.gz` file (plain `.json` where the browser lacks `CompressionStream`) |
 | `createFullBackup(onProgress?)` | Generates a manifest, packs all non-offloaded EPUB files into a ZIP, downloads as `.zip` |
-| `restoreBackup(file, onProgress?)` | Dispatches to `restoreLightBackup` or `restoreFullBackup` based on file extension |
+| `restoreBackup(file, onProgress?)` | Dispatches to `restoreLightBackup` or `restoreFullBackup` based on file extension; a light backup may be gzipped or plain JSON (told apart by its first bytes) |
 
 The heavy lifting — snapshot capture, dry-run validation, and durable write-back — is delegated to [YjsSnapshotService](../../src/data/snapshot/YjsSnapshotService.ts), a thin doc-agnostic primitive layer. Static IDB data (manifest rows, locations, EPUB files) flows through the [bookContent repo](../../src/data/repos/bookContent.ts). Both the backup path and the checkpoint path share the same three primitives (`captureDoc`, `validateSnapshot`, `applySnapshot`), so the contract is tested once and used consistently everywhere.
 
@@ -185,7 +185,8 @@ sequenceDiagram
     BS->>BC: "listLocations()"
     BC-->>BS: "CacheRenderMetricsRow[]"
     BS-->>BS: "BackupManifestV3 assembled"
-    BS->>EF: "exportFile({ filename, data: JSON.stringify, mimeType: 'application/json' })"
+    BS->>BS: "exportGzipped(): gzip the JSON"
+    BS->>EF: "exportFile({ filename: '….json.gz', data: Blob, mimeType: 'application/gzip' })"
     EF-->>U: "file download / native share"
 ```
 
@@ -200,12 +201,12 @@ The pre-export flush (`getYjsPersistence()?.flush()`) is critical: the vendored 
 The full backup adds EPUB file archiving on top of the light backup:
 
 1. Call `generateManifest()` (as the light backup does, but with cover thumbnails included as `coverBlobBase64`)
-2. Open a JSZip instance; write `manifest.json`
+2. Open a JSZip instance; write `manifest.json` (DEFLATE)
 3. Open a `files/` folder in the zip
 4. Iterate `library.books` keys from the Y.Doc's `books` submap
 5. For each book ID, skip if `offloadedBookIds.has(bookId)` (books whose binary content has been offloaded to cloud storage are not present locally and cannot be archived)
-6. Fetch the EPUB ArrayBuffer via `bookContent.getBookFile(bookId)` and write it as `${bookId}.epub`
-7. Compress the zip with progress callbacks
+6. Fetch the EPUB ArrayBuffer via `bookContent.getBookFile(bookId)` and write it as `${bookId}.epub` (stored as is: an EPUB is already a compressed zip)
+7. Generate the zip with progress callbacks
 8. Export the resulting Blob as `.zip`
 
 The progress callback signature is `(percent: number, message: string) => void`, which the [DataPanel](../../src/app/settings/panels/DataPanel.tsx) threads through to a status line in the UI.
@@ -627,7 +628,7 @@ setTimeout(() => window.location.reload(), 500);
 [src/components/settings/DataManagementTab.tsx](../../src/components/settings/DataManagementTab.tsx) is a pure presentational component. It exposes:
 
 - Two export buttons: "Full ZIP Export" and "Quick JSON Export"
-- A "Restore Backup" button that opens a hidden `<input type="file" accept=".zip,.json,.vbackup">`
+- A "Restore Backup" button that opens a hidden `<input type="file" accept=".zip,.json,.gz,.vbackup,application/gzip">`
 - A `backupStatus` string prop that renders as a pulsing status line during long operations
 
 The hidden file input uses `data-testid="backup-file-input"` — the test ID the Playwright E2E tests target.
@@ -646,7 +647,7 @@ Checkpoint restore goes through `RecoverySettingsTab.handleConfirmRestore()`, wh
 
 [src/lib/BackupService.test.ts](../../src/lib/BackupService.test.ts) covers:
 
-- `createLightBackup` — asserts the exported file is valid v3 JSON with a non-empty `yjsSnapshot`, and (regression block) that it carries no cover bytes but keeps the palettes, with restore keeping an existing local cover
+- `createLightBackup` — asserts the exported file is gzipped, valid v3 JSON with a non-empty `yjsSnapshot`, and (regression block) that it carries no cover bytes but keeps the palettes, with restore keeping an existing local cover
 - `createFullBackup` — asserts the export is a ZIP with the correct MIME type
 - V2 restore — asserts `clearData` was called, then verifies the raw `versicle-yjs` IDB updates store contains the snapshot
 - V1 rejection — asserts the "Fatal: yjsSnapshot is missing" error
@@ -677,7 +678,7 @@ Checkpoint restore goes through `RecoverySettingsTab.handleConfirmRestore()`, wh
 [verification/test_journey_backup.spec.ts](../../verification/test_journey_backup.spec.ts) contains two Playwright journeys:
 
 **Journey: Light JSON Backup & Restore**
-1. Import an EPUB, add a lexicon rule, export "Quick JSON Export", delete the book, restore from the downloaded `.json`, verify the book card is visible and shows the "offloaded" cloud icon overlay (because the EPUB file was not in the light backup).
+1. Import an EPUB, add a lexicon rule, export "Quick JSON Export", delete the book, restore from the downloaded `.json.gz`, verify the book card is visible and shows the "offloaded" cloud icon overlay (because the EPUB file was not in the light backup).
 
 **Journey: Full ZIP Backup & Restore**
 1. Import an EPUB, export "Full ZIP Export", delete the book, restore from the downloaded `.zip`, verify the book card is visible and does **not** show the cloud icon (EPUB file fully restored).
@@ -702,6 +703,8 @@ Both journeys use `await utils.acceptConfirm(page)` to dismiss the in-app `Confi
 | EPUB file missing from ZIP for a given book | `bookContent.getBookFile` returns `undefined`; logged as error; other books still archived. |
 | Book is offloaded during full backup | Skipped with a warning; book will appear as offloaded after restore. |
 | Full backup ZIP missing `manifest.json` | Throws "Invalid backup: manifest.json is missing". |
+| Truncated or corrupt `.json.gz` | Throws "The .gz file is damaged or incomplete." Local data untouched. |
+| Plain `.json` light backup (older exports) | Still restores. |
 | `.vbackup` extension | Treated as ZIP (same code path as `.zip`). |
 
 ---

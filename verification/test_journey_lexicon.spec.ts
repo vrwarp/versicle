@@ -28,6 +28,15 @@ test('Journey Lexicon Test', async ({ page }) => {
   console.log('Verifying Dialog visibility...');
   await expect(page.getByRole('heading', { name: 'Pronunciation Lexicon', exact: true })).toBeVisible();
 
+  // Rules (regex ones especially) need room: on a desktop-width viewport the
+  // dialog must not fall back to the shared Dialog's confirmation-prompt
+  // width (448px), which wrapped every row and clipped the toolbar.
+  const viewport = page.viewportSize();
+  if (viewport && viewport.width >= 1024) {
+    const dialogBox = await page.getByRole('dialog', { name: 'Pronunciation Lexicon' }).boundingBox();
+    expect(dialogBox?.width).toBeGreaterThanOrEqual(700);
+  }
+
   await utils.captureScreenshot(page, 'lexicon_01_dialog_open');
 
   // Click Add Rule

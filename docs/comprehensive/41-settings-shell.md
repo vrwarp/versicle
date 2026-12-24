@@ -609,8 +609,8 @@ During CSV import, the panel renders an absolute-positioned overlay (covering th
 
 **Backup & Restore**:
 - Full ZIP export: `backupService.createFullBackup(progressCallback)` — reports `(percent, msg)` progress to `backupStatus` state.
-- Quick JSON export: `backupService.createLightBackup()` — faster, metadata-only.
-- Restore: Reads `.zip/.json/.vbackup` file, confirms via `useConfirm`, calls `backupService.restoreBackup(file, progressCallback)`, then `window.location.reload()`.
+- Quick JSON export: `backupService.createLightBackup()` — faster, metadata-only, gzipped to `.json.gz`.
+- Restore: Reads `.zip/.json/.json.gz/.vbackup` file, confirms via `useConfirm`, calls `backupService.restoreBackup(file, progressCallback)`, then `window.location.reload()`.
 
 **Maintenance**:
 - Check & Repair DB: `maintenanceService.scanForOrphans()` returns `{ files, locations, tts_prep }` counts. If any orphans are found, shows a confirmation dialog with counts before calling `maintenanceService.pruneOrphans()`.

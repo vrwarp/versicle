@@ -327,10 +327,10 @@ export class TtsController {
     shareDiagnosticSnapshot = async (id: string): Promise<void> => {
         const snapshot = await diagnostics.getSnapshot(id);
         if (!snapshot) return;
-        const { exportFile } = await import('@lib/export');
+        const { exportGzipped } = await import('@lib/exportGzipped');
         const filename = `flight_${snapshot.trigger}_${new Date(snapshot.createdAt)
             .toISOString().slice(0, 16).replace(/:/g, '-')}.json`;
-        await exportFile({
+        await exportGzipped({
             filename,
             data: snapshot.eventsJSON,
             mimeType: 'application/json',

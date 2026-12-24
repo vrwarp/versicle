@@ -150,16 +150,16 @@ class TTSFlightRecorder {
         }
     }
 
-    /** Share a snapshot using the app's exportFile utility. */
+    /** Share a snapshot using the app's exportGzipped utility. */
     async shareSnapshot(id: string) {
         const snapshot = await this.getSnapshot(id);
         if (!snapshot) return;
 
-        const { exportFile } = await import('../export');
+        const { exportGzipped } = await import('../exportGzipped');
         const filename = `flight_${snapshot.trigger}_${new Date(snapshot.createdAt)
             .toISOString().slice(0, 16).replace(/:/g, '-')}.json`;
 
-        await exportFile({
+        await exportGzipped({
             filename,
             data: snapshot.eventsJSON,
             mimeType: 'application/json'

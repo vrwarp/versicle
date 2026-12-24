@@ -222,7 +222,7 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
         platformSetBackgroundVolume: (volume) => platform.setBackgroundVolume(volume),
         platformStop: () => platform.stop(),
         lexiconGetCompiled: (bookId, language) => LexiconService.getInstance().getCompiled(bookId, language),
-        lexiconGetBiblePreference: (bookId) => LexiconService.getInstance().getBibleLexiconPreference(bookId),
+        lexiconGetBiblePreference: (bookId) => LexiconService.getInstance().getEffectiveBiblePreference(bookId),
         getContentAnalysis: async (bookId, sectionId) =>
             contentAnalysisRepository.getContentAnalysis(bookId, sectionId),
         getBookMetadata: (bookId) => bookRepository.getBookMetadata(bookId),

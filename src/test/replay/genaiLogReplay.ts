@@ -11,8 +11,8 @@
  * and the embedding retry patterns that could never succeed.
  *
  * Run it on a real export with
- *   GENAI_LOG_PATH=/path/to/genai_logs.txt npx vitest run src/test/replay
- * (optionally GENAI_REPLAY_OUT=/path/report.json). It is a dev tool: the
+ *   GENAI_LOG_PATH=/path/to/genai_logs.txt.gz npx vitest run src/test/replay
+ * (a plain .txt works too; optionally GENAI_REPLAY_OUT=/path/report.json). It is a dev tool: the
  * synthetic fixture in the sibling test keeps the parser and metrics honest
  * in CI; the real-export run is skipped when the env var is absent.
  */

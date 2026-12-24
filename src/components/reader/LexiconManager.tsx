@@ -1,7 +1,11 @@
-import { useState, useRef, useMemo } from 'react';
+import { useState, useRef, useMemo, useEffect } from 'react';
 import { LexiconService } from '@lib/tts/LexiconService';
+import { effectiveBiblePreference, resolveBiblePreference, type BiblePreference } from '@lib/tts/biblePreference';
+import { citesScripture, type ScriptureProfile } from '@lib/tts/scriptureProfile';
 import { useLexiconStore } from '@store/useLexiconStore';
+import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
+import { formatNumber } from '@kernel/locale/format';
 import type { LexiconRule } from '~types/user-data';
 import { Plus, Trash2, Save, X, Download, Upload, ArrowUp, ArrowDown, Play, RefreshCw, CornerDownRight } from 'lucide-react';
 import { Button } from '../ui/Button';
@@ -12,6 +16,55 @@ import { LEXICON_SAMPLE_CSV } from '@lib/tts/lexiconSample';
 import { LexiconCSV } from '@lib/tts/CsvUtils';
 import { exportFile } from '@lib/export';
 import { useConfirm } from '../ui/ConfirmDialog';
+
+/** What the "Auto" Bible-lexicon state resolves to for a book, and why. */
+interface AutoBibleState {
+    /** Whether Auto turns the lexicon on; `undefined` while the scan is still being fetched. */
+    on: boolean | undefined;
+    /** The finding behind it, as a sentence fragment. */
+    reason: string;
+}
+
+/**
+ * Resolves "Auto" for a book: the global switch, narrowed by the scripture
+ * scan. `profile` is `undefined` while the scan is still being fetched and
+ * `null` when the book could not be scanned.
+ */
+function resolveAutoBibleState(globalEnabled: boolean, profile: ScriptureProfile | null | undefined): AutoBibleState {
+    let finding: string | undefined;
+    let cites: boolean | undefined;
+    if (profile === null) {
+        finding = 'this book could not be checked for scripture references';
+    } else if (profile) {
+        cites = citesScripture(profile);
+        const references = `${formatNumber(profile.references)} scripture reference${profile.references === 1 ? '' : 's'}`;
+        if (cites) finding = `${references} found in this book`;
+        else if (profile.references === 0) finding = 'no scripture references found in this book';
+        else finding = `only ${references} found in this book`;
+    }
+
+    if (!globalEnabled) {
+        // The switch settles it, but what the scan found is still worth saying.
+        const off = 'Bible abbreviations are turned off in Settings';
+        return { on: false, reason: finding ? `${off} (${finding})` : off };
+    }
+    if (!finding) return { on: undefined, reason: 'checking this book for scripture references…' };
+    return { on: resolveBiblePreference(effectiveBiblePreference('default', cites), globalEnabled), reason: finding };
+}
+
+/**
+ * One line telling the reader whether the Bible lexicon is active for this
+ * book and why. What Auto resolves to is reported whichever option is
+ * selected, so an explicit On/Off never hides what the scan found.
+ */
+function describeBibleLexiconState(preference: BiblePreference, globalEnabled: boolean, auto: AutoBibleState): string {
+    const autoState = auto.on ? 'on' : 'off';
+    if (preference === 'default') {
+        return auto.on === undefined ? `Auto: ${auto.reason}` : `Auto: ${autoState} — ${auto.reason}.`;
+    }
+    const chosen = resolveBiblePreference(preference, globalEnabled) ? 'On for this book.' : 'Off for this book.';
+    return auto.on === undefined ? chosen : `${chosen} Auto would be ${autoState} — ${auto.reason}.`;
+}
 
 interface LexiconManagerProps {
     /** Whether the dialog is open. */
@@ -73,6 +126,21 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
     }, [rulesMap, scope, currentBookId, languageFilter]);
 
     const biblePreference = currentBookId ? (settings[currentBookId]?.bibleLexiconEnabled || 'default') : 'default';
+    const isBibleLexiconEnabled = useTTSSettingsStore(state => state.isBibleLexiconEnabled);
+
+    // The book's scripture scan explains what "Auto" currently means for it.
+    // Tagged with the bookId so a stale answer is never shown for another book.
+    const [scannedBook, setScannedBook] = useState<{ bookId: string; profile: ScriptureProfile | null } | null>(null);
+    useEffect(() => {
+        if (!open || scope !== 'book' || !currentBookId) return;
+        let cancelled = false;
+        void lexiconService.getScriptureProfile(currentBookId).then((profile) => {
+            if (!cancelled) setScannedBook({ bookId: currentBookId, profile: profile ?? null });
+        });
+        return () => { cancelled = true; };
+    }, [open, scope, currentBookId, lexiconService]);
+    const scriptureProfile = scannedBook?.bookId === currentBookId ? scannedBook.profile : undefined;
+    const autoBibleState = resolveAutoBibleState(isBibleLexiconEnabled, scriptureProfile);
 
     const [initializedTerm, setInitializedTerm] = useState<string | null>(null);
 
@@ -89,7 +157,7 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
         setInitializedTerm(initialTerm);
     }
 
-    const handleBiblePreferenceChange = async (pref: 'on' | 'off' | 'default') => {
+    const handleBiblePreferenceChange = async (pref: BiblePreference) => {
         if (currentBookId) {
             await lexiconService.setBibleLexiconPreference(currentBookId, pref);
         }
@@ -285,6 +353,10 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
             onClose={() => onOpenChange(false)}
             title="Pronunciation Lexicon"
             description="Define custom pronunciation rules for specific words or names."
+            // The shared Dialog defaults to a confirmation-prompt width (28rem);
+            // a rule list with regex originals and an editing form needs room.
+            // Narrower viewports are unaffected (the dialog is full-width there).
+            className="max-w-3xl"
             footer={
                 <Button data-testid="lexicon-close-btn" variant="ghost" onClick={() => onOpenChange(false)}>Close</Button>
             }
@@ -343,20 +415,33 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
             <div data-testid="lexicon-list-container" className="space-y-4 max-h-[50vh] overflow-y-auto pr-2">
                 {scope === 'book' && currentBookId && (
                     <div className="mb-4 p-3 bg-muted/20 border rounded flex flex-col gap-2">
-                        <div className="flex justify-between items-center">
-                            <div>
-                                <h4 className="text-sm font-semibold">Bible Abbreviations & Lexicon</h4>
-                                <p className="text-xs text-muted-foreground">Override global setting for this book.</p>
-                            </div>
-                            <div className="flex bg-muted rounded p-1" role="group" aria-label="Bible Lexicon Preference">
+                        {/* The control sits beside the heading when there is room and
+                            drops below it on a narrow dialog; the status line always
+                            gets the full width. */}
+                        <div className="flex flex-wrap justify-between items-center gap-x-3 gap-y-2">
+                            <h4 className="text-sm font-semibold flex-1 min-w-[10rem]">Bible Abbreviations & Lexicon</h4>
+                            <div className="flex bg-muted rounded p-1 shrink-0" role="group" aria-label="Bible Lexicon Preference">
                                 <button
                                     type="button"
                                     aria-pressed={biblePreference === 'default'}
                                     data-testid="lexicon-pref-default"
                                     onClick={() => handleBiblePreferenceChange('default')}
+                                    title="On when this book cites scripture and Bible abbreviations are enabled in Settings"
                                     className={`px-3 py-1 text-xs rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${biblePreference === 'default' ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/50 text-muted-foreground'}`}
                                 >
-                                    Default
+                                    Auto
+                                    {/* What Auto resolves to for this book — shown whichever option is selected. */}
+                                    {autoBibleState.on !== undefined && (
+                                        <>
+                                            {' '}
+                                            <span
+                                                data-testid="lexicon-pref-auto-state"
+                                                className={biblePreference !== 'default' ? undefined : autoBibleState.on ? 'text-green-600' : 'text-destructive'}
+                                            >
+                                                · {autoBibleState.on ? 'On' : 'Off'}
+                                            </span>
+                                        </>
+                                    )}
                                 </button>
                                 <button
                                     type="button"
@@ -378,6 +463,9 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
                                 </button>
                             </div>
                         </div>
+                        <p data-testid="lexicon-pref-status" className="text-xs text-muted-foreground" aria-live="polite">
+                            {describeBibleLexiconState(biblePreference, isBibleLexiconEnabled, autoBibleState)}
+                        </p>
                     </div>
                 )}
 

@@ -232,7 +232,7 @@ export function useReaderController(
   // full projection still flows out of the controller — ImportJumpPrompt reads
   // `progress`/`currentCfi` off it — but the reader ENGINE consumes only the
   // fields below plus the version the redirect checks. useEpubReader reads, off
-  // the metadata it is handed: the theme spec's baseFontSize/baseLineHeight,
+  // the metadata it is handed: the theme spec's baseFontSize,
   // the synthetic-TOC pair (useSyntheticToc/syntheticToc) at load time, and
   // `currentCfi` as its LAST-RESORT start location. Narrowing them into their
   // own memo keeps `readerOptions` and the version-check effect stable across
@@ -251,7 +251,6 @@ export function useReaderController(
   const bookLanguage = bookMetadata?.language;
   const metaVersion = bookMetadata?.version;
   const metaBaseFontSize = bookMetadata?.baseFontSize;
-  const metaBaseLineHeight = bookMetadata?.baseLineHeight;
   const metaUseSyntheticToc = bookMetadata?.useSyntheticToc;
   const metaSyntheticToc = bookMetadata?.syntheticToc;
   // A string, so hoisting it keeps the memo free of identity churn.
@@ -270,7 +269,6 @@ export function useReaderController(
             language: bookLanguage,
             version: metaVersion,
             baseFontSize: metaBaseFontSize,
-            baseLineHeight: metaBaseLineHeight,
             useSyntheticToc: metaUseSyntheticToc,
             syntheticToc: metaSyntheticToc,
             currentCfi: metaCurrentCfi,
@@ -284,7 +282,6 @@ export function useReaderController(
       bookLanguage,
       metaVersion,
       metaBaseFontSize,
-      metaBaseLineHeight,
       metaUseSyntheticToc,
       metaSyntheticToc,
       metaCurrentCfi,

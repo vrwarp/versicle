@@ -4,6 +4,7 @@ import JSZip from 'jszip';
 import { BackupService, type BackupManifestV2, type BackupManifestV3 } from './BackupService';
 import { bookContent } from '@data/repos/bookContent';
 import { exportFile } from './export';
+import { readMaybeGzippedText } from './gzip';
 
 // Hoist variables to capture mock interactions
 const mocks = vi.hoisted(() => ({
@@ -389,10 +390,10 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data, filename, mimeType } = (exportFile as any).mock.calls[0][0];
-      expect(filename).toContain('.json');
-      expect(mimeType).toBe('application/json');
+      expect(filename).toMatch(/^versicle_backup_light_.*\.json\.gz$/);
+      expect(mimeType).toBe('application/gzip');
 
-      const manifest: BackupManifestV3 = JSON.parse(data as string);
+      const manifest: BackupManifestV3 = JSON.parse(await readMaybeGzippedText(data as Blob));
       expect(manifest.version).toBe(3);
       expect(manifest.yjsSnapshot).toBeDefined();
       expect(typeof manifest.yjsSnapshot).toBe('string');
@@ -409,7 +410,7 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data } = (exportFile as any).mock.calls[0][0];
-      const manifest: BackupManifestV2 = JSON.parse(data as string);
+      const manifest: BackupManifestV2 = JSON.parse(await readMaybeGzippedText(data as Blob));
 
       expect(manifest.staticManifests).toHaveLength(1);
       expect(manifest.staticManifests[0].bookId).toBe('b1');
@@ -445,6 +446,27 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
       expect(filename).toContain('.zip');
       expect(mimeType).toBe('application/zip');
     });
+
+    it('deflates the manifest but stores the already-compressed EPUBs', async () => {
+      mockYDoc.getMap('library').get('books').set('b1', { bookId: 'b1', title: 'Book 1' });
+      vi.mocked(bookContent.listManifests).mockResolvedValue([]);
+      vi.mocked(bookContent.getBookFile).mockResolvedValue(new ArrayBuffer(10));
+
+      await service.createFullBackup();
+
+      const { data } = vi.mocked(exportFile).mock.calls[0][0];
+      const bytes = new Uint8Array(await (data as Blob).arrayBuffer());
+      const view = new DataView(bytes.buffer);
+      // Compression method per entry, read from the ZIP central directory.
+      const methods: Record<string, number> = {};
+      for (let i = 0; i + 46 <= bytes.length; i++) {
+        if (view.getUint32(i, true) !== 0x02014b50) continue;
+        const name = new TextDecoder().decode(bytes.subarray(i + 46, i + 46 + view.getUint16(i + 28, true)));
+        methods[name] = view.getUint16(i + 10, true);
+      }
+      expect(methods['manifest.json']).toBe(8); // DEFLATE
+      expect(methods['files/b1.epub']).toBe(0); // STORE
+    });
   });
 
   describe('regression: a full backup reports the book files it left out', () => {
@@ -466,6 +488,16 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
   });
 
   describe('restoreBackup', () => {
+    it('leaves local data untouched when a .json.gz backup is truncated', async () => {
+      vi.mocked(bookContent.listManifests).mockResolvedValue([]);
+      await service.createLightBackup();
+      const { data } = vi.mocked(exportFile).mock.calls[0][0];
+      const truncated = (data as Blob).slice(0, (data as Blob).size - 12);
+
+      await expect(service.restoreBackup(new File([truncated], 'backup.json.gz'))).rejects.toThrow('damaged or incomplete');
+      expect(mocks.persistenceMock.clearData).not.toHaveBeenCalled();
+    });
+
     it('should restore from v2 light backup with Yjs snapshot', async () => {
       // Create a snapshot from test data using a separate doc
       const testDoc = new Y.Doc();
@@ -563,7 +595,7 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data } = (exportFile as any).mock.calls[0][0];
-      const manifest: BackupManifestV2 = JSON.parse(data as string);
+      const manifest: BackupManifestV2 = JSON.parse(await readMaybeGzippedText(data as Blob));
 
       // Decode the snapshot and apply to a fresh doc
       const binary = atob(manifest.yjsSnapshot);
@@ -738,7 +770,7 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data } = (exportFile as any).mock.calls[0][0];
-      const row = (JSON.parse(data as string) as BackupManifestV3).staticManifests[0];
+      const row = (JSON.parse(await readMaybeGzippedText(data as Blob)) as BackupManifestV3).staticManifests[0];
       expect(row.coverBlobBase64).toBeUndefined();
       expect('coverBlob' in row).toBe(false);
       expect(row.coverPalette).toEqual(palette);
@@ -762,7 +794,7 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         { bookId: 'b1', title: 'Local', coverBlob: localCover } as any
       ]);
-      await service.restoreBackup(new File([data as string], 'backup.json'));
+      await service.restoreBackup(new File([data as Blob], 'backup.json.gz'));
 
       const putRows = manifestPutRows();
       expect(putRows.find(r => r.bookId === 'b1').coverBlob).toBe(localCover);
