@@ -291,6 +291,23 @@ describe('regression: note labels the first detector read aloud or left unlinked
     }
   });
 
+  it('a year that links to its source is read out, a numbered source is not', () => {
+    const year = (n: number) => `<a role="doc-biblioref" href="#CR${n}">${n}</a>`;
+    expect(extract(`<p>Hale (${year(1931)}) and Lowe (${year(1940)}, p. 12) agree.</p>`).text)
+      .toBe('Hale (1931) and Lowe (1940, p. 12) agree.');
+    for (const label of ['5', '[5]', '5.', '112']) {
+      expect(extract(`<p>From then on it was lit <a role="doc-biblioref" href="#CR5">${label}</a> and kept.</p>`).text, label)
+        .toBe('From then on it was lit and kept.');
+    }
+  });
+
+  it('the number of an exercise is read out, though its answer links back to it', () => {
+    for (const name of ['Exercise', 'Question', 'Problem']) {
+      const { text } = extract(`<p>${name} <a id="q4" href="#a4">4</a>. Who lit the lamp?</p><p><a id="a4" href="#q4">4</a>. The keeper.</p>`);
+      expect(text).toContain(`${name} 4. Who lit the lamp?`);
+    }
+  });
+
   it('a link to a note keeps its number where the sentence speaks of the note', () => {
     for (const html of [
       '<p>See notes <a href="#fn12">12</a> and <a href="#fn14">14</a>, or footnote <a href="#fn15">15</a>.</p>',

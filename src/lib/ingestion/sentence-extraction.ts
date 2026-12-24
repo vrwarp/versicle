@@ -101,6 +101,9 @@ function pointerPattern(words: string, abbreviations: string): RegExp {
 const PLACE_POINTER_RE = pointerPattern(PLACE_WORDS, PLACE_ABBREVIATIONS);
 const NOTE_POINTER_RE = pointerPattern(NOTE_WORDS, NOTE_ABBREVIATIONS);
 
+/** Nothing but the word itself, as where the number names the paragraph: "Exercise 4." */
+const ONE_WORD_RE = /^\P{L}*\p{L}+\P{L}*$/u;
+
 /** How much text before a link is read for such a word. */
 const POINTER_CONTEXT = 160;
 
@@ -223,7 +226,8 @@ function textBefore(el: Element, length: number): string {
  * True when the sentence needs the number: "see chapter 4". A link whose id
  * names a note, or leads to one that links back, is needed only where the
  * sentence speaks of notes; after any other word ("in this chapter ⁴") or a
- * colon ("he wrote in 1559:⁵") it is a reference.
+ * colon ("he wrote in 1559:⁵") it is a reference. The number in "Exercise 4."
+ * at the start of a paragraph is its name, though the answer links back to it.
  */
 function namesPlace(el: Element, href: string, label: string, lookup: TargetLookup): boolean {
     if (PLACE_ID_RE.test(href)) return true;
@@ -231,7 +235,8 @@ function namesPlace(el: Element, href: string, label: string, lookup: TargetLook
     if (NOTE_POINTER_RE.test(before)) return true;
     const id = href.slice(href.lastIndexOf('#') + 1);
     if (NOTE_ID_RE.test(id) || FOOTNOTE_ID_RE.test(id)) return false;
-    return (PLACE_POINTER_RE.test(before) || CHAPTER_AND_VERSE_RE.test(before)) && !isAnswered(href, label, el, lookup);
+    if (!PLACE_POINTER_RE.test(before) && !CHAPTER_AND_VERSE_RE.test(before)) return false;
+    return ONE_WORD_RE.test(before) || !isAnswered(href, label, el, lookup);
 }
 
 /** True for a number set against the end of a sentence without a space, as only references to notes are. */
@@ -335,7 +340,9 @@ function detectCitationMarkerElement(
     // The link may be the element itself, inside it, or around it.
     const anchor = tagName === 'A' ? el : el.querySelector('a[href]') ?? el.closest('a[href]');
     const href = anchor?.getAttribute('href') || '';
-    const isDeclaredNote = anchor?.getAttribute('epub:type') === 'noteref' || /^doc-(?:note|biblio)ref$/.test(anchor?.getAttribute('role') ?? '');
+    const role = anchor?.getAttribute('role');
+    // A reference to a source may be a year: "Hale (1931)" is read out, "[5]" is not.
+    const isDeclaredNote = anchor?.getAttribute('epub:type') === 'noteref' || role === 'doc-noteref' || (role === 'doc-biblioref' && !/\d{4}/.test(text));
 
     if (!isPlainLabel && !isDeclaredNote && !linksToSameLabel(href, text, el, lookup)) return NO_CITATION;
 
