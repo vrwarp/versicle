@@ -20,12 +20,12 @@ function strictKey(path: string): string {
   return normalizePath(safeDecode(splitFragment(path)[0]).normalize('NFC'));
 }
 
-/** Map a key to its single entry; a second distinct entry poisons the key (`null`). */
+/** Map a key to its single file; an entry for a second file poisons the key (`null`). */
 function addUnique(map: Map<string, ManifestEntry | null>, key: string, entry: ManifestEntry): void {
   if (!key) return;
   const existing = map.get(key);
   if (existing === undefined) map.set(key, entry);
-  else if (existing !== null && existing !== entry) map.set(key, null);
+  else if (existing !== null && existing.href !== entry.href) map.set(key, null);
 }
 
 export class PackageIndex {

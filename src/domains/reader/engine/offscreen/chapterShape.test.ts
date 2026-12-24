@@ -46,6 +46,20 @@ describe('collectSpineItems', () => {
     expect(collectSpineItems(spine)).toEqual([{ href: 'from-each.html' }]);
   });
 
+  it('regression: lists a file the spine names twice only once', () => {
+    const items = [{ href: 'a.html' }, { href: 'b.html' }, { href: 'b.html' }, { href: 'c.html' }];
+    const each = (cb: (i: { href: string }) => void) => items.forEach(cb);
+
+    expect(collectSpineItems({ each }).map((item) => item.href)).toEqual(['a.html', 'b.html', 'c.html']);
+    expect(collectSpineItems({ items })).toHaveLength(3);
+  });
+
+  it('regression: leaves out entries whose manifest item is missing', () => {
+    const items = [{ href: 'a.html' }, { href: undefined }, { href: undefined }, { href: 'b.html' }];
+
+    expect(collectSpineItems({ items })).toEqual([{ href: 'a.html' }, { href: 'b.html' }]);
+  });
+
   it('yields an empty list for an empty, absent or shapeless spine', () => {
     expect(collectSpineItems({ items: [] })).toEqual([]);
     expect(collectSpineItems({})).toEqual([]);

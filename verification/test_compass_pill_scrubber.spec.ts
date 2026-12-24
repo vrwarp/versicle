@@ -131,10 +131,9 @@ test("scrubber shows book reading progress when TTS queue is empty", async ({ pa
   await page.locator("[data-testid^='book-card-']").first().click();
   await expect(page.getByTestId("reader-back-button")).toBeVisible();
 
-  // The progress recorded for the jump below is a percentage of the locations
-  // index. Under load a jump that lands before the index exists records 0% and
-  // nothing re-records it, so the poll further down ran out and the final
-  // assertion passed vacuously (0 ≈ 0). Let the index finish first.
+  // Until the locations index is complete, percentages are estimates that the
+  // index then replaces. Let it finish first, so that the figure compared at
+  // the end does not change in between.
   await waitForReaderReady(page, { locations: true });
 
   // Navigate to chapter 2 (toc-item-2) so there is some non-zero book reading progress
@@ -146,10 +145,6 @@ test("scrubber shows book reading progress when TTS queue is empty", async ({ pa
   // reach the queue-empty branch; a load arriving after the poll would flip the
   // scrubber back). The poll then waits for the reading session to record > 0%
   // progress (committed in a time window).
-  // We do NOT press ArrowRight here: some epub.js paginated builds emit a
-  // `relocated` event with percentage=0 on the first render of the new page,
-  // which overwrites the valid chapter percentage before the real value is
-  // committed — leaving the current-device progress stuck at 0%.
   await waitForTtsState(page, (s) => !!(s.queue[0] as { cfi?: string | null } | undefined)?.cfi);
 
   // Opening/navigating a section auto-populates the TTS queue with that

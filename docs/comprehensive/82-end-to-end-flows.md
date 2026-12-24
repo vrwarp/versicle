@@ -271,7 +271,7 @@ Key steps inside the generator:
 6. `new EpubJsEngine({ book, rendition, container, locationsReady })` — the contract-C7 `ReaderEngine` port wrapping the raw epub.js objects. Set as the process-wide active engine via `setActiveReaderEngine(newEngine)`.
 7. `rendition.display(startLocation)` — renders the first section. `startLocation` is `options.initialLocation ?? meta?.currentCfi`.
    Before this, `whenBookReady(newBook)` waits for the package. It lets a book whose navigation document is missing open without one, and turns a file that cannot be opened into an error instead of an endless wait.
-8. `initializeLocations({ book, bookId, isCurrent, onReady })` — loads a previously cached CFI registry or generates it in the background. When ready it calls `resolveLocationsReady()`, which resolves the `locationsReadyPromise` the engine holds, and sets `areLocationsReady: true` in React state.
+8. `initializeLocations({ book, bookId, isCurrent, onGenerating, onReady })` — loads a previously cached CFI registry or generates it in the background. Until a new registry is complete, percentages are estimated from the section lengths stored at import (`onGenerating`), so leaving early does not save 0%. When ready it calls `resolveLocationsReady()`, which resolves the `locationsReadyPromise` the engine holds, and sets `areLocationsReady: true` in React state.
 
 ### 3.5 The Selection Pipeline
 

@@ -436,6 +436,8 @@ Opens epubjs once to produce the shared metadata/cover/palette/TOC result:
 
 `book.ready` of epub.js never rejects: a missing package is reported only through an event, and a navigation document that the package names but the archive lacks leaves it waiting forever. `whenBookReady(book)` is therefore how import, offscreen extraction and the reader (`useEpubReader`) all open a book. It must be called before anything else is awaited. If the navigation document is missing or damaged it lets epub.js go on with the NCX, or with an empty table of contents; if the package cannot be opened, or takes over 60 seconds, it throws `INGEST_INVALID_FILE`, which the reader shows as an error instead of loading forever.
 
+Some books list a chapter file twice in their reading order, which the standard forbids. Everything stored about a chapter is keyed by its file, so the second entry made saving the book fail. Two entries whose manifest item is missing, and which name no file, did the same. Once a book is open, `whenBookReady` therefore marks every entry but one per file (`oncePerFile` in [readingOrder.ts](../../src/lib/epub/structure/readingOrder.ts)) as outside the main flow: page turns and the location registry pass over it, and the file is looked up at the entry that stays. The marked entries keep their place, because positions (CFIs) count them. Extraction (`collectSpineItems`) leaves them out as well.
+
 #### Title, author and language
 
 [copyrightPage.ts](../../src/lib/epub/structure/copyrightPage.ts) and [packageMetadata.ts](../../src/lib/epub/structure/packageMetadata.ts) turn what the package declares into what the library shows. The same code serves the Drive preview, so a book looks the same before and after its download.

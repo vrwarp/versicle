@@ -7,11 +7,16 @@
  * (1000-char granularity) and persists it. The generate promise re-checks
  * `isCurrent()` after each await so nothing is written after destroy, and
  * failures log loudly instead of vanishing into an unhandled rejection.
+ *
+ * Generation takes seconds for a long book, and epub.js cannot place any
+ * position before it is over. The section lengths stored at import are handed
+ * over first, so that percentages can be estimated until then.
  */
 import type { Book } from 'epubjs';
 import { bookContent } from '@data/repos/bookContent';
 import { createLogger } from '@lib/logger';
 import { measureSince } from '@lib/perf';
+import { CHARS_PER_LOCATION, type SectionLengths } from './progressEstimate';
 
 const logger = createLogger('reader-locations');
 
@@ -20,8 +25,21 @@ export interface InitLocationsDeps {
   bookId: string;
   /** False once the load was cancelled or a newer book replaced this one. */
   isCurrent: () => boolean;
+  /** Fires before generation starts, with what the percentage can be estimated from. */
+  onGenerating: (lengths: SectionLengths) => void;
   /** Fires when the registry is usable (loaded or generated+saved). */
   onReady: () => void;
+}
+
+/** Empty for a book without stored lengths: the estimate then does without. */
+async function loadSectionLengths(bookId: string): Promise<SectionLengths> {
+  try {
+    const structure = await bookContent.getBookStructure(bookId);
+    return new Map(structure?.spineItems.map((item) => [item.id, item.characterCount]));
+  } catch (e) {
+    logger.warn('Could not read the section lengths; progress is estimated without them', e);
+    return new Map();
+  }
 }
 
 /**
@@ -30,9 +48,14 @@ export interface InitLocationsDeps {
  * generation kicked off) — generation itself never blocks first paint.
  */
 export async function initializeLocations(deps: InitLocationsDeps): Promise<void> {
-  const { book, bookId, isCurrent, onReady } = deps;
+  const { book, bookId, isCurrent, onGenerating, onReady } = deps;
 
-  const savedLocations = await bookContent.getLocations(bookId);
+  // Read together: page turns are not reported until this resolves, so a
+  // second wait would lose more of them.
+  const [savedLocations, sectionLengths] = await Promise.all([
+    bookContent.getLocations(bookId),
+    loadSectionLengths(bookId),
+  ]);
   if (!isCurrent()) return;
 
   if (savedLocations) {
@@ -42,6 +65,8 @@ export async function initializeLocations(deps: InitLocationsDeps): Promise<void
     onReady();
     return;
   }
+
+  onGenerating(sectionLengths);
 
   // Generate in background: guard every step on the live book (no write
   // after destroy) and catch loudly (no unhandled rejection).
@@ -54,7 +79,7 @@ export async function initializeLocations(deps: InitLocationsDeps): Promise<void
   // an order of magnitude sooner. `pause` is an undeclared internal.
   (book.locations as unknown as { pause: number }).pause = 10;
   const generateStart = performance.now();
-  book.locations.generate(1000).then(async () => {
+  book.locations.generate(CHARS_PER_LOCATION).then(async () => {
     measureSince('reader:locations-generate', generateStart);
     if (!isCurrent()) return; // cancelled/destroyed
     // Ready FIRST: the registry is usable from memory the moment it is

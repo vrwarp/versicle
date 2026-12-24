@@ -83,6 +83,73 @@ describe('regression: a book opens at once without its navigation document', () 
   });
 });
 
+describe('regression: a chapter the reading order lists twice is read once', () => {
+  const page = (id: string, href = `${id}.xhtml`) => `<item id="${id}" href="${href}" media-type="application/xhtml+xml"/>`;
+  const xhtml = (text: string) => `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body><p>${text}</p></body></html>`;
+  const pages = { 'a.xhtml': xhtml('Alpha'), 'b c.xhtml': xhtml('Beta'), 'd.xhtml': xhtml('Delta') };
+  const manifest = page('a') + page('b', 'b%20c.xhtml') + page('d');
+  const open = async (spine: string, items = manifest) => {
+    const book = await openBook({ 'META-INF/container.xml': CONTAINER, 'content.opf': opf(items, `<spine>${spine}</spine>`), ...pages });
+    await whenBookReady(book);
+    return book;
+  };
+  /** The files met by going forward from the first page, as the page-turn does. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const readThrough = (book: any) => {
+    const read: string[] = [];
+    for (let section = book.spine.first(); section; section = section.next()) read.push(`${section.index}:${section.href}`);
+    return read;
+  };
+
+  it('turns past the second entry, and finds the chapter at the first', async () => {
+    const book = await open('<itemref idref="a"/><itemref idref="b"/><itemref idref="b"/><itemref idref="d"/>');
+    // The chapter after it keeps its number, so positions in it stay valid.
+    expect(readThrough(book)).toEqual(['0:a.xhtml', '1:b%20c.xhtml', '3:d.xhtml']);
+    expect(book.spine.get('b%20c.xhtml').index).toBe(1);
+    expect(book.spine.get('b c.xhtml').index).toBe(1);
+    expect(book.spine.get('#b').index).toBe(1);
+    expect(book.spine.get('d.xhtml').prev().index).toBe(1);
+    // A position inside the entry that is passed over still opens.
+    expect(book.spine.get('epubcfi(/6/6!/4/2)').href).toBe('b%20c.xhtml');
+    await disposeBook(book);
+  });
+
+  it('counts its length once in the percentages', async () => {
+    const book = await open('<itemref idref="a"/><itemref idref="b"/><itemref idref="b"/><itemref idref="d"/>');
+    book.locations.pause = 0;
+    expect(await book.locations.generate(1000)).toHaveLength(3);
+    await disposeBook(book);
+  });
+
+  it('keeps the entry in the main flow when an earlier one is an extra', async () => {
+    const book = await open('<itemref idref="b" linear="no"/><itemref idref="a"/><itemref idref="b"/>');
+    expect(readThrough(book)).toEqual(['1:a.xhtml', '2:b%20c.xhtml']);
+    expect(book.spine.get('b%20c.xhtml').index).toBe(2);
+    await disposeBook(book);
+  });
+
+  it('sees through two names for one file', async () => {
+    const book = await open('<itemref idref="a"/><itemref idref="a2"/><itemref idref="d"/>', manifest + page('a2', 'a.xhtml'));
+    expect(readThrough(book)).toEqual(['0:a.xhtml', '2:d.xhtml']);
+    expect(book.spine.get('#a2').index).toBe(0);
+    await disposeBook(book);
+  });
+
+  it('passes over entries whose manifest item is missing', async () => {
+    const book = await open('<itemref idref="gone"/><itemref idref="a"/><itemref idref="lost"/><itemref idref="d"/>');
+    expect(readThrough(book)).toEqual(['1:a.xhtml', '3:d.xhtml']);
+    expect(book.spine.get('d.xhtml').prev().index).toBe(1);
+    await disposeBook(book);
+  });
+
+  it('leaves a sound book as it is', async () => {
+    const book = await open('<itemref idref="a"/><itemref idref="b" linear="no"/><itemref idref="d"/>');
+    expect(readThrough(book)).toEqual(['0:a.xhtml', '2:d.xhtml']);
+    expect(book.spine.spineItems.map((section: { linear: boolean }) => section.linear)).toEqual([true, false, true]);
+    await disposeBook(book);
+  });
+});
+
 describe('whenBookReady — timeouts', () => {
   const never = new Promise<never>(() => {});
   const fakeBook = (over: Record<string, unknown> = {}) => ({ ready: never, opened: never, on: vi.fn(), destroy: vi.fn(), ...over });

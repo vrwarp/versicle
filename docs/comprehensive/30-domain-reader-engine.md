@@ -42,6 +42,7 @@ All source files live under [`src/domains/reader/engine/`](../../src/domains/rea
 | [`epubSecurity.ts`](../../src/domains/reader/engine/epubSecurity.ts) | Shared sanitize hook + iframe sandbox observer |
 | [`epubTheming.ts`](../../src/domains/reader/engine/epubTheming.ts) | Presentation pipeline: theme, font normalization, flow |
 | [`locations.ts`](../../src/domains/reader/engine/locations.ts) | CFI↔percentage registry: load-from-IDB or background generate |
+| [`progressEstimate.ts`](../../src/domains/reader/engine/progressEstimate.ts) | Percentage worked out from section lengths until the registry is complete |
 | [`epubjsInternals.ts`](../../src/domains/reader/engine/epubjsInternals.ts) | Typed widenings for epub.js undeclared internals |
 | [`bookFiles.ts`](../../src/domains/reader/engine/bookFiles.ts) | `tolerateBadFiles`: corrects how epub.js loads pages and pictures, so that a missing, damaged or oddly named file never blocks a book. |
 | [`offscreen/offscreen-renderer.ts`](../../src/domains/reader/engine/offscreen/offscreen-renderer.ts) | Ingestion-time hidden rendition for sentence CFI extraction |
@@ -109,6 +110,7 @@ classDiagram
         +endCfi: string
         +sectionHref: string
         +percentage: number
+        +percentageIsEstimate: boolean
         +atStart: boolean
         +atEnd: boolean
         +displayed: object
@@ -138,6 +140,7 @@ export interface EngineLocation {
   endCfi: string;           // epubcfi(…) of the last visible character
   sectionHref: string;      // OPF spine item href (e.g. 'chapter01.xhtml')
   percentage: number;       // 0–1 book-wide reading progress
+  percentageIsEstimate?: boolean; // the registry is not complete yet (see §11.1)
   atStart: boolean;
   atEnd: boolean;
   displayed?: { page: number; total: number };
@@ -399,14 +402,15 @@ sequenceDiagram
     Hook->>Hook: "whenBookReady(book), then setToc()"
     Hook->>ETh: "registerBaseThemes(rendition)"
     Hook->>Hook: "rendition.display(initialLocation)"
-    Hook->>Loc: "initializeLocations({book, bookId, isCurrent, onReady})"
-    Loc->>BC: "bookContent.getLocations(bookId)"
+    Hook->>Loc: "initializeLocations({book, bookId, isCurrent, onGenerating, onReady})"
+    Loc->>BC: "getLocations(bookId), getBookStructure(bookId)"
     alt "saved locations exist"
         BC-->>Loc: "saved registry string"
         Loc->>Hook: "book.locations.load(saved) + onReady()"
     else "no saved locations"
+        Loc->>Hook: "onGenerating(section lengths)"
         Loc->>Hook: "book.locations.generate(1000) in background"
-        Loc-->>Hook: "onReady() after generation + save"
+        Loc-->>Hook: "onReady() after generation, then save"
     end
     Hook->>Hook: "rendition.hooks.content.register(injectExtras)"
     Hook->>Hook: "rendition.hooks.content.register(attachListeners)"
@@ -961,9 +965,12 @@ The CSS injection prefers Adopted Stylesheets (`adoptedStyleSheets` API) for CSP
 
 ```typescript
 export async function initializeLocations(deps: InitLocationsDeps): Promise<void> {
-  const { book, bookId, isCurrent, onReady } = deps;
+  const { book, bookId, isCurrent, onGenerating, onReady } = deps;
 
-  const savedLocations = await bookContent.getLocations(bookId);
+  const [savedLocations, sectionLengths] = await Promise.all([
+    bookContent.getLocations(bookId),
+    loadSectionLengths(bookId),
+  ]);
   if (!isCurrent()) return;
 
   if (savedLocations) {
@@ -972,13 +979,13 @@ export async function initializeLocations(deps: InitLocationsDeps): Promise<void
     return;
   }
 
+  onGenerating(sectionLengths);
+
   // Generate in background with D7 guards
   book.locations.generate(1000).then(async () => {
     if (!isCurrent()) return;   // cancelled/destroyed
-    const locationStr = book.locations.save();
-    await bookContent.saveLocations(bookId, locationStr);
-    if (!isCurrent()) return;
-    onReady();
+    onReady();                  // usable from memory; saving it may still fail
+    await bookContent.saveLocations(bookId, book.locations.save()); // failure is logged
   }).catch((e) => {
     logger.warn('Location generation failed', e);
   });
@@ -986,6 +993,14 @@ export async function initializeLocations(deps: InitLocationsDeps): Promise<void
 ```
 
 The `1000` passed to `generate` is the CFI granularity — one location entry per 1000 characters.
+
+#### Percentages while the registry is generated
+
+epub.js fills the registry section by section, but divides every answer by `locations.total`, which stays 0 until the last section is done. Until then it places every position at 0%, although `length()` is already growing. Generation takes a second or two for most books and longer for long ones on a phone, and leaving the book ends it, so a short visit used to be saved as 0%.
+
+Until `total` is set, `EpubJsEngine` therefore works the percentage out with `estimatePercentage` ([progressEstimate.ts](../../src/domains/reader/engine/progressEstimate.ts)): the text before the section on screen, plus the pages before this one within it, over all the text. The section lengths come from the `spineItems` stored at import, which `initializeLocations` hands over through `onGenerating`; without them, sections count as equally long. Such a location carries `percentageIsEstimate`. An estimate stops at 98%, past which the reading list marks a book as read and dates it: it can be a few pages ahead of the registry, which alone may cause that. `locations.length()` answers 0 until the registry is complete.
+
+When the registry lands, the reader reports its position again and `ReadingSessionRecorder` replaces the saved estimate with the registry's figure. An estimate never replaces a figure, only a missing one (0). The reader has not moved, so that write repeats whether the position was reached by reading or by a jump. Pages turned after a jump count as part of it until then, also when the book was closed and reopened in between: the estimate of a jump into the last pages stays short of the end, and the registry's figure would otherwise look like reading into it. Opening a book counts as a jump.
 
 ### 11.2 D7 Guards
 
@@ -1230,7 +1245,7 @@ currentLocation(): EngineLocation | null {
 
 ### 17.4 Locations Registry Before Generation
 
-`engine.locations.percentageFromCfi` and `cfiFromPercentage` can be called before the registry is ready. Both delegate to `book.locations.*` and are wrapped in try/catch returning `0` or `''` on failure. The `locations.ready` property and `whenReady()` promise are the consumer's signal to wait.
+`engine.locations.percentageFromCfi` and `cfiFromPercentage` can be called before the registry is ready. Both delegate to `book.locations.*` and are wrapped in try/catch returning `0` or `''` on failure; only the percentage of the current location is estimated (§11.1). The `locations.ready` property and `whenReady()` promise are the consumer's signal to wait.
 
 ### 17.5 Selection on Collapsed Ranges
 

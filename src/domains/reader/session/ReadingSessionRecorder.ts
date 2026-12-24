@@ -180,6 +180,10 @@ export class ReadingSessionRecorder {
     historyAppended: boolean;
     byJump?: boolean;
   } | null = null;
+  /** How the last recorded position was reached (see {@link refreshPercentage}). */
+  private lastArrival: { byJump?: boolean } = { byJump: true };
+  /** The last recorded percentage is an estimate, still to be settled by the registry. */
+  private estimated = false;
   /** The open window's timer. Never survives {@link dispose}. */
   private pendingCommitTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -202,22 +206,35 @@ export class ReadingSessionRecorder {
   }
 
   /**
-   * Same position, newly known percentage. The CFI↔percentage registry of a
+   * Same position, better known percentage. The CFI↔percentage registry of a
    * freshly imported (or very long) book is generated in the background, so
-   * positions recorded before it finishes carry 0%. When it lands the reader
-   * re-reports the SAME CFI with the real percentage — which the no-op guard
-   * used to drop, leaving the book at 0% until the next page turn.
+   * positions recorded before it finishes carry an estimate. When it lands the
+   * reader re-reports the SAME CFI with the registry's figure, which replaces
+   * the estimate, even by 0; an estimate only ever replaces a missing figure (0).
+   *
+   * Nobody moved, so the write repeats how the position was reached: a jump
+   * to the last page that turns out to be past 98% is still a jump. Nothing
+   * recorded yet means the book was just opened there, which is a jump too.
    */
-  private refreshPercentage(savedCfi: string, percentage: number): void {
-    if (!(percentage > 0)) return;
+  private refreshPercentage(savedCfi: string, percentage: number, isEstimate: boolean): void {
+    const settles = this.estimated && !isEstimate;
+    if (!(percentage > 0) && !settles) return;
     if (this.pendingCommit) {
+      if (isEstimate && this.pendingCommit.percentage > 0) return;
       this.pendingCommit.percentage = percentage;
+      this.estimated = isEstimate;
       return;
     }
     const saved = this.deps.store.getCurrentPercentage?.();
+    if (isEstimate && (saved ?? 0) > 0) {
+      // The very same figure: an earlier visit ended before the registry could settle it.
+      if (Math.abs((saved ?? 0) - percentage) < 1e-4) this.estimated = true;
+      return;
+    }
+    this.estimated = isEstimate;
     if (saved === undefined || Math.abs(saved - percentage) < 1e-4) return;
     try {
-      this.deps.store.updateReadingSession(this.deps.bookId, savedCfi, percentage, []);
+      this.deps.store.updateReadingSession(this.deps.bookId, savedCfi, percentage, [], this.lastArrival);
     } catch (err) {
       logger.error('Failed to refresh reading percentage', err);
     }
@@ -231,8 +248,9 @@ export class ReadingSessionRecorder {
    * @returns false when the no-op guard skipped the event (the controller
    * also skips the section-title update on a false return).
    */
-  onRelocated(e: SessionEvent): boolean {
+  onRelocated(event: SessionEvent): boolean {
     if (this.disposed) return false;
+    let e = event;
     const now = this.deps.now ?? Date.now;
 
     // Initialize previousLocation if it's null (e.g. initial load), so we
@@ -244,10 +262,18 @@ export class ReadingSessionRecorder {
     // been committed but not yet written through, so it answers this instead
     // of the store — which keeps the guard equivalent to write-through.
     const savedCfi = this.pendingCommit ? this.pendingCommit.currentCfi : this.deps.store.getCurrentCfi() || '';
+    const isEstimate = e.location.percentageIsEstimate === true;
     if (e.location.startCfi === savedCfi) {
-      this.refreshPercentage(savedCfi, e.percentage);
+      this.refreshPercentage(savedCfi, e.percentage, isEstimate);
       return false;
     }
+
+    // An estimate can put a jump into the last pages just short of them. Pages
+    // turned there before the registry settles it would then seem to read into
+    // the end, and finish the book. They still belong to the jump.
+    if (this.estimated && this.lastArrival.byJump) e = { ...e, byJump: true };
+    this.lastArrival = { byJump: e.byJump };
+    this.estimated = isEstimate;
 
     // Capture everything the recording needs AT EVENT TIME (synchronously,
     // before any await): previous segment, its dwell, its label, the live

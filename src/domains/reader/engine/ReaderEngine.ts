@@ -32,6 +32,11 @@ export interface EngineLocation {
   endCfi: string;
   sectionHref: string;
   percentage: number;
+  /**
+   * The registry is not complete yet, and `percentage` was worked out from
+   * the length of the book's sections instead (see progressEstimate).
+   */
+  percentageIsEstimate?: boolean;
   atStart: boolean;
   atEnd: boolean;
   displayed?: { page: number; total: number };
@@ -70,7 +75,7 @@ export interface ResolvedSection {
 export interface EngineLocations {
   readonly ready: boolean;
   whenReady(): Promise<void>;
-  /** Location-registry size (0 until generated/loaded). */
+  /** Location-registry size (0 until all of it is generated/loaded). */
   length(): number;
   percentageFromCfi(cfi: string): number;
   cfiFromPercentage(p: number): string;

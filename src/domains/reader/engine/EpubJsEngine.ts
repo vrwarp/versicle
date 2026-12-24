@@ -33,6 +33,7 @@ import { HighlightLayerManager, type AnnotatingRendition } from './HighlightLaye
 import { tolerateBadFiles } from './bookFiles';
 import { markProgrammaticSelection } from './selectionBridge';
 import { displayExact } from './displayExact';
+import { estimatePercentage, type SectionLengths } from './progressEstimate';
 import type {
   ContentView,
   EngineLocation,
@@ -118,6 +119,7 @@ export class EpubJsEngine implements ReaderEngine {
   private listeners = new Set<(e: ReaderEngineEvent) => void>();
   private detachFns: Array<() => void> = [];
   private locationsAreReady = false;
+  private sectionLengths: SectionLengths = new Map();
   private destroyed = false;
   /** Lazily-built manifest/spine index for href resolution (null: book not open). */
   private packageIndex: PackageIndex | null | undefined;
@@ -144,7 +146,7 @@ export class EpubJsEngine implements ReaderEngine {
       whenReady: () => whenReady,
       length: () => {
         try {
-          return this.deps.book.locations.length() ?? 0;
+          return this.registryIsPartial() ? 0 : this.deps.book.locations.length() ?? 0;
         } catch {
           return 0;
         }
@@ -600,10 +602,33 @@ export class EpubJsEngine implements ReaderEngine {
     };
   }
 
+  /**
+   * What percentages are estimated from while the registry is generated.
+   * Without it, sections are taken to be equally long.
+   */
+  setSectionLengths(lengths: SectionLengths): void {
+    this.sectionLengths = lengths;
+  }
+
+  /**
+   * Whether epub.js cannot place a position yet. It answers 0 rather than
+   * nothing until it has gone through every section of the book.
+   */
+  private registryIsPartial(): boolean {
+    return bookInternals(this.deps.book).locations.total === 0 && !this.locationsAreReady;
+  }
+
   private toEngineLocation(location: Location): EngineLocation {
     let percentage = 0;
+    let isEstimate = false;
     try {
-      percentage = this.deps.book.locations.percentageFromCfi(location.start.cfi) ?? 0;
+      isEstimate = this.registryIsPartial();
+      percentage = isEstimate
+        ? estimatePercentage(bookInternals(this.deps.book).spine.spineItems ?? [], this.sectionLengths, {
+            sectionIndex: location.start.index,
+            displayed: location.start.displayed,
+          })
+        : this.deps.book.locations.percentageFromCfi(location.start.cfi) ?? 0;
     } catch {
       // ignore — registry may not be generated yet
     }
@@ -612,6 +637,7 @@ export class EpubJsEngine implements ReaderEngine {
       endCfi: location.end?.cfi ?? location.start.cfi,
       sectionHref: location.start.href,
       percentage,
+      ...(isEstimate ? { percentageIsEstimate: true } : {}),
       atStart: !!location.atStart,
       atEnd: !!location.atEnd,
       displayed: location.start.displayed,
