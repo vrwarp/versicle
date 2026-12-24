@@ -30,6 +30,7 @@ import { chooseTocSource } from '@lib/epub/structure/tocLabels';
 import { resolveToc, resolveTocHref } from '@lib/epub/structure/tocResolver';
 import { HighlightLayerManager, type AnnotatingRendition } from './HighlightLayerManager';
 import { markProgrammaticSelection } from './selectionBridge';
+import { displayExact } from './displayExact';
 import type {
   ContentView,
   EngineLocation,
@@ -175,7 +176,7 @@ export class EpubJsEngine implements ReaderEngine {
     // Every display() is a jump to a place (contents, search, restore, …);
     // reading moves through next()/prev() and scrolling instead.
     markNavigationJump();
-    return Promise.resolve(this.deps.rendition.display(this.resolveTarget(target)));
+    return displayExact(this.deps.rendition, this.resolveTarget(target));
   }
 
   next(): Promise<void> {

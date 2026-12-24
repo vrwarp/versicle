@@ -18,6 +18,7 @@
  */
 import type { Rendition, Contents } from 'epubjs';
 import { internals } from './epubjsInternals';
+import { displayExact } from './displayExact';
 import { iframeHighlightThemeCss } from './highlightStyles';
 
 /**
@@ -350,7 +351,9 @@ export function applyReaderTheme(
 
     // Restore location if available
     if (currentLoc) {
-      rendition.display(currentLoc);
+      void displayExact(rendition, currentLoc).catch(() => {
+        // Torn down mid-switch: nothing to restore.
+      });
     }
   }
 

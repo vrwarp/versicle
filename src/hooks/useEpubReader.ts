@@ -19,6 +19,7 @@
  * behavior through this surface; the pinyin suite lives with the feature in
  * src/domains/chinese/engine/.
  */
+import { displayExact } from '@domains/reader/engine/displayExact';
 import { useState, useEffect, useRef } from 'react';
 import type { Book, Contents, Rendition } from 'epubjs';
 import { bookContent } from '@data/repos/bookContent';
@@ -315,7 +316,7 @@ export function useEpubReader(
           : optionsRef.current.initialLocation || meta?.currentCfi || undefined;
 
         const displayStart = performance.now();
-        yield newRendition.display(startLocation);
+        yield displayExact(newRendition, startLocation);
         measureSince('reader:first-display', displayStart);
         measureSince('reader:open-total', openStart);
 
@@ -539,7 +540,7 @@ export function useEpubReader(
       const currentLoc = (r.location as typeof r.location | undefined)?.start?.cfi || options.initialLocation;
       if (currentLoc) {
         const redisplayStart = performance.now();
-        void Promise.resolve(r.display(currentLoc))
+        void displayExact(r, currentLoc)
           .then(() => {
             measureSince('reader:initial-theme-redisplay', redisplayStart);
           })
