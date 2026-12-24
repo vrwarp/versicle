@@ -1,3 +1,4 @@
+import { setPostReloadNotice, takePostReloadNotice } from './postReloadNotice';
 import JSZip from 'jszip';
 // Type-only on purpose (just the Y.Map cast): the snapshot primitives live in
 // YjsSnapshotService — keep yjs out of this module's runtime graph.
@@ -422,15 +423,20 @@ export class BackupService {
       // (which reloads the page).
       logger.error('Restore failed after the library was replaced; rolling back to the pre-restore checkpoint', error);
       const reason = error instanceof Error ? error.message : String(error);
+      const outcome = `Restore failed (${reason}). Your previous library was put back.`;
+      // Restoring the checkpoint RELOADS the page, which would wipe any
+      // message shown now: leave it for the app to show once it is back.
+      setPostReloadNotice(outcome);
       try {
         await CheckpointService.restoreCheckpoint(checkpointId);
       } catch (rollbackError) {
         logger.error('Rollback to the pre-restore checkpoint failed', rollbackError);
+        takePostReloadNotice(); // not true after all
         throw new Error(
           `Restore failed (${reason}) and the automatic rollback failed too. Reload, then restore the "pre-restore" checkpoint from Settings, Recovery.`,
         );
       }
-      throw new Error(`Restore failed (${reason}). Your previous library was put back.`);
+      throw new Error(outcome);
     }
   }
 

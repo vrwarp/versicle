@@ -696,6 +696,9 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
 
         expect(mocks.persistenceMock.clearData).toHaveBeenCalled(); // the swap had happened
         expect(mocks.checkpointMock.restoreCheckpoint).toHaveBeenCalledWith(42);
+        // The rollback reloads the page: the explanation is left for after it.
+        expect(sessionStorage.getItem('versicle-post-reload-notice')).toMatch(/previous library was put back/);
+        sessionStorage.clear();
       });
 
       it('says where the checkpoint is when even the rollback fails', async () => {
@@ -705,6 +708,7 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
         vi.mocked(bookContent.putManifests).mockRejectedValueOnce(new Error('QuotaExceededError'));
 
         await expect(service.restoreBackup(backupFile())).rejects.toThrow(/Settings, Recovery/);
+        expect(sessionStorage.getItem('versicle-post-reload-notice')).toBeNull();
       });
     });
 
