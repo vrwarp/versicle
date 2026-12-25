@@ -146,3 +146,20 @@ describe('regression: the restore confirmation says what a restore does', () => 
     expect(body).toMatch(/checkpoint/i);
   });
 });
+
+describe('regression: Chinese volume numbers sort in reading order', () => {
+  const sorted = (titles: string[], locale: string) => [...titles].sort((a, b) => compareTitles(a, b, locale));
+
+  it.each(['en', 'zh-CN', 'zh-TW'])('under the %s UI locale', (locale) => {
+    for (const ordered of [
+      ['第一卷', '第二卷', '第3卷', '第十卷', '第十二卷', '第二十卷', '第一百零五卷'],
+      ['三体（上）', '三体（中）', '三体（下）'],
+      ['史记 上册', '史记 中册', '史记 下册'],
+      ['笑傲江湖 上', '笑傲江湖 中', '笑傲江湖 下'],
+      ['全集 卷一', '全集 卷二', '全集 卷三', '全集 卷十一'],
+      ['故事（一）', '故事（二）', '故事（三）'],
+    ]) {
+      expect(sorted([...ordered].reverse(), locale)).toEqual(ordered);
+    }
+  });
+});

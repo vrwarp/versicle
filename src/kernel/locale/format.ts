@@ -139,11 +139,54 @@ export function formatDuration(totalMinutes: number, locale?: string): string {
   return `${hourFmt.format(hours)} ${minuteFmt.format(rest)}`;
 }
 
+const HAN_DIGITS: Readonly<Record<string, number>> = {
+  零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
+};
+const HAN_UNITS: Readonly<Record<string, number>> = { 十: 10, 百: 100, 千: 1000 };
+const VOLUME_PARTS: Readonly<Record<string, number>> = { 上: 1, 中: 2, 下: 3 };
+
+const NUMERAL = '[零〇一二两兩三四五六七八九十百千]+';
+/** 第十卷, 卷二 (at a word end), （三）. */
+const HAN_ORDINAL_RE = new RegExp(
+  `(?<=第)${NUMERAL}|(?<=卷)${NUMERAL}(?![\\p{L}\\p{N}])|(?<=[（(【〔［\\[])${NUMERAL}(?=[）)】〕］\\]])`,
+  'gu',
+);
+/** （上）, 上册, or a lone 上 after a space at the end — not 天下 or 空中. */
+const VOLUME_PART_RE = /(?<=[（(【〔［[])[上中下](?=[）)】〕］\]])|[上中下](?=[册冊卷])|(?<=\s)[上中下]$/gu;
+
+function hanNumeralValue(numeral: string): number {
+  const chars = Array.from(numeral);
+  if (!chars.some((c) => c in HAN_UNITS)) {
+    return Number(chars.map((c) => HAN_DIGITS[c]).join(''));
+  }
+  let total = 0;
+  let digit = 0;
+  for (const c of chars) {
+    if (c in HAN_UNITS) {
+      total += (digit || 1) * HAN_UNITS[c];
+      digit = 0;
+    } else {
+      digit = HAN_DIGITS[c];
+    }
+  }
+  return total + digit;
+}
+
+/**
+ * Chinese volume numbering as digits, so numeric collation orders it: by
+ * pinyin or code point 第二卷 precedes 第一卷 and 下 precedes 中.
+ */
+function titleSortKey(title: string): string {
+  return title
+    .replace(HAN_ORDINAL_RE, (numeral) => String(hanNumeralValue(numeral)))
+    .replace(VOLUME_PART_RE, (part) => String(VOLUME_PARTS[part]));
+}
+
 /**
  * Title comparator for sorted lists — cached `Intl.Collator` with numeric
  * collation ("Book 2" before "Book 10"). UI locale on purpose: per the
  * two-locale rule this does NOT switch to pinyin collation by
- * `book.language` (ADR §4).
+ * `book.language` (ADR §4). Chinese volume numbers compare by value.
  */
 export function compareTitles(a: string, b: string, locale?: string): number {
   const loc = locale ?? getUILocale();
@@ -152,5 +195,5 @@ export function compareTitles(a: string, b: string, locale?: string): number {
     collator = new Intl.Collator(loc, { numeric: true, sensitivity: 'base' });
     collatorCache.set(loc, collator);
   }
-  return collator.compare(a, b);
+  return collator.compare(titleSortKey(a), titleSortKey(b));
 }
