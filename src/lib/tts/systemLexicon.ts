@@ -10,7 +10,7 @@
  */
 import type { LexiconRule } from '~types/user-data';
 import { lexiconLanguageKey } from './LexiconApplier';
-import { loadBibleLexicon } from './bible-lexicon';
+import { loadBibleLexicon, type BibleLexiconData } from './bible-lexicon';
 import { resolveBiblePreference, type BiblePreference } from './biblePreference';
 
 export interface SystemLexiconProvider {
@@ -19,6 +19,44 @@ export interface SystemLexiconProvider {
     appliesTo(pref: BiblePreference | undefined, globalEnabled: boolean): boolean;
     /** Lazily loads + compiles the frozen rule set for a language ('' = unfiltered). */
     load(language?: string): Promise<ReadonlyArray<LexiconRule>>;
+}
+
+type RawRule = BibleLexiconData['rules'][number];
+
+/**
+ * A Chinese book-abbreviation rule as the data spells it:
+ * `(?<![\u4e00-\u9fa5])(创|創)(?=\s?\d+)`. The data keeps this shape because
+ * ./scriptureDetector derives its book tables from it.
+ */
+const ZH_BOOK_RULE = /^\(\?<!\[\\u4e00-\\u9fa5\]\)\((.+)\)\(\?=\\s\?\\d\+\)$/;
+
+/** Where an abbreviation may start: not inside a word, unless after "see" / "and". */
+const ZH_LEAD = '(?:(?<![\\u4e00-\\u9fff])|(?<=[见見参參和与與及]))';
+/** `5:3`, `5章3`, `23篇` — a chapter that is unmistakably a citation. */
+const ZH_CHAPTER = '\\d{1,3}\\s?(?::\\s?\\d|章|篇)';
+/** `五3` — the printed-Bible form, a Chinese chapter glued to an Arabic verse. */
+const ZH_NUMERAL_CHAPTER = '[一二三四五六七八九十百〇○]{1,6}\\d{1,3}(?!\\d|\\s?[:章篇])';
+
+/**
+ * Narrow one Chinese book rule to text that is a citation. Most abbreviations
+ * are everyday words (太, 可, 约, 但, 提前), so a bare number after one is a
+ * quantity (约3天, 提前30分钟) unless the pair is bracketed (（太5）).
+ */
+function zhBookPattern(alternatives: string): string {
+    const isEverydayWord = !/[^|]{2}/.test(alternatives) || /^提/.test(alternatives);
+    if (!isEverydayWord) {
+        // 约三16 is John 3:16; 3 John needs its own chapter or a space (约三1:4, 约三 4).
+        const tail = /^[约約]/.test(alternatives) ? `(?=\\s\\d|${ZH_CHAPTER})` : '(?=\\s?\\d)';
+        return `${ZH_LEAD}(${alternatives})${tail}`;
+    }
+    const cited = `${ZH_LEAD}(?:${alternatives})(?=\\s?${ZH_CHAPTER}|${ZH_NUMERAL_CHAPTER})`;
+    const bracketed = `(?<=[(;]\\s?)(?:${alternatives})(?=\\s?\\d{1,3}\\s?[);])`;
+    return `${cited}|${bracketed}`;
+}
+
+function refineChineseRule(rule: RawRule): RawRule {
+    const alternatives = rule.language === 'zh' ? ZH_BOOK_RULE.exec(rule.original)?.[1] : undefined;
+    return alternatives ? { ...rule, original: zhBookPattern(alternatives) } : rule;
 }
 
 /** Per-language compiled Bible rules; stable references per language key. */
@@ -32,6 +70,7 @@ async function compileBibleRules(language?: string): Promise<ReadonlyArray<Lexic
         // a request without a language matches everything; otherwise
         // prefix-match (zh matches zh-TW).
         .filter(r => !r.language || !language || language.toLowerCase().startsWith(r.language.toLowerCase()))
+        .map(refineChineseRule)
         .map((r, i) => Object.freeze({
             id: `bible-${i}`,
             original: r.original,
