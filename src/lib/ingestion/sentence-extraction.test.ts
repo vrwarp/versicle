@@ -704,3 +704,25 @@ describe('regression: exponents after characters that normalization lengthens', 
     expect(chineseTexts('<p>这个嘛……大约有10<sup>6</sup>个细胞。</p>')[0]).toMatch(/大约有10的6次方个细胞。$/);
   });
 });
+
+describe('regression: note references as Chinese books set them', () => {
+  it.each(['①', '㉑', '〔1〕', '［12］', '【三】', '（1）', '注1', '[注1]', '註二', '１'])('does not read the raised %s', (label) => {
+    expect(chineseTexts(`<p>他去了北京<sup>${label}</sup>和上海。</p>`)).toEqual(['他去了北京和上海。']);
+    expect(chineseTexts(`<p>他去了北京<a href="notes.xhtml#n1"><sup>${label}</sup></a>和上海。</p>`)).toEqual(['他去了北京和上海。']);
+  });
+
+  it('does not read a linked label on the line, and records it as a marker', () => {
+    const div = document.createElement('div');
+    div.innerHTML = '<p>他去了北京<a href="#zhu1">①</a>。</p>';
+    const { sentences, citationMarkers } = extractSentencesFromNode(div, () => 'cfi', { locale: 'zh' });
+    expect(sentences.map((s) => s.text)).toEqual(['他去了北京。']);
+    expect(citationMarkers).toMatchObject([{ markerText: '①', numeric: true, targetHref: '#zhu1' }]);
+  });
+
+  it('keeps list numbers and headings on the line', () => {
+    expect(chineseTexts('<p><span>①</span>苹果</p><p><a href="#s1">（一）</a>总论</p>')[1]).toContain('总论');
+    expect(chineseTexts('<p><span>①</span>苹果</p>')[0]).toMatch(/^.苹果$/);
+    expect(chineseTexts('<p><a href="#s1">（一）</a>总论</p>')[0]).toMatch(/一.总论$/);
+    expect(chineseTexts('<p>前文<sup>一</sup>后文</p>')).toEqual(['前文一后文']);
+  });
+});

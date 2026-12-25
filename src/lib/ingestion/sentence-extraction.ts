@@ -30,6 +30,20 @@ const CITATION_TEXT_RE = /^\[?\(?\d{1,3}\)?\]?$|^[*†‡§¶]+$/;
  */
 const LINKED_LABEL_RE = /^[[(]?\d{1,4}[\])]?[.:)]?$|^\[[a-z]{1,2}\]$/i;
 
+/** Numbers in a circle: "①", "㉑", "❶". */
+const CIRCLED_NUMBER = '\\u2460-\\u2473\\u2776-\\u277f\\u24eb-\\u24f4\\u3251-\\u325f\\u32b1-\\u32bf';
+
+/**
+ * Note labels as Chinese books set them: "①", "〔1〕", "［12］", "【三】",
+ * "注1", "[注]". On the line "（一）" and "①" also open list items, so these
+ * count only where something else says note: raised, or a note's link.
+ */
+const CJK_LABEL_RE = new RegExp(
+    String.raw`^(?:[${CIRCLED_NUMBER}]|[0-9０-９]{1,3}|[[(〔［【（](?:[注註]?[0-9０-９]{1,3}|[注註]?[〇一二三四五六七八九十百]{1,4}|[注註]|[注註]?[${CIRCLED_NUMBER}])[\])〕］】）]|[注註](?:[0-9０-９]{1,3}|[〇一二三四五六七八九十百]{1,4}|[${CIRCLED_NUMBER}])?)$`, 'u',
+);
+/** Of those, the ones a link inside the section is enough for. */
+const CJK_LINKED_LABEL_RE = new RegExp(String.raw`^[${CIRCLED_NUMBER}〔［]`, 'u');
+
 /** No label is longer than this; longer text is rejected without being flattened. */
 const MAX_LABEL_LENGTH = 8;
 
@@ -387,13 +401,19 @@ function detectCitationMarkerElement(
     if (candidate === null) return NO_CITATION;
     const text = candidate.trim();
 
-    const isPlainLabel = CITATION_TEXT_RE.test(text);
+    // The link may be the element itself, inside it, or around it.
+    const anchor = tagName === 'A' ? el : el.querySelector('a[href]') ?? el.closest('a[href]');
+    const href = anchor?.getAttribute('href') || '';
+
+    const isCjkLabel = !CITATION_TEXT_RE.test(text) && CJK_LABEL_RE.test(text)
+        && (tagName === 'SUP' || isNoteHref(href) || (href.startsWith('#') && CJK_LINKED_LABEL_RE.test(text)) || isRaised(el, doc));
+    const isPlainLabel = isCjkLabel || CITATION_TEXT_RE.test(text);
     if (!isPlainLabel && !LINKED_LABEL_RE.test(text)) return NO_CITATION;
 
     // Guard: skip if inside MathML (superscript numbers are exponents there)
     if (el.closest && el.closest('math, [role="math"], .MathJax, .MathJax_Preview')) return NO_CITATION;
 
-    const isNumeric = /\d/.test(text);
+    const isNumeric = isCjkLabel || /\d/.test(text);
 
     // LOWERED text is never a note marker: a subscript is part of what the
     // sentence says (H₂O, x₁). Dropping it read "H2O" as "HO".
@@ -403,9 +423,6 @@ function detectCitationMarkerElement(
     // exponentOf). Dropping those read "10⁶ cells" as "10 cells".
     if (exponentOf(el) !== null) return NO_CITATION;
 
-    // The link may be the element itself, inside it, or around it.
-    const anchor = tagName === 'A' ? el : el.querySelector('a[href]') ?? el.closest('a[href]');
-    const href = anchor?.getAttribute('href') || '';
     const role = anchor?.getAttribute('role');
     // A reference to a source may be a year: "Hale (1931)" is read out, "[5]" is not.
     const isDeclaredNote = anchor?.getAttribute('epub:type') === 'noteref' || role === 'doc-noteref' || (role === 'doc-biblioref' && !/\d{4}/.test(text));
