@@ -16,6 +16,8 @@ interface State {
   error: Error | null;
   errorInfo: ErrorInfo | null;
   showRecovery: boolean;
+  /** The page the error happened on. */
+  errorPath: string | null;
 }
 
 /**
@@ -30,12 +32,19 @@ export class ErrorBoundary extends Component<Props, State> {
       error: null,
       errorInfo: null,
       showRecovery: false,
+      errorPath: null,
     };
   }
 
   static getDerivedStateFromError(error: Error): State {
     // Update state so the next render will show the fallback UI.
-    return { hasError: true, error, errorInfo: null, showRecovery: false };
+    return {
+      hasError: true,
+      error,
+      errorInfo: null,
+      showRecovery: false,
+      errorPath: window.location.pathname,
+    };
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
@@ -44,8 +53,22 @@ export class ErrorBoundary extends Component<Props, State> {
     this.setState({ errorInfo });
   }
 
+  componentDidUpdate() {
+    // The route table renders one boundary per route, all in the same place in
+    // the tree, so React keeps this instance across a navigation. Without this
+    // the error of the page just left would stay over the next one.
+    if (this.state.hasError && this.state.errorPath !== window.location.pathname) {
+      this.setState({ hasError: false, error: null, errorInfo: null, showRecovery: false, errorPath: null });
+    }
+  }
+
   handleReload = () => {
     window.location.reload();
+  };
+
+  /** A full load, so nothing of the failed page is carried along. */
+  handleGoToLibrary = () => {
+    window.location.assign('/');
   };
 
   handleToggleRecovery = () => {
@@ -97,10 +120,16 @@ export class ErrorBoundary extends Component<Props, State> {
             </pre>
           )}
 
-          <div className="flex gap-4">
+          <div className="flex flex-wrap justify-center gap-4">
             <Button onClick={this.handleReload} variant="default">
               Reload Page
             </Button>
+            {/* Reloading cannot help when it is this page's book that fails. */}
+            {window.location.pathname !== '/' && (
+              <Button onClick={this.handleGoToLibrary} variant="outline">
+                Go to Library
+              </Button>
+            )}
             <Button onClick={this.handleToggleRecovery} variant="outline">
               Open Recovery Tool
             </Button>
