@@ -58,7 +58,11 @@ const TTSPanel: React.FC = () => {
   // Engine commands come from the TtsController facade (stable identities).
   const { downloadVoice, deleteVoice, checkVoiceDownloaded } = useAudioCommands();
 
-  const [isVoiceReady, setIsVoiceReady] = useState(false);
+  // Readiness is remembered per voice: the tab may show another profile's voice
+  // than the playing one, and one voice's answer must never label another.
+  const [shownVoiceId, setShownVoiceId] = useState<string | null>(null);
+  const [readyVoiceId, setReadyVoiceId] = useState<string | null>(null);
+  const isVoiceReady = shownVoiceId !== null && readyVoiceId === shownVoiceId;
 
   /**
    * Explicit "Test Key" action (API-key edits are buffered): the commit
@@ -91,17 +95,17 @@ const TTSPanel: React.FC = () => {
 
   useEffect(() => {
     let ignore = false;
-    if (providerId === 'piper' && voice) {
-      checkVoiceDownloaded(voice.id).then(isReady => {
+    if (providerId === 'piper' && shownVoiceId) {
+      checkVoiceDownloaded(shownVoiceId).then(isReady => {
         if (!ignore) {
-          setIsVoiceReady(isReady);
+          setReadyVoiceId(isReady ? shownVoiceId : null);
         }
       });
     } else {
-      setIsVoiceReady(false);
+      setReadyVoiceId(null);
     }
     return () => { ignore = true; };
-  }, [providerId, voice, checkVoiceDownloaded, isDownloading]);
+  }, [providerId, shownVoiceId, checkVoiceDownloaded, isDownloading]);
 
   return (
     <TTSSettingsTab
@@ -120,12 +124,13 @@ const TTSPanel: React.FC = () => {
       voices={voices}
       onVoiceChange={(v, lang) => setVoiceId(v?.id ?? null, lang)}
       isVoiceReady={isVoiceReady}
+      onShownVoiceChange={setShownVoiceId}
       isDownloading={isDownloading}
       downloadProgress={downloadProgress}
       downloadStatus={downloadStatus}
       onDownloadVoice={downloadVoice}
       onDeleteVoice={(voiceId) => {
-        deleteVoice(voiceId).then(() => setIsVoiceReady(false));
+        deleteVoice(voiceId).then(() => setReadyVoiceId((id) => (id === voiceId ? null : id)));
       }}
       onMinSentenceLengthChange={setMinSentenceLength}
     />
