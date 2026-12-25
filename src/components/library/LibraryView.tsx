@@ -34,7 +34,7 @@ import { BackButtonPriority } from '@store/useBackNavigationStore';
 import { useImportController } from '@app/library/useImportController';
 import { presentError } from '@app/errors/presentError';
 import { LibrarySearchBar, type LibrarySearchBarRef } from './LibrarySearchBar';
-import { compareTitles } from '@kernel/locale/format';
+import { collationRanks } from './libraryOrder';
 import { LIBRARY_PAGE_SIZE, recallLibraryPager, rememberLibraryPager } from './libraryPaging';
 
 const logger = createLogger('LibraryView');
@@ -457,7 +457,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
       }
     }
 
-    // 3. Sort the filtered results
+    // 3. Sort the filtered results. The alphabetical orders compare
+    // precomputed collation ranks (see libraryOrder.ts), taken over the whole
+    // library so a query or filter change finds them ready.
+    const ranks =
+      librarySortOrder === 'title' || librarySortOrder === 'author'
+        ? collationRanks(books, librarySortOrder)
+        : undefined;
+    const rankOf = (text: string | undefined) => ranks?.get(text || '') ?? 0;
     return filtered.sort((a, b) => {
       switch (librarySortOrder) {
         case 'recent':
@@ -469,11 +476,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
           return (b.lastRead || 0) - (a.lastRead || 0);
         }
         case 'author':
-          // Sort by author ascending (A-Z) — cached numeric collator (I18N-10)
-          return compareTitles(a.author || '', b.author || '');
+          // Sort by author ascending (A-Z) — numeric collation (I18N-10)
+          return rankOf(a.author) - rankOf(b.author);
         case 'title':
-          // Sort by title ascending (A-Z) — cached numeric collator (I18N-10)
-          return compareTitles(a.title || '', b.title || '');
+          // Sort by title ascending (A-Z) — numeric collation (I18N-10)
+          return rankOf(a.title) - rankOf(b.title);
         default:
           return 0;
       }
