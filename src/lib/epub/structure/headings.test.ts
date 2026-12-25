@@ -827,3 +827,11 @@ describe('regression: Chinese document titles', () => {
     expect(parseOrdinal('第一章／雨夜')).toMatchObject({ rest: '雨夜' });
   });
 });
+
+describe('regression: formal Chinese numerals', () => {
+  it('reads 第壹章 as a chapter number', () => {
+    expect(headingOf(`<h2>第壹章</h2><h2>雨夜</h2>${PROSE}`)).toMatchObject({ title: '第壹章 雨夜', ordinal: '第壹章', name: '雨夜' });
+    expect(sameOrdinal(parseOrdinal('卷貳拾參')!, parseOrdinal('第二十三卷')!)).toBe(true);
+    expect(sameOrdinal(parseOrdinal('第贰章')!, parseOrdinal('第2章')!)).toBe(true);
+  });
+});

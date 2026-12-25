@@ -68,7 +68,7 @@ const KEYWORD_ORDINAL = new RegExp(
 const LETTER_IS_WORD = /^(?:unit|lesson|lecture|letter|week|day|session|step|episode|scene)$/;
 /** The word without its number: never a name. */
 const LONE_KEYWORD = new RegExp(`^(?:${KEYWORD})[.:]?$`, 'iu');
-const CJK_NUMERAL = '[〇○零一二三四五六七八九十百千两兩廿卅\\d０-９]';
+const CJK_NUMERAL = '[〇○零一二三四五六七八九十百千两兩廿卅壹贰貳叁參肆伍陆陸柒捌玖拾佰仟\\d０-９]';
 /**
  * Chinese/Japanese `第三章`, `第１２回`, `第一部分`, `卷一`, `上篇`. The
  * characters after some counters make another word of them: 第三回合 is a round
@@ -148,6 +148,9 @@ function ordinalKind(ordinal: Ordinal): string {
   return keyword.replace(/^vol$/, 'volume').replace(/^sect$/, 'section');
 }
 
+/** The numerals of banknotes, printed on title pages (第壹章), in the order of the plain ones. */
+const FORMAL_NUMERALS = ['壹贰叁肆伍陆柒捌玖拾佰仟', '壹貳參肆伍陸柒捌玖拾佰仟'];
+const PLAIN_NUMERALS = '一二三四五六七八九十百千';
 const CJK_DIGITS = '〇一二三四五六七八九';
 const CJK_UNITS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 };
 
@@ -155,7 +158,11 @@ const CJK_UNITS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 };
 function cjkNumber(numeral: string): number {
   let total = 0;
   let digits = 0;
-  const plain = numeral.replace(/[零○]/g, '〇').replace(/[两兩]/g, '二').replace(/廿/g, '二十').replace(/卅/g, '三十');
+  const written = Array.from(numeral, (char) => {
+    const at = Math.max(...FORMAL_NUMERALS.map((set) => set.indexOf(char)));
+    return at < 0 ? char : PLAIN_NUMERALS[at];
+  }).join('');
+  const plain = written.replace(/[零○]/g, '〇').replace(/[两兩]/g, '二').replace(/廿/g, '二十').replace(/卅/g, '三十');
   for (const char of plain) {
     const unit = CJK_UNITS[char];
     if (unit) total += (digits || 1) * unit;
