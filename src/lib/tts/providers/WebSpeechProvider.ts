@@ -21,6 +21,8 @@ export class WebSpeechProvider implements ITTSProvider {
   private voicesLoaded = false;
   private audioContext: AudioContext | null = null;
   private disposed = false;
+  /** Counts cancels, so a late event of dropped speech cannot cancel newer speech. */
+  private generation = 0;
   /** The active book language; decides who speaks when no voice is chosen. */
   private locale: string | null;
 
@@ -130,6 +132,7 @@ export class WebSpeechProvider implements ITTSProvider {
     this.cancel();
 
     if (this.voices.length === 0) await this.init();
+    const generation = this.generation;
 
     return new Promise((resolve, reject) => {
         const voice = this.resolveVoice(options.voiceId);
@@ -164,7 +167,7 @@ export class WebSpeechProvider implements ITTSProvider {
                 // One failure per play(): the chunks queued behind it are dropped.
                 if (failed) return;
                 failed = true;
-                if (chunks.length > 1) this.cancel();
+                if (chunks.length > 1 && generation === this.generation) this.cancel();
                 const errorMsg = `SpeechSynthesisError: ${e.error}`;
                 if (!started) {
                     // Single-shot contract: a failure to START surfaces through the
@@ -246,6 +249,7 @@ export class WebSpeechProvider implements ITTSProvider {
   }
 
   private cancel() {
+    this.generation++;
     if (this.synth) {
       this.synth.cancel();
     }

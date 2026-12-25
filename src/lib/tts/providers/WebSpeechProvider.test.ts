@@ -332,4 +332,28 @@ describe('WebSpeechProvider', () => {
           expect(events).toEqual([]);
       });
   });
+
+  describe('regression: a dropped long sentence does not cancel the next one', () => {
+      it('leaves newer speech alone when an old chunk reports interrupted', async () => {
+          mockSynth.getVoices.mockReturnValue([{ name: 'Google 普通话', lang: 'zh-CN', localService: false }]);
+          const spoken: Array<{ onstart: () => void; onerror: (e: { error: string }) => void }> = [];
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          global.SpeechSynthesisUtterance = vi.fn(function() { return { ...mockUtterance }; }) as any;
+          mockSynth.speak.mockImplementation((u: (typeof spoken)[number]) => spoken.push(u));
+          await provider.init();
+
+          const first = provider.play('他说了很多话，'.repeat(20), { voiceId: 'Google 普通话', speed: 1 });
+          await Promise.resolve();
+          const old = spoken[0];
+          old.onstart();
+          await first;
+
+          void provider.play('下一句。', { voiceId: 'Google 普通话', speed: 1 });
+          const cancels = mockSynth.cancel.mock.calls.length;
+          // Chrome reports the cancelled utterance after the new one is queued.
+          old.onerror({ error: 'interrupted' });
+
+          expect(mockSynth.cancel.mock.calls.length).toBe(cancels);
+      });
+  });
 });
