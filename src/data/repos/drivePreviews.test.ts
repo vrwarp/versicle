@@ -130,4 +130,26 @@ describe('drivePreviews repo', () => {
     expect(await drivePreviews.get('old')).toBeUndefined();
     expect(await drivePreviews.get('new')).toBeDefined();
   });
+
+  describe('regression: a sweep reads only covers it has not measured', () => {
+    it('reads one row, not the whole cache, after one new preview', async () => {
+      const cover = () => new Blob([new Uint8Array(1000)], { type: 'image/png' });
+      for (let i = 0; i < 5; i++) {
+        await drivePreviews.put({ fileId: `f${i}`, status: 'ok', cover: cover(), lastAccessedAt: 1000 + i });
+      }
+      expect(await drivePreviews.runEviction(undefined, 10_000)).toEqual({ deleted: 0, freedBytes: 0 });
+
+      await drivePreviews.put({ fileId: 'added', status: 'ok', cover: cover(), lastAccessedAt: 9000 });
+      const reads = vi.spyOn(IDBObjectStore.prototype, 'get');
+      const valueCursors = vi.spyOn(IDBObjectStore.prototype, 'openCursor');
+      const valid = new Set(['f0', 'f1', 'f2', 'f3', 'added']);
+      const swept = await drivePreviews.runEviction(valid, 4000);
+
+      expect(reads.mock.calls).toEqual([['added']]);
+      expect(valueCursors).not.toHaveBeenCalled();
+      // f4 is an orphan, f0 the oldest survivor over budget.
+      expect(swept).toEqual({ deleted: 2, freedBytes: 2000 });
+      expect((await drivePreviews.listFileIds()).sort()).toEqual(['added', 'f1', 'f2', 'f3']);
+    });
+  });
 });

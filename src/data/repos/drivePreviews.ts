@@ -84,6 +84,15 @@ function toPreview(row: CacheDrivePreviewRow): DrivePreview {
 
 class DrivePreviewsRepo {
   /**
+   * Row sizes learned by the last eviction sweep, valid while the row still
+   * carries the `lastAccessedAt` it was measured at. Measuring a row reads its
+   * cover (IndexedDB cannot project fields), and the trickle crawler sweeps
+   * after every batch, so only rows this map does not cover are read again.
+   * Replaced by every sweep: at most one entry per stored row.
+   */
+  private measured = new Map<string, { lastAccessedAt: number; size: number }>();
+
+  /**
    * The cached preview for a Drive file, or undefined when never fetched.
    * Bumps `lastAccessedAt` (debounced, fire-and-forget) so LRU tracks reads.
    * The caller compares the returned `md5Checksum` against the live index to
@@ -152,6 +161,8 @@ class DrivePreviewsRepo {
         cover,
         coverType,
       };
+      // A rewrite inside the measured millisecond would keep a stale size valid.
+      this.measured.delete(row.fileId);
       await write(['cache_drive_previews'], (tx) => {
         tx.objectStore('cache_drive_previews').put(row);
       });
@@ -230,10 +241,57 @@ class DrivePreviewsRepo {
   }
 
   /**
+   * Every row's `{fileId, lastAccessedAt, size}`, reading the covers of only
+   * the rows {@link measured} does not cover. `by_lastAccessed` index keys
+   * carry the stamp that validates the memo; a row without a stamp is absent
+   * from that index, so a count mismatch falls back to the full cursor.
+   */
+  private async measureRows(
+    db: Awaited<ReturnType<typeof getConnection>>,
+  ): Promise<{ fileId: string; lastAccessedAt: number; size: number }[]> {
+    const entries: { fileId: string; lastAccessedAt: number; size: number }[] = [];
+    const measure = (row: CacheDrivePreviewRow) =>
+      entries.push({
+        fileId: row.fileId,
+        lastAccessedAt: row.lastAccessedAt ?? 0,
+        size: rowByteSize(row),
+      });
+
+    const tx = db.transaction('cache_drive_previews', 'readonly');
+    const index = tx.store.index('by_lastAccessed');
+    if (this.measured.size > 0 && (await index.count()) === (await tx.store.count())) {
+      let cursor = await index.openKeyCursor();
+      while (cursor) {
+        const fileId = cursor.primaryKey;
+        const known = this.measured.get(fileId);
+        if (known && known.lastAccessedAt === cursor.key) {
+          entries.push({ fileId, ...known });
+        } else {
+          const row = await tx.store.get(fileId);
+          if (row) measure(row);
+        }
+        cursor = await cursor.continue();
+      }
+    } else {
+      let cursor = await tx.store.openCursor();
+      while (cursor) {
+        measure(cursor.value);
+        cursor = await cursor.continue();
+      }
+    }
+    await tx.done;
+
+    this.measured = new Map(
+      entries.map(({ fileId, lastAccessedAt, size }) => [fileId, { lastAccessedAt, size }]),
+    );
+    return entries;
+  }
+
+  /**
    * Eviction sweep. Deletes (a) orphans — rows whose fileId is no longer in
    * `validFileIds` (the file left the Drive index), when a set is supplied —
-   * and (b) LRU rows beyond `budgetBytes`. Streams a readonly cursor (no
-   * getAll of cover blobs) then deletes oldest-first in gated batches.
+   * and (b) LRU rows beyond `budgetBytes`. Measures rows one at a time
+   * ({@link measureRows}, no getAll of cover blobs) then deletes oldest-first in gated batches.
    */
   async runEviction(
     validFileIds?: Set<string>,
@@ -242,22 +300,11 @@ class DrivePreviewsRepo {
     try {
       const db = await getConnection();
 
-      const entries: { fileId: string; lastAccessedAt: number; size: number; orphan: boolean }[] =
-        [];
-      let totalBytes = 0;
-      {
-        const tx = db.transaction('cache_drive_previews', 'readonly');
-        let cursor = await tx.store.openCursor();
-        while (cursor) {
-          const row = cursor.value;
-          const size = rowByteSize(row);
-          const orphan = validFileIds ? !validFileIds.has(row.fileId) : false;
-          entries.push({ fileId: row.fileId, lastAccessedAt: row.lastAccessedAt ?? 0, size, orphan });
-          totalBytes += size;
-          cursor = await cursor.continue();
-        }
-        await tx.done;
-      }
+      const entries = (await this.measureRows(db)).map((e) => ({
+        ...e,
+        orphan: validFileIds ? !validFileIds.has(e.fileId) : false,
+      }));
+      const totalBytes = entries.reduce((sum, e) => sum + e.size, 0);
 
       const toDelete: string[] = [];
       let freedBytes = 0;
