@@ -244,6 +244,69 @@ describe('LibraryService.start — the inventory delta subscription', () => {
   });
 });
 
+describe('regression: a local import does not re-hydrate the whole library', () => {
+  it('starts no pass for a book registered with its projection entry', async () => {
+    const f = build({ inventory: { a: item('a') } });
+    f.service.start();
+    f.calls.length = 0;
+
+    // The register stage: inventory first, then the projection, synchronously.
+    f.inventory.b = item('b');
+    f.notifyInventory({ ...f.inventory });
+    f.statics.set('b', meta('b'));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(f.calls).toEqual([]);
+    expect(f.hydratingFlags).toEqual([]);
+  });
+
+  it('runs ONE pass for books that arrive in several writes of the same task', async () => {
+    const f = build();
+    f.service.start();
+
+    f.inventory.a = item('a');
+    f.notifyInventory({ ...f.inventory });
+    f.inventory.b = item('b');
+    f.notifyInventory({ ...f.inventory });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(f.hydratingFlags).toEqual([true, false]);
+    expect([...f.statics.keys()]).toEqual(['a', 'b']);
+  });
+
+  it('still catches up on a book that appeared while a pass was running', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const f = build({
+      inventory: { a: item('a') },
+      persistence: {
+        getBookMetadata: async (id) => {
+          await gate;
+          return meta(id);
+        },
+      },
+    });
+    f.service.start();
+    const running = f.service.hydrate();
+    f.inventory.b = item('b');
+    f.notifyInventory({ ...f.inventory });
+    await Promise.resolve();
+    release();
+    await running;
+    expect([...f.statics.keys()]).toEqual(['a']);
+
+    // A local import next: its own entry is complete, `b` is still owed.
+    f.inventory.c = item('c');
+    f.notifyInventory({ ...f.inventory });
+    f.statics.set('c', meta('c'));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(f.statics.has('b')).toBe(true);
+  });
+});
+
 describe('LibraryService.hydrate — the empty shelf', () => {
   it('marks hydrated immediately and reads nothing', async () => {
     const f = build({ inventory: {} });

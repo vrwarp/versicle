@@ -56,6 +56,10 @@ export class LibraryService {
   private hydrating = false;
   private unsubscribeInventory: (() => void) | null = null;
   private knownBookIds = new Set<string>();
+  /** Books that appeared since the last delta check; non-empty while one is scheduled. */
+  private addedBookIds: string[] = [];
+  /** A delta pass was refused because another was running. */
+  private deltaDropped = false;
   /**
    * Projection entries {@link ensureFullMetadata} wrote. Keyed by the entry
    * OBJECT, not the book id: whatever later replaces the entry (a forced
@@ -76,17 +80,40 @@ export class LibraryService {
     this.knownBookIds = new Set(Object.keys(this.deps.inventory.all()));
     const unsubscribe = this.deps.inventory.subscribe((books) => {
       const ids = Object.keys(books);
-      const hasNew = ids.some((id) => !this.knownBookIds.has(id));
+      const added = ids.filter((id) => !this.knownBookIds.has(id));
       this.knownBookIds = new Set(ids);
-      if (hasNew) {
-        void this.hydrate().catch((e) => logger.error('Delta hydration failed:', e));
-      }
+      if (added.length > 0) this.scheduleDeltaHydration(added);
     });
     this.unsubscribeInventory = () => {
       unsubscribe();
       this.unsubscribeInventory = null;
     };
     return this.unsubscribeInventory;
+  }
+
+  /**
+   * Hydrate for books that just appeared, once the current synchronous work
+   * is over. The import pipeline writes the inventory entry and then the
+   * projection entry in one go, so by then a local import has everything a
+   * pass would read; a pass covers the whole library, and running one per
+   * imported book makes a batch import cost books times library size. A book
+   * that arrived any other way (sync, a restored backup) has no projection
+   * entry yet and does start a pass.
+   */
+  private scheduleDeltaHydration(added: readonly string[]): void {
+    const isScheduled = this.addedBookIds.length > 0;
+    this.addedBookIds.push(...added);
+    if (isScheduled) return;
+    queueMicrotask(() => {
+      const ids = this.addedBookIds;
+      this.addedBookIds = [];
+      const staticIds = this.deps.projection.staticIds();
+      if (!this.deltaDropped && ids.every((id) => staticIds.has(id))) return;
+      // A running pass does not cover books added after it started and
+      // refuses a second one; the next delta has to catch up on these.
+      if (this.hydrating) this.deltaDropped = true;
+      void this.hydrate().catch((e) => logger.error('Delta hydration failed:', e));
+    });
   }
 
   /**
@@ -106,6 +133,7 @@ export class LibraryService {
     if (this.hydrating && !forceBookIds) return;
 
     this.hydrating = true;
+    this.deltaDropped = false;
     projection.setHydrating(true);
     try {
       // Capture the offloaded snapshot BEFORE any async work to detect
