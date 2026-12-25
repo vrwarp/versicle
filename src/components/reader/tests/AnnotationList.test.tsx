@@ -90,4 +90,50 @@ describe('AnnotationList', () => {
 
     expect(updateAnnotationMock).toHaveBeenCalledWith('1', { note: 'New Note' });
   });
+
+  describe('regression: the inline note editor', () => {
+    const open = (note: string) => {
+      useAnnotationStore.setState({
+        annotations: {
+          a1: { id: 'a1', bookId: 'b1', cfiRange: 'cfi1', text: 'Words', type: 'note', color: 'yellow', note, created: 1 },
+        },
+        update: (id, updates) =>
+          useAnnotationStore.setState((state) => ({
+            annotations: { ...state.annotations, [id]: { ...state.annotations[id], ...updates } },
+          })),
+      });
+      render(<AnnotationList onNavigate={vi.fn()} />);
+      fireEvent.click(screen.getByTestId('annotation-edit-button'));
+      return screen.getByTestId<HTMLTextAreaElement>('annotation-note-input');
+    };
+    const stored = () => useAnnotationStore.getState().annotations.a1.note;
+
+    it('keeps the line breaks of a note written in the reader', () => {
+      const field = open('one\ntwo');
+      expect(field.value).toBe('one\ntwo');
+      fireEvent.change(field, { target: { value: `${field.value}!` } });
+      fireEvent.keyDown(field, { key: 'Enter' });
+      expect(stored()).toBe('one\ntwo!');
+    });
+
+    it('starts a new line on Shift+Enter and ignores the Enter of an input method', () => {
+      const field = open('one');
+      fireEvent.keyDown(field, { key: 'Enter', shiftKey: true });
+      fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+      expect(screen.getByTestId('annotation-note-input')).toBeInTheDocument();
+    });
+
+    it('removes the note instead of storing only spaces', () => {
+      const field = open('one');
+      fireEvent.change(field, { target: { value: '   ' } });
+      fireEvent.click(screen.getByTestId('annotation-save-button'));
+      expect(stored()).toBe('');
+      expect(screen.queryByTestId('annotation-note-text')).not.toBeInTheDocument();
+    });
+
+    it('gives focus back to the Edit button when it closes', () => {
+      fireEvent.keyDown(open('one'), { key: 'Escape' });
+      expect(screen.getByTestId('annotation-edit-button')).toHaveFocus();
+    });
+  });
 });

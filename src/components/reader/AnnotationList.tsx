@@ -40,16 +40,27 @@ export const AnnotationList: React.FC<Props> = ({ onNavigate, bookId }) => {
 
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [editNoteText, setEditNoteText] = React.useState('');
+  // The Edit button that opened the editor: closing the editor removes the
+  // focused field, so focus goes back there instead of falling to <body>.
+  const editTriggerRef = React.useRef<HTMLButtonElement | null>(null);
 
-  const handleEditNote = (e: React.MouseEvent, annotation: Annotation) => {
+  const handleEditNote = (e: React.MouseEvent<HTMLButtonElement>, annotation: Annotation) => {
     e.stopPropagation();
+    editTriggerRef.current = e.currentTarget;
     setEditingId(annotation.id);
     setEditNoteText(annotation.note || '');
   };
 
-  const saveEdit = (id: string) => {
-    update(id, { note: editNoteText });
+  const closeEditor = () => {
     setEditingId(null);
+    editTriggerRef.current?.focus();
+  };
+
+  const saveEdit = (id: string) => {
+    // A note of nothing but spaces is no note: storing it drew a marker with
+    // no text on the page and an empty line in this list.
+    update(id, { note: editNoteText.trim() ? editNoteText : '' });
+    closeEditor();
   };
 
   // Memoized: running this filter+sort in the render body would re-sort the
@@ -81,24 +92,38 @@ export const AnnotationList: React.FC<Props> = ({ onNavigate, bookId }) => {
                 {editingId === annotation.id ? (
                   <div className="mb-2">
                     <label htmlFor={`edit-annotation-${annotation.id}`} className="sr-only">Edit annotation note</label>
-                    <input
+                    {/* A textarea, not a one-line input: notes written in the
+                        reader's toolbar can hold line breaks, and an input
+                        strips them the moment the text is edited. */}
+                    <textarea
                       id={`edit-annotation-${annotation.id}`}
                       data-testid="annotation-note-input"
-                      type="text"
+                      rows={Math.min(6, Math.max(2, editNoteText.split('\n').length))}
                       value={editNoteText}
                       onChange={(e) => setEditNoteText(e.target.value)}
-                      className="w-full text-xs p-1 border rounded bg-background text-foreground border-input mb-1"
+                      className="w-full text-xs p-1 border rounded bg-background text-foreground border-input mb-1 resize-none"
                       autoFocus
+                      onFocus={(e) => {
+                        const end = e.currentTarget.value.length;
+                        e.currentTarget.setSelectionRange(end, end);
+                      }}
                       placeholder="Add a note..."
                       aria-label="Edit annotation note"
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') saveEdit(annotation.id);
-                        if (e.key === 'Escape') setEditingId(null);
+                        // Enter / Escape that only settle an input-method
+                        // candidate (pinyin, kana) belong to the input method.
+                        if (e.nativeEvent.isComposing) return;
+                        // Enter saves; Shift+Enter starts a new line.
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          saveEdit(annotation.id);
+                        }
+                        if (e.key === 'Escape') closeEditor();
                       }}
                     />
                     <div className="flex gap-1">
                       <Button data-testid="annotation-save-button" onClick={() => saveEdit(annotation.id)} size="sm" className="h-6 text-xs px-2 py-1">Save</Button>
-                      <Button data-testid="annotation-cancel-button" onClick={() => setEditingId(null)} variant="secondary" size="sm" className="h-6 text-xs px-2 py-1">Cancel</Button>
+                      <Button data-testid="annotation-cancel-button" onClick={closeEditor} variant="secondary" size="sm" className="h-6 text-xs px-2 py-1">Cancel</Button>
                     </div>
                   </div>
                 ) : (
