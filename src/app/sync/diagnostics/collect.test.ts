@@ -405,3 +405,17 @@ describe('uploadHealth', () => {
     expect(uploadHealth({}, null, now)).toStrictEqual({ verdict: 'skipped', reason: 'no live sync connection' });
   });
 });
+
+describe('regression: one live-doc summary per export', () => {
+  it('walks the live maps once for the checks and the crdt section together', async () => {
+    const map = getYDoc().getMap('summary-probe');
+    map.set('a', 1);
+    const keys = vi.spyOn(map, 'keys');
+    try {
+      await collectSyncDiagnostics({ remoteTimeoutMs: 5, integrityRemoteTimeoutMs: 5 });
+      expect(keys).toHaveBeenCalledTimes(1);
+    } finally {
+      keys.mockRestore();
+    }
+  });
+});

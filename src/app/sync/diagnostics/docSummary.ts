@@ -156,3 +156,20 @@ export function summarizeDoc(doc: Y.Doc): DocSummary {
     shared,
   };
 }
+
+/**
+ * Summarizing hashes every entry of the document, so callers that need the
+ * same doc's summary several times share one: `get` recomputes only after a
+ * transaction has changed the doc. Call `dispose` when done.
+ */
+export function cachedDocSummary(doc: Y.Doc): { get: () => DocSummary; dispose: () => void } {
+  let summary: DocSummary | null = null;
+  const invalidate = (): void => {
+    summary = null;
+  };
+  doc.on('afterTransaction', invalidate);
+  return {
+    get: () => (summary ??= summarizeDoc(doc)),
+    dispose: () => doc.off('afterTransaction', invalidate),
+  };
+}

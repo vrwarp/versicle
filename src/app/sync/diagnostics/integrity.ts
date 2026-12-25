@@ -37,7 +37,13 @@ import { getYDoc, flushYjsPersistence } from '@store/yjs-provider';
 import { SYNCED_STORES, yjsHandleOf } from '@store/registry';
 import { readSnapshot } from '@data/snapshot/YjsSnapshotService';
 import { peekSyncOrchestrator } from '../createSync';
-import { fnv1a, stableStringify, summarizeDoc, type DocSummary } from './docSummary';
+import {
+  cachedDocSummary,
+  fnv1a,
+  stableStringify,
+  summarizeDoc,
+  type DocSummary,
+} from './docSummary';
 
 /** Cap on keys listed per difference bucket. */
 const MAX_LISTED = 200;
@@ -344,17 +350,16 @@ export function checkRoundTrip(doc: Y.Doc, summarizeLocal?: () => DocSummary): R
 }
 
 /** Run every layer check; `verdicts` is the one-glance summary. */
-export async function runIntegrityChecks(opts?: { remoteTimeoutMs?: number }): Promise<Record<string, unknown>> {
+export async function runIntegrityChecks(opts?: {
+  remoteTimeoutMs?: number;
+  /** A summarizer of the live doc that the caller also reads. */
+  summarizeLocal?: () => DocSummary;
+}): Promise<Record<string, unknown>> {
   const doc = getYDoc();
   const bindings = checkStoreBindings(doc);
-  // Summarizing hashes every entry of the document, so the three replica
-  // checks share one summary of the live doc until a transaction changes it.
-  let summary: DocSummary | null = null;
-  const invalidate = (): void => {
-    summary = null;
-  };
-  const summarizeLocal = (): DocSummary => (summary ??= summarizeDoc(doc));
-  doc.on('afterTransaction', invalidate);
+  // The three replica checks share one summary of the live doc.
+  const own = opts?.summarizeLocal ? null : cachedDocSummary(doc);
+  const summarizeLocal = opts?.summarizeLocal ?? own?.get;
   let roundTrip: Record<string, unknown>;
   let persistence: Record<string, unknown>;
   let remote: Record<string, unknown>;
@@ -363,7 +368,7 @@ export async function runIntegrityChecks(opts?: { remoteTimeoutMs?: number }): P
     persistence = await checkPersistence(doc, summarizeLocal);
     remote = await checkRemote(doc, opts?.remoteTimeoutMs ?? 20000, summarizeLocal);
   } finally {
-    doc.off('afterTransaction', invalidate);
+    own?.dispose();
   }
   const v = (r: Record<string, unknown>): unknown => r.verdict;
   return {
