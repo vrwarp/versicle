@@ -11,6 +11,7 @@ export class Sanitizer {
     private static readonly RE_MULTIPLE_SPACES_GLOBAL = new RegExp(RegexPatterns.MULTIPLE_SPACES, 'g');
     private static readonly RE_SPACE_BEFORE_PUNCTUATION = /\s+([.,!?;:])/g;
     private static readonly RE_CITATION_NUMERIC_CHINESE_GLOBAL = new RegExp(RegexPatterns.CITATION_NUMERIC_CHINESE, 'g');
+    private static readonly RE_NOTE_GLYPH_CHINESE_GLOBAL = new RegExp(RegexPatterns.NOTE_GLYPH_CHINESE, 'g');
 
     /**
      * Stands where a Chinese citation was cut out until {@link closeRemovals} has
@@ -83,6 +84,13 @@ export class Sanitizer {
 
         if (isChineseText) {
             processed = processed.replace(Sanitizer.RE_CITATION_NUMERIC_CHINESE_GLOBAL, Sanitizer.REMOVED);
+            processed = processed.replace(Sanitizer.RE_NOTE_GLYPH_CHINESE_GLOBAL, (match, before: string, glyph: string) => {
+                const isSuperscript = !/[①-㉟]/.test(glyph);
+                const isContent = isSuperscript
+                    ? RegexPatterns.LENGTH_UNIT_CHINESE.test(before)
+                    : RegexPatterns.NOTE_GLYPH_IS_CONTENT.test(before);
+                return isContent ? match : before + Sanitizer.REMOVED;
+            });
         }
 
         // OPTIMIZATION: Only check for author-year citations if parenthesis is present.

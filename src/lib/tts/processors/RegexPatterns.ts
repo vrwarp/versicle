@@ -31,6 +31,14 @@ export const RegexPatterns = {
     // The bracketed year of a Chinese official document number: 国发[2023]12号.
     DOCUMENT_NUMBER_AFTER_YEAR: /^\s*第?\s*[\d０-９]+\s*[号號]/,
 
+    // A circled or superscript note number after Chinese text: group 1 is the character before
+    // it, group 2 the number. It must close a clause, because ① also opens list items.
+    NOTE_GLYPH_CHINESE: /([\u3400-\u9fff。！？…”’」』》）])([①-⑳㉑-㉟]|[¹²³⁰⁴-⁹]{1,3})(?=\s*(?:[。！？，；、：”’」』》）]|$))/,
+
+    // Characters that make the number part of the sentence: 如图①, 选②, 5平方米².
+    NOTE_GLYPH_IS_CONTENT: /^[图圖表式例第题題选選由见見和与與或及是为為即在从從把将將对對按如以到至号號项項点點步骤驟]$/,
+    LENGTH_UNIT_CHINESE: /^[米尺寸里吋]$/,
+
     // Parenthetical citations are harder to distinguish from normal text.
     // We'll target specific common patterns like (Name, Year) or (Name Year)
     // careful not to match "(He said hello)"

@@ -142,3 +142,24 @@ describe('regression: page numbers in Chinese books', () => {
     }
   });
 });
+
+describe('regression: circled and superscript note numbers in Chinese text', () => {
+  it.each([
+    ['他来了①。', '他来了。'],
+    ['他来了。②', '他来了。'],
+    ['“好的。”③', '“好的。”'],
+    ['孔子曰⑫：學而時習之。', '孔子曰：學而時習之。'],
+    ['他来了¹²，走了。', '他来了，走了。'],
+    ['他来了。³', '他来了。'],
+  ])('%s', (input, expected) => {
+    expect(Sanitizer.sanitize(input)).toBe(expected);
+  });
+
+  it('keeps list numbers, references to a figure, and units', () => {
+    for (const text of [
+      '①首先，②其次', '包括：①苹果；②香蕉', '答案选①。', '结果如图②，很好', '①和②。', '面积五平方米²。', '体积是三立方厘米³',
+    ]) {
+      expect(Sanitizer.sanitize(text)).toBe(text);
+    }
+  });
+});
