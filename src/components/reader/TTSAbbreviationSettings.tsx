@@ -162,7 +162,12 @@ const StringListManager: React.FC<StringListManagerProps> = ({
                                 setNewItem(e.target.value);
                                 setError(null);
                             }}
-                            onKeyDown={(e) => e.key === 'Enter' && handleAdd()}
+                            onKeyDown={(e) => {
+                                // The Enter that commits an IME candidate belongs
+                                // to the IME (Safari only marks it as keyCode 229).
+                                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                                if (e.key === 'Enter') handleAdd();
+                            }}
                             placeholder={placeholder}
                             className={`flex-1 text-xs p-1 border rounded bg-background text-foreground ${error ? 'border-red-500' : 'border-border'}`}
                         />
