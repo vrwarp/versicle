@@ -730,6 +730,8 @@ export class PlaybackController implements TtsEngine {
     }
 
     jumpTo(index: number) {
+        // An explicit pick supersedes a scrub that has not settled yet.
+        this.seekCoalescer.cancel();
         return this.enqueue('jumpTo', async () => {
             if (this.stateManager.jumpTo(index)) {
                 if (this.status === 'playing' || this.status === 'loading') {

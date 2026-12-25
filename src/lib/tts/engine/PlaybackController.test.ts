@@ -716,6 +716,18 @@ describe('PlaybackController', () => {
             expect(svc.snapshot()).toMatchObject({ status: 'paused', sectionIndex: 0 });
             expect(backend.played.map((p) => p.text)).toEqual(['Text of one.']);
         });
+
+        it('regression: a sentence picked right after a drag wins over the unsettled drag', async () => {
+            const { svc, backend } = await startPlaying();
+
+            svc.seekTo(7);
+            await svc.jumpTo(1);
+            await new Promise((r) => setTimeout(r, SEEK_SETTLE_MS + 60));
+            await sequenced(svc, () => {});
+
+            expect(svc.snapshot().index).toBe(1);
+            expect(backend.played.at(-1)!.text).toBe('B'.repeat(30));
+        });
     });
 
     describe('regression: the reader moves on while a section is still loading', () => {
