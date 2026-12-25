@@ -35,6 +35,7 @@ import { useImportController } from '@app/library/useImportController';
 import { presentError } from '@app/errors/presentError';
 import { LibrarySearchBar, type LibrarySearchBarRef } from './LibrarySearchBar';
 import { compareTitles } from '@kernel/locale/format';
+import { foldForSearch } from './librarySearch';
 import { LIBRARY_PAGE_SIZE, recallLibraryPager, rememberLibraryPager } from './libraryPaging';
 
 const logger = createLogger('LibraryView');
@@ -425,7 +426,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
   const filteredAndSortedBooks = useMemo(() => {
     if (context !== 'library') return books;
     // BOLT OPTIMIZATION: Use debounced search query to prevent filtering/sorting on every keystroke
-    const query = debouncedSearchQuery.trim().toLowerCase();
+    const query = foldForSearch(debouncedSearchQuery);
     const isDownloadedFilter = libraryFilterMode === 'downloaded';
 
     // 1 & 2. Mapless single-pass filter to prevent intermediate array allocations and GC thrashing
@@ -437,9 +438,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
       if (query) {
         const titleStr = book.title || '';
         const authorStr = book.author || '';
-        // BOLT OPTIMIZATION: Lazily evaluate toLowerCase only if an active query exists
+        // BOLT OPTIMIZATION: Lazily fold only if an active query exists
         // This avoids O(N) allocations when books change rapidly due to lastRead updates.
-        isMatch = titleStr.toLowerCase().includes(query) || authorStr.toLowerCase().includes(query);
+        isMatch = foldForSearch(titleStr).includes(query) || foldForSearch(authorStr).includes(query);
       }
 
       if (isMatch) {
