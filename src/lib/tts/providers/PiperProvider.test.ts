@@ -315,4 +315,86 @@ describe('PiperProvider', () => {
             expect(StubWorker.created[0].terminated).toBe(true);
         });
     });
+
+    describe('regression: worker-fetched models stay within the memory budget (PiperRuntime)', () => {
+        type InitMessage = {
+            requestId: number;
+            modelUrl: string;
+            modelConfigUrl: string;
+            piperPhonemizeDataUrl: string;
+            blobs: Record<string, Blob>;
+        };
+        const inits: InitMessage[] = [];
+
+        /** Mirrors the vendored worker: fetches what `blobs` lacks and reports it back. */
+        class FetchingWorker {
+            onmessage: ((event: { data: unknown }) => void) | null = null;
+            onerror: ((event: unknown) => void) | null = null;
+            postMessage(data: InitMessage) {
+                inits.push(data);
+                void Promise.resolve().then(() => {
+                    for (const url of [data.modelConfigUrl, data.piperPhonemizeDataUrl, data.modelUrl]) {
+                        if (data.blobs[url]) continue;
+                        this.onmessage?.({ data: { kind: 'fetch', url } });
+                        for (let loaded = 1; loaded <= 1000; loaded++) {
+                            this.onmessage?.({ data: { kind: 'fetch', url, loaded, total: 1000 } });
+                        }
+                        this.onmessage?.({ data: { kind: 'fetch', url, blob: new Blob([url]) } });
+                    }
+                    this.onmessage?.({
+                        data: { kind: 'output', requestId: data.requestId, file: new Blob(), duration: 1 },
+                    });
+                });
+            }
+            terminate() {}
+        }
+
+        const voice = (name: string) => ({
+            text: 'Hello.',
+            modelUrl: `https://example.test/${name}.onnx`,
+            configUrl: `https://example.test/${name}.onnx.json`,
+        });
+        const modelsIn = (init: InitMessage) => Object.keys(init.blobs).filter((url) => url.endsWith('.onnx'));
+
+        beforeEach(() => {
+            inits.length = 0;
+            vi.stubGlobal('Worker', FetchingWorker);
+            vi.stubGlobal('caches', { open: async () => ({ match: async () => undefined, delete: async () => true }) });
+        });
+
+        afterEach(() => {
+            vi.unstubAllGlobals();
+        });
+
+        it('reuses a fetched model, sends only the requested one, and evicts beyond the budget', async () => {
+            const runtime = new PiperRuntime({ maxModelsInMemory: 2, idleTeardownMs: 0 });
+            for (const name of ['a', 'a', 'b', 'c', 'c', 'a']) await runtime.generate(voice(name));
+
+            const url = (name: string) => voice(name).modelUrl;
+            expect(inits.map(modelsIn)).toEqual([[], [url('a')], [], [], [url('c')], []]);
+            // The shared assets are fetched once, whichever voice is active.
+            expect(inits.slice(1).every((init) => init.blobs[init.piperPhonemizeDataUrl])).toBe(true);
+            runtime.dispose();
+        });
+
+        it('drops the fetched blobs of a deleted model', async () => {
+            const runtime = new PiperRuntime({ idleTeardownMs: 0 });
+            const { modelUrl, configUrl } = voice('a');
+            await runtime.generate(voice('a'));
+            await runtime.deleteModel(modelUrl, configUrl);
+            await runtime.generate(voice('a'));
+            expect(modelsIn(inits[1])).toEqual([]);
+            runtime.dispose();
+        });
+
+        it('reports each download percent once', async () => {
+            const runtime = new PiperRuntime({ idleTeardownMs: 0 });
+            const percents: number[] = [];
+            await runtime.generate({ ...voice('a'), onProgress: (percent) => percents.push(percent) });
+
+            // Three files, 0..100 each, instead of one report per XHR progress event.
+            expect(percents).toEqual([0, 1, 2].flatMap(() => Array.from({ length: 101 }, (_, i) => i)));
+            runtime.dispose();
+        });
+    });
 });
