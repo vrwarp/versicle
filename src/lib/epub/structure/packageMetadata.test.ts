@@ -482,6 +482,34 @@ describe('cleanTitle', () => {
   });
 });
 
+describe('regression: Chinese title clutter', () => {
+  it.each([
+    ['《三体》', '三体'],
+    ['三体 (z-lib.org)', '三体'],
+    ['三体 [www.example.com]', '三体'],
+    ['活着（豆瓣高分）', '活着'],
+    ['活着【豆瓣9.4分】', '活着'],
+    ['活着【精校版】.epub', '活着'],
+    ['活着.txt', '活着'],
+    ['活着 (Chinese Edition)', '活着'],
+    ['三体（电子书）', '三体'],
+    ['三体：', '三体'],
+    ['百年孤独（精', '百年孤独'],
+    ['《三体', '《三体'],
+    ['红楼梦《上', '红楼梦'],
+  ])('%s becomes %s', (raw, clean) => {
+    expect(cleanTitle(raw)).toBe(clean);
+  });
+
+  it.each(['《三体》中的物理学', '三体（第一部）', '红楼梦（上册）', '金瓶梅（崇祯本）', '《论语》与《孟子》', '【推理】'])('keeps %s', (title) => {
+    expect(cleanTitle(title)).toBe(title);
+  });
+
+  it('leaves the same notes on a title in Latin script', () => {
+    expect(cleanTitle('Three Bodies (Chinese Edition)')).toBe('Three Bodies (Chinese Edition)');
+  });
+});
+
 describe('regression: a hostile title is read in no time', () => {
   it.each([' ,', '(', ')', '(a', '<', '&amp;', ': ', ' - eBook', 'a, The '])('%j repeated', (part) => {
     const text = part.repeat(8_000);

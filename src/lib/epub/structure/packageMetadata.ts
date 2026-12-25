@@ -635,8 +635,8 @@ export function principalAuthor(metadata: PackageMetadata): PrincipalAuthor {
 
 // ── Titles ──────────────────────────────────────────────────────────────────
 
-const OPENERS = '([（［【';
-const CLOSERS = ')]）］】';
+const OPENERS = '([（［【《〔「『';
+const CLOSERS = ')]）］】》〕」』';
 
 /** Position of the first bracket never closed, or of the first closer never opened; -1 when balanced. */
 function unbalancedAt(text: string): number {
@@ -661,9 +661,27 @@ const FORMAT_WORDS = '(?:e-?book|e-?pub|kindle)(?:\\s+(?:edition|version|format)
 /** `, eBook`, `(Kindle Edition)`, ` - ePub edition` — describes the file, not the book. */
 const FORMAT_SUFFIX = new RegExp(`(?:\\s*[,;:–—]\\s*${FORMAT_WORDS}|\\s+-\\s+${FORMAT_WORDS}|\\s*[([]\\s*${FORMAT_WORDS}\\s*[)\\]])$`, 'i');
 
+/** Where a Chinese e-book file came from, in brackets: a site, an edition of the file, a review score. Never a volume or a translator. */
+const FILE_NOTE = new RegExp(
+  '\\s*[(\\[（［【]\\s*(?:' +
+    '(?:www\\.)?[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.(?:com|org|net|cn|cc|me|info|xyz|sk)|z-?library|(?:simplified |traditional )?chinese edition|' +
+    '(?:豆瓣|亚马逊|亞馬遜|当当|京东)[^()\\[\\]（）［］【】]*|[^()\\[\\]（）［］【】]{0,8}(?:畅销书?|暢銷書?|推荐|推薦|必读|必讀)|(?:精校|全本精校|精排|电子|電子|完整|全本)版?|(?:精校|精排)[^()\\[\\]（）［］【】]{0,6}|电子书|電子書|e-?pub|mobi|azw3|txt' +
+    ')\\s*[)\\]）］】]\\s*',
+  'giu',
+);
+
+/** {@link cleanTitle} for what only Chinese files carry. */
+function cleanChineseTitle(raw: string): string {
+  const title = raw.replace(/\.txt$/i, '').replace(FILE_NOTE, ' ').trim();
+  // `《三体》` names the book; `《三体》中的物理学` is about it.
+  const quoted = /^《([^《》]+)》$/.exec(title)?.[1].trim();
+  return quoted || title || raw;
+}
+
 /** Tidy one title without changing what it says. */
 export function cleanTitle(raw: string, language?: string): string {
   let title = plainText(raw).replace(/\.(?:epub|mobi|azw3|pdf)$/i, '');
+  if (HAN_LETTER.test(title)) title = cleanChineseTitle(title);
   // French typography puts a space before the colon; elsewhere it is an artifact.
   if (!/^fr/i.test(language ?? '')) title = title.replace(/\s+:(?=\s|$)/g, ':');
   title = title.replace(/\s+([,;])/g, '$1').replace(FORMAT_SUFFIX, '');
@@ -674,7 +692,7 @@ export function cleanTitle(raw: string, language?: string): string {
     // or edition note; a stray closer is just a stray character.
     title = OPENERS.includes(title[at]) ? title.slice(0, at) : title.slice(0, at) + title.slice(at + 1);
   }
-  title = trimEnd(title, ' ,:;/–—-');
+  title = trimEnd(title, ' ,:;/–—-，：；、');
 
   const inverted = /^([^,:]+), (The|An?)$/.exec(title);
   if (inverted) title = `${inverted[2]} ${inverted[1]}`;
