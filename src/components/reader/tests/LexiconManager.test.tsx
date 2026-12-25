@@ -4,6 +4,7 @@ import { LexiconService } from '@lib/tts/LexiconService';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { useLexiconStore } from '@store/useLexiconStore';
+import { useBookStore } from '@store/useBookStore';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { LexiconCSV } from '@lib/tts/CsvUtils';
 import type { LexiconRule } from '~types/user-data';
@@ -150,6 +151,24 @@ describe('LexiconManager', () => {
 
       expect(screen.getAllByTestId('lexicon-input-original')).toHaveLength(1);
       expect(screen.getByTestId('lexicon-add-rule-btn')).toBeInTheDocument();
+    });
+  });
+
+  describe('regression: the language filter of a book that is neither English nor Chinese', () => {
+    afterEach(() => {
+      useBookStore.setState({ books: {} });
+      useReaderUIStore.setState({ currentBookId: null });
+    });
+
+    it('names the language the list is filtered by instead of claiming All Languages', () => {
+      useReaderUIStore.setState({ currentBookId: 'book1' });
+      useBookStore.setState({
+        books: { book1: { bookId: 'book1', language: 'fr' } },
+      } as unknown as Partial<ReturnType<typeof useBookStore.getState>>);
+
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+
+      expect(screen.getByLabelText('Filter by Language')).toHaveValue('fr');
     });
   });
 

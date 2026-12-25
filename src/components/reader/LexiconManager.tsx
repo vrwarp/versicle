@@ -427,6 +427,10 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
                         <option value="all">All Languages</option>
                         <option value="en">English</option>
                         <option value="zh">Chinese</option>
+                        {/* The filter starts on the book's language, which needs an option to be shown. */}
+                        {bookLanguage !== 'en' && bookLanguage !== 'zh' && (
+                            <option value={bookLanguage}>This book ({bookLanguage})</option>
+                        )}
                         <option value="unscoped">Unscoped (Legacy)</option>
                     </select>
                 </div>
