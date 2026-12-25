@@ -592,4 +592,24 @@ describe('useGlobalSearch', () => {
       expect(result.current.status).toBe('idle');
     });
   });
+
+  describe('regression: Chinese books keep their content language', () => {
+    it('reports it on result groups and indexing badges', async () => {
+      act(() => {
+        useBookStore.setState({
+          books: { 'bk-1': makeInventoryItem({ bookId: 'bk-1', language: 'zh-TW' }) },
+        });
+      });
+      const { deps } = makeDeps({
+        corpora: new Map([['bk-1', corpusRow('bk-1', 1)]]),
+        embeddings: new Map([['bk-1', embeddedRow('bk-1', 1)]]),
+      });
+      const { result } = renderHook(() => useGlobalSearch(deps));
+      await act(async () => {
+        await result.current.executeSearch('戰爭');
+      });
+      expect(result.current.results[0].language).toBe('zh-TW');
+      await waitFor(() => expect(result.current.indexingStatuses[0].language).toBe('zh-TW'));
+    });
+  });
 });

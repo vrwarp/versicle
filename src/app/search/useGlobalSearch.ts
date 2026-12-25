@@ -29,6 +29,8 @@ export interface GroupedBookMatches {
   bookId: string;
   bookTitle: string;
   author: string;
+  /** Content language of the title, author and excerpts (Han glyphs differ by locale). */
+  language?: string;
   coverPalette?: number[];
   coverUrl?: string;
   coverBlob?: Blob | null;
@@ -40,6 +42,7 @@ export interface BookIndexingStatus {
   bookId: string;
   title: string;
   author: string;
+  language?: string;
   coverPalette?: number[];
   coverUrl?: string;
   coverBlob?: Blob | null;
@@ -242,6 +245,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
           bookId: book.id,
           title: book.title,
           author: book.author || '',
+          language: book.language,
           coverPalette: book.coverPalette,
           coverUrl: book.coverUrl,
           coverBlob: book.coverBlob,
@@ -466,6 +470,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
             bookId: hit.bookId,
             bookTitle: book.title,
             author: book.author || '',
+            language: book.language,
             coverPalette: book.coverPalette,
             coverUrl: book.coverUrl,
             coverBlob: book.coverBlob,
