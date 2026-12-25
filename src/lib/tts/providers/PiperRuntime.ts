@@ -166,7 +166,8 @@ export async function stitchWavs(blobs: Blob[]): Promise<Blob> {
     const headerSize = firstData ? firstData.offset : 44;
     const header = firstBuffer.slice(0, headerSize);
 
-    const dataParts: ArrayBuffer[] = [];
+    // Views, not slices: a copy here would briefly double a long passage's PCM.
+    const dataParts: Uint8Array<ArrayBuffer>[] = [];
     let totalDataSize = 0;
 
     for (let i = 0; i < buffers.length; i++) {
@@ -175,11 +176,11 @@ export async function stitchWavs(blobs: Blob[]): Promise<Blob> {
         const dataInfo = findDataChunk(view);
 
         if (dataInfo) {
-            dataParts.push(buffer.slice(dataInfo.offset, dataInfo.offset + dataInfo.size));
+            dataParts.push(new Uint8Array(buffer).subarray(dataInfo.offset, dataInfo.offset + dataInfo.size));
             totalDataSize += dataInfo.size;
         } else {
              // Fallback: strip 44 bytes
-             dataParts.push(buffer.slice(44));
+             dataParts.push(new Uint8Array(buffer).subarray(44));
              totalDataSize += (buffer.byteLength - 44);
         }
     }
