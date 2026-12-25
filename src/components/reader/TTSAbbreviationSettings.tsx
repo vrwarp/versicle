@@ -95,13 +95,17 @@ const StringListManager: React.FC<StringListManagerProps> = ({
         setError(null);
         const file = event.target.files?.[0];
         if (!file) return;
+        // Reset now, not after import: an early exit (empty or rejected file)
+        // must still let the user pick the same file again.
+        event.target.value = '';
 
         const reader = new FileReader();
         reader.onload = async (e) => {
             const text = e.target?.result as string;
             if (!text) return;
 
-            const lines = SimpleListCSV.parse(text, importHeader);
+            // The list is keyed by item, and Add already refuses duplicates.
+            const lines = [...new Set(SimpleListCSV.parse(text, importHeader))];
 
             if (lines.length === 0) {
                 showToast('abbrev.import.empty', 'info');
@@ -114,15 +118,14 @@ const StringListManager: React.FC<StringListManagerProps> = ({
                     showToast({ key: 'abbrev.import.skippedInvalid', params: { count: invalidItems.length } }, 'info');
                     // Drop the invalid items and offer to import only the valid ones
                     const validLines = lines.filter(item => validateItem(item) === null);
+                    // Nothing usable: never offer to replace the list with nothing.
+                    if (validLines.length === 0) return;
                     if (await confirm({
                         titleKey: 'abbrev.import.replaceValid.title',
                         bodyKey: 'abbrev.import.replaceValid.body',
                         params: { validCount: validLines.length, invalidCount: invalidItems.length },
                     })) {
                         onItemsChange(validLines);
-                    }
-                    if (fileInputRef.current) {
-                        fileInputRef.current.value = '';
                     }
                     return;
                 }
@@ -134,11 +137,6 @@ const StringListManager: React.FC<StringListManagerProps> = ({
                 params: { count: lines.length },
             })) {
                 onItemsChange(lines);
-            }
-
-            // Reset input
-            if (fileInputRef.current) {
-                fileInputRef.current.value = '';
             }
         };
         reader.readAsText(file);
