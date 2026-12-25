@@ -1,6 +1,7 @@
 import React from 'react';
 import { useToastStore } from '@store/useToastStore';
 import { useReaderUIStore } from '@store/useReaderUIStore';
+import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { cn } from '@lib/utils';
 import { takePostReloadNotice } from '@lib/postReloadNotice';
 import { Toast } from './ui/Toast';
@@ -27,6 +28,10 @@ export const ToastHost: React.FC = () => {
   const toasts = useToastStore((state) => state.toasts);
   const dismissToast = useToastStore((state) => state.dismissToast);
   const pillVisible = useReaderUIStore((state) => state.pillVisible);
+  // While the audio pill offers "Re-center" (AudioPill: a chip above the pill),
+  // toasts stack above that too, or they would cover the way back.
+  const audioLive = useTTSPlaybackStore((state) => state.status !== 'stopped');
+  const recenterVisible = useReaderUIStore((state) => state.pillVisible && !state.followingAudio) && audioLive;
 
   // A message left by something that had to reload the page to recover
   // (see postReloadNotice): shown once, and kept up long enough to read.
@@ -47,9 +52,11 @@ export const ToastHost: React.FC = () => {
       onPointerDown={(e) => e.stopPropagation()}
       className={cn(
         'fixed left-1/2 -translate-x-1/2 z-[100] flex flex-col items-center gap-2 pointer-events-none transition-[bottom] duration-200',
-        pillVisible
-          ? 'bottom-[calc(7.25rem+var(--safe-area-inset-bottom))]'
-          : 'bottom-[calc(1.5rem+var(--safe-area-inset-bottom))]',
+        recenterVisible
+          ? 'bottom-[calc(9.25rem+var(--safe-area-inset-bottom))]'
+          : pillVisible
+            ? 'bottom-[calc(7.25rem+var(--safe-area-inset-bottom))]'
+            : 'bottom-[calc(1.5rem+var(--safe-area-inset-bottom))]',
       )}
     >
       <div role="status" aria-live="polite" className="flex flex-col items-center gap-2 empty:hidden">
