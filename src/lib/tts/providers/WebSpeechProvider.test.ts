@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { WebSpeechProvider } from './WebSpeechProvider';
+import { isPlaybackInterruption } from './types';
 
 describe('WebSpeechProvider', () => {
   let provider: WebSpeechProvider;
@@ -222,6 +223,97 @@ describe('WebSpeechProvider', () => {
           } finally {
               vi.unstubAllGlobals();
           }
+      });
+  });
+
+  describe('utterance lifecycle regressions', () => {
+      const VOICE = { name: 'Voice 1', lang: 'en-US' };
+      const OPTIONS = { voiceId: 'Voice 1', speed: 1 };
+      let spoken: SpeechSynthesisUtterance[];
+      let events: string[];
+
+      const fireStart = (u: SpeechSynthesisUtterance) => u.onstart?.({} as SpeechSynthesisEvent);
+      const fireEnd = (u: SpeechSynthesisUtterance) => u.onend?.({} as SpeechSynthesisEvent);
+      const fireBoundary = (u: SpeechSynthesisUtterance) => u.onboundary?.({ charIndex: 3 } as SpeechSynthesisEvent);
+      const fireError = (u: SpeechSynthesisUtterance, error: SpeechSynthesisErrorCode) =>
+          u.onerror?.({ error, type: 'error' } as SpeechSynthesisErrorEvent);
+      /** What play() settled with; 'pending' if it has not settled yet. */
+      const outcome = (p: Promise<void>): Promise<unknown> => Promise.race([
+          p.then(() => 'resolved', (e: unknown) => e),
+          new Promise((r) => setTimeout(() => r('pending'), 0)),
+      ]);
+
+      beforeEach(() => {
+          spoken = [];
+          events = [];
+          // Unlike the shared stub above, every utterance is its own object here.
+          vi.mocked(global.SpeechSynthesisUtterance).mockImplementation(function (text?: string) {
+              return { text } as SpeechSynthesisUtterance;
+          });
+          mockSynth.getVoices.mockReturnValue([VOICE]);
+          mockSynth.speak.mockImplementation((u: SpeechSynthesisUtterance) => { spoken.push(u); });
+          provider.on((e) => events.push(e.type));
+      });
+
+      describe('regression: late events from a cancelled utterance', () => {
+          it('do not end, fail or move the sentence that replaced it', async () => {
+              const first = provider.play('one', OPTIONS);
+              await vi.waitFor(() => expect(spoken).toHaveLength(1));
+              fireStart(spoken[0]);
+              await first;
+              const second = provider.play('two', OPTIONS);
+              fireStart(spoken[1]);
+              await second;
+              events.length = 0;
+
+              fireBoundary(spoken[0]);
+              fireEnd(spoken[0]);
+              fireError(spoken[0], 'interrupted');
+              expect(events).toEqual([]);
+
+              fireEnd(spoken[1]);
+              expect(events).toEqual(['end']);
+          });
+
+          it('are ignored after stop()', async () => {
+              const play = provider.play('one', OPTIONS);
+              await vi.waitFor(() => expect(spoken).toHaveLength(1));
+              fireStart(spoken[0]);
+              await play;
+              provider.stop();
+              events.length = 0;
+              fireEnd(spoken[0]);
+              expect(events).toEqual([]);
+          });
+      });
+
+      describe('regression: play() stopped or superseded before it starts', () => {
+          it('rejects as an interruption when the engine reports "canceled"', async () => {
+              await provider.init();
+              const play = provider.play('one', OPTIONS);
+              mockSynth.cancel.mockImplementation(() => fireError(spoken[0], 'canceled'));
+              provider.stop();
+              expect(isPlaybackInterruption(await outcome(play))).toBe(true);
+          });
+
+          it('rejects as an interruption when the engine fires no event at all', async () => {
+              await provider.init();
+              const first = provider.play('one', OPTIONS);
+              const second = provider.play('two', OPTIONS);
+              expect(isPlaybackInterruption(await outcome(first))).toBe(true);
+              fireStart(spoken[1]);
+              expect(await outcome(second)).toBe('resolved');
+          });
+
+          it('never speaks a sentence stopped while voices were loading', async () => {
+              mockSynth.getVoices.mockReturnValue([]);
+              const play = provider.play('one', OPTIONS);
+              provider.stop();
+              mockSynth.getVoices.mockReturnValue([VOICE]);
+              mockSynth.dispatchEvent('voiceschanged');
+              expect(isPlaybackInterruption(await outcome(play))).toBe(true);
+              expect(spoken).toEqual([]);
+          });
       });
   });
 

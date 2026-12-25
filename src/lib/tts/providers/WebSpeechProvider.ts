@@ -1,6 +1,18 @@
 import type { ITTSProvider, TTSOptions, TTSEvent, TTSVoice, Unsubscribe } from './types';
 import { playEarconOscillators } from '../earcons';
 
+/** The typed rejection for a play() that was stopped or superseded before it started. */
+function interruption(): DOMException {
+  return new DOMException('Speech interrupted before it started', 'AbortError');
+}
+
+/** The utterance currently owned by the provider, and how to give up on its start. */
+interface ActiveSpeech {
+  readonly utterance: SpeechSynthesisUtterance;
+  /** Rejects the pending play(); a no-op once it has settled. */
+  readonly interrupt: () => void;
+}
+
 /**
  * TTS Provider implementation using the browser's native Web Speech API.
  */
@@ -12,6 +24,14 @@ export class WebSpeechProvider implements ITTSProvider {
   private voicesLoaded = false;
   private audioContext: AudioContext | null = null;
   private disposed = false;
+  /** Bumped by every play/stop/dispose, so a play() waiting for voices can tell it lost. */
+  private generation = 0;
+  /**
+   * The utterance whose events count. Browsers report a cancelled utterance's
+   * end/error late, and Chrome garbage-collects an unreferenced utterance and
+   * then never fires its end event, so this is both the filter and the reference.
+   */
+  private active: ActiveSpeech | null = null;
 
   constructor() {
     this.synth = window.speechSynthesis;
@@ -95,11 +115,16 @@ export class WebSpeechProvider implements ITTSProvider {
     if (!this.synth) throw new Error("SpeechSynthesis API not available");
 
     this.cancel();
+    const generation = this.generation;
 
     if (this.voices.length === 0) await this.init();
+    if (generation !== this.generation) throw interruption();
 
     return new Promise((resolve, reject) => {
         const utterance = new SpeechSynthesisUtterance(text);
+        const speech: ActiveSpeech = { utterance, interrupt: () => reject(interruption()) };
+        this.active = speech;
+        const isStale = () => this.active !== speech;
         const voice = this.voices.find(v => v.name === options.voiceId);
         if (voice) utterance.voice = voice;
         // Playback-time rate: local speech has no synthesized artifact (and thus no
@@ -108,12 +133,19 @@ export class WebSpeechProvider implements ITTSProvider {
 
         let started = false;
         utterance.onstart = () => {
+            if (isStale()) return;
             started = true;
             this.emit({ type: 'start' });
             resolve();
         };
-        utterance.onend = () => this.emit({ type: 'end' });
+        utterance.onend = () => {
+            if (isStale()) return;
+            this.active = null;
+            this.emit({ type: 'end' });
+        };
         utterance.onerror = (e) => {
+            if (isStale()) return;
+            this.active = null;
             const errorMsg = `SpeechSynthesisError: ${e.error}`;
             if (!started) {
                 // Single-shot contract: a failure to START surfaces through the
@@ -133,7 +165,10 @@ export class WebSpeechProvider implements ITTSProvider {
                 }
             });
         };
-        utterance.onboundary = (e) => this.emit({ type: 'boundary', charIndex: e.charIndex });
+        utterance.onboundary = (e) => {
+            if (isStale()) return;
+            this.emit({ type: 'boundary', charIndex: e.charIndex });
+        };
 
         this.synth.speak(utterance);
     });
@@ -194,6 +229,12 @@ export class WebSpeechProvider implements ITTSProvider {
   }
 
   private cancel() {
+    this.generation++;
+    // Detach before synth.cancel(): some engines fire the cancelled utterance's
+    // events synchronously from inside it.
+    const speech = this.active;
+    this.active = null;
+    speech?.interrupt();
     if (this.synth) {
       this.synth.cancel();
     }
