@@ -248,6 +248,28 @@ describe('QueueModel', () => {
         });
     });
 
+    describe('regression: Chinese text is timed at 300 characters a minute', () => {
+        const sentence = (cfi: string) => ({ text: '他们走进了山谷。'.repeat(5) + '天色已经渐渐黑了，风也大。'.slice(0, 10), cfi });
+
+        it('reports the duration and position of a Chinese section', () => {
+            manager.setQueue(['1', '2', '3', '4', '5', '6'].map(sentence), 3, 0);
+            expect(manager.getTotalDuration()).toBeCloseTo(60);
+            expect(manager.getCurrentPosition(2)).toBeCloseTo(32);
+        });
+
+        it('seeks to the sentence spoken at that time', () => {
+            manager.setQueue(['1', '2', '3', '4', '5', '6'].map(sentence), 0, 0);
+            manager.seekToTime(25);
+            expect(manager.currentIndex).toBe(2);
+        });
+
+        it('times mixed text and astral Han per character, and keeps prefixSums in characters', () => {
+            manager.setQueue([{ text: '𠮷野家', cfi: '1' }, { text: 'React框架', cfi: '2' }], 0, 0);
+            expect(manager.getTotalDuration()).toBeCloseTo((9 + 5 + 6) / 15);
+            expect(manager.prefixSums).toEqual([0, 4, 11]);
+        });
+    });
+
     // NOTE: persistence is not tested here — the QueueModel is PURE; the
     // queueId-deduped session writes live in the controller's subscription
     // over the SessionStore port (engine/PlaybackController.test.ts).

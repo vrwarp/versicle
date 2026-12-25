@@ -1,5 +1,6 @@
 import type { TTSQueueItem } from '~types/tts';
 import { flightRecorder } from './TTSFlightRecorder';
+import { SPEECH_UNITS_PER_MINUTE, speechLength } from './speechLength';
 
 
 type PlaybackStateSnapshot = {
@@ -34,7 +35,10 @@ export class QueueModel {
     private _queueId: string = QueueModel.newQueueId();
     private _currentIndex: number = 0;
     private _currentSectionIndex: number = -1;
+    /** Cumulative CHARACTERS before each item (book progress is a character ratio). */
     prefixSums: number[] = [0];
+    /** Cumulative spoken length before each item (./speechLength) — the time axis. */
+    private speechPrefixSums: number[] = [0];
 
     private listeners: StateChangeListener[] = [];
 
@@ -80,6 +84,7 @@ export class QueueModel {
         this._currentIndex = 0;
         this._currentSectionIndex = -1;
         this.prefixSums = [0];
+        this.speechPrefixSums = [0];
         this.notifyListeners();
     }
 
@@ -239,14 +244,16 @@ export class QueueModel {
     }
 
     /**
-     * Calculates cumulative character counts for the queue to support time-based seeking.
+     * Calculates cumulative character counts, and the spoken lengths that support time-based seeking.
      * Skips items marked as `isSkipped`.
      */
     private calculatePrefixSums() {
         this.prefixSums = new Array(this._queue.length + 1).fill(0);
+        this.speechPrefixSums = new Array(this._queue.length + 1).fill(0);
         for (let i = 0; i < this._queue.length; i++) {
-            const length = this._queue[i].isSkipped ? 0 : (this._queue[i].text?.length || 0);
-            this.prefixSums[i + 1] = this.prefixSums[i] + length;
+            const text = this._queue[i].isSkipped ? '' : this._queue[i].text;
+            this.prefixSums[i + 1] = this.prefixSums[i] + (text?.length || 0);
+            this.speechPrefixSums[i + 1] = this.speechPrefixSums[i] + speechLength(text);
         }
     }
 
@@ -379,7 +386,7 @@ export class QueueModel {
 
         if (charsPerSecond > 0) {
             for (let i = 0; i < this._queue.length; i++) {
-                if (targetChars < this.prefixSums[i + 1]) {
+                if (targetChars < this.speechPrefixSums[i + 1]) {
                     newIndex = i;
                     break;
                 }
@@ -427,8 +434,9 @@ export class QueueModel {
      */
     calculateCharsPerSecond(): number {
         // Base WPM = 180. Avg chars per word = 5. -> Chars per minute = 900.
-        // charsPerSecond = 900 / 60 = 15
-        return 15;
+        // charsPerSecond = 900 / 60 = 15. A Chinese character spends several of
+        // these (speechLength), so the rate itself is the same for every language.
+        return SPEECH_UNITS_PER_MINUTE / 60;
     }
 
     /**
@@ -443,7 +451,7 @@ export class QueueModel {
         const charsPerSecond = this.calculateCharsPerSecond();
         if (charsPerSecond === 0) return 0;
 
-        const elapsedBeforeCurrent = this.prefixSums[this._currentIndex] / charsPerSecond;
+        const elapsedBeforeCurrent = this.speechPrefixSums[this._currentIndex] / charsPerSecond;
         return elapsedBeforeCurrent + providerTime;
     }
 
@@ -456,7 +464,7 @@ export class QueueModel {
         if (!this._queue.length || !this.prefixSums.length) return 0;
         const charsPerSecond = this.calculateCharsPerSecond();
         if (charsPerSecond === 0) return 0;
-        return this.prefixSums[this._queue.length] / charsPerSecond;
+        return this.speechPrefixSums[this._queue.length] / charsPerSecond;
     }
 
     subscribe(listener: StateChangeListener): () => void {
