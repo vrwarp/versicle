@@ -48,6 +48,10 @@ export const BookListItem = React.memo(({ book, isGhostBook, onOpen, onDelete, o
     const swCoverUrl = book.coverUrl || (book.coverBlob ? coverUrl(book.id) : undefined);
     const displayUrl = useCoverUrl(book.id, book.coverBlob || undefined, swCoverUrl);
 
+    // An unreadable cover falls back like a missing one, not to a broken-image icon.
+    const [failedUrl, setFailedUrl] = React.useState<string>();
+    const imageUrl = displayUrl === failedUrl ? undefined : displayUrl;
+
     const gradientStyle = React.useMemo(() => {
         if (!book.coverPalette || book.coverPalette.length !== 5) return undefined;
 
@@ -89,24 +93,29 @@ export const BookListItem = React.memo(({ book, isGhostBook, onOpen, onDelete, o
                     (book.isOffloaded || isGhostBook) && "opacity-75"
                 )}
                 onClick={handleOpen}
-                onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                        if (e.target !== e.currentTarget) return;
-                        e.preventDefault();
-                        handleOpen();
-                    }
-                }}
-                role="button"
-                tabIndex={0}
             >
+                {/* The keyboard "open" control is a SIBLING of the actions menu:
+                    a focusable row around it would nest interactive controls. */}
+                <div
+                    className="flex flex-1 min-w-0 items-center gap-4 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleOpen();
+                        }
+                    }}
+                    role="button"
+                    tabIndex={0}
+                >
                 {/* Thumbnail */}
                 <div
                     className="flex-none w-10 h-14 bg-muted rounded overflow-hidden shadow-sm relative flex flex-col"
-                    style={!displayUrl && gradientStyle ? gradientStyle : undefined}
+                    style={!imageUrl && gradientStyle ? gradientStyle : undefined}
                 >
-                    {displayUrl ? (
+                    {imageUrl ? (
                         <img
-                            src={displayUrl}
+                            src={imageUrl}
+                            onError={() => setFailedUrl(imageUrl)}
                             alt={`Cover for ${book.title}`}
                             className={cn(
                                 "w-full h-full object-cover",
@@ -147,7 +156,7 @@ export const BookListItem = React.memo(({ book, isGhostBook, onOpen, onDelete, o
                         {book.title}
                     </h3>
                     <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5 truncate">
-                        <span lang={book.language} className="truncate max-w-[150px]">{book.author}</span>
+                        <span lang={book.author ? book.language : undefined} className="truncate max-w-[150px]">{book.author || 'Unknown Author'}</span>
 
                         {progressPercent > 0 && (
                             <>
@@ -188,10 +197,13 @@ export const BookListItem = React.memo(({ book, isGhostBook, onOpen, onDelete, o
                     </div>
                 </div>
 
+                </div>
+
                 {/* Actions */}
                 <div className="flex-none" onClick={(e) => e.stopPropagation()}>
                     <BookActionMenu
                         book={book}
+                        isGhostBook={isGhostBook}
                         onDelete={() => onDelete(book)}
                         onOffload={() => onOffload(book)}
                         onRestore={() => onRestore(book)}
@@ -202,10 +214,8 @@ export const BookListItem = React.memo(({ book, isGhostBook, onOpen, onDelete, o
                                 "opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 focus-visible:opacity-100 md:focus-within:opacity-100" // Always visible on mobile
                             )}
                             data-testid={`book-actions-${book.id}`}
-                            aria-label={`Options for ${book.title}`}
                         >
-                            <MoreVertical className="w-4 h-4" />
-                            <span className="sr-only">Book options</span>
+                            <MoreVertical className="w-4 h-4" aria-hidden="true" />
                         </div>
                     </BookActionMenu>
                 </div>
