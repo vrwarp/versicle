@@ -95,6 +95,8 @@ export class PlaybackController implements TtsEngine {
     private lastPersistedQueueId: string | null = null;
     /** The assembled lexicon handle: null → refetch on next sentence. */
     private activeLexicon: CompiledLexicon | null = null;
+    /** The status a voice preview hands back when it is over. */
+    private statusAfterPreview: TTSStatus = 'stopped';
     /** Speed and voice of the latest sentence sent to the provider. */
     private spokenWith = '';
     private speed: number = 1.0;
@@ -797,7 +799,13 @@ export class PlaybackController implements TtsEngine {
 
     async preview(text: string): Promise<void> {
         return this.enqueue('preview', async () => {
-            await this.stopInternal();
+            // A sample over a paused or finished book leaves it that way; a
+            // second sample keeps the state from before the first.
+            if (!this.isPreviewing) {
+                this.statusAfterPreview = this.status === 'paused' || this.status === 'completed' ? this.status : 'stopped';
+            }
+            if (this.statusAfterPreview === 'stopped') await this.stopInternal();
+            else this.providerManager.stop();
             this.isPreviewing = true;
             this.setStatus('playing');
             this.beginUtterance();
@@ -1221,7 +1229,7 @@ export class PlaybackController implements TtsEngine {
      */
     private async handlePlaybackEnded(): Promise<void> {
         if (this.isPreviewing) {
-            this.setStatus('stopped');
+            this.setStatus(this.statusAfterPreview);
             this.isPreviewing = false;
             return;
         }

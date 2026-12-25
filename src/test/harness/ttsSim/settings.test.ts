@@ -117,4 +117,24 @@ describe.each(engines)('changing settings on a %s speech engine', (speech) => {
         expect(rig.heard).toEqual(chapter);
         await rig.close();
     });
+
+    it.each(['paused', 'completed'] as const)('a voice preview while %s leaves it %s', async (state) => {
+        await start(speech);
+        if (state === 'paused') {
+            await listenTo(2, 600);
+            await rig.pause();
+        } else {
+            await rig.loadChapter(2);
+            await rig.until('the book to end', () => rig.status === 'completed');
+        }
+        const place = rig.current;
+        await rig.preview('A short sample.');
+        await rig.advance(200);
+        // A second sample cuts the first; the state to return to is still the original one.
+        await rig.preview('Another sample.');
+        await rig.until('the sample to finish', () => rig.status !== 'playing' && rig.status !== 'loading');
+        await rig.advance(5_000);
+        expect([rig.status, rig.current, rig.audible]).toEqual([state, place, null]);
+        await rig.close();
+    });
 });
