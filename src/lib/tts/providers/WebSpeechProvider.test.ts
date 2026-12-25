@@ -96,6 +96,31 @@ describe('WebSpeechProvider', () => {
     });
   });
 
+  describe('regression: voiceschanged listeners pile up', () => {
+      const countCalls = (fn: { mock: { calls: unknown[][] } }) => fn.mock.calls.length;
+
+      it('detaches the listener when voice loading times out', async () => {
+          vi.useFakeTimers();
+          vi.spyOn(console, 'warn').mockImplementation(() => {});
+          try {
+              const init = provider.init();
+              await vi.advanceTimersByTimeAsync(1000);
+              await init;
+              expect(countCalls(mockSynth.addEventListener)).toBe(1);
+              expect(countCalls(mockSynth.removeEventListener)).toBe(1);
+          } finally {
+              vi.useRealTimers();
+          }
+      });
+
+      it('shares one wait between concurrent init() calls', async () => {
+          const both = Promise.all([provider.init(), provider.init()]);
+          expect(countCalls(mockSynth.addEventListener)).toBe(1);
+          mockSynth.dispatchEvent('voiceschanged');
+          await both;
+      });
+  });
+
   describe('getVoices', () => {
       it('should return formatted voices', async () => {
           const rawVoices = [{ name: 'Voice 1', lang: 'en-US' }];
@@ -372,6 +397,19 @@ describe('WebSpeechProvider', () => {
               } finally {
                   vi.useRealTimers();
               }
+          });
+      });
+
+      describe('regression: a voice the browser announces late', () => {
+          it('is used once chosen, instead of the default voice', async () => {
+              await provider.init();
+              const late = { name: 'Google US English', lang: 'en-US' };
+              mockSynth.getVoices.mockReturnValue([VOICE, late]);
+
+              const play = provider.play('one', { voiceId: late.name, speed: 1 });
+              expect(spoken[0].voice).toBe(late);
+              fireStart(spoken[0]);
+              await play;
           });
       });
   });

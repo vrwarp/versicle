@@ -25,6 +25,8 @@ export class WebSpeechProvider implements ITTSProvider {
   private voices: SpeechSynthesisVoice[] = [];
   private eventListeners: ((event: TTSEvent) => void)[] = [];
   private voicesLoaded = false;
+  /** The voice-list wait in progress, if any. */
+  private voicesPending: Promise<void> | null = null;
   private audioContext: AudioContext | null = null;
   private disposed = false;
   /** Bumped by every play/stop/dispose, so a play() waiting for voices can tell it lost. */
@@ -46,46 +48,44 @@ export class WebSpeechProvider implements ITTSProvider {
   async init(): Promise<void> {
     if (!this.synth) return;
     if (this.voicesLoaded && this.voices.length > 0) return;
+    this.refreshVoices();
+    if (this.voicesLoaded) return;
+    // Concurrent callers share one wait (and one listener).
+    this.voicesPending ??= this.waitForVoices().finally(() => { this.voicesPending = null; });
+    return this.voicesPending;
+  }
 
+  /** Re-read the browser's voice list. */
+  private refreshVoices(): void {
+    this.voices = this.synth.getVoices();
+    if (this.voices.length > 0) this.voicesLoaded = true;
+  }
+
+  /** Resolves once the browser announces its voices, or after a second without any. */
+  private waitForVoices(): Promise<void> {
     return new Promise((resolve) => {
-      let resolved = false;
-      let timeoutId: ReturnType<typeof setTimeout> | null = null;
-
+      let detach = () => {};
       const finish = () => {
-        if (resolved) return;
-        resolved = true;
-        if (timeoutId) {
-          clearTimeout(timeoutId);
-          timeoutId = null;
-        }
-        this.voices = this.synth.getVoices();
-        if (this.voices.length > 0) this.voicesLoaded = true;
+        clearTimeout(timeoutId);
+        detach();
+        this.refreshVoices();
         resolve();
       };
-      const currentVoices = this.synth.getVoices();
-      if (currentVoices.length > 0) {
-        finish();
-        return;
-      }
-      const onVoicesChanged = () => {
-        finish();
-        this.synth.removeEventListener('voiceschanged', onVoicesChanged);
-      };
+      const timeoutId = setTimeout(() => {
+          console.warn('WebSpeechProvider: Voice loading timed out or no voices available.');
+          finish();
+      }, 1000);
       if (this.synth.addEventListener) {
-          this.synth.addEventListener('voiceschanged', onVoicesChanged);
+          this.synth.addEventListener('voiceschanged', finish);
+          detach = () => this.synth.removeEventListener('voiceschanged', finish);
       } else {
           const original = this.synth.onvoiceschanged;
           this.synth.onvoiceschanged = (e) => {
               if (original) original.call(this.synth, e);
-              onVoicesChanged();
-          };
-      }
-      timeoutId = setTimeout(() => {
-          if (!resolved) {
-              console.warn('WebSpeechProvider: Voice loading timed out or no voices available.');
               finish();
-          }
-      }, 1000);
+          };
+          detach = () => { this.synth.onvoiceschanged = original; };
+      }
     });
   }
 
@@ -140,7 +140,7 @@ export class WebSpeechProvider implements ITTSProvider {
         };
         this.active = speech;
         const isStale = () => this.active !== speech;
-        const voice = this.voices.find(v => v.name === options.voiceId);
+        const voice = this.findVoice(options.voiceId);
         if (voice) utterance.voice = voice;
         // Playback-time rate: local speech has no synthesized artifact (and thus no
         // cache), so the engine legitimately speaks live at the requested rate here.
@@ -244,6 +244,18 @@ export class WebSpeechProvider implements ITTSProvider {
       // playEarconOscillators resumes a suspended context itself (best-effort, with
       // the rejection swallowed), so no separate resume() here.
       playEarconOscillators(ctx, type);
+  }
+
+  /**
+   * The live voice for an id. Chrome announces its network voices after the
+   * device ones, so a miss re-reads the list before settling for the default.
+   */
+  private findVoice(voiceId: string): SpeechSynthesisVoice | undefined {
+      const find = () => this.voices.find(v => v.name === voiceId);
+      const cached = find();
+      if (cached || !voiceId) return cached;
+      this.refreshVoices();
+      return find();
   }
 
   private emit(event: TTSEvent) {
