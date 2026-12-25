@@ -135,6 +135,19 @@ describe('the Piper provider on a simulated worker', () => {
         expect(piper.requests).toEqual(['Ahead.']);
         expect(sink.heard).toEqual(['Ahead.']);
     });
+
+    describe('regression: a worker that stops answering', () => {
+        it('gives up on it and serves the next sentence from a new one', async () => {
+            piper.faults.push('hang');
+            play('Stuck.');
+            await clock.advance(180_000);
+            expect(outcomes).toEqual([expect.stringContaining('stopped responding')]);
+            play('Next.');
+            await clock.advance(5_000);
+            expect(sink.heard).toEqual(['Next.']);
+            expect(piper.liveWorkers).toBe(1);
+        });
+    });
 });
 
 describe('the whole engine reading with Piper', () => {

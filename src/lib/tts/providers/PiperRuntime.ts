@@ -35,6 +35,11 @@ const DEFAULT_CACHE_NAME = 'piper-voices-v1';
  * model and the espeak MEMFS image (~18 MB) — alive for the rest of the session.
  */
 const DEFAULT_IDLE_TEARDOWN_MS = 5 * 60_000;
+/**
+ * How long a request may go without a single message from the worker before the worker is
+ * taken for wedged. Far longer than a slow device needs for one chunk, model load included.
+ */
+const SILENT_WORKER_TIMEOUT_MS = 2 * 60_000;
 
 export interface PiperRuntimeOptions {
     /** Base URL for piper_worker.js + piper_phonemize.{js,wasm,data}. */
@@ -215,6 +220,8 @@ export class PiperRuntime {
     private modelLru = new Map<string, { model: Blob; config: Blob; configUrl: string }>();
     /** Armed at the end of every generate(); fires the idle teardown. */
     private idleTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Runs while a request is pending; every worker message restarts it. */
+    private silenceTimer: ReturnType<typeof setTimeout> | null = null;
     private disposed = false;
 
     constructor(opts: PiperRuntimeOptions = {}) {
@@ -346,7 +353,9 @@ export class PiperRuntime {
         const worker = new Worker(this.assetsBaseUrl + 'piper_worker.js');
         // Events a replaced worker had already queued must not touch its successor.
         worker.onmessage = (event: MessageEvent<PiperWorkerMessage>) => {
-            if (this.worker === worker) this.handleWorkerMessage(event.data);
+            if (this.worker !== worker) return;
+            if (this.pending) this.watchForSilence();
+            this.handleWorkerMessage(event.data);
         };
         worker.onerror = (e) => {
             if (this.worker !== worker) return;
@@ -440,6 +449,22 @@ export class PiperRuntime {
         this.modelLru.clear();
     }
 
+    private clearSilenceTimer(): void {
+        if (this.silenceTimer !== null) clearTimeout(this.silenceTimer);
+        this.silenceTimer = null;
+    }
+
+    /**
+     * A wedged worker raises no event at all. Without this its request never settles, and
+     * every later one waits behind it until the app is reloaded.
+     */
+    private watchForSilence(): void {
+        this.clearSilenceTimer();
+        this.silenceTimer = setTimeout(() => {
+            this.terminateWorker(new Error('Piper worker stopped responding'));
+        }, SILENT_WORKER_TIMEOUT_MS);
+    }
+
     private terminateWorker(error: Error): void {
         const current = this.pending;
         this.pending = null;
@@ -465,6 +490,7 @@ export class PiperRuntime {
             try {
                 return await this.runGenerate(req);
             } finally {
+                this.clearSilenceTimer();
                 this.armIdleTeardown();
             }
         };
@@ -503,6 +529,7 @@ export class PiperRuntime {
         }
 
         this.workerModelUrl = req.modelUrl;
+        this.watchForSilence();
         worker.postMessage({
             kind: 'init',
             requestId: id,
