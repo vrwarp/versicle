@@ -23,6 +23,20 @@ function cleanLabel(text: string | null | undefined): string {
   return (text ?? '').replace(/\s+/g, ' ').trim();
 }
 
+/** What an element shows as a label. The reading over a character (`<rt>`) is not part of the title, and a line break separates words. */
+function labelText(el: Element): string {
+  let text = '';
+  for (const node of Array.from(el.childNodes)) {
+    if (node.nodeType === 3 || node.nodeType === 4) text += node.nodeValue ?? '';
+    if (node.nodeType !== 1) continue;
+    const child = node as Element;
+    const name = child.localName.toLowerCase();
+    if (name === 'br') text += ' ';
+    else if (name !== 'rt' && name !== 'rp') text += labelText(child);
+  }
+  return text;
+}
+
 function childElements(el: Element, localName: string): Element[] {
   return Array.from(el.children).filter((c) => c.localName.toLowerCase() === localName);
 }
@@ -38,7 +52,7 @@ function parseNavList(ol: Element, parent: string | undefined, seen: Set<string>
     if (seen.has(id)) id = `${id}~${seen.size}`;
     seen.add(id);
     const nested = childElements(li, 'ol')[0];
-    const item: NavigationItem = { id, href, label: cleanLabel(content.textContent) };
+    const item: NavigationItem = { id, href, label: cleanLabel(labelText(content)) };
     if (parent) item.parent = parent;
     const subitems = nested ? parseNavList(nested, id, seen) : [];
     if (subitems.length > 0) item.subitems = subitems;
