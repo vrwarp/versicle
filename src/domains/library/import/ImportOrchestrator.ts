@@ -386,9 +386,10 @@ export class ImportOrchestrator {
         // synced one's notes and progress. When title and author do not
         // match, it stays an ordinary duplicate and is skipped.
         let candidate: File | undefined;
+        let probe: BookMetadataExtraction | undefined;
         try {
           candidate = await this.repairContainer(original);
-          const probe = await this.extract(candidate, { depth: 'metadata' });
+          probe = await this.extract(candidate, { depth: 'metadata' });
           if (!this.isSameBook(this.deps.inventory.get(existingId), probe)) candidate = undefined;
         } catch (e) {
           candidate = undefined;
@@ -400,6 +401,7 @@ export class ImportOrchestrator {
           const extraction = await this.extract(candidate, {
             depth: 'full',
             extraction: this.deps.extractionOptions(),
+            preamble: probe,
             onProgress: (p, m) => this.deps.projection.importProgress(p, m),
           });
           await this.registerWithExistingId(existingId, extraction, 'ghost', candidate.name);
