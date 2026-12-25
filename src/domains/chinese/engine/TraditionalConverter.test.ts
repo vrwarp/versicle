@@ -200,6 +200,16 @@ describe('TraditionalConverter', () => {
   });
 
   it.each([
+    ['衣服还没干。', '衣服還沒乾。'],
+    ['她的头发还没有干', '她的頭髮還沒有乾'],
+    ['子丑寅卯', '子丑寅卯'],
+    ['衣服干洗，头发干活', '衣服乾洗，頭髮幹活'],
+  ])('regression: 干 ending a clause and the branch 丑: %s', async (simplified, traditional) => {
+    await ensureOpenCC();
+    expect(toTraditional(simplified)).toBe(traditional);
+  });
+
+  it.each([
     ['桌上有面包，没有面条', '桌上有麵包，沒有麵條'],
     ['里面有面包含了字', '裡面有面包含了字'],
     ['好几只鸡，她头发干了，衣服还没干透', '好幾隻雞，她頭髮乾了，衣服還沒乾透'],
