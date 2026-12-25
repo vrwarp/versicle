@@ -3,7 +3,7 @@
  * verified title/author/description/language and size for a Drive file before
  * the user commits to a full download+import. Metadata comes from the
  * partial-fetch preview service (a few ranged reads); a fetch failure degrades
- * to filename + size (never blocks import).
+ * to filename + size and says so (never blocks import).
  *
  * The detected language is shown as an editable-looking suggestion, never a
  * silent config change. The dedup line is informational — it never blocks an
@@ -12,7 +12,7 @@
  * the one signal the import pipeline itself acts on (Replace), while a
  * title-only match still adds a separate entry.
  */
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Modal, ModalContent, ModalHeader, ModalTitle, ModalDescription } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Book, BookOpen, Download, Loader2 } from 'lucide-react';
@@ -20,7 +20,19 @@ import { cn } from '@lib/utils';
 import type { DriveFileIndex } from '@store/useDriveStore';
 import { useBookStore } from '@store/useBookStore';
 import { formatBytes, formatDate } from '@kernel/locale/format';
-import { useDrivePreview } from './useDrivePreview';
+import { useDrivePreview, type UseDrivePreviewResult } from './useDrivePreview';
+
+type LibraryBooks = ReturnType<typeof useBookStore.getState>['books'];
+
+/** Why the sheet has only a filename to show, for the outcomes that carry no preview. */
+const PREVIEW_NOTES: Partial<Record<UseDrivePreviewResult['status'], string>> = {
+  auth: 'Reconnect Google Drive to load the preview.',
+  offline: 'You are offline, so the preview could not be loaded.',
+  gone: 'This file is no longer in Google Drive. Refresh the list to update it.',
+  unextractable: 'The details of this file could not be read. You can still try to import it.',
+  unsupported: 'The preview could not be loaded. You can still import this book.',
+  error: 'The preview could not be loaded. You can still import this book.',
+};
 
 interface DrivePreviewSheetProps {
   file: DriveFileIndex | null;
@@ -28,6 +40,12 @@ interface DrivePreviewSheetProps {
   onImport: (file: DriveFileIndex) => void;
   onOpenBook?: (bookId: string) => void;
   importing?: boolean;
+  /**
+   * An import is running somewhere on the shelf — possibly for another file.
+   * Imports run one at a time, so the action is unavailable rather than a
+   * button that silently ignores the click.
+   */
+  importDisabled?: boolean;
 }
 
 interface LibraryMatch {
@@ -56,8 +74,11 @@ interface LibraryMatch {
  * happen, so it never promises "import anyway?" when the pipeline is about to
  * refuse a plain add.
  */
-function useLibraryMatch(filename?: string, title?: string): LibraryMatch | undefined {
-  const books = useBookStore((s) => s.books);
+function useLibraryMatch(
+  books: LibraryBooks,
+  filename?: string,
+  title?: string,
+): LibraryMatch | undefined {
   return useMemo(() => {
     const describe = (bookTitle?: string, bookAuthor?: string) =>
       bookAuthor ? `${bookTitle} — ${bookAuthor}` : bookTitle || 'Untitled';
@@ -87,11 +108,34 @@ export const DrivePreviewSheet: React.FC<DrivePreviewSheetProps> = ({
   onImport,
   onOpenBook,
   importing = false,
+  importDisabled = false,
 }) => {
-  const preview = useDrivePreview(file?.id, { priority: 'interactive', interactive: true });
-  const match = useLibraryMatch(file?.name, preview.title);
+  const livePreview = useDrivePreview(file?.id, {
+    md5Checksum: file?.md5Checksum,
+    priority: 'interactive',
+    interactive: true,
+  });
 
-  const displayTitle = preview.title || file?.name || 'Untitled';
+  // The sheet describes a file against the library AS IT WAS when it opened. An
+  // import adds its book before it finishes, and against the live library the
+  // file would then match itself: "already in your library", "Replacing...".
+  // (The import gate itself always consults the live library.)
+  const books = useBookStore((s) => s.books);
+  const [opened, setOpened] = useState({ file, books, isOpen: !!file });
+  if (file && (!opened.isOpen || opened.file !== file)) setOpened({ file, books, isOpen: true });
+  else if (!file && opened.isOpen) setOpened({ ...opened, isOpen: false });
+
+  // `file` is cleared the moment the sheet closes, but the dialog stays on
+  // screen while it animates out: keep showing what it was showing.
+  const [lastPreview, setLastPreview] = useState(livePreview);
+  if (file && lastPreview !== livePreview) setLastPreview(livePreview);
+  const preview = file ? livePreview : lastPreview;
+  const shownFile = file ?? opened.file;
+
+  const match = useLibraryMatch(opened.books, shownFile?.name, preview.title);
+  const note = PREVIEW_NOTES[preview.status];
+
+  const displayTitle = preview.title || shownFile?.name || 'Untitled';
 
   return (
     <Modal open={!!file} onOpenChange={(open) => { if (!open && !importing) onClose(); }}>
@@ -125,13 +169,13 @@ export const DrivePreviewSheet: React.FC<DrivePreviewSheetProps> = ({
               <p className="text-sm text-muted-foreground break-words">{preview.author}</p>
             )}
             <p className="text-xs text-muted-foreground">
-              {file ? formatBytes(file.size) : ''} {file ? `• ${formatDate(file.modifiedTime)}` : ''}
+              {shownFile ? `${formatBytes(shownFile.size)} • ${formatDate(shownFile.modifiedTime)}` : ''}
             </p>
             {preview.language && (
               <p className="text-xs text-muted-foreground">Language: {preview.language}</p>
             )}
-            {preview.needsAuth && (
-              <p className="text-xs text-amber-600">Reconnect Google Drive to load the preview.</p>
+            {note && (
+              <p className="text-xs text-amber-600" data-testid="drive-preview-note">{note}</p>
             )}
           </div>
         </div>
@@ -159,7 +203,7 @@ export const DrivePreviewSheet: React.FC<DrivePreviewSheetProps> = ({
               <Button
                 variant="outline"
                 onClick={() => file && onImport(file)}
-                disabled={importing || !file}
+                disabled={importing || importDisabled || !file}
                 data-testid="drive-preview-replace"
               >
                 {importing ? (
@@ -181,7 +225,7 @@ export const DrivePreviewSheet: React.FC<DrivePreviewSheetProps> = ({
           ) : (
             <Button
               onClick={() => file && onImport(file)}
-              disabled={importing || !file}
+              disabled={importing || importDisabled || !file}
               data-testid="drive-preview-import"
             >
               {importing ? (
@@ -195,7 +239,7 @@ export const DrivePreviewSheet: React.FC<DrivePreviewSheetProps> = ({
         </div>
 
         <p className="sr-only" aria-live="polite">
-          {preview.loading ? 'Loading preview' : preview.status === 'ok' ? 'Preview ready' : ''}
+          {preview.loading ? 'Loading preview' : preview.status === 'ok' ? 'Preview ready' : (note ?? '')}
         </p>
       </ModalContent>
     </Modal>

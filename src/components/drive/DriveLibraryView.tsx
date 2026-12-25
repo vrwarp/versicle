@@ -165,6 +165,20 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
     }
   }, [books, navigate, showToast]);
 
+  /**
+   * The reconnect toast's action. A connect that fails in its turn (popup
+   * blocked or closed) must say so: the toast that offered it is already gone,
+   * so a dropped rejection would leave the tap looking dead.
+   */
+  const reconnectDrive = useCallback(async () => {
+    try {
+      await getGoogleAuthClient().connect('drive');
+    } catch (error) {
+      logger.error('Drive reconnect failed', error);
+      showToast('Failed to connect Google Drive. Please try again.', 'error');
+    }
+  }, [showToast]);
+
   /** Toast for a genuinely failed import/replace (never for a duplicate). */
   const reportFailure = useCallback((verb: 'import' | 'replace', file: DriveFileIndex, error: unknown) => {
     logger.error(`Drive ${verb} failed`, error);
@@ -173,13 +187,13 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
         'Google Drive needs to be reconnected. Sign in and try again.',
         'error',
         5000,
-        { label: 'common.reconnect', onAction: () => { void getGoogleAuthClient().connect('drive'); } },
+        { label: 'common.reconnect', onAction: () => { void reconnectDrive(); } },
       );
     } else {
       // presentError maps error.code — the UI never relays raw service prose.
       showToast(`Failed to ${verb} "${file.name}": ${presentError(error)}`, 'error');
     }
-  }, [showToast]);
+  }, [reconnectDrive, showToast]);
 
   const handleImport = useCallback(async (file: DriveFileIndex) => {
     if (importingId) return; // One import at a time.
@@ -259,13 +273,14 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
           'Google Drive needs to be reconnected. Sign in and try again.',
           'error',
           5000,
-          { label: 'common.reconnect', onAction: () => { void getGoogleAuthClient().connect('drive'); } },
+          { label: 'common.reconnect', onAction: () => { void reconnectDrive(); } },
         );
       } else {
-        showToast('Failed to refresh index', 'error');
+        // The index on screen is untouched; say why it could not be updated.
+        showToast(`Failed to refresh index: ${presentError(error)}`, 'error');
       }
     }
-  }, [showToast]);
+  }, [reconnectDrive, showToast]);
 
   const refreshButton = (
     <Button
@@ -327,10 +342,15 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
 
         <div className="flex flex-row items-center justify-between gap-2 w-full md:w-auto">
           {/* Filter toggle */}
-          <div className="flex items-center bg-muted/50 p-1 rounded-lg border shrink-0">
+          <div
+            role="group"
+            aria-label="Filter Drive files"
+            className="flex items-center bg-muted/50 p-1 rounded-lg border shrink-0"
+          >
             <Button
               variant={filterMode === 'all' ? 'secondary' : 'ghost'}
               size="sm"
+              aria-pressed={filterMode === 'all'}
               onClick={() => setFilterMode('all')}
               className="h-7 px-2 sm:px-3 text-xs"
               data-testid="drive-filter-all"
@@ -340,6 +360,7 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
             <Button
               variant={filterMode === 'new' ? 'secondary' : 'ghost'}
               size="sm"
+              aria-pressed={filterMode === 'new'}
               onClick={() => setFilterMode('new')}
               className="h-7 px-2 sm:px-3 text-xs"
               data-testid="drive-filter-new"
@@ -458,6 +479,7 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
       <DrivePreviewSheet
         file={previewFile}
         importing={!!previewFile && importingId === previewFile.id}
+        importDisabled={!!importingId}
         onClose={() => setPreviewFile(null)}
         onImport={(file) => { void handleImport(file); }}
         onOpenBook={(bookId) => {
