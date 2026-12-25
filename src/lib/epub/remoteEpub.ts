@@ -122,7 +122,7 @@ function dv(buf: ArrayBuffer): DataView {
 }
 
 /** Inflate a compressed entry (method 0 stored / 8 deflate). */
-async function inflate(bytes: Uint8Array, method: number): Promise<ArrayBuffer> {
+async function inflate(bytes: Uint8Array<ArrayBuffer>, method: number): Promise<ArrayBuffer> {
   if (method === 0) {
     // Stored: copy out to an owned buffer (bytes may be a view onto a larger one).
     return bytes.slice().buffer;
@@ -133,14 +133,10 @@ async function inflate(bytes: Uint8Array, method: number): Promise<ArrayBuffer> 
   try {
     const ds = new DecompressionStream('deflate-raw');
     const writer = ds.writable.getWriter();
-    // Copy into a fresh ArrayBuffer-backed view: the input may be a subarray of
-    // a larger (possibly SharedArrayBuffer-typed) buffer, which the stream
-    // writer's BufferSource typing rejects.
-    const chunk = new Uint8Array(bytes);
     // Corrupt input errors the stream: the failure surfaces through the
     // readable side below, so these write/close rejections are redundant and
     // would otherwise be reported as unhandled promise rejections.
-    writer.write(chunk).catch(() => undefined);
+    writer.write(bytes).catch(() => undefined);
     writer.close().catch(() => undefined);
     return await new Response(ds.readable).arrayBuffer();
   } catch (error) {
@@ -260,7 +256,7 @@ export async function readZipEntry(port: RangeReader, entry: ZipEntry): Promise<
   const dataStart = 30 + nameLen + extraLen;
   const dataEnd = dataStart + entry.compressedSize;
 
-  let compressed: Uint8Array;
+  let compressed: Uint8Array<ArrayBuffer>;
   if (dataEnd <= headBuf.byteLength) {
     compressed = new Uint8Array(headBuf, dataStart, entry.compressedSize);
   } else {
