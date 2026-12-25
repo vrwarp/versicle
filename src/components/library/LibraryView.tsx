@@ -253,7 +253,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
     }
   };
 
+  // Reads the maps at click time: as dependencies they would hand every
+  // mounted card a new callback, and so a re-render, on each metadata write.
   const handleBookOpen = useCallback((book: BookMetadata) => {
+    const { staticMetadata, offloadedBookIds } = useLibraryStore.getState();
     // Check if file is missing (Ghost or Offloaded)
     const isGhost = !staticMetadata[book.id] && !offloadedBookIds.has(book.id);
     const isOffloaded = book.isOffloaded || offloadedBookIds.has(book.id);
@@ -269,7 +272,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
     } else {
       navigate(`/read/${book.id}`);
     }
-  }, [navigate, staticMetadata, offloadedBookIds, handleRestore]);
+  }, [navigate, handleRestore]);
 
   // Missing-file (ghost / offloaded) books are routed to the restore flow by
   // handleBookOpen itself.
