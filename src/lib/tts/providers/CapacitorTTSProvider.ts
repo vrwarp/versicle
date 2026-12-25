@@ -5,6 +5,33 @@ import type { PluginListenerHandle } from '@capacitor/core';
 import { playEarconOscillators } from '../earcons';
 import { flightRecorder } from '../TTSFlightRecorder';
 
+/** Android refuses longer input outright (TextToSpeech.getMaxSpeechInputLength()). */
+const MAX_NATIVE_INPUT = 4000;
+
+/** Cut text into pieces the native engine accepts, between words where possible. */
+function splitForNative(text: string): string[] {
+  const pieces: string[] = [];
+  let rest = text;
+  while (rest.length > MAX_NATIVE_INPUT) {
+    // Chinese and Japanese have no spaces between words, so their punctuation counts too.
+    const pause = /^[\s\S]*[\s\u3001\u3002\uFF0C\uFF1B]/.exec(rest.slice(0, MAX_NATIVE_INPUT));
+    let cut = pause ? pause[0].length : MAX_NATIVE_INPUT;
+    // Never separate the two halves of a surrogate pair.
+    if (/[\uD800-\uDBFF]/.test(rest[cut - 1])) cut--;
+    pieces.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  return [...pieces, rest];
+}
+
+/** One sentence handed to the native engine, as one or more consecutive pieces. */
+interface NativeUtterance {
+  /** Settles once every piece was spoken, or as soon as one fails. */
+  done: Promise<void>;
+  /** Where the piece being spoken starts in the sentence: ranges are reported per piece. */
+  offset: number;
+}
+
 /** The rejection the engine treats as a deliberate interruption, not a failure. */
 const interrupted = () => new DOMException('TTS playback stopped', 'AbortError');
 
@@ -21,12 +48,13 @@ export class CapacitorTTSProvider implements ITTSProvider {
 
   // State for Smart Handoff
   private nextText: string | null = null;
-  private nextUtterancePromise: Promise<void> | null = null;
+  private nextUtterance: NativeUtterance | null = null;
   /** The voice, language and rate the queued utterance was submitted with. */
   private nextSettings: string | null = null;
   private currentUtteranceFinished = false;
 
   private lastText: string | null = null;
+  private currentUtterance: NativeUtterance | null = null;
   private audioContext: AudioContext | null = null;
   private disposed = false;
   /** Set by stop()/pause(), cleared by play(): nothing may be queued natively meanwhile. */
@@ -40,9 +68,10 @@ export class CapacitorTTSProvider implements ITTSProvider {
 
              // If the index is outside the bounds of the current text,
              // it belongs to a previous, longer utterance.
-             if (info.start >= this.lastText.length) return;
+             const charIndex = (this.currentUtterance?.offset ?? 0) + info.start;
+             if (charIndex >= this.lastText.length) return;
 
-             this.emit({ type: 'boundary', charIndex: info.start });
+             this.emit({ type: 'boundary', charIndex });
         });
 
         // Decided after the registration round trip: another init() or a dispose()
@@ -77,6 +106,28 @@ export class CapacitorTTSProvider implements ITTSProvider {
   private settingsKey(options: TTSOptions): string {
     const { lang, voice } = this.speechTarget(options.voiceId);
     return JSON.stringify([lang, voice, options.speed]);
+  }
+
+  private speakNatively(text: string, options: TTSOptions, queueStrategy: 0 | 1): NativeUtterance {
+    const { lang, voice } = this.speechTarget(options.voiceId);
+    const utterance: NativeUtterance = { done: Promise.resolve(), offset: 0 };
+    let end = 0;
+    utterance.done = Promise.all(splitForNative(text).map(async (piece, index) => {
+      end += piece.length;
+      const nextOffset = end;
+      await TextToSpeech.speak({
+        text: piece,
+        lang,
+        ...(voice === undefined ? {} : { voice }),
+        // Playback-time rate: native speech has no synthesized artifact (and thus no
+        // cache), so the engine legitimately speaks live at the requested rate here.
+        rate: options.speed,
+        category: 'playback',
+        queueStrategy: index === 0 ? queueStrategy : 1
+      });
+      utterance.offset = nextOffset;
+    })).then(() => {});
+    return utterance;
   }
 
   async getVoices(): Promise<TTSVoice[]> {
@@ -118,9 +169,10 @@ export class CapacitorTTSProvider implements ITTSProvider {
     // Reset flags for the NEW utterance (it hasn't finished yet)
     this.currentUtteranceFinished = false;
 
-    if (isContentMatch && isNaturalFlow && this.nextUtterancePromise) {
+    if (isContentMatch && isNaturalFlow && this.nextUtterance) {
         // --- SMART HANDOFF ---
-        const promiseToTrack = this.nextUtterancePromise;
+        const promiseToTrack = this.nextUtterance.done;
+        this.currentUtterance = this.nextUtterance;
         const wasFinished = this.currentUtteranceFinished;
 
         flightRecorder.record('CAP', 'play.handoff', {
@@ -134,7 +186,7 @@ export class CapacitorTTSProvider implements ITTSProvider {
 
         // Clear preload state so we don't re-use it
         this.nextText = null;
-        this.nextUtterancePromise = null;
+        this.nextUtterance = null;
 
         promiseToTrack
             .then(() => {
@@ -166,9 +218,7 @@ export class CapacitorTTSProvider implements ITTSProvider {
 
     // The flush below drops everything queued natively, so no preload survives it.
     this.nextText = null;
-    this.nextUtterancePromise = null;
-
-    const { lang, voice: voiceIndex } = this.speechTarget(options.voiceId);
+    this.nextUtterance = null;
 
     flightRecorder.record('CAP', 'play.flush', {
         uttId: myId,
@@ -177,18 +227,9 @@ export class CapacitorTTSProvider implements ITTSProvider {
 
     this.emit({ type: 'start' });
 
-    // Playback-time rate: native speech has no synthesized artifact (and thus no
-    // cache), so the engine legitimately speaks live at the requested rate here.
-    const speakPromise = TextToSpeech.speak({
-        text,
-        lang,
-        ...(voiceIndex === undefined ? {} : { voice: voiceIndex }),
-        rate: options.speed,
-        category: 'playback',
-        queueStrategy: 0 // Flush
-    });
+    this.currentUtterance = this.speakNatively(text, options, 0 /* Flush */);
 
-    speakPromise.then(() => {
+    this.currentUtterance.done.then(() => {
         if (this.activeUtteranceId === myId) {
             this.currentUtteranceFinished = true;
             this.emit({ type: 'end' });
@@ -216,25 +257,16 @@ export class CapacitorTTSProvider implements ITTSProvider {
           textLen: text.length
       });
 
-      const { lang, voice: voiceIndex } = this.speechTarget(options.voiceId);
-
-      // Fire and forget native call, but store the promise
-      const queued = TextToSpeech.speak({
-          text,
-          lang,
-          ...(voiceIndex === undefined ? {} : { voice: voiceIndex }),
-          rate: options.speed,
-          category: 'playback',
-          queueStrategy: 1 // Add (Queue)
-      });
-      this.nextUtterancePromise = queued;
+      // Fire and forget native call, but store the utterance
+      const queued = this.speakNatively(text, options, 1 /* Add (Queue) */);
+      this.nextUtterance = queued;
 
       // A preload is only a hint: if it fails before play() adopts it, forget it so
       // play() speaks the sentence itself instead of adopting a failure.
-      queued.catch(() => {
-          if (this.nextUtterancePromise !== queued) return;
+      queued.done.catch(() => {
+          if (this.nextUtterance !== queued) return;
           this.nextText = null;
-          this.nextUtterancePromise = null;
+          this.nextUtterance = null;
       });
 
       // We do NOT await it here.
@@ -248,7 +280,7 @@ export class CapacitorTTSProvider implements ITTSProvider {
 
     // Clear preload state
     this.nextText = null;
-    this.nextUtterancePromise = null;
+    this.nextUtterance = null;
     this.currentUtteranceFinished = false;
 
     TextToSpeech.stop().catch(e => console.warn('Failed to stop TTS', e));
@@ -262,7 +294,7 @@ export class CapacitorTTSProvider implements ITTSProvider {
 
     // Clear preload state
     this.nextText = null;
-    this.nextUtterancePromise = null;
+    this.nextUtterance = null;
     this.currentUtteranceFinished = false;
 
     // lastText is retained: the onRangeStart boundary listener bounds-checks against it.

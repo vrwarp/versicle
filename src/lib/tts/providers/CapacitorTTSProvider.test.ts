@@ -544,4 +544,68 @@ describe('CapacitorTTSProvider', () => {
       expect(live).toBe(0);
     });
   });
+
+  describe('regression: a sentence longer than the native engine accepts', () => {
+    // android.speech.tts.TextToSpeech.getMaxSpeechInputLength()
+    const NATIVE_LIMIT = 4000;
+    const OPTIONS = { voiceId: '', speed: 1 };
+    const settle = () => new Promise(r => setTimeout(r, 0));
+    const long = 'yes I said yes '.repeat(600).trim();
+    const spokenPieces = () => vi.mocked(TextToSpeech.speak).mock.calls.map(([o]) => o);
+    let finish: (() => void)[];
+
+    beforeEach(() => {
+      finish = [];
+      vi.mocked(TextToSpeech.stop).mockReset().mockResolvedValue(undefined);
+      vi.mocked(TextToSpeech.speak).mockReset().mockImplementation(({ text }) =>
+        text.length > NATIVE_LIMIT
+          ? Promise.reject(new Error('Failed to read text.'))
+          : new Promise<void>(resolve => { finish.push(resolve); }));
+    });
+
+    it('is spoken whole, in pieces cut between words, and ends once', async () => {
+      const events: string[] = [];
+      provider.on(e => events.push(e.type));
+
+      await provider.play(long, OPTIONS);
+      await settle();
+
+      const pieces = spokenPieces();
+      expect(pieces.length).toBeGreaterThan(1);
+      expect(pieces.map(p => p.text).join('')).toBe(long);
+      expect(pieces.slice(1).every(p => p.text.startsWith(' ') || p.text.startsWith('yes') || /^(I|said) /.test(p.text))).toBe(true);
+      expect(pieces.map(p => p.queueStrategy)).toEqual([0, ...pieces.slice(1).map(() => 1)]);
+      expect(events).toEqual(['start']);
+
+      finish.slice(0, -1).forEach(f => f());
+      await settle();
+      expect(events).toEqual(['start']);
+
+      finish.at(-1)!();
+      await settle();
+      expect(events).toEqual(['start', 'end']);
+    });
+
+    it('never cuts a character in half when there is no space to cut at', async () => {
+      const emoji = 'a' + '\u{20BB7}'.repeat(3000);
+      await provider.play(emoji, OPTIONS);
+
+      const texts = spokenPieces().map(p => p.text);
+      expect(texts.join('')).toBe(emoji);
+      expect(texts.every(t => t.length <= NATIVE_LIMIT && !/^[\uDC00-\uDFFF]/.test(t))).toBe(true);
+    });
+
+    it('is queued ahead in pieces and handed over gaplessly', async () => {
+      await provider.play('Short.', OPTIONS);
+      await provider.preload(long, OPTIONS);
+      finish[0]();
+      await settle();
+      const queued = spokenPieces().length;
+
+      await provider.play(long, OPTIONS);
+
+      expect(queued).toBeGreaterThan(2);
+      expect(spokenPieces()).toHaveLength(queued);
+    });
+  });
 });
