@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import * as Y from 'yjs';
 import { readSnapshot } from '@data/snapshot/YjsSnapshotService';
+import { docToJson } from '@domains/sync/checkpoints/docToJson';
 import { Button } from '../ui/Button';
 import { createLogger } from '@lib/logger';
 import { Download, RefreshCw, AlertCircle } from 'lucide-react';
@@ -32,25 +33,9 @@ export const DataRecoveryView: React.FC = () => {
 
             Y.applyUpdate(tempDoc, update);
 
-            // Extract all root types (assuming maps and arrays)
-            const extractedData: Record<string, unknown> = {};
-
-            // To get all root level shared types in a Y.Doc, we can iterate over doc.share
-            for (const [key, type] of tempDoc.share.entries()) {
-                if (type instanceof Y.AbstractType) {
-                    extractedData[key] = type.toJSON();
-                }
-            }
-
-            // Also try to get known keys if doc.share doesn't iterate perfectly
-            const knownKeys = ['library', 'readingState', 'preferences', 'readerUI', 'readingList', 'tts', 'devices', 'genai', 'backNavigation'];
-            for (const key of knownKeys) {
-                if (!extractedData[key]) {
-                    extractedData[key] = tempDoc.getMap(key).toJSON();
-                }
-            }
-
-            setRawData(extractedData);
+            // Every root there is, whatever its name: a hand-kept list of names
+            // would leave out of the rescue file whatever it does not know.
+            setRawData(docToJson(tempDoc));
             setStatus('success');
         } catch (err: unknown) {
             logger.error('Failed to load raw Yjs data for recovery', err);

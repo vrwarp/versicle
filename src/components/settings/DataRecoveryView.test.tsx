@@ -74,5 +74,27 @@ describe('DataRecoveryView', () => {
             expect(container.querySelectorAll('.animate-spin')).toHaveLength(1);
         });
     });
-});
 
+    describe('regression: the rescue file holds every store', () => {
+        it('includes stores whose names the view does not know', async () => {
+            const doc = new Y.Doc();
+            doc.getMap('library').set('book-1', 'Moby Dick');
+            doc.getMap('annotations').set('note-1', 'Call me Ishmael');
+            doc.getMap('reading-list').set('moby.epub', 'To read');
+            doc.getMap('preferences.device-1').set('currentTheme', 'dark');
+            readSnapshotMock.mockResolvedValue(Y.encodeStateAsUpdate(doc));
+            doc.destroy();
+            const { container } = render(<DataRecoveryView />);
+
+            fireEvent.click(screen.getByText('Load Data'));
+
+            await waitFor(() => expect(screen.getByText('Reload Data')).toBeInTheDocument());
+            expect(JSON.parse(container.querySelector('pre')!.textContent!)).toEqual({
+                library: { 'book-1': 'Moby Dick' },
+                annotations: { 'note-1': 'Call me Ishmael' },
+                'reading-list': { 'moby.epub': 'To read' },
+                'preferences.device-1': { currentTheme: 'dark' },
+            });
+        });
+    });
+});
