@@ -164,31 +164,13 @@ export class QueueModel {
 
         // Clone queue to avoid mutation
         const newQueue = [...this._queue];
-        // Set of queue indices we have already handled to avoid overlaps
-        const handledQueueIndices = new Set<number>();
+        const matches = QueueModel.matchAdaptations(newQueue, adaptations);
 
-        for (const adaptation of adaptations) {
-            const adaptIndicesSet = new Set(adaptation.indices);
-            const matchingQueueIndices: number[] = [];
-
-            // Find all queue items that belong to this adaptation
-            for (let i = 0; i < newQueue.length; i++) {
-                if (handledQueueIndices.has(i)) continue;
-
-                const item = newQueue[i];
-                if (item.sourceIndices && item.sourceIndices.length > 0) {
-                    // Check if all source indices of this item are in the adaptation's set
-                    const isMatch = item.sourceIndices.every(idx => adaptIndicesSet.has(idx));
-                    if (isMatch) {
-                        matchingQueueIndices.push(i);
-                    }
-                }
-            }
+        for (let a = 0; a < adaptations.length; a++) {
+            const adaptation = adaptations[a];
+            const matchingQueueIndices = matches[a];
 
             if (matchingQueueIndices.length > 0) {
-                // Mark these as handled
-                matchingQueueIndices.forEach(idx => handledQueueIndices.add(idx));
-
                 // 1. Update the first item (Anchor)
                 const firstIdx = matchingQueueIndices[0];
                 if (newQueue[firstIdx].text !== adaptation.text || newQueue[firstIdx].isSkipped) {
@@ -219,6 +201,37 @@ export class QueueModel {
             this.calculatePrefixSums();
             this.notifyListeners();
         }
+    }
+
+    /**
+     * The queue indices each adaptation covers (ascending), by adaptation position.
+     * An item belongs to the FIRST adaptation containing all of its source indices.
+     * One pass over the queue: only adaptations holding the item's first source
+     * index can match, so items outside every table cost a single lookup.
+     */
+    private static matchAdaptations(
+        queue: ReadonlyArray<TTSQueueItem>,
+        adaptations: ReadonlyArray<{ indices: number[] }>,
+    ): number[][] {
+        const matches: number[][] = adaptations.map(() => []);
+        const covered = adaptations.map((adaptation) => new Set(adaptation.indices));
+        const candidatesByIndex = new Map<number, number[]>();
+        covered.forEach((indices, a) => {
+            for (const idx of indices) {
+                const candidates = candidatesByIndex.get(idx);
+                if (candidates) candidates.push(a);
+                else candidatesByIndex.set(idx, [a]);
+            }
+        });
+
+        for (let i = 0; i < queue.length; i++) {
+            const source = queue[i].sourceIndices;
+            if (!source || source.length === 0) continue;
+            const owner = candidatesByIndex.get(source[0])
+                ?.find((a) => source.every((idx) => covered[a].has(idx)));
+            if (owner !== undefined) matches[owner].push(i);
+        }
+        return matches;
     }
 
     get queue(): ReadonlyArray<TTSQueueItem> {
