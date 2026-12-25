@@ -816,3 +816,14 @@ describe('regression: Chinese numbers in running text and unusual places', () =>
     expect(mayCountSame(parseOrdinal('第一章')!, parseOrdinal('附錄一')!)).toBe(false);
   });
 });
+
+describe('regression: Chinese document titles', () => {
+  it.each(['第一章 雨夜｜歸途', '歸途－第一章 雨夜', '第一章 雨夜_歸途'])('reads the chapter out of %j', (docTitle) => {
+    expect(headingOf('<p>夜色漸深</p>', { docTitle, bookTitle: '歸途' })).toMatchObject({ title: '第一章 雨夜', ordinal: '第一章', name: '雨夜' });
+  });
+
+  it('splits a number from its title at a fullwidth tilde or slash', () => {
+    expect(parseOrdinal('第一章～雨夜')).toMatchObject({ rest: '雨夜' });
+    expect(parseOrdinal('第一章／雨夜')).toMatchObject({ rest: '雨夜' });
+  });
+});

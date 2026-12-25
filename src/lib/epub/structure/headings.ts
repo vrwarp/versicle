@@ -94,7 +94,7 @@ const MAX_BARE_LENGTH = 60;
 /** A numeral with no keyword must be upper case and below 200: "Mix" and "MD" are words. */
 const BARE_ROMAN = /^(?=[CLXVI])(?!C$)C?(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/;
 const UPPER_ROMAN = /^[MDCLXVI]+$/;
-const TRAILING_SEPARATOR = /^\s*[:.,\-–—|•·：．，、。｜・】］）〕]*\s*/;
+const TRAILING_SEPARATOR = /^\s*[:.,\-–—|•·：．，、。｜・／～】］）〕]*\s*/;
 
 export interface Ordinal {
   /** As written, without trailing punctuation. */
@@ -569,7 +569,10 @@ function pictureLabel(blocks: readonly TextBlock[], base: number, total: number)
  */
 function documentLabel(title = '', bookTitle: string): string | undefined {
   if (titleKey(title) === titleKey(bookTitle)) return undefined;
-  const line = flat(title);
+  const parts = flat(title).split(/\s*[｜－_]\s*/);
+  // "歸途－第一章 雨夜": Chinese tools put the book's title on either side of a fullwidth separator.
+  const own = parts.filter((part) => titleKey(part) !== titleKey(bookTitle));
+  const line = parts.length > 1 && own.length === 1 && /\p{Script=Han}/u.test(title) ? own[0] : flat(title);
   const page = line.split(/\s*[,|]\s+|\s*[–—]\s*|\s-\s/)[0];
   // "index" is what tools call a page nobody named.
   if (isSectionWord(page)) return /^\p{Ll}/u.test(page) ? undefined : page;
