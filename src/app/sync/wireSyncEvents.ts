@@ -30,13 +30,16 @@ export function wireSyncEvents(): () => void {
     const sync = useSyncStore.getState();
 
     switch (event.type) {
+      // The sync store is persisted: every `set`, identical values included,
+      // writes localStorage and notifies subscribers. Events repeat states
+      // (stop/start cycles, auth re-emits), so only changes are written.
       case 'status':
-        sync.setFirestoreStatus(event.status);
+        if (sync.firestoreStatus !== event.status) sync.setFirestoreStatus(event.status);
         break;
 
       case 'auth':
-        sync.setFirebaseAuthStatus(event.status);
-        sync.setFirebaseUserEmail(event.email);
+        if (sync.firebaseAuthStatus !== event.status) sync.setFirebaseAuthStatus(event.status);
+        if (sync.firebaseUserEmail !== event.email) sync.setFirebaseUserEmail(event.email);
         break;
 
       case 'flushed':

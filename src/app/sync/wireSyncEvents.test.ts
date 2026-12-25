@@ -105,6 +105,22 @@ describe('wireSyncEvents (single SyncEvent subscriber)', () => {
     });
   });
 
+  describe('regression: repeated status/auth events', () => {
+    it('write the persisted store only when a value changes', () => {
+      const bus = getSyncEventBus();
+      bus.emit({ type: 'status', status: 'connected' });
+      bus.emit({ type: 'auth', status: 'signed-in', email: 'a@example.com' });
+      const setItem = vi.spyOn(window.localStorage, 'setItem');
+      try {
+        bus.emit({ type: 'status', status: 'connected' });
+        bus.emit({ type: 'auth', status: 'signed-in', email: 'a@example.com' });
+        expect(setItem.mock.calls.filter(([key]) => key === 'sync-storage')).toHaveLength(0);
+      } finally {
+        setItem.mockRestore();
+      }
+    });
+  });
+
   it('mirrors status and auth events into useSyncStore', () => {
     const bus = getSyncEventBus();
     bus.emit({ type: 'status', status: 'connecting' });
