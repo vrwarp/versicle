@@ -710,3 +710,25 @@ describe('regression: Chinese text in a book whose pages run right to left', () 
     expect(directionRules('<p>版权所有。</p>', '')).toBe(0);
   });
 });
+
+describe('regression: a two-character indent set as a length follows the text size', () => {
+  const normalized = (text: string) => {
+    const contents = makeContents(
+      `<style>p { font-size: 10.5pt; text-indent: 21pt; }</style><p id="t" style="text-indent: 32px">${text}</p>`,
+    );
+    injectContentExtras(contents, { viewMode: 'paginated', reapplyForcedStyles: () => undefined });
+    const rule = (contents.document.styleSheets[0].cssRules[0] as CSSStyleRule).style;
+    return {
+      sheet: rule.textIndent,
+      inline: (contents.document.getElementById('t') as HTMLElement).style.textIndent,
+    };
+  };
+
+  it('rewrites it to rem in a Chinese section', () => {
+    expect(normalized('从前有座山，山里有座庙。'.repeat(5))).toEqual({ sheet: '1.75rem', inline: '2rem' });
+  });
+
+  it('leaves the indents of an English section as they were', () => {
+    expect(normalized('Once upon a time')).toEqual({ sheet: '21pt', inline: '32px' });
+  });
+});

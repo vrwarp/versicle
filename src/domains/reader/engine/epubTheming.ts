@@ -479,8 +479,19 @@ body > :where(:not([dir])) {
  * Rewrites every absolute font-size / line-height a section declares — in
  * its stylesheets and in inline `style` attributes — to rem (see
  * {@link normalizeAbsoluteToRem}), so the root scale reaches them.
+ *
+ * Chinese and Japanese sections get the same for text-indent: a paragraph
+ * there opens with an indent of exactly two characters, which Word exports
+ * as a length (`21pt` over 10.5pt text) that stops being two characters as
+ * soon as the text is scaled and it is not.
  */
 function normalizeContentCss(doc: Document): void {
+  const cjk = isCjkSection(doc);
+  const normalizeIndent = (style: CSSStyleDeclaration) => {
+    const indent = cjk && style.textIndent ? normalizeAbsoluteToRem(style.textIndent) : null;
+    if (indent) style.setProperty('text-indent', indent, style.getPropertyPriority('text-indent'));
+  };
+
   // Stylesheets
   try {
     // Duck-typed (NOT instanceof): the rules come from the epub IFRAME's
@@ -496,6 +507,7 @@ function normalizeContentCss(doc: Document): void {
           const newLineHeight = normalizeAbsoluteToRem(styled.style.lineHeight);
           if (newLineHeight) styled.style.lineHeight = newLineHeight;
         }
+        normalizeIndent(styled.style);
       }
       const grouped = rule as CSSRule & { cssRules?: CSSRuleList };
       if (grouped && grouped.cssRules) {
@@ -534,6 +546,7 @@ function normalizeContentCss(doc: Document): void {
         const newLineHeight = normalizeAbsoluteToRem(el.style.lineHeight);
         if (newLineHeight) el.style.lineHeight = newLineHeight;
       }
+      normalizeIndent(el.style);
     });
   } catch {
     // Ignore query conflicts
