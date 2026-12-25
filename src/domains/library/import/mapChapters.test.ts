@@ -230,3 +230,18 @@ describe('mapChapters', () => {
     expect(result.tableBatches).toHaveLength(1);
   });
 });
+
+describe('regression: untitled chapters of a Chinese book', () => {
+  it('are numbered in Chinese, in the script of the text; printed titles stay', () => {
+    const none = (n: number) => ({ title: `Section ${n}`, heading: { kind: 'none', title: `Section ${n}` } });
+    const titles = (text: string, language: string) =>
+      mapChapters('b1', [
+        chapter({ ...none(1), textContent: text }),
+        chapter({ title: '', textContent: text }),
+        chapter({ title: 'Chapter 3', heading: { kind: 'heading', title: 'Chapter 3' }, textContent: text }),
+      ], language).sections.map((s) => s.title);
+    expect(titles('这是说话的时候', 'zh')).toEqual(['第1节', '第2章', 'Chapter 3']);
+    expect(titles('這是說話的時候', 'zh')).toEqual(['第1節', '第2章', 'Chapter 3']);
+    expect(titles('Some text', 'en')).toEqual(['Section 1', 'Chapter 2', 'Chapter 3']);
+  });
+});

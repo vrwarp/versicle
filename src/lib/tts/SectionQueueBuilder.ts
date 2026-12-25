@@ -10,7 +10,7 @@
 import { TextSegmenter } from './TextSegmenter';
 import type { SentenceNode } from '~types/tts-content';
 import type { TTSQueueItem } from '~types/tts';
-import { chineseScriptOf, type ChineseScript } from './chineseScript';
+import { chineseScriptOf, chineseStandInTitle, type ChineseScript } from './chineseScript';
 import { emptySectionMessage } from './emptySectionMessages';
 import { SPEECH_UNITS_PER_MINUTE, speechLength } from './speechLength';
 import { Sanitizer } from './processors/Sanitizer';
@@ -57,7 +57,7 @@ export function buildSectionQueue(
     const queue: TTSQueueItem[] = [];
     const givenTitle = options.sectionTitle || `Section ${options.sectionIndex + 1}`;
     const script = chineseScriptOf(settings.language, [givenTitle, ...sentences.map((s) => s.text)]);
-    const title = script ? chineseTitle(givenTitle, script) : givenTitle;
+    const title = script ? chineseStandInTitle(givenTitle, script) : givenTitle;
 
     // "Skip URLs & Citations", applied at PLAY time as well as at import.
     // Import bakes the setting into the stored sentences, so switching it on
@@ -147,18 +147,6 @@ function estimatedSpeechLength(sentences: ReadonlyArray<SentenceNode>, character
         length += speechLength(text);
     }
     return characters > 0 ? characterCount * (length / characters) : characterCount;
-}
-
-/**
- * The stand-in names the app itself gives untitled files (`Section 4` here,
- * `Chapter 4` and `Cover` from the importer and the reader), in the language of the book.
- */
-function chineseTitle(title: string, script: ChineseScript): string {
-    if (title.trim() === 'Cover') return '封面';
-    const [, kind, number] = /^(Section|Chapter) (\d+)$/.exec(title.trim()) ?? [];
-    if (!kind) return title;
-    if (kind === 'Chapter') return `第${number}章`;
-    return script === 'simplified' ? `第${number}节` : `第${number}節`;
 }
 
 /**

@@ -17,6 +17,7 @@ import { readerCommandsRegistry } from '@domains/reader/ui/ReaderCommands';
 import { PillShell } from '../../ui/PillShell';
 import { Button } from '../../ui/Button';
 import { useTraditionalDisplay } from '../useTraditionalDisplay';
+import { chineseScriptOf, chineseStandInTitle } from '@lib/tts/chineseScript';
 import { cn } from '@lib/utils';
 
 export interface AudioPillProps {
@@ -108,7 +109,9 @@ export const AudioPill: React.FC<AudioPillProps> = ({
 
   const currentItem = queue[currentIndex];
   // Title priority: Subtitle Prop (real-time toggle) -> Queue Item Title -> Reader Store Title -> "Section X"
-  const storedSectionTitle = subtitle || currentItem?.title || readerSectionTitle || `Section ${currentIndex + 1}`;
+  const positional = `Section ${currentIndex + 1}`;
+  const script = chineseScriptOf(book?.language, [book?.title ?? '']);
+  const storedSectionTitle = subtitle || currentItem?.title || readerSectionTitle || (script ? chineseStandInTitle(positional, script) : positional);
   const storedTitle = title || book?.title || "Current Book";
   // Same script as the page, the contents panel and the queue.
   const toDisplayScript = useTraditionalDisplay(book?.language);

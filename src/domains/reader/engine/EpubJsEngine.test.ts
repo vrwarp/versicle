@@ -882,6 +882,18 @@ describe('EpubJsEngine.getNavLabel — the label cascade', () => {
     expect(engine.getNavLabel('ch1.xhtml')).toBe('Chapter 3');
   });
 
+  it('regression: numbers a chapter of a Chinese book in Chinese', () => {
+    const engine = build({
+      book: {
+        spine: { get: () => ({ href: 'ch3.xhtml', index: 2 }), items: [] },
+        navigation: undefined,
+        packaging: { metadata: { language: 'zh-CN' } },
+      },
+    }).engine;
+
+    expect(engine.getNavLabel('ch3.xhtml')).toBe('第3章');
+  });
+
   it('uses the spine ITEMS position when the section carries no index', () => {
     const section = { href: 'ch2.xhtml' };
     const engine = build({

@@ -27,6 +27,7 @@ import { CURRENT_BOOK_VERSION } from '@lib/constants';
 import { extractCoverPalette } from '@lib/cover-palette';
 import { createLogger } from '@lib/logger';
 import { normalizeLanguageCode } from '@lib/language-utils';
+import { chineseScriptOf, chineseStandInTitle } from '@lib/tts/chineseScript';
 import { localFetch } from '@kernel/net';
 import { measureSince } from '@lib/perf';
 import { cheapHash, computeContentHash, computeLegacyFingerprint } from './identity';
@@ -390,7 +391,8 @@ function toCacheTtsPrep(bookId: string, chapter: ProcessedChapter): CacheTtsPrep
 }
 
 /** Map rendered chapters to TOC/sections/TTS-prep/table/search rows. */
-export function mapChapters(bookId: string, chapters: ProcessedChapter[]): ChapterMapping {
+export function mapChapters(bookId: string, chapters: ProcessedChapter[], language?: string): ChapterMapping {
+  const script = chineseScriptOf(language, chapters.map((chapter) => chapter.textContent));
   const syntheticToc: NavigationItem[] = [];
   const sections: SectionMetadata[] = [];
   const ttsContentBatches: CacheTtsPreparation[] = [];
@@ -400,7 +402,9 @@ export function mapChapters(bookId: string, chapters: ProcessedChapter[]): Chapt
   let totalChars = 0;
 
   chapters.forEach((chapter, i) => {
-    const title = chapter.title || `Chapter ${i + 1}`;
+    const given = chapter.title || `Chapter ${i + 1}`;
+    const isStandIn = !chapter.title || chapter.heading?.kind === 'none';
+    const title = script && isStandIn ? chineseStandInTitle(given, script) : given;
     if (chapter.heading) chapterTitles.set(chapter.href, chapter.heading);
 
     syntheticToc.push({
@@ -543,7 +547,7 @@ export async function extractBook(file: File, opts: ExtractBookOptions): Promise
 
   const bookId = uuidv4();
   const mapStart = performance.now();
-  const mapping = mapChapters(bookId, chapters);
+  const mapping = mapChapters(bookId, chapters, shared.language);
   measureSince('import:map-chapters', mapStart);
 
   const manifest: StaticBookManifest = {

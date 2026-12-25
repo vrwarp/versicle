@@ -29,6 +29,7 @@ import { parseNcxDocument } from '@lib/epub/structure/navParser';
 import { chooseTocSource } from '@lib/epub/structure/tocLabels';
 import { resolveToc, resolveTocHref } from '@lib/epub/structure/tocResolver';
 import { collectTextBlocks } from '@lib/epub/structure/textBlocks';
+import { chineseScriptOf, chineseStandInTitle } from '@lib/tts/chineseScript';
 import { HighlightLayerManager, type AnnotatingRendition } from './HighlightLayerManager';
 import { tolerateBadFiles } from './bookFiles';
 import { markProgrammaticSelection } from './selectionBridge';
@@ -578,7 +579,10 @@ export class EpubJsEngine implements ReaderEngine {
       }
     }
 
-    return spinePos >= 0 ? `Chapter ${spinePos + 1}` : null;
+    if (spinePos < 0) return null;
+    const label = `Chapter ${spinePos + 1}`;
+    const script = chineseScriptOf(this.getLanguage(), flattenToc(this.getToc()).map((i) => i.label));
+    return script ? chineseStandInTitle(label, script) : label;
   }
 
   /**

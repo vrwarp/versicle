@@ -50,3 +50,15 @@ export function chineseScriptOf(
         ? 'simplified'
         : 'traditional';
 }
+
+/**
+ * The stand-in names the app itself gives untitled files (`Section 4`,
+ * `Chapter 4`, `Cover`), in the language of the book.
+ */
+export function chineseStandInTitle(title: string, script: ChineseScript): string {
+    if (title.trim() === 'Cover') return '封面';
+    const [, kind, number] = /^(Section|Chapter) (\d+)$/.exec(title.trim()) ?? [];
+    if (!kind) return title;
+    if (kind === 'Chapter') return `第${number}章`;
+    return script === 'simplified' ? `第${number}节` : `第${number}節`;
+}
