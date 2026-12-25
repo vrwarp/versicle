@@ -49,6 +49,7 @@ import { getDeviceId } from '@lib/device-id';
 import type { SyncBackend } from '@domains/sync';
 import type { DeviceInfo } from '~types/device';
 import { createLogger } from '@lib/logger';
+import { idlePause } from './idlePause';
 
 const logger = createLogger('ArtifactPublisher');
 
@@ -89,6 +90,8 @@ export interface ArtifactPublisherDeps {
   getBackend(): { backend: SyncBackend; workspaceId: string } | null;
   /** Cooperative cancel + live re-check (opt-in flipped off / shutdown). */
   shouldContinue(): boolean;
+  /** Breathing room after each book whose rows were read (idle callback in the app). */
+  pause?(): Promise<void>;
 }
 
 /** This device sent a heartbeat within the recent-activity window. */
@@ -127,6 +130,8 @@ export async function runArtifactPublish(deps: ArtifactPublisherDeps): Promise<v
       // Only locally-embedded books have a row to publish; absent → skip.
       const row = await deps.getRow(bookId);
       if (!row) continue;
+      // The row is the book's whole vector set: let the user's work go first.
+      await deps.pause?.();
 
       // Older manifests may lack a contentHash — without a content identity
       // there is no content-addressed key to publish under, so skip cleanly.
@@ -136,7 +141,7 @@ export async function runArtifactPublish(deps: ArtifactPublisherDeps): Promise<v
       // Read again after the row and manifest reads: a disconnect mid-pass is a
       // silent no-op for the rest of the run (the next idle pass retries).
       const handle = deps.getBackend();
-      if (!handle) return;
+      if (!handle || !deps.shouldContinue()) return;
 
       // Derive the key from the ROW's stamp (NOT live config) so the published
       // object is content-addressed by what was actually embedded — the peer
@@ -225,6 +230,7 @@ export const artifactPublisherTask: BootTask = {
         // (no-sync = null = silent no-op). Read fresh per call.
         getBackend: () => peekSyncOrchestrator()?.getConnectedArtifactBackend() ?? null,
         shouldContinue: () => !cancelled && useGenAIStore.getState().shareAiCaches,
+        pause: idlePause,
       }).catch((err) => {
         logger.warn('Artifact publish failed (will retry next boot):', err);
       });

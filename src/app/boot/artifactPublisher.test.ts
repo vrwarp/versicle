@@ -205,6 +205,13 @@ describe('runArtifactPublish (Phase C)', () => {
       expect(getRow).not.toHaveBeenCalled();
     });
 
+    it('pauses once per vector row it loads', async () => {
+      const pause = vi.fn(async () => {});
+      const { deps } = makeDeps({ listBooks: () => ['b1', 'never-embedded'], pause });
+      await runArtifactPublish(deps);
+      expect(pause).toHaveBeenCalledTimes(1);
+    });
+
     it('does not serialize a book whose blob is already published', async () => {
       const { deps, backend } = makeDeps();
       await runArtifactPublish(deps);

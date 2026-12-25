@@ -293,6 +293,18 @@ describe('regression: a pass without network does not walk the library', () => {
   });
 });
 
+describe('regression: the pass yields between books', () => {
+  it('pauses after each finished book instead of loading the library back to back', async () => {
+    const steps: string[] = [];
+    const { deps } = makeDeps({
+      isLocallyEmbedded: async (id) => steps.push(id) > 0,
+      pause: async () => void steps.push('pause'),
+    });
+    await runEmbeddingBackfill(deps);
+    expect(steps).toEqual(['b1', 'pause', 'b2', 'pause']);
+  });
+});
+
 describe('regression: finished books are not downloaded again', () => {
   afterEach(() => {
     vi.restoreAllMocks();

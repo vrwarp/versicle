@@ -44,6 +44,7 @@ import { getDeviceId } from '@lib/device-id';
 import type { DeviceInfo } from '~types/device';
 import type { QuotaLimits } from '@kernel/quota';
 import { createLogger } from '@lib/logger';
+import { idlePause } from './idlePause';
 
 const logger = createLogger('EmbeddingBackfill');
 
@@ -121,6 +122,8 @@ export interface EmbeddingBackfillDeps {
   hydrateFromArtifact(bookId: string): Promise<boolean>;
   /** Cooperative cancel + live re-check (opt-in flipped off / shutdown). */
   shouldContinue(): boolean;
+  /** Breathing room after each book whose rows were read (idle callback in the app). */
+  pause?(): Promise<void>;
 }
 
 /** This device sent a heartbeat within the recent-activity window. */
@@ -170,7 +173,11 @@ export async function runEmbeddingBackfill(
     // retry pass walks the whole library again, and the shared cache holds the
     // very blob this device published or already took: without this check each
     // pass downloads and rewrites the vectors of every finished book.
-    if (await deps.isLocallyEmbedded(bookId)) continue;
+    const finished = await deps.isLocallyEmbedded(bookId);
+    // The check loads the book's text and vectors: let the user's work go first.
+    await deps.pause?.();
+    if (finished) continue;
+    if (!deps.shouldContinue()) return { outcome: 'complete' };
 
     // Reuse a peer's embeddings before spending any quota — and do this BEFORE
     // the cross-device quota gate below. A book whose embeddings already exist in
@@ -322,6 +329,7 @@ export const embeddingBackfillTask: BootTask = {
           return row != null;
         },
         shouldContinue: () => !cancelled && useGenAIStore.getState().preEmbedLibrary,
+        pause: idlePause,
       })
         .then(({ outcome, retryAfterMs }) => {
           // An errored pass re-runs after the delay; the resume-skip makes the
