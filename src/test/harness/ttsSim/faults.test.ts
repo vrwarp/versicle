@@ -124,7 +124,10 @@ describe.each(Object.entries(FAULTS))('a voice that %s', (_, fault) => {
 });
 
 describe.each(Object.keys(SPEECH_ENGINES) as SpeechEngineName[])('a voice that goes silent on a %s speech engine', (speech) => {
-    it.each(Object.entries(REACTIONS).filter(([name]) => name !== 'does nothing'))(
+    // Until the listener is told, the button still reads Pause, and a bare 'play'
+    // is what headsets repeat, so the engine ignores it: pausing first is the way.
+    const beforeBeingTold = Object.entries(REACTIONS).filter(([name]) => name !== 'does nothing' && name !== 'presses play');
+    it.each(beforeBeingTold)(
         'obeys the listener who %s before being told', async (_, { act, thenHears }) => {
             await startReading(speech);
             await readUntilFault({ kind: 'stall', afterWords: 1 }, 1);
