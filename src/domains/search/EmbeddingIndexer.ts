@@ -30,7 +30,7 @@
  */
 import { parseCfiTokens, tryParseCfiPoint } from '@kernel/cfi';
 import { AppError, retryAfterMsOf } from '~types/errors';
-import { chunkSection, sectionHasEmbeddableText } from './chunker';
+import { chunkSection, hasOversizedWindows, sectionHasEmbeddableText } from './chunker';
 import { effectiveSectionHash } from './sectionHash';
 import { CURRENT_QUANT } from './embeddingPort';
 import type { SearchTextSource } from './SearchSession';
@@ -68,6 +68,7 @@ interface EmbeddingClientPort {
  */
 type EmbeddedRowStamp = Pick<CacheEmbeddingsRow, 'model' | 'dims' | 'quant'> & {
   sections?: PriorEmbeddedSection[];
+  extractionVersion?: number;
 };
 
 /**
@@ -399,7 +400,18 @@ export class EmbeddingIndexer {
     // a corrupt-resume window (a crash between writing the journal and writing
     // the vectors, or a partial download) — it must be treated as a MISS and
     // re-embedded, NOT resume-skipped forever.
-    const persistedHrefs = new Set(priorSections.map((s) => s.href));
+    // So is one whose Chinese text was cut into windows several pages long.
+    const textByHref = new Map(sections.map((s) => [s.href, s]));
+    const persistedHrefs = new Set(
+      priorSections
+        .filter((s) => {
+          const source = textByHref.get(s.href);
+          return !source || !hasOversizedWindows(source, s.chunks.length || s.scales.byteLength / Float32Array.BYTES_PER_ELEMENT);
+        })
+        .map((s) => s.href),
+    );
+    // Search passes over a row whose version is not the text's.
+    const isRestampDue = persisted?.extractionVersion !== undefined && persisted.extractionVersion !== corpus.extractionVersion;
 
     // How many sections can be embedded at all (a text-less spine item yields no
     // chunks and never lands in the row). Stamped on every job write so the
@@ -427,6 +439,7 @@ export class EmbeddingIndexer {
         rowSections,
         jobSections,
         persistedHrefs,
+        isRestampDue,
         embeddableSections,
         opts,
         pass,
@@ -445,11 +458,12 @@ export class EmbeddingIndexer {
     rowSections: PendingRowSection[];
     jobSections: CacheEmbedJobsRow['sections'];
     persistedHrefs: Set<string>;
+    isRestampDue: boolean;
     embeddableSections: number;
     opts: { interactive?: boolean; lane?: 'fg' | 'fgd' | 'bg' } | undefined;
     pass: PassStats;
   }): Promise<void> {
-    const { bookId, corpus, order, config, job, rowSections, jobSections, persistedHrefs, embeddableSections, opts, pass } = args;
+    const { bookId, corpus, order, config, job, rowSections, jobSections, persistedHrefs, isRestampDue, embeddableSections, opts, pass } = args;
     const sections = corpus.sections;
 
     // Batched persistence. Writing after EVERY section would re-serialize the whole
@@ -513,6 +527,9 @@ export class EmbeddingIndexer {
           persistedHrefs.has(section.href)
         ) {
           pass.resumed += 1;
+          // The text was prepared again and came out the same: nothing to embed,
+          // but the row must still be written under the new version.
+          if (isRestampDue) sectionsSinceFlush = Math.max(sectionsSinceFlush, 1);
           continue;
         }
 

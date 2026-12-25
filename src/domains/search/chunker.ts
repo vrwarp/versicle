@@ -38,6 +38,9 @@ function charsPerTokenOf(text: string): number {
   return text.length / tokens;
 }
 
+/** Window size the index is cut at. */
+const TARGET_TOKENS = 320;
+
 /** The rate every row without persisted chunk offsets was cut at. */
 export const LEGACY_CHARS_PER_TOKEN = CHARS_PER_TOKEN;
 
@@ -165,6 +168,20 @@ export function sectionHasEmbeddableText(text: string): boolean {
 }
 
 /**
+ * Was a section's row of `rowCount` vectors cut at the single legacy rate, in
+ * windows too long for its CJK text? The count settles it: once the section is
+ * embedded again it equals the chunker's, so no row is judged outdated twice.
+ */
+export function hasOversizedWindows(section: { href: string; title: string; text: string }, rowCount: number): boolean {
+  const { text } = section;
+  // Enough windows even for text that is all CJK: the common case, without a scan.
+  if (rowCount * TARGET_TOKENS * CJK_CHARS_PER_TOKEN >= text.length) return false;
+  const rate = charsPerTokenOf(text);
+  if (rate === CHARS_PER_TOKEN || rowCount * Math.floor(TARGET_TOKENS * rate) >= text.length) return false;
+  return chunkSection(section).chunks.length !== rowCount;
+}
+
+/**
  * Chunk a section into sentence-snapped, ~targetTokens windows with ~overlapPct
  * overlap. Each chunk's `text` is exactly `text.slice(charStart, charEnd)`, so
  * the offsets round-trip the source. Empty/whitespace-only text yields no
@@ -174,7 +191,7 @@ export function chunkSection(
   section: { href: string; title: string; text: string },
   options: ChunkSectionOptions = {},
 ): { chunks: SectionChunk[] } {
-  const { targetTokens = 320, overlapPct = 0.15, locale = 'en' } = options;
+  const { targetTokens = TARGET_TOKENS, overlapPct = 0.15, locale = 'en' } = options;
   const text = section.text;
   if (!sectionHasEmbeddableText(text)) return { chunks: [] };
 

@@ -6,7 +6,7 @@
  * MATCHING stamp proves the guard is the cause (the query embed still fires).
  */
 import { describe, it, expect, vi } from 'vitest';
-import { semanticRank, type SemanticRankArgs } from './semanticRank';
+import { rederiveChunks, semanticRank, type SemanticRankArgs } from './semanticRank';
 import { CURRENT_QUANT, type EmbeddedRowView } from './embeddingPort';
 import type { SearchEngineProtocol, SearchTextSource } from './protocol';
 import { QueryEmbeddingCache } from './queryEmbeddingCache';
@@ -170,6 +170,15 @@ describe('regression: Chinese rows without persisted offsets', () => {
     } as unknown as SearchTextSource;
 
     expect(await semanticRank(args)).toHaveLength(1);
+  });
+});
+
+describe('regression: Chinese rows shared by another device', () => {
+  it('align with the windows of today though they carry no offsets', () => {
+    const section = { href: 's0', title: 's0', text: '他沿着河边慢慢地走回村子里去。'.repeat(200) };
+    const { chunks } = chunker.chunkSection(section);
+    expect(rederiveChunks(section, chunks.length)).toEqual(chunks);
+    expect(rederiveChunks(section, chunks.length + 50)).toBeNull();
   });
 });
 

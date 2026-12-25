@@ -40,6 +40,8 @@ import {
 import { makeArtifactConsentGate } from '@app/google/artifactConsult';
 import { peekSyncOrchestrator } from '@app/sync/createSync';
 import { embeddingsRepo } from '@data/repos/embeddings';
+import { searchTextRepo } from '@data/repos/searchText';
+import { hasOversizedWindows } from '@domains/search/chunker';
 import { bookContent } from '@data/repos/bookContent';
 import { useGenAIStore } from '@store/useGenAIStore';
 import { usePreferencesStore } from '@store/usePreferencesStore';
@@ -205,7 +207,17 @@ export const artifactPublisherTask: BootTask = {
         selfId: getDeviceId(),
         now: () => Date.now(),
         listBooks: () => Object.keys(useBookStore.getState().books),
-        getRow: (bookId) => embeddingsRepo.get(bookId),
+        getRow: async (bookId) => {
+          const row = await embeddingsRepo.get(bookId);
+          const corpus = row && (await searchTextRepo.get(bookId));
+          // A shared copy is never overwritten, so wait until the oversized
+          // Chinese windows of an older build have been embedded again.
+          const isOutdated = corpus?.sections.some((source) => {
+            const section = row?.sections.find((s) => s.href === source.href);
+            return section && hasOversizedWindows(source, section.scales.length);
+          });
+          return isOutdated ? undefined : row;
+        },
         getContentHash: async (bookId) => {
           const manifest = await bookContent.getManifest(bookId);
           return manifest?.contentHash;

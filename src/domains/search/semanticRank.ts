@@ -34,7 +34,7 @@
  */
 import type { DetailedSearchResult } from '~types/search';
 import { getExcerpt } from '@lib/search-engine';
-import { chunkSection, LEGACY_CHARS_PER_TOKEN, segmentSentences, type Sentence } from './chunker';
+import { chunkSection, LEGACY_CHARS_PER_TOKEN, segmentSentences, type SectionChunk, type Sentence } from './chunker';
 import { scoreSentences } from './sentenceScores';
 import type { SearchEngineProtocol, SearchTextSource } from './protocol';
 import type { QueryEmbeddingCache } from './queryEmbeddingCache';
@@ -56,6 +56,20 @@ const QUERY_PROFILE = 'query' as const;
 function matchStartInExcerpt(charOffset: number): number {
   const start = Math.max(0, charOffset - 40);
   return (start > 0 ? 3 : 0) + (charOffset - start);
+}
+
+/**
+ * The offsets of a section's `rowCount` vectors when the row carries none: it
+ * predates them (one rate for every script), or came from another device,
+ * whose shared copy leaves them out. Null when neither cut has that many
+ * windows, so the text is not the one that was embedded.
+ */
+export function rederiveChunks(section: { href: string; title: string; text: string }, rowCount: number): SectionChunk[] | null {
+  for (const options of [{ charsPerToken: LEGACY_CHARS_PER_TOKEN }, {}]) {
+    const { chunks } = chunkSection(section, options);
+    if (chunks.length === rowCount) return chunks;
+  }
+  return null;
 }
 
 export interface SemanticRankArgs {
@@ -175,15 +189,10 @@ export async function semanticRank(args: SemanticRankArgs): Promise<DetailedSear
       continue;
     }
 
-    // Older rows (no persisted offsets): re-run the deterministic chunker with
-    // the rate the indexer cut those rows at (it had one rate for every script)
-    // so row r ↔ chunk r aligns. If the text changed since indexing (re-chunk count !=
-    // row count) this section degrades to regex-only.
-    const { chunks } = chunkSection(
-      { href: section.href, title: source.title, text: source.text },
-      { charsPerToken: LEGACY_CHARS_PER_TOKEN },
-    );
-    if (chunks.length !== rowCount) continue;
+    // No persisted offsets: re-run the deterministic chunker so row r ↔ chunk r
+    // aligns. If the text changed since indexing, the section degrades to regex-only.
+    const chunks = rederiveChunks({ href: section.href, title: source.title, text: source.text }, rowCount);
+    if (!chunks) continue;
     resolved.push({
       section,
       source,

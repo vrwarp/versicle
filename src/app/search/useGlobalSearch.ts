@@ -5,7 +5,6 @@ import { useGenAIStore } from '@store/useGenAIStore';
 import { getEmbeddingClient } from '@domains/google';
 import {
   createWorkerSearchEngineFactory,
-  chunkSection,
   sectionHasEmbeddableText,
   QueryEmbeddingCache,
   segmentSentences,
@@ -17,7 +16,7 @@ import { embeddingsRepo } from '@data/repos/embeddings';
 import { searchTextRepo } from '@data/repos/searchText';
 import { getExcerpt, SearchEngine } from '@lib/search-engine';
 import type { DetailedSearchResult } from '~types/search';
-import { LEGACY_CHARS_PER_TOKEN } from '@domains/search/chunker';
+import { rederiveChunks } from '@domains/search/semanticRank';
 import { normalizeQueryKey } from '@domains/search/queryEmbeddingCache';
 import { scoreSentences } from '@domains/search/sentenceScores';
 import type { EmbeddedRowView } from '@domains/search/embeddingPort';
@@ -699,12 +698,8 @@ async function rankBook(args: {
         },
       });
     } else {
-      // Rows without persisted offsets were cut at one rate for every script.
-      const { chunks } = chunkSection(
-        { href: section.href, title: source.title, text: source.text },
-        { charsPerToken: LEGACY_CHARS_PER_TOKEN },
-      );
-      if (chunks.length !== rowCount) continue;
+      const chunks = rederiveChunks({ href: section.href, title: source.title, text: source.text }, rowCount);
+      if (!chunks) continue;
       resolved.push({
         section,
         title: source.title,
