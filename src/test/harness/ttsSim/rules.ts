@@ -17,7 +17,7 @@ export interface Rule {
     readonly broken: (rig: TtsRig) => string | null;
 }
 
-export const RULES: readonly Rule[] = [
+const RULES: readonly Rule[] = [
     {
         name: 'silent when not playing',
         graceMs: 100,

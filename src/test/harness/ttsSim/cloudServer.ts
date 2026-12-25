@@ -39,7 +39,7 @@ interface CloudRequest {
     outcome: 'waiting' | 'answered' | 'failed' | 'aborted';
 }
 
-export class SimCloudServer {
+class SimCloudServer {
     /** Every synthesis request that left the device: each one costs money. */
     readonly requests: CloudRequest[] = [];
     latencyMs = 200;

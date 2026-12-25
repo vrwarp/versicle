@@ -11,7 +11,7 @@ import { FakeEngineContext } from '@lib/tts/engine/FakeEngineContext';
 import type { BookMetadata, PlaybackSessionRow, Progress, TTSSettingsData } from '@lib/tts/engine/EngineContext';
 import type { SimTimeline } from './timeline';
 
-export interface SimSection {
+interface SimSection {
     readonly id: string;
     readonly title?: string;
     readonly sentences: readonly string[];
