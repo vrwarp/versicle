@@ -44,6 +44,16 @@ export const RegexPatterns = {
     // careful not to match "(He said hello)"
     CITATION_AUTHOR_YEAR: /\([A-Z][a-zA-Z\s]+,?\s+\d{4}(?::\d+)?\)/,
 
+    // Chinese author-year citations: （鲁迅，1921） (李泽厚、刘纲纪, 1984：23) （张三等，2019；李四，2020）
+    // （Smith，2020）. Groups are not captured; CITED_CHINESE_NAME decides whether each Han name is one,
+    // since （绍兴，1881） and （商务印书馆，1980） have the same shape.
+    CITATION_AUTHOR_YEAR_CHINESE: /[（(]\s*(?:见|見|参见|參見)?(?:[\u3400-\u9fff]{2,4}(?:[、与與和及][\u3400-\u9fff]{2,4})*|[A-Z][a-zA-Z.&\s]+)(?:\s?等)?\s*[，,\s]\s*(?:1[5-9]|20)\d\d[a-z]?(?:\s*[：:]\s*\d+(?:[-－–—~～]\d+)?)?(?:\s*[；;]\s*[\u3400-\u9fff]{2,4}(?:\s?等)?\s*[，,\s]\s*(?:1[5-9]|20)\d\d[a-z]?)*\s*[）)]/,
+
+    // A personal name: a common surname plus one or two characters...
+    CITED_CHINESE_NAME: /^[赵趙钱錢孙孫李周吴吳郑鄭王冯馮陈陳褚卫衛蒋蔣沈韩韓杨楊朱秦尤许許何吕呂施张張孔曹严嚴华華魏陶姜戚谢謝邹鄒窦竇苏蘇潘葛范彭郎鲁魯韦韋马馬苗方俞任袁柳史唐费費薛雷贺賀倪汤湯罗羅郝邬安常乐樂于傅齐齊康伍余顾顧孟黄黃穆萧蕭肖尹姚邵汪毛狄戴宋庞龐熊纪紀舒屈项項祝董梁杜阮季贾賈江郭梅林钟鍾徐邱骆駱高夏蔡田樊胡凌霍万萬柯卢盧莫房解丁邓鄧洪左石崔龚龔程邢裴陆陸翁段侯武刘劉龙龍叶葉白蒲乔喬闻聞翟谭譚温溫庄莊晏瞿阎閻习易廖耿文欧歐聂聶曾关關游权權丘老巴][\u3400-\u9fff]{1,2}$/,
+    // ...that is not a place, an era, a season or a publisher.
+    NOT_A_CHINESE_NAME: /(?:[州县縣市省城镇鎮村年间間代朝版刊社印馆館报報局月日初末春夏秋冬]$|^(?:武[汉漢昌]|成都|江[西苏蘇南]|安[徽庆慶阳陽]|黄[山河石海]|黃[山河石海]|石家|马来|馬來|高雄|华[北东東南中盛]|華[北東南中盛]|康熙|乐山|樂山|温哥|溫哥|文革|白[宫宮]|巴[黎西]|李庄|李莊|万[历隆]|萬[曆隆]|秦皇|林肯$|常[熟德]|余姚|齐齐|齊齊|方志|高[考等中]|文[学化献獻]|史[学料]|解放|关[东中]|關[東中]))/,
+
     // Visual separators like ***, ---, ___
     SEPARATOR: /^\s*[-*_]{3,}\s*$/,
 

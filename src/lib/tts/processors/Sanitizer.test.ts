@@ -163,3 +163,25 @@ describe('regression: circled and superscript note numbers in Chinese text', () 
     }
   });
 });
+
+describe('regression: Chinese author-year citations', () => {
+  it.each([
+    ['这是事实（鲁迅，1921）。', '这是事实。'],
+    ['這是事實。（魯迅，1921）。', '這是事實。'],
+    ['美学研究（李泽厚、刘纲纪，1984：23-25）认为如此。', '美学研究认为如此。'],
+    ['结果一致(张三等, 2019；李四, 2020a)。', '结果一致。'],
+    ['据研究（Smith，2020），结果一致。', '据研究，结果一致。'],
+    ['（参见钱穆 1994）', ''],
+  ])('%s', (input, expected) => {
+    expect(Sanitizer.sanitize(input)).toBe(expected);
+  });
+
+  it('keeps places, publishers, eras and plain dates', () => {
+    for (const text of [
+      '他出生（绍兴，1881）后', '出版（商务印书馆，1980）了', '会议（武汉，1938）上', '（康熙，1700）', '（1921年）', '（杭州，2016）峰会',
+      '（李白，字太白）', '（公元1921年）', '系统（Windows 2000）很旧',
+    ]) {
+      expect(Sanitizer.sanitize(text)).toBe(text);
+    }
+  });
+});

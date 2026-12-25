@@ -12,6 +12,7 @@ export class Sanitizer {
     private static readonly RE_SPACE_BEFORE_PUNCTUATION = /\s+([.,!?;:])/g;
     private static readonly RE_CITATION_NUMERIC_CHINESE_GLOBAL = new RegExp(RegexPatterns.CITATION_NUMERIC_CHINESE, 'g');
     private static readonly RE_NOTE_GLYPH_CHINESE_GLOBAL = new RegExp(RegexPatterns.NOTE_GLYPH_CHINESE, 'g');
+    private static readonly RE_CITATION_AUTHOR_YEAR_CHINESE_GLOBAL = new RegExp(RegexPatterns.CITATION_AUTHOR_YEAR_CHINESE, 'g');
 
     /**
      * Stands where a Chinese citation was cut out until {@link closeRemovals} has
@@ -96,6 +97,18 @@ export class Sanitizer {
         // OPTIMIZATION: Only check for author-year citations if parenthesis is present.
         if (processed.includes('(')) {
             processed = processed.replace(Sanitizer.RE_CITATION_AUTHOR_YEAR_GLOBAL, '');
+        }
+
+        if (isChineseText) {
+            processed = processed.replace(Sanitizer.RE_CITATION_AUTHOR_YEAR_CHINESE_GLOBAL, (match) => {
+                // Without a comma a Latin word before a year is as likely a product: （Windows 2000）.
+                if (/^[（(]\s*[A-Z][^，,]*$/.test(match)) return match;
+                const names = match.replace(/^[（(]\s*(?:见|見|参见|參見)?/, '').match(/[\u3400-\u9fff]{2,4}/g) ?? [];
+                const authors = names.join('、').replace(/等(?=、|$)/g, '').split(/[、与與和及]/).filter(Boolean);
+                const areNames = authors.every((name) =>
+                    RegexPatterns.CITED_CHINESE_NAME.test(name) && !RegexPatterns.NOT_A_CHINESE_NAME.test(name));
+                return areNames ? Sanitizer.REMOVED : match;
+            });
         }
 
         if (processed.includes(Sanitizer.REMOVED)) {
