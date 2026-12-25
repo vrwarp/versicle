@@ -182,8 +182,8 @@ export function resolveDescriptor(providerId: string, platform: Platform = curre
 
 /**
  * Descriptor lookup for a LIVE provider instance (capability guards). Both device
- * provider instances report `id === 'local'`, so the alias resolves per platform —
- * harmless for guards because the device pair's capabilities are identical.
+ * provider instances report `id === 'local'`, so the alias resolves per platform
+ * and each platform's own device capabilities apply.
  */
 function descriptorForInstance(provider: ITTSProvider): ProviderDescriptor | undefined {
     if (provider.id === 'local') return deviceDescriptor(currentPlatform());
