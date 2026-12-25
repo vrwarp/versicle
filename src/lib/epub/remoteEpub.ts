@@ -86,9 +86,9 @@ const LOCAL_EXTRA_SLACK = 512;
 
 /** One file of a ZIP, as its central directory records it. */
 export interface ZipEntry {
-  /** Entry name with `/` separators. */
+  /** Entry name with `/` separators, in whichever encoding the archive has it. */
   name: string;
-  /** Entry name as stored: some archivers write `\\`. */
+  /** Entry name as other readers see it: some archivers write `\\`, or an encoding other than UTF-8. */
   storedName: string;
   /** General-purpose flags: bit 0 encrypted, bit 3 sizes follow the data, bit 11 UTF-8 name. */
   flags: number;
@@ -188,11 +188,22 @@ function parseEocd(tail: ArrayBuffer): EndOfCentralDirectory {
   return { cdOffset, cdSize, entryCount, position };
 }
 
+/** The UTF-8 name an archiver adds (Info-ZIP extra field 0x7075) beside one in the encoding of its system. */
+function unicodeNameIn(extra: Uint8Array): Uint8Array | undefined {
+  for (let at = 0; at + 4 <= extra.length; ) {
+    const size = extra[at + 2] | (extra[at + 3] << 8);
+    if (extra[at] === 0x75 && extra[at + 1] === 0x70 && size > 5) return extra.subarray(at + 9, at + 4 + size);
+    at += 4 + size;
+  }
+  return undefined;
+}
+
 /** Parse the central directory bytes. `prefix` is added to every stored offset. */
-function parseCentralDirectory(cd: ArrayBuffer, entryCount: number, prefix: number): ZipEntry[] {
+async function parseCentralDirectory(cd: ArrayBuffer, entryCount: number, prefix: number): Promise<ZipEntry[]> {
   const view = dv(cd);
   const decoder = new TextDecoder();
   const entries: ZipEntry[] = [];
+  const names: Uint8Array[] = [];
   let offset = 0;
   for (let n = 0; n < entryCount; n++) {
     if (offset + 46 > cd.byteLength || view.getUint32(offset, true) !== SIG_CENTRAL) {
@@ -201,7 +212,10 @@ function parseCentralDirectory(cd: ArrayBuffer, entryCount: number, prefix: numb
     const nameLen = view.getUint16(offset + 28, true);
     const extraLen = view.getUint16(offset + 30, true);
     const commentLen = view.getUint16(offset + 32, true);
-    const storedName = decoder.decode(new Uint8Array(cd, offset + 46, nameLen));
+    const extra = new Uint8Array(cd, offset + 46 + nameLen, Math.min(extraLen, cd.byteLength - offset - 46 - nameLen));
+    const name = unicodeNameIn(extra) ?? new Uint8Array(cd, offset + 46, nameLen);
+    const storedName = decoder.decode(name);
+    names.push(name);
     entries.push({
       name: storedName.replace(/\\/g, '/'),
       storedName,
@@ -215,6 +229,11 @@ function parseCentralDirectory(cd: ArrayBuffer, entryCount: number, prefix: numb
       localHeaderOffset: view.getUint32(offset + 42, true) + prefix,
     });
     offset += 46 + nameLen + extraLen + commentLen;
+  }
+  if (entries.some(({ name }) => name.includes('\uFFFD'))) {
+    const { decodeEntryNames } = await import('./structure/textEncoding');
+    // Decoded before separators are replaced: a byte of a Big5 character may equal a backslash.
+    decodeEntryNames(names).forEach((name, i) => (entries[i].name = name.replace(/\\/g, '/')));
   }
   return entries;
 }
@@ -236,9 +255,9 @@ export async function readZipDirectory(port: RangeReader): Promise<ZipDirectory>
   const adjacent = tailStart + position - cdSize;
   const shifted =
     adjacent > cdOffset && (recorded.byteLength < 4 || dv(recorded).getUint32(0, true) !== SIG_CENTRAL);
-  if (!shifted) return { entries: parseCentralDirectory(recorded, entryCount, 0), prefix: 0 };
+  if (!shifted) return { entries: await parseCentralDirectory(recorded, entryCount, 0), prefix: 0 };
   const prefix = adjacent - cdOffset;
-  return { entries: parseCentralDirectory(await read(adjacent), entryCount, prefix), prefix };
+  return { entries: await parseCentralDirectory(await read(adjacent), entryCount, prefix), prefix };
 }
 
 /** Read + inflate one entry through the range port. */
@@ -290,6 +309,7 @@ async function openRemoteEpub(port: RangeReader): Promise<RemoteEpub> {
   const byName = new Map(entries.map((entry) => [entry.name, entry]));
   const { CONTAINER_PATH, locatePackage } = await import('./structure/packageModel');
   const { entryFinder } = await import('./structure/paths');
+  const { decodeText } = await import('./structure/textEncoding');
   const find = entryFinder([...byName.keys()]);
 
   const readBytes = async (zipPath: string): Promise<ArrayBuffer | undefined> => {
@@ -298,7 +318,7 @@ async function openRemoteEpub(port: RangeReader): Promise<RemoteEpub> {
   };
   const readText = async (zipPath: string): Promise<string | undefined> => {
     const bytes = await readBytes(zipPath);
-    return bytes && new TextDecoder().decode(bytes);
+    return bytes && decodeText(new Uint8Array(bytes)).replace(/^\uFEFF/, '');
   };
 
   const location = await locatePackage([...byName.keys()], readText);
