@@ -37,7 +37,11 @@ export const DriveBookCard: React.FC<DriveShelfItemProps> = React.memo(({
   onOpenPreview,
 }) => {
   const [ref, inView] = useInView<HTMLDivElement>();
-  const preview = useDrivePreview(file.id, { enabled: inView, priority: 'viewport' });
+  const preview = useDrivePreview(file.id, {
+    md5Checksum: file.md5Checksum,
+    enabled: inView,
+    priority: 'viewport',
+  });
   const title = preview.title || file.name;
 
   const handleKeyDown = (e: React.KeyboardEvent) => {

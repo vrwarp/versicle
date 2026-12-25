@@ -258,6 +258,21 @@ describe('GoogleAuthClient contract', () => {
     });
   });
 
+  it('tells onConnect listeners about each successful sign-in until they unsubscribe', async () => {
+    const { client, login } = makeClient();
+    const listener = vi.fn();
+    const unsubscribe = client.onConnect(listener);
+    login.mockRejectedValueOnce(new Error('Popup closed'));
+    await expect(client.connect('drive')).rejects.toThrow('Popup closed');
+    expect(listener).not.toHaveBeenCalled();
+
+    await client.connect('drive');
+    expect(listener).toHaveBeenCalledExactlyOnceWith('drive');
+    unsubscribe();
+    await client.connect('drive');
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it('hasCredential reflects cache validity', async () => {
     const { client, advance } = makeClient();
     expect(client.hasCredential('drive')).toBe(false);

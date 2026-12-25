@@ -60,6 +60,7 @@ function scopesSuperset(have: readonly string[], need: readonly string[]): boole
 
 export class GoogleAuthClient {
   private readonly credentials = new Map<GoogleServiceId, GoogleCredential>();
+  private readonly connectListeners = new Set<(serviceId: GoogleServiceId) => void>();
   private readonly social: Pick<typeof SocialLogin, 'login' | 'logout'>;
   private readonly now: () => number;
 
@@ -101,7 +102,20 @@ export class GoogleAuthClient {
     };
     this.credentials.set(serviceId, credential);
     this.opts.hooks?.onConnected?.(serviceId);
+    for (const listener of [...this.connectListeners]) listener(serviceId);
     return credential;
+  }
+
+  /**
+   * Be told whenever a sign-in succeeds, whichever surface asked for it — how a
+   * view that was turned away with GoogleAuthRequiredError learns that trying
+   * again is worthwhile. Returns the unsubscribe function.
+   */
+  onConnect(listener: (serviceId: GoogleServiceId) => void): () => void {
+    this.connectListeners.add(listener);
+    return () => {
+      this.connectListeners.delete(listener);
+    };
   }
 
   /**
