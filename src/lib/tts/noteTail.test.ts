@@ -656,3 +656,19 @@ describe('regression: Chinese sources without a book title in brackets', () => {
         expect(closing('她合上了書，再也沒有翻開那一頁。')).toBe(false);
     });
 });
+
+describe('regression: a Chinese link back to the text is no new part', () => {
+    const zh = Array.from({ length: 4 }, (_, i) => `他沿着河岸慢慢地走，想起了第${i + 1}次来这里的情形。`);
+    const rows = (last: string) => [
+        ...zh, ['这一点早有论述。', [ref(1)]], ['另一点也是。', [ref(2)]],
+        ['见《史记》卷七。', [head(1)]], ['见《汉书》卷一。', [head(2)]], last,
+    ] satisfies Array<string | [string, Mark[]]>;
+
+    it.each(['返回正文', '↑ 返回', '【返回目錄】', '点击返回顶部'])('%s', (last) => {
+        expect(locate(rows(last))?.start).toBe(6);
+    });
+
+    it('any other closing line stays', () => {
+        expect(locate(rows('返回故乡的路很长'))).toBeNull();
+    });
+});

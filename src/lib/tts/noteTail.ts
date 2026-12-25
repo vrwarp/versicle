@@ -473,7 +473,7 @@ function entryGaps(heads: ReadonlyArray<NoteHead>, first: NoteHead, last: NoteHe
 }
 
 /** "Back to text", "← Return", "***": nothing that is read as text. */
-const RETURN_LINK_RE = /^[^\p{L}\p{N}]*(?:(?:return|back)(?: to [\p{L}\p{N} ]{1,40})?)?[^\p{L}\p{N}]*$/iu;
+const RETURN_LINK_RE = /^[^\p{L}\p{N}]*(?:(?:return|back)(?: to [\p{L}\p{N} ]{1,40})?|(?:点击|點擊)?返回(?:正文|原文|本章|章首|文中|目[录錄]|[页頁]首|[顶頂]部|上文)?)?[^\p{L}\p{N}]*$/iu;
 
 const BRIEF_NOTE_RE = /^\W*(?:ibid|cf|see)\b/i;
 
