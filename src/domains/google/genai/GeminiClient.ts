@@ -133,12 +133,23 @@ export type GenAIQuotaGovernor = Pick<QuotaGovernor, 'commit' | 'recordCooldown'
  * A coarse up-front token estimate so the rate limiter can reserve quota
  * before the request goes out; the actual cost is reconciled afterward from
  * the response's usage report. Uses the usual ~4-characters-per-token
- * heuristic over the serialized prompt.
+ * heuristic over the serialized prompt, except for CJK text, where one
+ * character costs about one token: a quarter of that would let a run of
+ * Chinese prompts past the tokens-per-minute limit.
  */
 function estTokens(prompt: GenAIPrompt): number {
   const text = typeof prompt === 'string' ? prompt : JSON.stringify(prompt.contents);
-  return Math.ceil(text.length / 4);
+  let cjk = 0;
+  let cjkUnits = 0;
+  for (const [char] of text.matchAll(CJK_CHARACTER)) {
+    cjk++;
+    cjkUnits += char.length;
+  }
+  return Math.ceil(cjk + (text.length - cjkUnits) / 4);
 }
+
+/** Ideographs and kana, and the CJK and fullwidth punctuation (U+3000 block, U+FF00 block) set among them. */
+const CJK_CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff01-\uff60]/gu;
 
 /** Default cooldown when a 429 carries no usable `Retry-After` header or RetryInfo. */
 const DEFAULT_COOLDOWN_MS = 30_000;

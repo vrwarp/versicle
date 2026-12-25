@@ -706,3 +706,33 @@ describe('regression: an overloaded or timed-out model rotates instead of ending
     expect(logs.filter((l) => l.type === 'error')).toHaveLength(1);
   });
 });
+
+describe('regression: the token estimate of a Chinese prompt', () => {
+  /** The estimate the client reserves with the network layer for `prompt`. */
+  async function estimateOf(prompt: string): Promise<number | undefined> {
+    let estimate: number | undefined;
+    const egress: EgressFn = async (_id, _url, _init, options) => {
+      estimate = options?.estTokens;
+      return geminiResponse('ok');
+    };
+    const client = new GeminiClient({
+      getConfig: () => ({ apiKey: 'fake-key', model: 'm', rotationEnabled: false }),
+      egress,
+    });
+    await client.generateText(prompt);
+    return estimate;
+  }
+
+  it('counts a Chinese character as a token instead of a quarter of one', async () => {
+    expect(await estimateOf('當探險隊踏入這片荒蕪的土地時，'.repeat(100))).toBe(1500);
+  });
+
+  it('counts a character outside the BMP once', async () => {
+    expect(await estimateOf('𠮷'.repeat(100))).toBe(100);
+  });
+
+  it('keeps four characters per token for the Latin part of a mixed prompt', async () => {
+    expect(await estimateOf('a'.repeat(400))).toBe(100);
+    expect(await estimateOf(`${'a'.repeat(400)}${'三'.repeat(10)}`)).toBe(110);
+  });
+});
