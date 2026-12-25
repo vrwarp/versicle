@@ -614,6 +614,28 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: an unchanged state is not broadcast again', () => {
+        it('publishes once per auto-advanced sentence, not again when its audio starts', async () => {
+            const { svc, backend } = makeEngine();
+            await svc.setQueue([{ text: 'One.', cfi: '1' }, { text: 'Two.', cfi: '2' }]);
+            await svc.play();
+            backend.fireStart();
+            await sequenced(svc, () => {});
+
+            const published: Array<{ index: number; status: string }> = [];
+            svc.subscribe((s) => { published.push({ index: s.index, status: s.status }); });
+            await new Promise((resolve) => setTimeout(resolve, 0)); // the subscribe replay
+            published.length = 0;
+
+            backend.fireEnd();
+            await vi.waitFor(() => expect(backend.played).toHaveLength(2));
+            backend.fireStart();
+            await sequenced(svc, () => {});
+
+            expect(published).toEqual([{ index: 1, status: 'playing' }]);
+        });
+    });
+
     describe('regression: each sentence takes one lexicon pass', () => {
         it('reuses the pass made for the preload when that sentence plays', async () => {
             const applyLexicon = vi.spyOn(lexiconApplier, 'applyLexicon');

@@ -91,6 +91,8 @@ export class PlaybackController implements TtsEngine {
     private seq = 0;
     /** The queueId carried by the previously PUBLISHED snapshot (broadcast diet). */
     private lastPublishedQueueId: string | null = null;
+    /** The previously PUBLISHED snapshot (drops identical republishes). */
+    private lastPublished: PlaybackSnapshot | null = null;
     /** The queueId last handed to the session store (persistence dedupe). */
     private lastPersistedQueueId: string | null = null;
     /** The assembled lexicon handle: null → refetch on next sentence. */
@@ -1170,7 +1172,10 @@ export class PlaybackController implements TtsEngine {
      * {@link PlaybackSnapshot} with a monotonic `seq`. The queue itself is
      * attached only when its content identity (`queueId`) changed since the
      * last publish (the broadcast diet); consumers keep their cached array
-     * otherwise.
+     * otherwise. A publish that repeats the previous one is dropped: the
+     * provider's `start` re-enters 'playing' for every auto-advanced sentence,
+     * and each publish costs a structured clone, a cross-thread round trip and
+     * a store write. Errors and download progress are events, never dropped.
      */
     private publishSnapshot(opts: {
         activeCfi?: string | null;
@@ -1179,6 +1184,21 @@ export class PlaybackController implements TtsEngine {
     } = {}) {
         const queueId = this.stateManager.queueId;
         const includeQueue = queueId !== this.lastPublishedQueueId;
+        const index = this.stateManager.currentIndex;
+        const sectionIndex = this.stateManager.currentSectionIndex;
+        const activeCfi = opts.activeCfi !== undefined
+            ? opts.activeCfi
+            : (this.stateManager.getCurrentItem()?.cfi || null);
+
+        const last = this.lastPublished;
+        if (last && !includeQueue
+            && !opts.error && !opts.download && !last.error && !last.download
+            && last.status === this.status
+            && last.index === index
+            && last.sectionIndex === sectionIndex
+            && last.activeCfi === activeCfi) {
+            return;
+        }
         this.lastPublishedQueueId = queueId;
 
         const snapshot: PlaybackSnapshot = {
@@ -1186,14 +1206,13 @@ export class PlaybackController implements TtsEngine {
             status: this.status,
             queueId,
             ...(includeQueue ? { queue: this.stateManager.queue } : {}),
-            index: this.stateManager.currentIndex,
-            sectionIndex: this.stateManager.currentSectionIndex,
-            activeCfi: opts.activeCfi !== undefined
-                ? opts.activeCfi
-                : (this.stateManager.getCurrentItem()?.cfi || null),
+            index,
+            sectionIndex,
+            activeCfi,
             error: opts.error ?? null,
             download: opts.download ?? null,
         };
+        this.lastPublished = snapshot;
         this.listeners.forEach(l => l(snapshot));
     }
 
