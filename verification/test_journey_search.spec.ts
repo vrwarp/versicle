@@ -92,7 +92,14 @@ test("search journey", async ({ page }) => {
   await page
     .waitForFunction(() => (window.__versicleTest?.reader?.highlightCount("search") ?? 0) > 0, null, { timeout: 5000 })
     .catch(() => {});
-  await page.getByTestId("reader-back-button").dispatchEvent("click");
+  // On a phone the panel closes itself so that it does not cover the match;
+  // there the same button would leave the book.
+  const sidebar = page.getByTestId("reader-search-sidebar");
+  if ((page.viewportSize()?.width ?? 0) >= 768) {
+    await page.getByTestId("reader-back-button").dispatchEvent("click");
+  }
+  await expect(sidebar).toBeHidden();
+  await expect(page).toHaveURL(/\/read\//);
 
   await captureScreenshot(page, "search_after_nav");
 
