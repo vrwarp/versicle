@@ -71,9 +71,6 @@ const TOP_K = 100;
 /** Books whose rows are read+ranked at once (bounds resident corpora/vectors). */
 const BOOK_CONCURRENCY = 4;
 
-/** Resume-journal rows read at once for the indexing badges (a few hundred bytes each). */
-const JOB_CONCURRENCY = 16;
-
 /** The slice of the embedding client the whole-library query consumes. */
 interface QueryEmbeddingClientPort {
   embed(
@@ -90,7 +87,7 @@ interface QueryEmbeddingClientPort {
 interface GlobalSearchDeps {
   embeddingsRepo: {
     get(bookId: string): Promise<EmbeddedRowView | undefined>;
-    getJob(bookId: string): Promise<CacheEmbedJobsRow | undefined>;
+    getAllJobs(): Promise<CacheEmbedJobsRow[]>;
   };
   searchTextRepo: { get(bookId: string): Promise<CacheSearchTextRow | undefined> };
   queryEmbeddingsRepo: { get(key: string): Promise<unknown> };
@@ -286,9 +283,10 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
       // row of every book in the library just to render a badge is what this
       // avoids.
       const unstamped: number[] = [];
-      await forEachWithConcurrency(sortedBooks, JOB_CONCURRENCY, async (book, index) => {
-        if (!active) return;
-        const job = await embeddings.getJob(book.id);
+      const jobs = new Map((await embeddings.getAllJobs()).map((job) => [job.bookId, job]));
+      if (!active) return;
+      sortedBooks.forEach((book, index) => {
+        const job = jobs.get(book.id);
         if (job && typeof job.embeddableSections === 'number') {
           setBadge(index, badgeFor(job.sections.length, job.embeddableSections));
         } else {

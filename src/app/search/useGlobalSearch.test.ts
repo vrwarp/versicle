@@ -113,7 +113,7 @@ function makeDeps(opts: HarnessOptions = {}) {
   }));
 
   const embeddingsGet = vi.fn(async (bookId: string) => embeddings.get(bookId));
-  const embeddingsGetJob = vi.fn(async (bookId: string) => jobs.get(bookId));
+  const embeddingsGetAllJobs = vi.fn(async () => [...jobs.values()]);
   const searchTextGet = vi.fn(async (bookId: string) => corpora.get(bookId));
   const embed = vi.fn(async () => ({ vectors: [new Float32Array([1, 0, 0, 0])] }));
   const getExcerpt = vi.fn((text: string, charOffset: number) => text.slice(charOffset, charOffset + 40));
@@ -136,7 +136,7 @@ function makeDeps(opts: HarnessOptions = {}) {
   };
 
   const deps = {
-    embeddingsRepo: { get: embeddingsGet, getJob: embeddingsGetJob },
+    embeddingsRepo: { get: embeddingsGet, getAllJobs: embeddingsGetAllJobs },
     searchTextRepo: { get: searchTextGet },
     queryEmbeddingsRepo: { get: vi.fn(async () => undefined) },
     getEmbeddingClient: () => ({ embed }),
@@ -148,7 +148,7 @@ function makeDeps(opts: HarnessOptions = {}) {
 
   return {
     deps,
-    spies: { embeddingsGet, embeddingsGetJob, searchTextGet, embed, rankInt8, getExcerpt, segmentSentences, createSearchEngine, dispose },
+    spies: { embeddingsGet, embeddingsGetAllJobs, searchTextGet, embed, rankInt8, getExcerpt, segmentSentences, createSearchEngine, dispose },
   };
 }
 
@@ -501,7 +501,7 @@ describe('useGlobalSearch', () => {
       });
       expect(spies.searchTextGet).not.toHaveBeenCalled();
       expect(spies.embeddingsGet).not.toHaveBeenCalled();
-      expect(spies.embeddingsGetJob).toHaveBeenCalledTimes(2);
+      expect(spies.embeddingsGetAllJobs).toHaveBeenCalledTimes(1);
     });
 
     it('falls back to the full rows for a book whose job row lacks the stamp', async () => {
@@ -543,21 +543,15 @@ describe('useGlobalSearch', () => {
       expect(spies.searchTextGet).not.toHaveBeenCalled();
     });
 
-    it('reads the job rows of several books at once', async () => {
+    it('reads the job rows of the whole library in one request', async () => {
       seedBooks('bk-1', 'bk-2', 'bk-3');
-      const { deps, spies } = makeDeps();
-      let inFlight = 0;
-      let peak = 0;
-      spies.embeddingsGetJob.mockImplementation(async (bookId: string) => {
-        inFlight += 1;
-        peak = Math.max(peak, inFlight);
-        await Promise.resolve();
-        inFlight -= 1;
-        return jobRow(bookId, 1, 1);
+      const { deps, spies } = makeDeps({
+        jobs: new Map(['bk-1', 'bk-2', 'bk-3'].map((id) => [id, jobRow(id, 1, 1)])),
       });
       const { result } = renderHook(() => useGlobalSearch(deps));
       await waitFor(() => expect(result.current.indexingStatuses).toHaveLength(3));
-      expect(peak).toBe(3);
+      expect(result.current.indexingStatuses.map((s) => s.status)).toEqual(['indexed', 'indexed', 'indexed']);
+      expect(spies.embeddingsGetAllJobs).toHaveBeenCalledTimes(1);
     });
 
     it('defers the reload while results cover the grid, and catches up on return', async () => {
@@ -573,13 +567,13 @@ describe('useGlobalSearch', () => {
         await result.current.executeSearch('whale');
       });
       expect(result.current.status).toBe('success');
-      const reads = spies.embeddingsGetJob.mock.calls.length;
+      const reads = spies.embeddingsGetAllJobs.mock.calls.length;
 
       await act(async () => {
         seedBooks('bk-1', 'bk-2');
       });
       await waitFor(() => expect(result.current.status).toBe('success'));
-      expect(spies.embeddingsGetJob.mock.calls.length).toBe(reads);
+      expect(spies.embeddingsGetAllJobs.mock.calls.length).toBe(reads);
 
       await act(async () => {
         await result.current.executeSearch('');

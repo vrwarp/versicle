@@ -120,6 +120,8 @@ describe('embeddingsRepo', () => {
     await expect(embeddingsRepo.getJob('bk-1')).resolves.toBeUndefined();
     await embeddingsRepo.putJob(job('bk-1'));
     await expect(embeddingsRepo.getJob('bk-1')).resolves.toEqual(job('bk-1'));
+    await embeddingsRepo.putJob(job('bk-2'));
+    await expect(embeddingsRepo.getAllJobs()).resolves.toEqual([job('bk-1'), job('bk-2')]);
   });
 
   it('delete(bookId) removes both the vectors and the resumable job state', async () => {

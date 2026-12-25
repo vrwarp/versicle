@@ -208,6 +208,20 @@ class EmbeddingsRepo {
   }
 
   /**
+   * Every book's resume journal in one request, for surfaces that summarize the
+   * whole library. Job rows are small and hold no vectors.
+   */
+  async getAllJobs(): Promise<CacheEmbedJobsRow[]> {
+    try {
+      const db = await getConnection();
+      return await db.getAll('cache_embed_jobs');
+    } catch (error) {
+      handleDbError(error);
+    }
+    return [];
+  }
+
+  /**
    * Upsert the embedding row (one row per book; keyPath bookId). Persists the
    * raw `.buffer` ArrayBuffers carried on `row.sections[*].vectors/scales`.
    */
