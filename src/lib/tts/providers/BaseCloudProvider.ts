@@ -1,5 +1,6 @@
 import { egress, retryAfterMs, type DestinationId } from '@kernel/net';
 import type { QuotaGovernor } from '@kernel/quota';
+import { isPlaybackInterruption } from './types';
 import type { ITTSProvider, TTSOptions, TTSEvent, TTSVoice, SpeechSegment, Unsubscribe } from './types';
 import { AudioElementPlayer } from '../AudioElementPlayer';
 import type { AudioSink } from '../engine/AudioSink';
@@ -176,9 +177,16 @@ export abstract class BaseCloudProvider implements ITTSProvider {
     if (upstream.aborted) throw upstream.reason;
 
     // 2. Active Registry Check
-    const existingPromise = this.requestRegistry.get(cacheKey);
-    if (existingPromise) {
-      return await existingPromise;
+    // A joined request can still be unwinding from a stop() that came before
+    // this call. That abort was not meant for us, so look again and synthesize.
+    let existingPromise = this.requestRegistry.get(cacheKey);
+    while (existingPromise) {
+      try {
+        return await existingPromise;
+      } catch (e) {
+        if (upstream.aborted || !isPlaybackInterruption(e)) throw e;
+      }
+      existingPromise = this.requestRegistry.get(cacheKey);
     }
 
     // 3. Initiate Fetch (Owner)

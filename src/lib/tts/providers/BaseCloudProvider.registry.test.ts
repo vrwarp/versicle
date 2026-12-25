@@ -348,3 +348,39 @@ describe('regression: sink events while the next sentence loads are not its own'
     expect(events).toEqual([]);
   });
 });
+
+describe('regression: a play after stop() survives the aborted request it joined', () => {
+  let sink: FakeAudioSink;
+  let provider: TestProvider;
+  const options: TTSOptions = { voiceId: 'v1', speed: 1 };
+  const segment = (text = 'audio'): SpeechSegment => ({ audio: new Blob([text], { type: 'audio/mp3' }) });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mockGenerateKey.mockImplementation((text) => Promise.resolve(`key-${text}`));
+    mockGet.mockResolvedValue(undefined);
+    sink = new FakeAudioSink();
+    provider = new TestProvider(sink, spyCache);
+  });
+
+  it('synthesizes again instead of inheriting the old AbortError', async () => {
+    let abortOld!: (reason: unknown) => void;
+    provider.fetchAudioDataMock
+      .mockReturnValueOnce(new Promise((_resolve, reject) => { abortOld = reject; }))
+      .mockResolvedValue(segment());
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const preload = provider.preload('next', options);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    provider.stop();
+    const play = provider.play('next', options);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    abortOld(new DOMException('TTS playback stopped', 'AbortError'));
+
+    await expect(play).resolves.toBeUndefined();
+    await preload;
+    expect(sink.playedBlobs).toHaveLength(1);
+    expect(provider.fetchAudioDataMock).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+  });
+});
