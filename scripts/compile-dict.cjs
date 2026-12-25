@@ -251,4 +251,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parse };
+module.exports = { parse, COMPILER_VERSION };

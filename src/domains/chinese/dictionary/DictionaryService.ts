@@ -35,10 +35,12 @@
  */
 import { dictionary, type DictEntryTuple } from '@data/repos/dictionary';
 import { createLogger } from '@lib/logger';
+import { DICTIONARY_EDITION } from './edition';
 import { findCompoundWord, findCompoundWords, type CompoundHit } from './compoundLookup';
 import { formatEntry } from './formatEntry';
 import { toStandardGlyphs } from './variantGlyphs';
 import {
+  META_EDITION,
   META_ENTRY_COUNT,
   META_IMPORTED_AT,
   type DictionaryImportPort,
@@ -175,11 +177,26 @@ export class DictionaryService {
     for (const listener of this.listeners) listener({ ...next });
   }
 
+  /**
+   * Bring in the edition this build ships, behind the one in use: lookups are
+   * answered throughout, and a failure (offline) is tried again next session.
+   */
+  private async update(): Promise<void> {
+    try {
+      const total = await this.runImport(() => undefined);
+      this.setProgress({ status: 'ready', imported: total, total });
+      logger.info(`Dictionary updated to ${DICTIONARY_EDITION}: ${total} entries.`);
+    } catch (error) {
+      logger.warn('Dictionary update failed; keeping the imported edition', error);
+    }
+  }
+
   private async importIfNeeded(): Promise<void> {
     const importedAt = await dictionary.getMeta<number>(META_IMPORTED_AT);
     if (importedAt) {
       const total = (await dictionary.getMeta<number>(META_ENTRY_COUNT)) ?? 0;
       this.setProgress({ status: 'ready', imported: total, total });
+      if ((await dictionary.getMeta<string>(META_EDITION)) !== DICTIONARY_EDITION) void this.update();
       return;
     }
 
