@@ -206,6 +206,17 @@ describe('TtsController', () => {
             expect(playback().isDownloading).toBe(false);
         });
 
+        describe('regression: terminal download states are not a download in flight', () => {
+            it.each(['Failed', 'Not Downloaded'])('a 0%% "%s" broadcast ends the download', (status) => {
+                const { engine, fire } = makeFakeEngine();
+                new TtsController(engine).initialize();
+
+                fire({ download: { voiceId: 'v1', percent: 10, status: 'Downloading Model...' } });
+                fire({ download: { voiceId: 'v1', percent: 0, status } });
+                expect(playback().isDownloading).toBe(false);
+            });
+        });
+
         it('the mirror never touches the persisted settings store (echo-loop guard)', () => {
             const { engine, fire } = makeFakeEngine();
             new TtsController(engine).initialize();
@@ -458,6 +469,40 @@ describe('TtsController', () => {
 
             expect(raw.setProviderById).not.toHaveBeenCalled();
             expect(raw.getVoices).toHaveBeenCalledTimes(2);
+        });
+
+        describe('regression: a voice list that cannot be loaded', () => {
+            it("clears the previous provider's voices instead of keeping them on offer", async () => {
+                const { engine, raw, setVoices } = makeFakeEngine();
+                setVoices([VOICE_EN]);
+                const controller = new TtsController(engine);
+                await controller.loadVoices();
+                expect(playback().voices).toEqual([VOICE_EN]);
+
+                useTTSSettingsStore.setState({ providerId: 'google' });
+                raw.getVoices.mockRejectedValueOnce(new Error('Google TTS List Voices Error: 403'));
+                await expect(controller.loadVoices()).resolves.toBeUndefined();
+
+                expect(playback().voices).toEqual([]);
+                expect(playback().voice).toBeNull();
+                // The saved choice survives: the list may load next time.
+                expect(settings().profiles['en'].voiceId).toBe('v-en');
+            });
+
+            it('ignores a list that arrives after the provider changed again', async () => {
+                useTTSSettingsStore.setState({ providerId: 'google' });
+                const { engine, raw } = makeFakeEngine();
+                const controller = new TtsController(engine);
+                raw.getVoices.mockImplementationOnce(async () => {
+                    useTTSSettingsStore.setState({ providerId: 'openai' });
+                    return [VOICE_EN];
+                });
+                useTTSPlaybackStore.setState({ voices: [] });
+
+                await controller.loadVoices();
+
+                expect(playback().voices).toEqual([]);
+            });
         });
 
         it('an API-key commit still forces the swap a later loadVoices would skip', async () => {
