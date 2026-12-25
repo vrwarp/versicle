@@ -357,6 +357,26 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: an error of replaced audio does not disturb the next sentence', () => {
+        it('stays on the cloud voice when the old audio fails while the next one is synthesised', async () => {
+            const { svc, backend } = makeEngine();
+            await svc.setProviderById('openai');
+            await svc.setQueue([{ text: 'One', cfi: '1' }, { text: 'Two', cfi: '2' }]);
+            await svc.play();
+            backend.fireStart();
+            let synthesised: () => void = () => {};
+            const play = vi.spyOn(backend, 'play').mockImplementationOnce(() =>
+                new Promise<void>((resolve) => { synthesised = resolve; }));
+            void svc.next();
+            await vi.waitFor(() => expect(play).toHaveBeenCalled());
+            backend.fireError({ message: 'Media error 2' });
+            synthesised();
+            await sequenced(svc, () => {});
+            expect(backend.currentProviderId).toBe('openai');
+            expect(play).toHaveBeenCalledTimes(1);
+        });
+    });
+
     describe('regression: a voice preview stays separate from book playback', () => {
         async function startPreview(providerId = 'local') {
             const ctx = new FakeEngineContext();

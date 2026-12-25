@@ -190,6 +190,9 @@ export class PlaybackController implements TtsEngine {
                 });
             },
             onError: (error) => {
+                // A start that fails rejects play() instead, so an error event
+                // during one is about the audio it replaces (see onEnd).
+                if (this.startPending) return;
                 const failed = this.utterance;
                 void this.enqueue('provider.error', async () => {
                     // Audio that was paused, stopped or replaced meanwhile must
