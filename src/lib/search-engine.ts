@@ -1,5 +1,8 @@
 import type { SearchSection, DetailedSearchResult, SearchBatchResult } from '~types/search';
 
+/** Excerpt context on each side of a match, in UTF-16 units. */
+const EXCERPT_CONTEXT = 40;
+
 /**
  * Build a context excerpt around a match, sliced from the ORIGINAL string with
  * the ORIGINAL match offsets (so excerpts stay aligned even when lowercasing
@@ -12,10 +15,68 @@ import type { SearchSection, DetailedSearchResult, SearchBatchResult } from '~ty
  * @param length - The length of the match.
  * @param context - Chars of context on each side (default 40).
  */
-export function getExcerpt(text: string, index: number, length: number, context = 40): string {
-    const start = Math.max(0, index - context);
-    const end = Math.min(text.length, index + length + context);
+export function getExcerpt(
+    text: string,
+    index: number,
+    length: number,
+    context = EXCERPT_CONTEXT,
+): string {
+    const { start, end } = excerptWindow(text, index, length, context);
     return (start > 0 ? '...' : '') + text.substring(start, end) + (end < text.length ? '...' : '');
+}
+
+/** Where the match starts inside {@link getExcerpt}'s output for the same arguments. */
+export function getExcerptMatchStart(
+    text: string,
+    index: number,
+    length: number,
+    context = EXCERPT_CONTEXT,
+): number {
+    const { start } = excerptWindow(text, index, length, context);
+    return (start > 0 ? 3 : 0) + (index - start);
+}
+
+const isSplitPair = (text: string, at: number): boolean =>
+    /[\ud800-\udbff]/.test(text.charAt(at - 1)) && /[\udc00-\udfff]/.test(text.charAt(at));
+
+/**
+ * The slice of `text` an excerpt shows. Offsets count UTF-16 units, so an edge
+ * can fall inside a surrogate pair (an emoji, a rare hanzi); it moves outward
+ * by one there, because half a pair renders as a replacement box.
+ */
+function excerptWindow(
+    text: string,
+    index: number,
+    length: number,
+    context: number,
+): { start: number; end: number } {
+    let start = Math.max(0, index - context);
+    let end = Math.min(text.length, index + length + context);
+    if (isSplitPair(text, start)) start -= 1;
+    if (isSplitPair(text, end)) end += 1;
+    return { start, end };
+}
+
+/**
+ * Characters a book can hold INSIDE a word without showing them: soft hyphens
+ * (publishers hyphenate with `&shy;`), zero-width spaces and joiners, word
+ * joiners. Disjoint from `\s` on purpose (U+FEFF is whitespace to a RegExp), so
+ * skipping them next to a whitespace run cannot backtrack.
+ */
+const INVISIBLE = '\\u00ad\\u200b-\\u200d\\u2060';
+const INVISIBLE_RE = new RegExp(`[${INVISIBLE}]`, 'u');
+
+const escapeLiteral = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** One typed character (with its combining marks) as a pattern: itself, or any typeset form of itself. */
+function charPattern(char: string): string {
+    if (char === ' ') return '\\s+';
+    if (/^['\u2018\u2019\u02bc]$/.test(char)) return "['\u2018\u2019\u02bc]";
+    if (/^["\u201c\u201d]$/.test(char)) return '["\u201c\u201d]';
+    if (/^[-\u2010-\u2015\u2212]$/.test(char)) return '[-\u2010-\u2015\u2212]';
+    if (char === '\u2026') return '(?:\\.\\.\\.|\u2026)';
+    const forms = [...new Set([char, char.normalize('NFC'), char.normalize('NFD')])].map(escapeLiteral);
+    return forms.length === 1 ? forms[0] : `(?:${forms.join('|')})`;
 }
 
 /**
@@ -87,21 +148,29 @@ export class SearchEngine {
 
     /**
      * The query as an escaped LITERAL — user input is never interpreted as a
-     * pattern — loosened in exactly two typed-vs-typeset ways:
+     * pattern — loosened only where typed text and typeset text differ while
+     * reading the same:
      *  - a straight or curly quote matches any quote of its kind (books
-     *    typeset `don’t`; keyboards type `don't`);
+     *    typeset `don’t`; keyboards type `don't`), a hyphen or dash matches
+     *    any other (`1914-18` finds `1914–18`), three dots match an ellipsis;
      *  - a run of whitespace matches any run of whitespace (a phrase that
-     *    wraps across a line break in the source still matches).
-     * Neither can backtrack: a character class is one character, and `\s+`
-     * is always followed by a non-space literal or the end of the pattern.
+     *    wraps across a line break in the source still matches);
+     *  - an accented letter matches whether it is stored as one character or
+     *    as a letter plus a combining mark;
+     *  - with `skipInvisible`, soft hyphens and zero-width characters inside
+     *    the book's words are stepped over.
+     * None of it can backtrack: every alternative and every repeated class is
+     * disjoint from what follows it.
+     *
+     * Empty when the query has no visible character to look for.
      */
-    private static literalPattern(query: string): string {
-        return query
+    private static literalPattern(query: string, skipInvisible: boolean): string {
+        const typed = query
+            .replace(new RegExp(`[${INVISIBLE}]`, 'gu'), '')
             .replace(/\s+/gu, ' ')
-            .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-            .replace(/['\u2018\u2019\u02bc]/g, "['\u2018\u2019\u02bc]")
-            .replace(/["\u201c\u201d]/g, '["\u201c\u201d]')
-            .replace(/ /g, '\\s+');
+            .replace(/\.\.\./g, '\u2026');
+        const chars = typed.match(/\P{M}\p{M}*|\p{M}+/gu) ?? [];
+        return chars.map(charPattern).join(skipInvisible ? `[${INVISIBLE}]*` : '');
     }
 
     /**
@@ -119,12 +188,17 @@ export class SearchEngine {
         if (!bookStore || !trimmed) return { results: [], truncated: false };
 
         const limit = opts.limit ?? SearchEngine.DEFAULT_LIMIT;
-        const pattern = new RegExp(SearchEngine.literalPattern(trimmed), 'giu');
+        const source = SearchEngine.literalPattern(trimmed, false);
+        if (!source) return { results: [], truncated: false };
+        const plain = new RegExp(source, 'giu');
+        // Slower to scan with, so only for the sections that need it.
+        const skipping = new RegExp(SearchEngine.literalPattern(trimmed, true), 'giu');
 
         const results: DetailedSearchResult[] = [];
         let truncated = false;
 
         outer: for (const [href, section] of bookStore.entries()) {
+            const pattern = INVISIBLE_RE.test(section.text) ? skipping : plain;
             pattern.lastIndex = 0;
             let occurrence = 0;
             let match: RegExpExecArray | null;
@@ -143,15 +217,13 @@ export class SearchEngine {
                     break outer;
                 }
 
-                const start = Math.max(0, match.index - 40);
-                const matchStartInExcerpt = (start > 0 ? 3 : 0) + (match.index - start);
                 results.push({
                     href,
                     sectionTitle: section.title,
                     excerpt: getExcerpt(section.text, match.index, match[0].length),
                     charOffset: match.index,
                     matchLength: match[0].length,
-                    matchStartInExcerpt,
+                    matchStartInExcerpt: getExcerptMatchStart(section.text, match.index, match[0].length),
                     matchLengthInExcerpt: match[0].length,
                     occurrence,
                 });
