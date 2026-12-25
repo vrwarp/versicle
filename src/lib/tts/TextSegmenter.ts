@@ -91,6 +91,10 @@ const CJK_OPENING_MARKS = '“‘「『〝﹁﹃（【《〈〔〖［';
 const RE_SPEAKABLE = /[\p{L}\p{N}]/u;
 
 const RE_HAN = /\p{Script=Han}/u;
+const RE_HAN_GLOBAL = /\p{Script=Han}/gu;
+
+/** Longest Chinese sentence spoken as one utterance (about 40 seconds). */
+const MAX_HAN_SENTENCE = 160;
 
 /**
  * Robust text segmentation utility using Intl.Segmenter with fallback and post-processing.
@@ -140,8 +144,10 @@ export class TextSegmenter {
             for (let i = 1; i < starts.length; i++) {
                 starts[i] = TextSegmenter.beforeOpeningMarks(text, starts[i - 1], starts[i]);
             }
-            return starts.map((index, i) => {
-                const raw = text.slice(index, starts[i + 1]);
+            const bounded = starts.flatMap((start, i) =>
+                TextSegmenter.splitLongHan(text, start, starts[i + 1] ?? text.length));
+            return bounded.map((index, i) => {
+                const raw = text.slice(index, bounded[i + 1]);
                 return { text: raw.normalize('NFKD'), index, length: raw.length };
             });
         }
@@ -191,6 +197,42 @@ export class TextSegmenter {
         while (i > start + 1 && CJK_OPENING_MARKS.includes(text[i - 1])) i--;
         if (i === end) return end;
         return RE_HAN.test(text.slice(start, i)) ? i : end;
+    }
+
+    /**
+     * Breaks a very long Chinese sentence at clause punctuation and returns the
+     * start of every piece. Chinese prose can run for hundreds of characters on
+     * commas alone; spoken as one utterance that is over a minute of audio,
+     * which engines cut off and the reader cannot skip within. A strong pause
+     * (；：……) is preferred to a comma; with neither, the sentence stays whole.
+     * A mark in front of a digit is skipped, since it may be inside `10：30`.
+     */
+    private static splitLongHan(text: string, start: number, end: number): number[] {
+        const pieces = [start];
+        if (end - start <= MAX_HAN_SENTENCE || !RE_HAN.test(text.slice(start, end))) return pieces;
+        let from = start;
+        while (end - from > MAX_HAN_SENTENCE) {
+            const window = text.slice(from, from + MAX_HAN_SENTENCE);
+            // Latin prose is measured in words; leave a mostly-Latin run whole.
+            if ((window.match(RE_HAN_GLOBAL)?.length ?? 0) * 2 < window.length) break;
+            let at = -1;
+            for (const marks of ['；：…', '，、']) {
+                let i = window.length - 1;
+                while (i >= MAX_HAN_SENTENCE / 3 && !(marks.includes(window[i]) && !/[0-9０-９]/.test(text[from + i + 1]))) i--;
+                if (i >= MAX_HAN_SENTENCE / 3) {
+                    at = from + i + 1;
+                    break;
+                }
+            }
+            if (at === -1) break;
+            // The rest of a `……` run and any closing quote belong to this piece.
+            // (Straight quotes stay out: after a comma they usually open.)
+            while (at < end && (text[at] === '…' || (!'"\''.includes(text[at]) && TextSegmenter.isClosingMark(text.charCodeAt(at))))) at++;
+            if (at >= end) break;
+            pieces.push(at);
+            from = at;
+        }
+        return pieces;
     }
 
     /** Words that cannot end a phrase (left side) or that continue one (right side). */

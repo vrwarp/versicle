@@ -1062,3 +1062,38 @@ describe('regression: a Chinese line with nothing to speak is not a segment of i
         expect(texts(['He waited.', '“……”', 'She was silent.'], 'en')).toHaveLength(3);
     });
 });
+
+describe('regression: a very long Chinese sentence is spoken in clauses', () => {
+    const pieces = (text: string) => {
+        const segments = new TextSegmenter('zh').segment(text);
+        const raw = segments.map(s => text.slice(s.index, s.index + s.length));
+        expect(raw.join('')).toBe(text);
+        return raw;
+    };
+
+    it('splits at commas when nothing stronger is printed', () => {
+        const text = '他沿着河边慢慢地走，'.repeat(50) + '终于到了家。';
+        const raw = pieces(text);
+        expect(raw.length).toBeGreaterThan(2);
+        for (const piece of raw) expect(piece.length).toBeLessThanOrEqual(160);
+        for (const piece of raw.slice(0, -1)) expect(piece.endsWith('，')).toBe(true);
+    });
+
+    it('prefers a semicolon and keeps an ellipsis and closing quote whole', () => {
+        const run = '风吹过山谷，'.repeat(15);
+        expect(pieces(run + '天亮了；' + run + '他醒了。')[0].endsWith('天亮了；')).toBe(true);
+        expect(pieces('“' + run + '天亮了……”' + run + '他醒了。')[0].endsWith('天亮了……”')).toBe(true);
+    });
+
+    it('does not split a clock time or take a straight quote that opens', () => {
+        const run = '风吹过山谷，'.repeat(15);
+        expect(pieces(run + '到了10：30他才' + run + '走。')[0].endsWith('，')).toBe(true);
+        expect(pieces('山'.repeat(80) + '，"' + '水'.repeat(120) + '"。')[0].endsWith('山，')).toBe(true);
+    });
+
+    it('leaves ordinary, comma-free and English sentences whole', () => {
+        for (const text of ['他沿着河边慢慢地走，终于到了家。', '山'.repeat(400) + '。', 'He walked on, '.repeat(40) + 'home.']) {
+            expect(pieces(text)).toEqual([text]);
+        }
+    });
+});
