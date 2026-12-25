@@ -227,8 +227,17 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
         newRules[index] = newRules[targetIndex];
         newRules[targetIndex] = temp;
 
-        // Persist order
-        const updates = newRules.map((rule, idx) => ({ id: rule.id, order: idx }));
+        // Renumber the whole scope, not just the rows the language filter shows,
+        // so hidden rules keep their slots and never tie with a moved one.
+        const inScope = (r: LexiconRule) => scope === 'global'
+            ? !r.bookId || r.bookId === 'global'
+            : r.bookId === currentBookId;
+        const visible = new Set(rules.map(r => r.id));
+        let next = 0;
+        const updates = Object.values(rulesMap)
+            .filter(inScope)
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+            .map((r, idx) => ({ id: visible.has(r.id) ? newRules[next++].id : r.id, order: idx }));
         await lexiconService.reorderRules(updates);
     };
 

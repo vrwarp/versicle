@@ -16,6 +16,7 @@ vi.mock('@lib/tts/LexiconService', () => {
     saveRule: vi.fn().mockResolvedValue(undefined),
     deleteRule: vi.fn().mockResolvedValue(undefined),
     deleteRules: vi.fn().mockResolvedValue(undefined),
+    reorderRules: vi.fn().mockResolvedValue(undefined),
      
     applyLexicon: vi.fn((text, _rules) => text),
     setBibleLexiconPreference: vi.fn().mockResolvedValue(undefined),
@@ -427,6 +428,26 @@ describe('LexiconManager', () => {
       render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
       await screen.findByRole('tab', { name: 'This Book' });
       expect(getScriptureProfile).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('regression: reordering under a language filter ties hidden rules', () => {
+    it('renumbers the whole scope, leaving the hidden rule in its slot', async () => {
+      const rule = (id: string, language: string, order: number): LexiconRule => ({
+        id, original: id, replacement: 'x', created: 0, order, language,
+      });
+      useLexiconStore.setState({
+        rules: { a: rule('a', 'en', 0), z: rule('z', 'zh', 1), b: rule('b', 'en', 2) },
+      });
+
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(await screen.findByTestId('lexicon-move-up-1'));
+
+      expect(LexiconService.getInstance().reorderRules).toHaveBeenCalledWith([
+        { id: 'b', order: 0 },
+        { id: 'z', order: 1 },
+        { id: 'a', order: 2 },
+      ]);
     });
   });
 
