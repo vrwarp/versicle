@@ -15,6 +15,18 @@ const srcsetHasRemote = (value: string): boolean =>
 // this module can be imported in a worker (e.g. transitively via the worker engine's data-repo
 // imports) — TTS orchestration never sanitizes HTML off the main thread.
 if (typeof DOMPurify.addHook === 'function') {
+  // EPUB XHTML may declare its language with `xml:lang` alone. The reader
+  // renders through the HTML parser, which reads only `lang`, and the
+  // allow-list drops `xml:lang` — so mirror it first. Without it Han text
+  // loses its zh-Hans/zh-Hant font selection and `:lang()` styling.
+  DOMPurify.addHook('beforeSanitizeAttributes', (node) => {
+    if (!('getAttribute' in node)) return;
+    const xmlLang = node.getAttribute('xml:lang');
+    if (xmlLang && !node.getAttribute('lang')) {
+      node.setAttribute('lang', xmlLang);
+    }
+  });
+
   DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     // Fix Reverse Tabnabbing Vulnerability
     // Ensure all links with target="_blank" have rel="noopener noreferrer"

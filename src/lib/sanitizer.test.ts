@@ -65,3 +65,20 @@ describe('regression: remote-resource stripping (Phase 8 §H — tracking pixels
         expect(clean).toContain('https://example.com/source');
     });
 });
+
+describe('regression: Chinese XHTML that declares its language with xml:lang only', () => {
+    it('keeps the language on the root and on inline runs as lang', () => {
+        const dirty =
+            '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-Hant"><head><title></title></head>' +
+            '<body><p>繁體中文<span xml:lang="zh-Hans">简体</span></p></body></html>';
+        const doc = new DOMParser().parseFromString(sanitizeContent(dirty), 'text/html');
+        expect(doc.documentElement.getAttribute('lang')).toBe('zh-Hant');
+        expect(doc.querySelector('span')?.getAttribute('lang')).toBe('zh-Hans');
+    });
+
+    it('does not override an explicit lang', () => {
+        const clean = sanitizeContent('<p lang="zh-TW" xml:lang="zh">字</p>');
+        const doc = new DOMParser().parseFromString(clean, 'text/html');
+        expect(doc.querySelector('p')?.getAttribute('lang')).toBe('zh-TW');
+    });
+});
