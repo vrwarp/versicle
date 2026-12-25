@@ -10,6 +10,7 @@
 import { TextSegmenter } from './TextSegmenter';
 import type { SentenceNode } from '~types/tts-content';
 import type { TTSQueueItem } from '~types/tts';
+import { chineseScriptOf, type ChineseScript } from './chineseScript';
 import { emptySectionMessage } from './emptySectionMessages';
 import { Sanitizer } from './processors/Sanitizer';
 
@@ -54,6 +55,7 @@ export function buildSectionQueue(
 ): SectionQueue {
     const title = options.sectionTitle || `Section ${options.sectionIndex + 1}`;
     const queue: TTSQueueItem[] = [];
+    const script = chineseScriptOf(settings.language, [title, ...sentences.map((s) => s.text)]);
 
     // "Skip URLs & Citations", applied at PLAY time as well as at import.
     // Import bakes the setting into the stored sentences, so switching it on
@@ -81,8 +83,8 @@ export function buildSectionQueue(
         );
 
         if (options.prerollEnabled) {
-            const prerollText = isChinese(settings.language)
-                ? generateChinesePreroll(title, options.characterCount, options.speed)
+            const prerollText = script
+                ? generateChinesePreroll(title, options.characterCount, options.speed, script)
                 : generatePreroll(title, Math.round(options.characterCount / 5), options.speed);
             queue.push({
                 text: prerollText,
@@ -106,7 +108,7 @@ export function buildSectionQueue(
     } else {
         // Empty chapter: one deterministic, language-keyed informational item.
         queue.push({
-            text: emptySectionMessage(settings.language),
+            text: emptySectionMessage(settings.language, title),
             cfi: null,
             isPreroll: true,
             title,
@@ -131,18 +133,18 @@ export function generatePreroll(chapterTitle: string, wordCount: number, speed: 
     return `${chapterTitle}. Estimated reading time: ${minutes} minute${minutes === 1 ? '' : 's'}.`;
 }
 
-const isChinese = (language: string | undefined): boolean =>
-    (language || '').toLowerCase().split(/[-_]/)[0] === 'zh';
-
 /**
  * The Chinese announcement. The English one was spoken by a zh voice in
  * Chinese books, and its estimate divided characters by 5 to get "words" —
  * a Chinese character is roughly a word, so the time came out several times
  * too short. 300 characters a minute matches the remaining-time estimate the
- * audio pill shows for CJK (useSectionDuration).
+ * audio pill shows for CJK (useSectionDuration). The wording is in the book's
+ * own script, since the queue shows it.
  */
-function generateChinesePreroll(chapterTitle: string, characterCount: number, speed: number = 1.0): string {
+function generateChinesePreroll(chapterTitle: string, characterCount: number, speed: number, script: ChineseScript): string {
     const CHARACTERS_PER_MINUTE = 300;
     const minutes = Math.max(1, Math.round(characterCount / (CHARACTERS_PER_MINUTE * speed)));
-    return `${chapterTitle}。預計朗讀時間：${minutes} 分鐘。`;
+    return script === 'simplified'
+        ? `${chapterTitle}。预计朗读时间：${minutes} 分钟。`
+        : `${chapterTitle}。預計朗讀時間：${minutes} 分鐘。`;
 }

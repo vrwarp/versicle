@@ -132,6 +132,15 @@ describe('regression: chapter announcement speaks the book language', () => {
         expect(queue[0].text).toBe('第一回。預計朗讀時間：10 分鐘。');
     });
 
+    it('is in Simplified characters in a Simplified book, whose stored language has no region', () => {
+        const { queue } = buildSectionQueue(
+            [{ text: '他们走进了山谷。', cfi: 'cfi1' }],
+            { ...SETTINGS, language: 'zh' },
+            { ...OPTIONS, prerollEnabled: true, sectionTitle: '第一章', characterCount: 3000, speed: 1 },
+        );
+        expect(queue[0].text).toBe('第一章。预计朗读时间：10 分钟。');
+    });
+
     it('is unchanged for an English book (audio cache keys are content-addressed)', () => {
         const { queue } = buildSectionQueue(
             [{ text: 'Hello', cfi: 'cfi1' }],
