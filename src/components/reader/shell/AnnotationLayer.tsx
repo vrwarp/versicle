@@ -226,8 +226,13 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
 
   // Merge coordinates with annotation metadata
   const markers = useMemo(() => {
+    // The first annotation on a passage wins, in store order.
+    const byCfi = new Map<string, UserAnnotation>();
+    for (const annotation of noteAnnotations) {
+      if (!byCfi.has(annotation.cfiRange)) byCfi.set(annotation.cfiRange, annotation);
+    }
     return markerCoords.map(coord => {
-      const annotation = noteAnnotations.find(a => a.cfiRange === coord.cfi);
+      const annotation = byCfi.get(coord.cfi);
       return {
         id: annotation?.id || '',
         cfi: coord.cfi,
