@@ -108,6 +108,23 @@ describe('EmptyLibrary', () => {
     consoleSpy.mockRestore();
   });
 
+  describe('regression: demo book failure says what to do', () => {
+    it('suggests checking the connection when the download fails', async () => {
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.mocked(global.fetch).mockRejectedValue(new TypeError('Failed to fetch'));
+      render(<EmptyLibrary onImport={vi.fn()} />, { wrapper: MemoryRouter });
+      fireEvent.click(screen.getByText(/Load Demo Book/));
+
+      await waitFor(() => {
+        expect(mockShowToast).toHaveBeenCalledWith(
+          'Failed to load the demo book. Check your connection and try again.',
+          'error',
+        );
+      });
+      consoleSpy.mockRestore();
+    });
+  });
+
   describe('regression: single CTA spinner during import vs demo load', () => {
     it('spins only Browse Files when an external import is running', () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

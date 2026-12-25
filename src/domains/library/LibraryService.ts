@@ -238,7 +238,10 @@ export class LibraryService {
     this.deps.inventory.update(bookId, updates);
   }
 
-  /** Remove a book and its local data. Serializes with restore/import on the same id. */
+  /**
+   * Remove a book and its local data. Serializes with restore/import on the same id.
+   * Rejects when the local delete fails, so the caller never reports a delete that did not happen.
+   */
   async remove(bookId: string): Promise<void> {
     const { inventory, projection, persistence } = this.deps;
     try {
@@ -264,10 +267,11 @@ export class LibraryService {
       logger.error('Failed to remove book:', err);
       projection.setError('Failed to remove book.');
       await this.hydrate();
+      throw err;
     }
   }
 
-  /** Offload the binary, keeping metadata. I-4: failure restores the CAPTURED prior state. */
+  /** Offload the binary, keeping metadata. I-4: failure restores the CAPTURED prior state, then rejects. */
   async offload(bookId: string): Promise<void> {
     const { projection, persistence } = this.deps;
     await this.deps.mutex.run(bookId, async () => {
@@ -279,6 +283,7 @@ export class LibraryService {
         logger.error('Failed to offload book:', err);
         projection.setError('Failed to offload book.');
         if (!wasAlreadyOffloaded) projection.removeOffloaded(bookId);
+        throw err;
       }
     });
   }

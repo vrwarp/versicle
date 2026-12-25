@@ -3,6 +3,8 @@ import { render, screen, fireEvent, act } from '@testing-library/react';
 import { LibraryView } from './LibraryView';
 import { useLibraryStore, useBookStore } from '@store/useLibraryStore';
 import { MemoryRouter } from 'react-router-dom';
+import { usePreferencesStore } from '@store/usePreferencesStore';
+import { resetLibraryPagingForTests } from './libraryPaging';
 import type { BookMetadata } from '~types/book';
 
 // Mock zustand persistence
@@ -27,6 +29,7 @@ vi.mock('./EmptyLibrary', () => ({ EmptyLibrary: () => <div>EmptyLibrary</div> }
 describe('LibraryView Search', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        resetLibraryPagingForTests();
 
         // Mock dimensions for potential virtualization
         Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, value: 800 });
@@ -155,5 +158,83 @@ describe('LibraryView Search', () => {
         // Should see both now
         expect(screen.getByTestId('book-card-3')).toBeInTheDocument();
         expect(screen.getByTestId('book-card-4')).toBeInTheDocument();
+    });
+
+    const renderShelf = () => render(<MemoryRouter><LibraryView /></MemoryRouter>);
+    const search = (value: string) => act(() => {
+        fireEvent.change(screen.getByTestId('library-search-input'), { target: { value } });
+        vi.advanceTimersByTime(300);
+    });
+    const shownIds = () =>
+        screen.queryAllByTestId(/^book-card-/).map((el) => el.getAttribute('data-testid')?.replace('book-card-', ''));
+
+    describe('regression: forgiving search', () => {
+        it('matches words from the title and the author together, in any order', () => {
+            renderShelf();
+            search('orwell 1984');
+            expect(shownIds()).toEqual(['2']);
+        });
+
+        it('ignores accents', () => {
+            useBookStore.setState({
+                books: {
+                    '5': { bookId: '5', title: 'Jane Eyre', author: 'Charlotte Bront\u00eb', addedAt: 1, lastInteraction: 1, tags: [], status: 'unread' }
+                }
+            });
+            renderShelf();
+            search('bronte');
+            expect(shownIds()).toEqual(['5']);
+        });
+
+        it('is still there on the way back from a book', () => {
+            const first = renderShelf();
+            search('orwell');
+            first.unmount();
+            renderShelf();
+            expect(screen.getByTestId('library-search-input')).toHaveValue('orwell');
+            expect(shownIds()).toEqual(['2']);
+        });
+    });
+
+    describe('regression: the On Device filter hides every book', () => {
+        afterEach(() => usePreferencesStore.setState({ libraryFilterMode: 'all' }));
+
+        it('says so, and offers all books instead of clearing an empty search', () => {
+            usePreferencesStore.setState({ libraryFilterMode: 'downloaded' });
+            useLibraryStore.setState({ staticMetadata: {} });
+            renderShelf();
+
+            expect(screen.getByText('No books on this device')).toBeInTheDocument();
+            expect(screen.queryByText('Clear search')).not.toBeInTheDocument();
+            expect(screen.getByTestId('filter-downloaded-books')).toHaveAttribute('aria-pressed', 'true');
+
+            fireEvent.click(screen.getByRole('button', { name: 'Show all books' }));
+            expect(shownIds()).toHaveLength(3);
+        });
+
+        it('offers to widen a search that only looked on this device', () => {
+            usePreferencesStore.setState({ libraryFilterMode: 'downloaded' });
+            useLibraryStore.setState({ staticMetadata: {} });
+            renderShelf();
+            search('orwell');
+
+            fireEvent.click(screen.getByRole('button', { name: 'Search all books' }));
+            expect(shownIds()).toEqual(['2']);
+        });
+    });
+
+    describe('regression: ties in the sort order', () => {
+        afterEach(() => usePreferencesStore.setState({ librarySortOrder: 'recent' }));
+
+        it("lists one author's books by title and books without an author last", () => {
+            const item = (bookId: string, title: string, author: string) =>
+                ({ bookId, title, author, addedAt: 1, lastInteraction: 1, tags: [], status: 'unread' as const });
+            useBookStore.setState({
+                books: { x: item('x', 'Anon', ''), b: item('b', 'Persuasion', 'Jane Austen'), a: item('a', 'Emma', 'Jane Austen') }
+            });
+            usePreferencesStore.setState({ librarySortOrder: 'author' });
+            renderShelf();
+            expect(shownIds()).toEqual(['a', 'b', 'x']);
+        });
     });
 });

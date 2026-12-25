@@ -128,4 +128,30 @@ describe('LibrarySearchBar', () => {
         expect(screen.getByText('5 books found')).toBeInTheDocument();
         vi.useRealTimers();
     });
+
+    describe('regression: clearing the search', () => {
+        const renderWith = (query: string, count = 5) => {
+            const onQueryChange = vi.fn();
+            render(<LibrarySearchBar onQueryChange={onQueryChange} filteredCount={count} isFilteredEmpty={false} initialQuery={query} />);
+            return { onQueryChange, input: screen.getByTestId('library-search-input') };
+        };
+
+        it('applies at once and keeps focus in the field', () => {
+            const { onQueryChange, input } = renderWith('test');
+            fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+            expect(onQueryChange).toHaveBeenLastCalledWith('');
+            expect(input).toHaveFocus();
+        });
+
+        it('happens on Escape', () => {
+            const { input } = renderWith('test');
+            fireEvent.keyDown(input, { key: 'Escape' });
+            expect(input).toHaveValue('');
+        });
+
+        it('announces a single match in the singular', () => {
+            renderWith('test', 1);
+            expect(screen.getByText('1 book found')).toBeInTheDocument();
+        });
+    });
 });

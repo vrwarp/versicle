@@ -1,15 +1,17 @@
-import React, { useState, useMemo, useCallback } from 'react';
-import { Modal, ModalContent } from './ui/Modal';
+import React, { useState, useMemo, useCallback, useRef } from 'react';
+import { Modal, ModalContent, ModalDescription, ModalHeader, ModalTitle } from './ui/Modal';
 import { Button } from './ui/Button';
-import { Dialog } from './ui/Dialog';
 import { Checkbox } from './ui/Checkbox';
 import { useReadingListStore } from '@store/useReadingListStore';
+import { useToastStore } from '@store/useToastStore';
+import { BackButtonPriority } from '@store/useBackNavigationStore';
+import { useNavigationGuard } from '@hooks/useNavigationGuard';
 import type { ReadingListEntry } from '~types/user-data';
 import { ArrowUpDown, Trash2, Edit2, Download, ArrowUp, ArrowDown, BookOpen, Wand2 } from 'lucide-react';
 import { EditReadingListEntryDialog } from './EditReadingListEntryDialog';
-import { exportFile } from '@lib/export';
+import { exportFile, isExportCancelled } from '@lib/export';
 import { exportReadingListToCSV } from '@lib/csv';
-import { formatDate } from '@kernel/locale/format';
+import { formatDate, formatNumber } from '@kernel/locale/format';
 import { useGenAIStore } from '@store/useGenAIStore';
 import { getGenAIClient } from '@domains/google';
 import { SmartLinkDialog } from './SmartLinkDialog';
@@ -19,6 +21,9 @@ interface ReadingListDialogProps {
     onOpenChange: (open: boolean) => void;
 }
 
+/** Extends the small checkbox's touch area to about 44px without changing how it looks. */
+const CHECKBOX_HIT_AREA = "relative after:absolute after:-inset-3.5 after:content-['']";
+
 /**
  * A single row in the reading list table.
  */
@@ -27,21 +32,22 @@ const ReadingListRow = React.memo(({ entry, isSelected, onToggleSelection, onEdi
     isSelected: boolean,
     onToggleSelection: (filename: string) => void,
     onEdit: (entry: ReadingListEntry) => void,
-    onDelete: (filename: string) => void
+    onDelete: (entry: ReadingListEntry) => void
 }) => {
     return (
         <tr className={`border-b hover:bg-muted/20 transition-colors ${isSelected ? 'bg-muted/30' : ''}`}>
             <td className="px-4 py-3 text-center">
                 <Checkbox
+                    className={CHECKBOX_HIT_AREA}
                     checked={isSelected}
                     onCheckedChange={() => onToggleSelection(entry.filename)}
                     aria-label={`Select ${entry.title}`}
                 />
             </td>
-            <td className="px-4 py-3 font-medium">{entry.title}</td>
-            <td className="px-4 py-3 text-muted-foreground">{entry.author}</td>
+            <td className="px-4 py-3 min-w-40 font-medium [overflow-wrap:anywhere]">{entry.title}</td>
+            <td className="px-4 py-3 min-w-32 text-muted-foreground [overflow-wrap:anywhere]">{entry.author}</td>
             <td className="px-4 py-3">
-                <span className={`px-2 py-0.5 rounded text-xs border ${entry.status === 'read' ? 'bg-success/10 text-success border-success/20' :
+                <span className={`whitespace-nowrap px-2 py-0.5 rounded text-xs border ${entry.status === 'read' ? 'bg-success/10 text-success border-success/20' :
                     entry.status === 'currently-reading' ? 'bg-primary/10 text-primary border-primary/20' :
                         'bg-muted text-muted-foreground border-border'
                     }`}>
@@ -52,8 +58,10 @@ const ReadingListRow = React.memo(({ entry, isSelected, onToggleSelection, onEdi
             <td className="px-4 py-3">
                 {Math.round(entry.percentage * 100)}%
             </td>
-            <td className="px-4 py-3 text-yellow-500">
-                {entry.rating ? '★'.repeat(entry.rating) : <span className="text-muted-foreground">-</span>}
+            <td className="px-4 py-3 whitespace-nowrap text-warning">
+                {entry.rating
+                    ? <span role="img" aria-label={`${entry.rating} out of 5 stars`}>{'★'.repeat(entry.rating)}</span>
+                    : <span className="text-muted-foreground">-</span>}
             </td>
             <td className="px-4 py-3 text-muted-foreground whitespace-nowrap">
                 {formatDate(entry.lastUpdated)}
@@ -61,25 +69,25 @@ const ReadingListRow = React.memo(({ entry, isSelected, onToggleSelection, onEdi
             <td className="px-4 py-3 text-muted-foreground whitespace-nowrap">
                 {entry.finishedAt ? formatDate(entry.finishedAt) : <span className="text-muted-foreground">-</span>}
             </td>
-            <td className="px-4 py-3 text-right">
-                <div className="flex items-center justify-end gap-2">
+            <td className="sticky right-0 bg-background px-2 sm:px-4 py-3 text-right">
+                <div className="flex items-center justify-end gap-1 sm:gap-2">
                     <Button
                         variant="ghost"
                         size="sm"
-                        className="h-8 w-8 p-0"
+                        className="h-8 w-8 p-0 pointer-coarse:h-11 pointer-coarse:w-11"
                         onClick={() => onEdit(entry)}
+                        aria-label={`Edit ${entry.title}`}
                     >
                         <Edit2 className="w-4 h-4" />
-                        <span className="sr-only">Edit</span>
                     </Button>
                     <Button
                         variant="ghost"
                         size="sm"
-                        className="h-8 w-8 p-0 text-destructive hover:text-destructive"
-                        onClick={() => onDelete(entry.filename)}
+                        className="h-8 w-8 p-0 pointer-coarse:h-11 pointer-coarse:w-11 text-destructive hover:text-destructive"
+                        onClick={() => onDelete(entry)}
+                        aria-label={`Delete ${entry.title}`}
                     >
                         <Trash2 className="w-4 h-4" />
-                        <span className="sr-only">Delete</span>
                     </Button>
                 </div>
             </td>
@@ -99,14 +107,34 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
 
     const [sortField, setSortField] = useState<keyof ReadingListEntry>('lastUpdated');
     const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
-    const [selectedEntries, setSelectedEntries] = useState<Set<string>>(new Set());
+    const [checkedFilenames, setSelectedEntries] = useState<Set<string>>(new Set());
     const [editEntry, setEditEntry] = useState<ReadingListEntry | null>(null);
-    const [deleteConfirmation, setDeleteConfirmation] = useState<{ type: 'single', filename: string } | { type: 'batch' } | null>(null);
+    // The entries stay set while the confirmation fades out, so its text does not change on the way.
+    const [entriesToDelete, setEntriesToDelete] = useState<ReadingListEntry[]>([]);
+    const [isDeleteOpen, setIsDeleteOpen] = useState(false);
+    const [isExporting, setIsExporting] = useState(false);
+    const deletedRef = useRef(false);
+    const listRef = useRef<HTMLDivElement>(null);
     const [isSmartLinkOpen, setIsSmartLinkOpen] = useState(false);
     const isGenAIEnabled = useGenAIStore(state => state.isEnabled);
 
     // The domain client reports whether any provider is configured (API key or mock).
     const canUseGenAI = isGenAIEnabled && getGenAIClient().isConfigured();
+
+    // An entry can go away while checked (linked to a library book, or deleted
+    // on another device). It must not keep counting toward the selection.
+    const selectedEntries = useMemo(
+        () => new Set(entries.filter(e => checkedFilenames.has(e.filename)).map(e => e.filename)),
+        [entries, checkedFilenames]
+    );
+
+    // Hardware back closes the dialog on top, not the reading list under it.
+    const closeTopDialog = useCallback(() => {
+        setEditEntry(null);
+        setIsDeleteOpen(false);
+        setIsSmartLinkOpen(false);
+    }, []);
+    useNavigationGuard(closeTopDialog, BackButtonPriority.OVERLAY + 1, !!editEntry || isDeleteOpen || isSmartLinkOpen);
 
     // Wrap the original onOpenChange to reset selection when closing
     const handleOpenChange = (newOpen: boolean) => {
@@ -182,33 +210,32 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
         }
     };
 
-    const handleDelete = useCallback((filename: string) => {
-        setDeleteConfirmation({ type: 'single', filename });
+    const askToDelete = useCallback((targets: ReadingListEntry[]) => {
+        deletedRef.current = false;
+        setEntriesToDelete(targets);
+        setIsDeleteOpen(true);
     }, []);
 
+    const handleDelete = useCallback((entry: ReadingListEntry) => askToDelete([entry]), [askToDelete]);
+
+    const showToast = useToastStore(state => state.showToast);
     const removeEntry = useReadingListStore(state => state.removeEntry);
     const upsertEntry = useReadingListStore(state => state.upsertEntry);
 
-    const handleBatchDelete = () => {
-        setDeleteConfirmation({ type: 'batch' });
-    };
+    const handleBatchDelete = () => askToDelete(entries.filter(e => selectedEntries.has(e.filename)));
 
     const confirmDelete = () => {
-        if (!deleteConfirmation) return;
-
-        if (deleteConfirmation.type === 'single') {
-            removeEntry(deleteConfirmation.filename);
-            setSelectedEntries(prev => {
-                const newSet = new Set(prev);
-                newSet.delete(deleteConfirmation.filename);
-                return newSet;
-            });
-        } else if (deleteConfirmation.type === 'batch') {
-            const batch = Array.from(selectedEntries);
-            batch.forEach(f => removeEntry(f));
-            setSelectedEntries(new Set());
-        }
-        setDeleteConfirmation(null);
+        const removed = new Set(entriesToDelete.map(e => e.filename));
+        removed.forEach(filename => removeEntry(filename));
+        setSelectedEntries(prev => new Set([...prev].filter(f => !removed.has(f))));
+        deletedRef.current = true;
+        setIsDeleteOpen(false);
+        showToast(
+            entriesToDelete.length === 1
+                ? { key: 'readingList.deleted.one', params: { title: entriesToDelete[0].title } }
+                : { key: 'readingList.deleted.many', params: { count: entriesToDelete.length } },
+            'success'
+        );
     };
 
     /**
@@ -223,11 +250,19 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
         // parser does not know), so importing its file added every book a
         // second time, at 0%.
         const blob = new Blob([exportReadingListToCSV(entriesToExport)], { type: 'text/csv;charset=utf-8;' });
-        await exportFile({
-            filename: 'reading_list.csv',
-            data: blob,
-            mimeType: 'text/csv'
-        });
+        setIsExporting(true);
+        try {
+            await exportFile({
+                filename: 'reading_list.csv',
+                data: blob,
+                mimeType: 'text/csv'
+            });
+        } catch (error) {
+            // Closing the share sheet is a choice, not a failure.
+            if (!isExportCancelled(error)) showToast('data.exportReadingList.failed', 'error');
+        } finally {
+            setIsExporting(false);
+        }
     };
 
     const handleEditSave = async (updatedEntry: ReadingListEntry) => {
@@ -237,11 +272,11 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
     return (
         <>
             <Modal open={open} onOpenChange={handleOpenChange}>
-                <ModalContent className="max-w-4xl h-[80vh] flex flex-col p-0 overflow-hidden sm:rounded-lg">
-                    <div className="flex items-center justify-between p-4 border-b">
-                        <div className="flex items-center gap-4 min-h-[2.25rem]">
-                            <h2 className="text-xl font-bold">Reading List</h2>
-                            <div className="flex items-center gap-2">
+                <ModalContent aria-describedby={undefined} className="max-w-4xl h-[80dvh] flex flex-col p-0 overflow-hidden sm:rounded-lg">
+                    <div className="flex items-center justify-between p-4 pr-12 border-b">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 min-h-[2.25rem]">
+                            <ModalTitle className="px-0 text-xl font-bold">Reading List</ModalTitle>
+                            <div className="flex flex-wrap items-center gap-2">
                                 {canUseGenAI && (
                                     <Button variant="outline" size="sm" onClick={() => setIsSmartLinkOpen(true)}>
                                         <Wand2 className="w-4 h-4 mr-2" />
@@ -254,9 +289,9 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
                                             <Trash2 className="w-4 h-4 mr-2" />
                                             Delete ({selectedEntries.size})
                                         </Button>
-                                        <Button variant="outline" size="sm" onClick={handleExportCSV}>
+                                        <Button variant="outline" size="sm" onClick={handleExportCSV} disabled={isExporting}>
                                             <Download className="w-4 h-4 mr-2" />
-                                            Export CSV
+                                            {isExporting ? 'Exporting...' : 'Export CSV'}
                                         </Button>
                                     </>
                                 )}
@@ -264,7 +299,13 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
                         </div>
                     </div>
 
-                    <div className="flex-1 overflow-auto p-4">
+                    <div
+                        ref={listRef}
+                        tabIndex={-1}
+                        role="group"
+                        aria-label="Reading list entries"
+                        className="flex-1 overflow-auto p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    >
                         {entries.length === 0 ? (
                             <div className="flex flex-col items-center justify-center py-12 px-4 text-center">
                                 <div className="bg-muted/30 p-4 rounded-full mb-4">
@@ -281,6 +322,7 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
                                     <tr>
                                         <th className="px-4 py-3 w-[40px] text-center">
                                             <Checkbox
+                                                className={CHECKBOX_HIT_AREA}
                                                 checked={entries.length > 0 && selectedEntries.size === entries.length}
                                                 onCheckedChange={toggleSelectAll}
                                                 aria-label="Select all"
@@ -301,7 +343,7 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
                                                 aria-sort={sortField === column.id ? (sortDirection === 'asc' ? 'ascending' : 'descending') : undefined}
                                             >
                                                 <button
-                                                    className="flex items-center gap-1 hover:text-foreground/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded-sm"
+                                                    className="flex items-center gap-1 whitespace-nowrap pointer-coarse:min-h-11 hover:text-foreground/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded-sm"
                                                     onClick={() => handleSort(column.id as keyof ReadingListEntry)}
                                                     aria-label={`Sort by ${column.label}`}
                                                 >
@@ -314,7 +356,7 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
                                                 </button>
                                             </th>
                                         ))}
-                                        <th className="px-4 py-3 text-right">Actions</th>
+                                        <th className="sticky right-0 bg-muted px-4 py-3 text-right">Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -335,7 +377,7 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
 
                     <div className="p-4 border-t bg-muted/10 flex justify-between items-center">
                         <p className="text-xs text-muted-foreground">
-                            {entries.length} books in list. Entries are managed via Sync logic.
+                            {entries.length === 1 ? '1 book' : `${formatNumber(entries.length)} books`} in your list. Progress updates as you read.
                         </p>
                     </div>
                 </ModalContent>
@@ -349,22 +391,31 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
                 onSave={handleEditSave}
             />
 
-            <Dialog
-                isOpen={!!deleteConfirmation}
-                onClose={() => setDeleteConfirmation(null)}
-                title={deleteConfirmation?.type === 'batch' ? "Delete Entries" : "Delete Entry"}
-                description={
-                    deleteConfirmation?.type === 'batch'
-                        ? `Are you sure you want to delete ${selectedEntries.size} entries?`
-                        : `Are you sure you want to delete "${entriesMap[deleteConfirmation?.filename || '']?.title || 'this book'}"?`
-                }
-                footer={
-                    <>
-                        <Button variant="ghost" onClick={() => setDeleteConfirmation(null)}>Cancel</Button>
+            <Modal open={isDeleteOpen} onOpenChange={setIsDeleteOpen}>
+                <ModalContent
+                    className="max-w-md"
+                    onCloseAutoFocus={(event) => {
+                        // The button that opened this went away with the entry; keep focus in the list.
+                        if (!deletedRef.current) return;
+                        event.preventDefault();
+                        listRef.current?.focus();
+                    }}
+                >
+                    <ModalHeader>
+                        <ModalTitle>{entriesToDelete.length === 1 ? 'Delete Entry' : 'Delete Entries'}</ModalTitle>
+                        <ModalDescription className="[overflow-wrap:anywhere]">
+                            {entriesToDelete.length === 1
+                                ? `Are you sure you want to delete "${entriesToDelete[0].title || 'this book'}" from your reading list?`
+                                : `Are you sure you want to delete ${entriesToDelete.length} entries from your reading list?`}
+                            {' '}Ratings and dates saved with {entriesToDelete.length === 1 ? 'it' : 'them'} are deleted too. Books in your library are not removed.
+                        </ModalDescription>
+                    </ModalHeader>
+                    <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+                        <Button variant="ghost" onClick={() => setIsDeleteOpen(false)}>Cancel</Button>
                         <Button variant="destructive" onClick={confirmDelete}>Delete</Button>
-                    </>
-                }
-            />
+                    </div>
+                </ModalContent>
+            </Modal>
 
             <SmartLinkDialog
                 open={isSmartLinkOpen}

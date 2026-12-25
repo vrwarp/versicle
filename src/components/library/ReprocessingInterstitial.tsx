@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { libraryController } from '@app/library/useImportController';
 import { Loader2 } from 'lucide-react';
 import { Button } from '../ui/Button';
+import { Dialog } from '../ui/Dialog';
+import { presentError } from '@app/errors/presentError';
 
 interface ReprocessingInterstitialProps {
     isOpen: boolean;
@@ -16,63 +18,72 @@ export const ReprocessingInterstitial: React.FC<ReprocessingInterstitialProps> =
     onComplete,
     onClose
 }) => {
-    const [progress, setProgress] = useState<'idle' | 'processing' | 'error'>('idle');
     const [error, setError] = useState<string | null>(null);
+    const [attempt, setAttempt] = useState(0);
+
+    // Held in a ref so that a parent re-render, which passes a new callback,
+    // does not start the whole upgrade over again.
+    const onCompleteRef = useRef(onComplete);
+    useEffect(() => {
+        onCompleteRef.current = onComplete;
+    });
 
     useEffect(() => {
         if (!isOpen || !bookId) return;
+        let cancelled = false;
 
         const runReprocessing = async () => {
-            setProgress('processing');
+            setError(null);
             try {
                 // Routed through the ImportOrchestrator queue — the per-book
                 // mutex makes overlapping reprocess runs impossible, and the
                 // job refreshes the static-metadata projection itself (no
                 // manual hydrate needed).
                 await libraryController.reprocessBook(bookId);
-                onComplete();
+                if (!cancelled) onCompleteRef.current();
             } catch (e) {
                 console.error("Reprocessing failed", e);
-                setError(e instanceof Error ? e.message : 'Unknown error');
-                setProgress('error');
+                if (!cancelled) setError(presentError(e));
             }
         };
 
         runReprocessing();
-    }, [isOpen, bookId, onComplete]);
-
-    if (!isOpen) return null;
+        return () => {
+            cancelled = true;
+        };
+    }, [isOpen, bookId, attempt]);
 
     return (
-        <div className="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-card border border-border rounded-lg shadow-lg p-6 max-w-sm w-full space-y-4">
-                <h3 className="text-lg font-semibold text-foreground">Upgrading Book...</h3>
-
-                {progress === 'processing' && (
-                    <div className="flex flex-col items-center gap-4 py-4">
-                        <Loader2 className="h-8 w-8 animate-spin text-primary" aria-hidden="true" />
-                        <p className="text-sm text-muted-foreground text-center">
-                            We're updating this book to the latest format to improve performance and features.
-                        </p>
-                    </div>
-                )}
-
-                {progress === 'error' && (
-                    <div className="space-y-4">
-                        <p className="text-sm text-destructive">
-                            Failed to upgrade book: {error}
-                        </p>
-                        <div className="flex justify-end gap-2">
-                            <Button
-                                variant="secondary"
-                                onClick={onClose}
-                            >
-                                Cancel
-                            </Button>
-                        </div>
-                    </div>
-                )}
-            </div>
-        </div>
+        <Dialog
+            isOpen={isOpen}
+            onClose={() => {
+                if (error) onClose();
+            }}
+            hideCloseButton={!error}
+            className="max-w-sm"
+            title={error ? "Couldn't upgrade this book" : 'Upgrading Book...'}
+            contentClassName="mb-0"
+            footer={error ? (
+                <>
+                    <Button variant="secondary" onClick={onClose}>
+                        Cancel
+                    </Button>
+                    <Button onClick={() => setAttempt((n) => n + 1)}>
+                        Try again
+                    </Button>
+                </>
+            ) : undefined}
+        >
+            {error ? (
+                <p className="text-sm text-destructive" role="alert">{error}</p>
+            ) : (
+                <div className="flex flex-col items-center gap-4 py-4" role="status">
+                    <Loader2 className="h-8 w-8 animate-spin text-primary" aria-hidden="true" />
+                    <p className="text-sm text-muted-foreground text-center">
+                        We're updating this book to the latest format to improve performance and features.
+                    </p>
+                </div>
+            )}
+        </Dialog>
     );
 };

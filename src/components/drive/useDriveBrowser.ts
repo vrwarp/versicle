@@ -23,7 +23,7 @@ export const useDriveBrowser = (initialFolderId = 'root'): UseDriveBrowserReturn
     const [currentFolderId, setCurrentFolderId] = useState(initialFolderId);
     const [breadcrumbs, setBreadcrumbs] = useState<Breadcrumb[]>([{ id: 'root', name: 'My Drive' }]);
     const [items, setItems] = useState<DriveFile[]>([]);
-    const [isLoading, setIsLoading] = useState(false);
+    const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<Error | null>(null);
     const requestCounter = useRef(0);
 
@@ -54,7 +54,12 @@ export const useDriveBrowser = (initialFolderId = 'root'): UseDriveBrowserReturn
         fetchItems(currentFolderId);
     }, [currentFolderId, fetchItems]);
 
+    // Moving drops the old rows straight away. Left on screen while the new
+    // folder loads, they would still take taps and nest a sibling folder under
+    // the one just opened.
     const openFolder = (id: string, name: string) => {
+        setItems([]);
+        setIsLoading(true);
         setBreadcrumbs(prev => [...prev, { id, name }]);
         setCurrentFolderId(id);
     };
@@ -64,6 +69,8 @@ export const useDriveBrowser = (initialFolderId = 'root'): UseDriveBrowserReturn
         if (index < 0 || index >= breadcrumbs.length - 1) return;
 
         const newBreadcrumbs = breadcrumbs.slice(0, index + 1);
+        setItems([]);
+        setIsLoading(true);
         setBreadcrumbs(newBreadcrumbs);
         setCurrentFolderId(newBreadcrumbs[index].id);
     };

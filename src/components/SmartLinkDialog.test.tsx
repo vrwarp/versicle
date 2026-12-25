@@ -4,6 +4,7 @@ import { vi, describe, it, expect, beforeEach, type Mock } from 'vitest';
 import { useReadingListStore } from '@store/useReadingListStore';
 import { useBookStore } from '@store/useBookStore';
 import { useGenAIStore } from '@store/useGenAIStore';
+import { useToastStore } from '@store/useToastStore';
 import { mapReadingListToLibrary } from '@domains/google/genai/features/libraryMapping';
 
 // Mock dependencies (the dialog deep-imports the libraryMapping feature
@@ -89,7 +90,8 @@ describe('SmartLinkDialog', () => {
 
         render(<SmartLinkDialog open={true} onOpenChange={vi.fn()} />);
 
-        expect(await screen.findByText('AI Error')).toBeInTheDocument();
+        expect(await screen.findByText('Something went wrong. Please try again.')).toBeInTheDocument();
+        expect(screen.queryByText('AI Error')).not.toBeInTheDocument();
 
         consoleSpy.mockRestore();
     });
@@ -136,5 +138,83 @@ describe('SmartLinkDialog', () => {
             author: 'Author A'
         }));
         expect(mockRemoveEntry).toHaveBeenCalledWith('unmapped_entry_1');
+    });
+
+    describe('regression: a failed or outdated match request', () => {
+        it('offers another try after a failure', async () => {
+            const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            (mapReadingListToLibrary as Mock).mockRejectedValueOnce(new Error('AI Error'));
+            render(<SmartLinkDialog open={true} onOpenChange={vi.fn()} />);
+
+            fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+
+            expect(await screen.findByRole('checkbox')).toBeChecked();
+            expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+            consoleSpy.mockRestore();
+        });
+
+        it('ignores an answer that arrives after the dialog was closed', async () => {
+            let answer: (value: unknown) => void = () => {};
+            (mapReadingListToLibrary as Mock).mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+            const { rerender } = render(<SmartLinkDialog open={true} onOpenChange={vi.fn()} />);
+            await waitFor(() => expect(mapReadingListToLibrary).toHaveBeenCalledTimes(1));
+
+            rerender(<SmartLinkDialog open={false} onOpenChange={vi.fn()} />);
+            answer([{ readingListFilename: 'unmapped_entry_1', libraryBookId: 'unmapped_book_1' }]);
+            await new Promise(resolve => setTimeout(resolve, 0));
+            rerender(<SmartLinkDialog open={true} onOpenChange={vi.fn()} />);
+
+            await waitFor(() => expect(mapReadingListToLibrary).toHaveBeenCalledTimes(2));
+        });
+    });
+
+    describe('regression: linking gives one result per book and says so', () => {
+        it('offers a library book only once, so linking cannot overwrite an entry', async () => {
+            (useReadingListStore as unknown as Mock).mockImplementation((selector) =>
+                selector({
+                    entries: {
+                        a: { filename: 'a', title: 'First', author: 'A', percentage: 0 },
+                        b: { filename: 'b', title: 'Second', author: 'A', percentage: 0 },
+                    }
+                })
+            );
+            (mapReadingListToLibrary as Mock).mockResolvedValue([
+                { readingListFilename: 'a', libraryBookId: 'unmapped_book_1' },
+                { readingListFilename: 'b', libraryBookId: 'unmapped_book_1' },
+            ]);
+            render(<SmartLinkDialog open={true} onOpenChange={vi.fn()} />);
+
+            expect(await screen.findByText('First')).toBeInTheDocument();
+            expect(screen.queryByText('Second')).not.toBeInTheDocument();
+        });
+
+        it('confirms how many entries were linked', async () => {
+            useToastStore.getState().hideToast();
+            render(<SmartLinkDialog open={true} onOpenChange={vi.fn()} />);
+            await screen.findByRole('checkbox');
+
+            fireEvent.click(screen.getByRole('button', { name: /Apply Selected/ }));
+
+            expect(useToastStore.getState().toasts.map(t => t.message)).toEqual(['Linked 1 reading list entry to your library.']);
+        });
+
+        it('toggles a match from anywhere on its card', async () => {
+            render(<SmartLinkDialog open={true} onOpenChange={vi.fn()} />);
+            const checkbox = await screen.findByRole('checkbox');
+
+            fireEvent.click(screen.getAllByText('Test Book')[0]);
+
+            expect(checkbox).not.toBeChecked();
+        });
+    });
+
+    describe('regression: an empty library is not called "already linked"', () => {
+        it('says the library is empty', async () => {
+            (useBookStore as unknown as Mock).mockImplementation((selector) => selector({ books: {} }));
+            render(<SmartLinkDialog open={true} onOpenChange={vi.fn()} />);
+
+            expect(await screen.findByText(/Your library is empty/)).toBeInTheDocument();
+            expect(screen.queryByText('All library books are already linked.')).not.toBeInTheDocument();
+        });
     });
 });

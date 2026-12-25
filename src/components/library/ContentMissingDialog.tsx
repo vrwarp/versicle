@@ -60,6 +60,7 @@ export const ContentMissingDialog: React.FC<ContentMissingDialogProps> = ({
         if (fileInputRef.current) fileInputRef.current.value = '';
         if (file) {
             setActiveAction('file');
+            setReconnectError(null);
             try {
                 await onRestore(file);
             } finally {
@@ -75,7 +76,7 @@ export const ContentMissingDialog: React.FC<ContentMissingDialogProps> = ({
             await getGoogleAuthClient().connect('drive');
         } catch (error) {
             console.error('Failed to reconnect Drive:', error);
-            setReconnectError('Failed to reconnect. Please try again.');
+            setReconnectError("Couldn't reconnect to Google Drive. Please try again.");
         } finally {
             setActiveAction(null);
         }
@@ -106,7 +107,7 @@ export const ContentMissingDialog: React.FC<ContentMissingDialogProps> = ({
             console.error(error);
             // Toast handled by the parent restore handler; surface download
             // failures (which happen before onRestore) inline as a fallback.
-            setReconnectError('Failed to restore from cloud.');
+            setReconnectError("Couldn't download this book from Google Drive. Check your connection and try again, or select the file from this device.");
         } finally {
             setActiveAction(null);
         }
@@ -118,6 +119,7 @@ export const ContentMissingDialog: React.FC<ContentMissingDialogProps> = ({
             onClose={() => {
                 if (!isBusy) onOpenChange(false);
             }}
+            hideCloseButton={isBusy}
             title="Content Missing"
             description={`The content for "${book.title}" is not on your device.`}
             footer={
@@ -194,12 +196,12 @@ export const ContentMissingDialog: React.FC<ContentMissingDialogProps> = ({
                     <CloudOff className="h-5 w-5 text-muted-foreground mt-0.5 shrink-0" />
                     <div className="space-y-1">
                         <p className="text-sm font-medium">
-                            {book.isOffloaded ? 'Offloaded Book' : 'Ghost Book'}
+                            {book.isOffloaded ? 'Offloaded Book' : 'Not on this device'}
                         </p>
                         <p className="text-xs text-muted-foreground">
                             {book.isOffloaded
                                 ? 'You offloaded this book file to save space on this device. Your reading progress, highlights, and notes are preserved.'
-                                : 'Reading progress and metadata are synced, but the book file (EPUB) is missing locally.'}
+                                : 'Your reading progress and notes are synced, but the book file (EPUB) has not been added to this device yet.'}
                         </p>
                     </div>
                 </div>
@@ -235,7 +237,7 @@ export const ContentMissingDialog: React.FC<ContentMissingDialogProps> = ({
                             <CloudOff className="h-5 w-5 text-amber-500 shrink-0" />
                         )}
                         <div className="flex-1 min-w-0">
-                            <p className={`text-sm font-medium ${isDriveConnected ? "text-primary" : "text-amber-600"}`}>
+                            <p className={`text-sm font-medium ${isDriveConnected ? "text-primary" : "text-foreground"}`}>
                                 {isDriveConnected
                                     ? (cloudPreview.title ? "Restore from this file?" : "Found in Google Drive")
                                     : "Drive Disconnected"}
@@ -264,8 +266,8 @@ export const ContentMissingDialog: React.FC<ContentMissingDialogProps> = ({
                 )}
 
                 {reconnectError && (
-                    <div className="p-3 bg-destructive/10 border border-destructive/20 rounded-lg flex items-center gap-2 text-destructive text-xs animate-in fade-in slide-in-from-top-1">
-                        <AlertCircle className="h-4 w-4 shrink-0" />
+                    <div role="alert" className="p-3 bg-destructive/10 border border-destructive/20 rounded-lg flex items-center gap-2 text-destructive text-xs animate-in fade-in slide-in-from-top-1">
+                        <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                         <p>{reconnectError}</p>
                     </div>
                 )}

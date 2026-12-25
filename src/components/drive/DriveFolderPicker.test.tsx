@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { DriveFolderPicker } from './DriveFolderPicker';
 import { useDriveBrowser } from './useDriveBrowser';
 
@@ -78,7 +78,7 @@ describe('DriveFolderPicker', () => {
         });
     });
 
-    it('calls onSelect when "Select This Folder" is clicked', async () => {
+    it('calls onSelect when "Select This Folder" is clicked', () => {
         render(<DriveFolderPicker onSelect={mockOnSelect} onCancel={mockOnCancel} />);
 
         const selectButton = screen.getByText('Select This Folder');
@@ -86,10 +86,7 @@ describe('DriveFolderPicker', () => {
 
         fireEvent.click(selectButton);
 
-        // Wait for async delay
-        await waitFor(() => {
-            expect(mockOnSelect).toHaveBeenCalledWith('f1', 'SubFolder');
-        });
+        expect(mockOnSelect).toHaveBeenCalledWith('f1', 'SubFolder');
     });
 
     it('shows loading skeleton when loading', () => {
@@ -123,6 +120,26 @@ describe('DriveFolderPicker', () => {
 
         render(<DriveFolderPicker onSelect={mockOnSelect} onCancel={mockOnCancel} />);
         expect(screen.getByText('Could not load folder')).toBeInTheDocument();
-        expect(screen.getByText('Network Error')).toBeInTheDocument();
+        // The raw exception text never reaches the reader.
+        expect(screen.queryByText('Network Error')).not.toBeInTheDocument();
+        expect(screen.getByText('Something went wrong. Please try again.')).toBeInTheDocument();
+    });
+
+    describe('regression: focus follows folder navigation', () => {
+        it('moves focus to the new folder name once the folder changes', () => {
+            const { rerender } = render(<DriveFolderPicker onSelect={mockOnSelect} onCancel={mockOnCancel} />);
+            expect(screen.getByText('SubFolder')).not.toHaveFocus();
+
+            vi.mocked(useDriveBrowser).mockReturnValue({
+                ...defaultHookValues,
+                currentFolderId: 'f2',
+                breadcrumbs: [...defaultHookValues.breadcrumbs, { id: 'f2', name: 'Deeper' }],
+                items: []
+            });
+            rerender(<DriveFolderPicker onSelect={mockOnSelect} onCancel={mockOnCancel} />);
+
+            expect(screen.getByText('Deeper')).toHaveFocus();
+            expect(screen.getByText('Deeper')).toHaveAttribute('aria-current', 'page');
+        });
     });
 });

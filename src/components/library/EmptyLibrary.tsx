@@ -7,6 +7,8 @@ import { Button } from '../ui/Button';
 import { Loader2, Library, BookOpen, Upload } from 'lucide-react';
 import { FileUploader } from './FileUploader';
 import { createLogger } from '@lib/logger';
+import { presentError } from '@app/errors/presentError';
+import { AppError } from '~types/errors';
 import { localFetch } from '@kernel/net';
 
 const logger = createLogger('EmptyLibrary');
@@ -53,7 +55,10 @@ export const EmptyLibrary: React.FC<EmptyLibraryProps> = ({ onImport }) => {
       );
     } catch (error) {
       logger.error('Error loading demo book:', error);
-      showToast('Failed to load demo book', 'error');
+      showToast(
+        `Failed to load the demo book. ${error instanceof AppError ? presentError(error) : 'Check your connection and try again.'}`,
+        'error',
+      );
     } finally {
       setIsLoadingDemo(false);
     }
@@ -62,7 +67,7 @@ export const EmptyLibrary: React.FC<EmptyLibraryProps> = ({ onImport }) => {
   return (
     <div className="flex flex-col items-center justify-center py-20 text-center px-4 max-w-2xl mx-auto">
       <div className="mb-6 p-6 bg-muted/20 rounded-full animate-in fade-in zoom-in duration-500">
-        <Library className="w-16 h-16 text-muted-foreground/40" />
+        <Library className="w-16 h-16 text-muted-foreground/40" aria-hidden="true" />
       </div>
 
       <h2 className="text-2xl font-bold text-foreground mb-2">Your library is empty</h2>
@@ -100,7 +105,7 @@ export const EmptyLibrary: React.FC<EmptyLibraryProps> = ({ onImport }) => {
           variant="outline"
           onClick={handleLoadDemo}
           disabled={isBusy}
-          className="text-primary font-medium gap-2 h-12 px-6 border-primary/20 hover:bg-primary/5 hover:text-primary transition-all touch-manipulation w-full sm:w-auto"
+          className="text-primary font-medium gap-2 h-auto min-h-12 px-4 sm:px-6 whitespace-normal border-primary/20 hover:bg-primary/5 hover:text-primary transition-all touch-manipulation w-full sm:w-auto"
           aria-label={isLoadingDemo ? "Loading demo book..." : "Load Demo Book (Alice in Wonderland)"}
         >
           {isLoadingDemo ? (

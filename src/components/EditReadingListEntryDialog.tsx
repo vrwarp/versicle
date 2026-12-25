@@ -39,15 +39,25 @@ export const EditReadingListEntryDialog: React.FC<EditReadingListEntryDialogProp
     const [status, setStatus] = useState<'read' | 'currently-reading' | 'to-read'>(entry?.status || 'to-read');
     const [rating, setRating] = useState<number | undefined>(entry?.rating);
 
-    const handleSave = () => {
-        if (!entry) return;
+    const isTitleMissing = !title.trim();
+    const isDirty =
+        title !== (entry?.title || '') ||
+        author !== (entry?.author || '') ||
+        status !== (entry?.status || 'to-read') ||
+        rating !== entry?.rating;
+
+    const handleSave = (event: React.FormEvent) => {
+        event.preventDefault();
+        if (!entry || isTitleMissing) return;
         const updatedEntry: ReadingListEntry = {
             ...entry,
-            title,
-            author,
+            title: title.trim(),
+            author: author.trim(),
             status,
             rating,
-            lastUpdated: Date.now(),
+            // Shown as "Last Read": correcting a title or adding a rating is
+            // not reading, so only a change of status moves it.
+            lastUpdated: status === entry.status ? entry.lastUpdated : Date.now(),
             // CHANGING the status to Read is a finish, dated now. An entry
             // that was already Read keeps what it has — editing its rating
             // must not date the finish today — or, with nothing recorded,
@@ -66,16 +76,24 @@ export const EditReadingListEntryDialog: React.FC<EditReadingListEntryDialogProp
 
     const renderStars = (count: number) => {
         return Array(count).fill(0).map((_, i) => (
-            <Star key={i} className="w-3.5 h-3.5 fill-yellow-400 text-yellow-400" />
+            <Star key={i} className="w-3.5 h-3.5 fill-warning text-warning" />
         ));
     };
 
     return (
         <Modal open={open} onOpenChange={onOpenChange}>
-            <ModalContent className="sm:max-w-[425px]">
+            <ModalContent
+                aria-describedby={undefined}
+                className="sm:max-w-[425px]"
+                onInteractOutside={(event) => {
+                    // A stray tap beside the dialog must not throw away what was typed.
+                    if (isDirty) event.preventDefault();
+                }}
+            >
                 <ModalHeader>
                     <ModalTitle>Edit Entry</ModalTitle>
                 </ModalHeader>
+                <form onSubmit={handleSave}>
                 <div className="grid gap-4 py-4">
                     <div className="grid grid-cols-4 items-center gap-4">
                         <Label htmlFor="title" className="text-right">
@@ -86,7 +104,16 @@ export const EditReadingListEntryDialog: React.FC<EditReadingListEntryDialogProp
                             value={title}
                             onChange={(e) => setTitle(e.target.value)}
                             className="col-span-3"
+                            autoComplete="off"
+                            enterKeyHint="done"
+                            aria-invalid={isTitleMissing}
+                            aria-describedby={isTitleMissing ? 'title-error' : undefined}
                         />
+                        {isTitleMissing && (
+                            <p id="title-error" role="alert" className="col-span-3 col-start-2 -mt-2 text-xs text-destructive">
+                                Enter a title to save.
+                            </p>
+                        )}
                     </div>
                     <div className="grid grid-cols-4 items-center gap-4">
                         <Label htmlFor="author" className="text-right">
@@ -97,6 +124,9 @@ export const EditReadingListEntryDialog: React.FC<EditReadingListEntryDialogProp
                             value={author}
                             onChange={(e) => setAuthor(e.target.value)}
                             className="col-span-3"
+                            autoComplete="off"
+                            autoCapitalize="words"
+                            enterKeyHint="done"
                         />
                     </div>
                     <div className="grid grid-cols-4 items-center gap-4">
@@ -117,13 +147,13 @@ export const EditReadingListEntryDialog: React.FC<EditReadingListEntryDialogProp
                                     </SelectItem>
                                     <SelectItem value="currently-reading">
                                         <div className="flex items-center gap-2">
-                                            <BookOpen className="w-4 h-4 text-blue-500" />
+                                            <BookOpen className="w-4 h-4 text-primary" />
                                             <span>Reading</span>
                                         </div>
                                     </SelectItem>
                                     <SelectItem value="read">
                                         <div className="flex items-center gap-2">
-                                            <Check className="w-4 h-4 text-green-500" />
+                                            <Check className="w-4 h-4 text-success" />
                                             <span>Read</span>
                                         </div>
                                     </SelectItem>
@@ -166,11 +196,12 @@ export const EditReadingListEntryDialog: React.FC<EditReadingListEntryDialogProp
                     </div>
                 </div>
                 <div className="flex justify-end gap-2 pt-4">
-                    <Button variant="outline" onClick={() => onOpenChange(false)}>
+                    <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                         Cancel
                     </Button>
-                    <Button onClick={handleSave}>Save changes</Button>
+                    <Button type="submit" disabled={isTitleMissing}>Save changes</Button>
                 </div>
+                </form>
             </ModalContent>
         </Modal>
     );

@@ -1,4 +1,4 @@
-import { useState, useEffect, forwardRef, useImperativeHandle } from 'react';
+import { useState, useEffect, useRef, forwardRef, useImperativeHandle } from 'react';
 import { Search, X } from 'lucide-react';
 import { Input } from '../ui/Input';
 import { Button } from '../ui/Button';
@@ -15,10 +15,13 @@ interface LibrarySearchBarProps {
   /** Plural noun used in the screen-reader result count ("12 books found"). */
   itemNoun?: string;
   testId?: string;
+  /** Text the field starts with (read on mount only). */
+  initialQuery?: string;
 }
 
 export interface LibrarySearchBarRef {
   clearSearch: () => void;
+  focus: () => void;
 }
 
 export const LibrarySearchBar = forwardRef<LibrarySearchBarRef, LibrarySearchBarProps>(({
@@ -28,37 +31,64 @@ export const LibrarySearchBar = forwardRef<LibrarySearchBarRef, LibrarySearchBar
   placeholder = 'Search library...',
   label = 'Search library',
   itemNoun = 'books',
-  testId = 'library-search-input'
+  testId = 'library-search-input',
+  initialQuery = ''
 }, ref) => {
-  const [searchQuery, setSearchQuery] = useState('');
-  const debouncedSearchQuery = useDebounce(searchQuery, 300);
+  const [searchQuery, setSearchQuery] = useState(initialQuery);
+  const inputRef = useRef<HTMLInputElement>(null);
+  // Clearing applies at once; only typing waits.
+  const typedQuery = useDebounce(searchQuery, 300);
+  const debouncedSearchQuery = searchQuery && typedQuery;
 
   useEffect(() => {
     onQueryChange(debouncedSearchQuery);
   }, [debouncedSearchQuery, onQueryChange]);
 
   useImperativeHandle(ref, () => ({
-    clearSearch: () => setSearchQuery('')
+    clearSearch: () => setSearchQuery(''),
+    focus: () => inputRef.current?.focus()
   }));
 
   return (
     <div className="relative w-full">
-      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" aria-hidden="true" />
       <Input
+        ref={inputRef}
         type="search"
+        enterKeyHint="search"
+        autoComplete="off"
+        autoCapitalize="none"
+        spellCheck={false}
         placeholder={placeholder}
         aria-label={label}
         value={searchQuery}
         onChange={(e) => setSearchQuery(e.target.value)}
-        className={cn("pl-9", searchQuery && "pr-9")}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && searchQuery) {
+            e.preventDefault();
+            setSearchQuery('');
+          } else if (e.key === 'Enter' && window.matchMedia?.('(pointer: coarse)').matches) {
+            // Results filter as you type; put the on-screen keyboard away so they show.
+            e.currentTarget.blur();
+          }
+        }}
+        // 16px text on phones: iOS zooms the page into any smaller field. The
+        // browser's own clear button would sit beside ours.
+        className={cn(
+          "h-11 pl-9 text-base md:h-9 md:text-sm [&::-webkit-search-cancel-button]:hidden",
+          searchQuery && "pr-11 md:pr-9",
+        )}
         data-testid={testId}
       />
       {searchQuery && (
         <Button
           variant="ghost"
           size="icon"
-          className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 text-muted-foreground hover:text-foreground"
-          onClick={() => setSearchQuery('')}
+          className="absolute right-1 top-1/2 -translate-y-1/2 h-9 w-9 md:h-7 md:w-7 text-muted-foreground hover:text-foreground"
+          onClick={() => {
+            setSearchQuery('');
+            inputRef.current?.focus();
+          }}
           aria-label="Clear search"
         >
           <X className="h-4 w-4" />
@@ -69,7 +99,7 @@ export const LibrarySearchBar = forwardRef<LibrarySearchBarRef, LibrarySearchBar
         {debouncedSearchQuery ? (
           isFilteredEmpty
             ? `No ${itemNoun} found`
-            : `${filteredCount} ${itemNoun} found`
+            : `${filteredCount} ${filteredCount === 1 ? itemNoun.replace(/s$/, '') : itemNoun} found`
         ) : ''}
       </div>
     </div>

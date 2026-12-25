@@ -181,7 +181,7 @@ describe('ContentMissingDialog', () => {
       expect(cancelBtn).toBeDisabled();
     });
 
-    it('shows Ghost Book copy when book is not offloaded', () => {
+    it('explains a missing file in plain words when book is not offloaded', () => {
       (useDriveStore as unknown as Mock).mockReturnValue({
         findFile: vi.fn().mockReturnValue(undefined),
       });
@@ -196,7 +196,7 @@ describe('ContentMissingDialog', () => {
         />,
       );
 
-      expect(screen.getByText('Ghost Book')).toBeInTheDocument();
+      expect(screen.getByText('Not on this device')).toBeInTheDocument();
     });
   });
 

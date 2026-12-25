@@ -48,6 +48,13 @@ export const BookListItem = React.memo(({ book, isGhostBook, onOpen, onDelete, o
     const swCoverUrl = book.coverUrl || (book.coverBlob ? coverUrl(book.id) : undefined);
     const displayUrl = useCoverUrl(book.id, book.coverBlob || undefined, swCoverUrl);
 
+    // A cover that fails to load falls back to the palette or book icon.
+    const [failedCoverUrl, setFailedCoverUrl] = React.useState<string>();
+    const showImage = displayUrl && displayUrl !== failedCoverUrl;
+
+    const isFileMissing = book.isOffloaded || isGhostBook;
+    const statusId = React.useId();
+
     const gradientStyle = React.useMemo(() => {
         if (!book.coverPalette || book.coverPalette.length !== 5) return undefined;
 
@@ -70,7 +77,7 @@ export const BookListItem = React.memo(({ book, isGhostBook, onOpen, onDelete, o
     }, [book.coverPalette]);
 
     const handleOpen = () => {
-        if (book.isOffloaded || isGhostBook) {
+        if (isFileMissing) {
             onRestore(book);
             return;
         }
@@ -82,47 +89,35 @@ export const BookListItem = React.memo(({ book, isGhostBook, onOpen, onDelete, o
     const sizeString = book.fileSize === undefined ? '' : formatBytes(book.fileSize);
 
     return (
-        <div className="px-4 py-2" data-testid={`book-list-item-${book.id}`}>
+        <div className="sm:px-4 py-1 sm:py-2" data-testid={`book-list-item-${book.id}`}>
             <div
-                className={cn(
-                    "flex items-center gap-4 p-2 rounded-lg hover:bg-muted/50 transition-colors cursor-pointer group h-full border border-transparent hover:border-border",
-                    (book.isOffloaded || isGhostBook) && "opacity-75"
-                )}
-                onClick={handleOpen}
-                onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                        if (e.target !== e.currentTarget) return;
-                        e.preventDefault();
-                        handleOpen();
-                    }
-                }}
-                role="button"
-                tabIndex={0}
+                className="relative isolate flex items-center gap-4 p-2 rounded-lg hover:bg-muted/50 transition-colors group h-full border border-transparent hover:border-border has-[h3_button:focus-visible]:ring-2 has-[h3_button:focus-visible]:ring-ring"
             >
                 {/* Thumbnail */}
                 <div
                     className="flex-none w-10 h-14 bg-muted rounded overflow-hidden shadow-sm relative flex flex-col"
-                    style={!displayUrl && gradientStyle ? gradientStyle : undefined}
+                    style={!showImage && gradientStyle ? gradientStyle : undefined}
                 >
-                    {displayUrl ? (
+                    {showImage ? (
                         <img
                             src={displayUrl}
-                            alt={`Cover for ${book.title}`}
+                            alt=""
+                            onError={() => setFailedCoverUrl(displayUrl)}
                             className={cn(
                                 "w-full h-full object-cover",
-                                isGhostBook && "opacity-60"
+                                isFileMissing && "opacity-60"
                             )}
                         />
                     ) : !gradientStyle && (
                         <div className="w-full h-full flex items-center justify-center bg-secondary text-muted-foreground">
-                            <BookOpen className="w-5 h-5" />
+                            <BookOpen className="w-5 h-5" aria-hidden="true" />
                         </div>
                     )}
 
                     {/* Offloaded overlay - file was removed to save space */}
                     {book.isOffloaded && !isGhostBook && (
                         <div
-                            className="absolute inset-0 bg-black/20 flex items-center justify-center"
+                            className="absolute inset-0 bg-black/40 flex items-center justify-center"
                             data-testid="offloaded-overlay"
                         >
                             <Cloud className="w-5 h-5 text-white drop-shadow-md" aria-hidden="true" />
@@ -132,10 +127,10 @@ export const BookListItem = React.memo(({ book, isGhostBook, onOpen, onDelete, o
                     {/* Ghost Book overlay - content not on this device */}
                     {isGhostBook && !book.isOffloaded && (
                         <div
-                            className="absolute inset-0 bg-black/10 flex items-center justify-center"
+                            className="absolute inset-0 bg-black/40 flex items-center justify-center"
                             data-testid="ghost-book-overlay"
                         >
-                            <CloudDownload className="w-6 h-6 text-white drop-shadow-md" />
+                            <CloudDownload className="w-5 h-5 text-white drop-shadow-md" aria-hidden="true" />
                         </div>
                     )}
                 </div>
@@ -143,70 +138,85 @@ export const BookListItem = React.memo(({ book, isGhostBook, onOpen, onDelete, o
                 {/* Info */}
                 <div className="flex-1 min-w-0 flex flex-col justify-center">
                     {/* lang: book-sourced text carries the CONTENT language (i18n ADR §3) */}
-                    <h3 lang={book.language} className="text-sm font-semibold truncate text-foreground pr-2" title={book.title}>
-                        {book.title}
+                    <h3 lang={book.language} className="text-sm font-semibold text-foreground pr-2" title={book.title}>
+                        {/* The button's ::after covers the whole row, so a click anywhere opens
+                            the book while the menu stays a separate control. */}
+                        <button
+                            type="button"
+                            onClick={handleOpen}
+                            aria-describedby={isFileMissing ? statusId : undefined}
+                            className="block w-full text-left cursor-pointer focus-visible:outline-none after:absolute after:inset-0 after:z-10"
+                        >
+                            <span className="line-clamp-2 break-words">{book.title}</span>
+                        </button>
                     </h3>
-                    <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5 truncate">
-                        <span lang={book.language} className="truncate max-w-[150px]">{book.author}</span>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground mt-0.5">
+                        <span
+                            lang={book.author ? book.language : undefined}
+                            className="truncate basis-full sm:basis-auto sm:max-w-xs"
+                            title={book.author}
+                        >
+                            {book.author || 'Unknown Author'}
+                        </span>
 
                         {progressPercent > 0 && (
                             <>
-                                <span>•</span>
+                                <span aria-hidden="true" className="hidden sm:inline">•</span>
                                 <div className="flex items-center gap-1.5">
                                     <Progress value={progressPercent} className="w-12 h-1.5" aria-label="Reading progress" />
-                                    <span>{progressPercent}%</span>
+                                    <span aria-hidden="true">{progressPercent}%</span>
                                 </div>
                             </>
                         )}
                         {progressPercent === 0 && (
                             <>
-                                <span>•</span>
+                                <span aria-hidden="true" className="hidden sm:inline">•</span>
                                 <span>0%</span>
                             </>
                         )}
 
                         {durationString ? (
                             <>
-                                <span>•</span>
-                                <span>{durationString}</span>
+                                <span aria-hidden="true">•</span>
+                                <span>{durationString} read</span>
                             </>
                         ) : (
                             book.fileSize !== undefined && (
                                 <>
-                                    <span>•</span>
+                                    <span aria-hidden="true">•</span>
                                     <span>{sizeString}</span>
                                 </>
                             )
                         )}
 
-                        {book.isOffloaded && (
-                            <span className="text-amber-500 font-medium ml-1">(Offloaded)</span>
-                        )}
-                        {isGhostBook && !book.isOffloaded && (
-                            <span className="text-blue-500 font-medium ml-1">(Cloud)</span>
+                        {isFileMissing && (
+                            <>
+                                <span aria-hidden="true">•</span>
+                                <span id={statusId} className="font-medium">Not on this device</span>
+                            </>
                         )}
                     </div>
                 </div>
 
                 {/* Actions */}
-                <div className="flex-none" onClick={(e) => e.stopPropagation()}>
+                <div className="relative z-20 flex-none">
                     <BookActionMenu
                         book={book}
+                        isGhostBook={isGhostBook}
                         onDelete={() => onDelete(book)}
                         onOffload={() => onOffload(book)}
                         onRestore={() => onRestore(book)}
                     >
-                        <div
+                        <span
                             className={cn(
-                                "p-2 rounded-md hover:bg-secondary text-muted-foreground hover:text-foreground transition-colors focus:opacity-100 touch-manipulation cursor-pointer",
-                                "opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 focus-visible:opacity-100 md:focus-within:opacity-100" // Always visible on mobile
+                                "flex h-9 w-9 pointer-coarse:h-11 pointer-coarse:w-11 items-center justify-center rounded-md hover:bg-secondary text-muted-foreground hover:text-foreground transition-colors touch-manipulation",
+                                // With a mouse it appears on hover, focus, or while the menu is open; touch always shows it
+                                "md:pointer-fine:opacity-0 md:pointer-fine:group-hover:opacity-100 md:pointer-fine:group-focus-visible/trigger:opacity-100 md:pointer-fine:group-data-[state=open]/trigger:opacity-100"
                             )}
                             data-testid={`book-actions-${book.id}`}
-                            aria-label={`Options for ${book.title}`}
                         >
-                            <MoreVertical className="w-4 h-4" />
-                            <span className="sr-only">Book options</span>
-                        </div>
+                            <MoreVertical className="w-4 h-4" aria-hidden="true" />
+                        </span>
                     </BookActionMenu>
                 </div>
             </div>

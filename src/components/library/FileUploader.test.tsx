@@ -4,7 +4,7 @@ import { FileUploader } from './FileUploader';
 import { useLibraryStore } from '@store/useLibraryStore';
 import { useToastStore } from '@store/useToastStore';
 import { validateZipSignature } from '@lib/ingestion';
-import { DuplicateBookError } from '~types/errors';
+import { AppError, DuplicateBookError } from '~types/errors';
 import { MemoryRouter } from 'react-router-dom';
 
 // Mock dependencies
@@ -142,7 +142,7 @@ describe('FileUploader', () => {
 
     await waitFor(() => {
       expect(mockAddBook).not.toHaveBeenCalled();
-      expect(mockShowToast).toHaveBeenCalledWith('Unsupported file type: test.pdf', 'error');
+      expect(mockShowToast).toHaveBeenCalledWith('Can\'t import "test.pdf". Only EPUB and ZIP files are supported.', 'error');
     });
   });
 
@@ -160,7 +160,7 @@ describe('FileUploader', () => {
     await waitFor(() => {
       expect(validateZipSignature).toHaveBeenCalledWith(file);
       expect(mockAddBook).not.toHaveBeenCalled();
-      expect(mockShowToast).toHaveBeenCalledWith('Invalid EPUB file (header mismatch): test.epub', 'error');
+      expect(mockShowToast).toHaveBeenCalledWith('"test.epub" isn\'t a valid EPUB. It may be damaged or not fully downloaded.', 'error');
     });
   });
 
@@ -178,7 +178,7 @@ describe('FileUploader', () => {
     await waitFor(() => {
       expect(validateZipSignature).toHaveBeenCalledWith(file);
       expect(mockAddBook).not.toHaveBeenCalled();
-      expect(mockShowToast).toHaveBeenCalledWith('Invalid ZIP file (header mismatch): test.zip', 'error');
+      expect(mockShowToast).toHaveBeenCalledWith('"test.zip" isn\'t a valid ZIP. It may be damaged or not fully downloaded.', 'error');
     });
   });
 
@@ -219,6 +219,41 @@ describe('FileUploader', () => {
       5000,
       { label: 'common.open', onAction: expect.any(Function) },
     );
+  });
+
+  describe('regression: rejected and failed files are reported', () => {
+    it('shows why a single import failed', async () => {
+      mockAddBook.mockRejectedValueOnce(new AppError('raw parser text', { code: 'INGEST_PROTECTED_FILE' }));
+      render(<FileUploader />, { wrapper: MemoryRouter });
+
+      fireEvent.change(screen.getByTestId('file-upload-input'), {
+        target: { files: [new File(['x'], 'locked.epub')] },
+      });
+
+      await waitFor(() => {
+        expect(mockShowToast).toHaveBeenCalledWith(
+          'Import failed: This book is copy-protected and cannot be opened here.',
+          'error',
+        );
+      });
+    });
+
+    it('reports all skipped files of a batch in one toast', async () => {
+      const { container } = render(<FileUploader />, { wrapper: MemoryRouter });
+      const good = new File(['x'], 'good.epub');
+      const bad = ['a.pdf', 'b.txt', 'c.doc', 'd.mobi'].map((name) => new File(['x'], name));
+
+      fireEvent.drop(container.querySelector('.group.relative') as HTMLElement, {
+        dataTransfer: { files: [...bad, good] },
+      });
+
+      await waitFor(() => expect(mockAddBooks).toHaveBeenCalledWith([good]));
+      expect(mockShowToast).toHaveBeenCalledTimes(1);
+      expect(mockShowToast).toHaveBeenCalledWith(
+        "Skipped 4 files that can't be imported: a.pdf, b.txt, c.doc and 1 more",
+        'error',
+      );
+    });
   });
 
   describe('regression: single-file import toast surfaces resolved book title', () => {

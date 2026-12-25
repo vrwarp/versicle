@@ -74,7 +74,7 @@ describe('BookListItem', () => {
         const offloadedBook = { ...mockBook, isOffloaded: true };
         renderItem(offloadedBook);
 
-        expect(screen.getByText('(Offloaded)')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Test Book' })).toHaveAccessibleDescription('Not on this device');
     });
 
     it('renders palette background when no cover image is present', () => {
@@ -105,6 +105,55 @@ describe('BookListItem', () => {
             fireEvent.click(screen.getByText('Test Book'));
             expect(mockOnRestore).toHaveBeenCalledWith(mockBook);
             expect(mockOnOpen).not.toHaveBeenCalled();
+        });
+    });
+
+
+    describe('regression: a cover that fails to load does not leave a broken image', () => {
+        it('falls back to the palette', () => {
+            // Cover routes are only used while a service worker controls the page.
+            Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { controller: {} } });
+            const { container } = renderItem({
+                ...mockBook,
+                coverUrl: 'https://example.test/cover.jpg',
+                coverPalette: [123, 456, 789, 101, 112],
+            });
+            const img = container.querySelector('img');
+            if (!img) throw new Error('expected a cover image');
+            fireEvent.error(img);
+            expect(container.querySelector('img')).toBeNull();
+            expect(container.querySelector('[style*="background-image"]')).toBeInTheDocument();
+            Reflect.deleteProperty(navigator, 'serviceWorker');
+        });
+    });
+
+    describe('regression: the row menu', () => {
+        it('is a single named button outside the one that opens the book', () => {
+            renderItem();
+            const trigger = screen.getByRole('button', { name: 'Options for Test Book' });
+            expect(screen.getAllByRole('button')).toHaveLength(2);
+            expect(trigger.parentElement?.closest('button, [role="button"]')).toBeNull();
+        });
+
+        it('offers a restore instead of removing a download that is not there', async () => {
+            renderItem(mockBook, true);
+            fireEvent.keyDown(screen.getByRole('button', { name: 'Options for Test Book' }), { key: 'Enter' });
+            expect(await screen.findByTestId('menu-restore')).toBeInTheDocument();
+            expect(screen.queryByTestId('menu-offload')).not.toBeInTheDocument();
+            expect(mockOnRestore).not.toHaveBeenCalled();
+        });
+    });
+
+    it('names a missing author instead of starting the line with a separator', () => {
+        renderItem({ ...mockBook, author: '' });
+        expect(screen.getByText('Unknown Author')).toBeInTheDocument();
+    });
+
+    describe('regression: progress is announced once', () => {
+        it('hides the printed percentage beside the named progress bar', () => {
+            renderItem();
+            expect(screen.getByRole('progressbar', { name: 'Reading progress' })).toBeInTheDocument();
+            expect(screen.getByText('50%')).toHaveAttribute('aria-hidden', 'true');
         });
     });
 });

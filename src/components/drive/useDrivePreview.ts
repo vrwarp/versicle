@@ -11,7 +11,7 @@
  * so the network call only happens for on-screen rows (R4). `priority`
  * defaults to 'viewport'; the restore/preview dialogs pass 'interactive'.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getDriveMetadataService } from '@domains/google';
 import type { DrivePreviewOutcome, DrivePreviewPriority } from '@domains/google';
 
@@ -27,6 +27,8 @@ export interface UseDrivePreviewResult {
   loading: boolean;
   /** True when the token was unavailable — the caller can offer a reconnect. */
   needsAuth: boolean;
+  /** Ask again after a failure. */
+  retry: () => void;
 }
 
 interface Options {
@@ -41,14 +43,18 @@ interface InternalState {
   outcome: DrivePreviewOutcome | null;
 }
 
-const IDLE: UseDrivePreviewResult = { status: 'idle', loading: false, needsAuth: false };
-
 export function useDrivePreview(
   fileId: string | undefined,
   { enabled = true, priority = 'viewport', interactive = false }: Options = {},
 ): UseDrivePreviewResult {
   const [state, setState] = useState<InternalState>({ loading: false, outcome: null });
+  const [attempt, setAttempt] = useState(0);
   const active = !!fileId && enabled;
+
+  const retry = useCallback(() => {
+    setState((s) => ({ ...s, loading: true, outcome: null }));
+    setAttempt((n) => n + 1);
+  }, []);
 
   // Derived reset DURING RENDER (React's "adjust state on prop change" pattern):
   // whenever the target file changes we drop to loading with a cleared outcome,
@@ -91,7 +97,7 @@ export function useDrivePreview(
       cancelled = true;
       controller.abort();
     };
-  }, [fileId, active, priority, interactive]);
+  }, [fileId, active, priority, interactive, attempt]);
 
   const coverBlob = state.outcome?.preview?.cover;
   const coverUrl = useMemo(
@@ -104,7 +110,7 @@ export function useDrivePreview(
     };
   }, [coverUrl]);
 
-  if (!active) return IDLE;
+  if (!active) return { status: 'idle', loading: false, needsAuth: false, retry };
 
   const preview = state.outcome?.preview;
   return {
@@ -116,5 +122,6 @@ export function useDrivePreview(
     coverUrl,
     loading: state.loading,
     needsAuth: state.outcome?.status === 'auth',
+    retry,
   };
 }

@@ -665,7 +665,7 @@ describe('ImportOrchestrator.importFiles — batch accounting', () => {
     });
 
     expect(summary.imported).toBe(1);
-    expect(summary.failed).toEqual([{ filename: 'a.epub', reason: 'bad first file' }]);
+    expect(summary.failed).toEqual([{ filename: 'a.epub', reason: 'Import failed.' }]);
   });
 
   it("defaults duplicates to 'skip' rather than prompting mid-batch", async () => {
@@ -741,7 +741,7 @@ describe('ImportOrchestrator — ZIP expansion', () => {
 
     const summary = await h.orchestrator.importFiles([zipFile('bad.zip')], { adoptGhosts: false });
 
-    expect(summary.failed).toEqual([{ filename: 'bad.zip', reason: 'corrupt archive' }]);
+    expect(summary.failed).toEqual([{ filename: 'bad.zip', reason: 'This ZIP file could not be opened.' }]);
     expect(h.logs.warn.some((l) => l.includes('Failed to extract zip bad.zip'))).toBe(true);
   });
 
@@ -751,7 +751,7 @@ describe('ImportOrchestrator — ZIP expansion', () => {
 
     const summary = await h.orchestrator.importFiles([zipFile('bad.zip')], { adoptGhosts: false });
 
-    expect(summary.failed[0].reason).toBe('Failed to extract ZIP archive.');
+    expect(summary.failed[0].reason).toBe('This ZIP file could not be opened.');
   });
 
   it('rejects an unsupported extension by name', async () => {
@@ -883,7 +883,7 @@ describe('regression: ZIP entries are inflated one at a time', () => {
       { adoptGhosts: false },
     );
 
-    expect(summary.failed).toEqual([{ filename: 'broken.epub', reason: 'bad entry' }]);
+    expect(summary.failed).toEqual([{ filename: 'broken.epub', reason: 'This file could not be read.' }]);
     expect(summary.imported).toBe(1);
   });
 });
@@ -954,7 +954,7 @@ describe('ImportOrchestrator.restore — acceptance and registration', () => {
     await expect(h.orchestrator.restore('b1', epubFile())).rejects.toThrow(
       'content hash mismatch'
     );
-    expect(h.errors).toEqual(['File verification failed: content hash mismatch.']);
+    expect(h.errors).toEqual(['The file does not match the expected book.']);
   });
 
   it('accepts a RENAMED file against a pre-P7 fingerprint and upgrades the manifest', async () => {
@@ -1389,6 +1389,6 @@ describe('regression: the container is repaired once, at the boundary', () => {
       return extraction();
     });
     const summary = await h.orchestrator.importFiles([epubFile('broken.epub'), epubFile('fine.epub')]);
-    expect(summary).toMatchObject({ imported: 1, failed: [{ filename: 'broken.epub', reason: 'This file could not be opened as an EPUB.' }] });
+    expect(summary).toMatchObject({ imported: 1, failed: [{ filename: 'broken.epub', reason: 'This file is not a valid EPUB.' }] });
   });
 });
