@@ -6,6 +6,7 @@ import { Input } from '../ui/Input';
 import { ScrollArea } from '../ui/ScrollArea';
 import { useAllBooks } from '@store/libraryViewStore';
 import { useDebounce } from '@hooks/useDebounce';
+import { foldForSearch } from '@hooks/useGroupedAnnotations';
 import { cn } from '@lib/utils';
 import { compareTitles } from '@kernel/locale/format';
 
@@ -35,19 +36,23 @@ export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
     }
 
     const filteredBooks = useMemo(() => {
-        const query = debouncedSearchQuery.trim().toLowerCase();
+        const query = foldForSearch(debouncedSearchQuery);
         return books
             .filter((book) => {
-                const titleMatch = (book.title || 'Untitled').toLowerCase().includes(query);
-                const authorMatch = (book.author || '').toLowerCase().includes(query);
+                const titleMatch = foldForSearch(book.title || 'Untitled').includes(query);
+                const authorMatch = foldForSearch(book.author || '').includes(query);
                 return titleMatch || authorMatch;
             })
             .sort((a, b) => compareTitles(a.title || 'Untitled', b.title || 'Untitled'));
     }, [books, debouncedSearchQuery]);
 
+    // A pick the search has since filtered out is no longer on screen, so it
+    // must not be what the button acts on.
+    const canConfirm = filteredBooks.some((book) => book.id === selectedBookId);
+
     const handleConfirm = (e: React.MouseEvent) => {
         e.stopPropagation();
-        if (selectedBookId) {
+        if (canConfirm) {
             onConfirm(selectedBookId);
             onClose();
         }
@@ -59,6 +64,7 @@ export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
             <Button
                 key={book.id}
                 variant={selectedBookId === book.id ? "secondary" : "ghost"}
+                aria-pressed={selectedBookId === book.id}
                 className="w-full h-auto font-normal justify-start text-left flex-col items-start py-2 px-3"
                 onClick={() => setSelectedBookId(book.id)}
             >
@@ -86,7 +92,7 @@ export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
                     </Button>
                     <Button
                         onClick={handleConfirm}
-                        disabled={!selectedBookId}
+                        disabled={!canConfirm}
                     >
                         Reassign
                     </Button>
@@ -120,7 +126,9 @@ export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
                     <div className="flex flex-col gap-1">
                         {filteredBooks.length === 0 ? (
                             <p className="text-sm text-muted-foreground text-center py-4">
-                                No books found matching "{debouncedSearchQuery}"
+                                {books.length === 0
+                                    ? 'Your library is empty. Import a book first.'
+                                    : `No books found matching "${debouncedSearchQuery}"`}
                             </p>
                         ) : (
                             renderedBooks

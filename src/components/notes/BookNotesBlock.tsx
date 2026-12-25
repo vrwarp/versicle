@@ -18,10 +18,6 @@ interface BookNotesBlockProps {
 
 export const BookNotesBlock: React.FC<BookNotesBlockProps> = ({ group, onNavigate, onOpenBook }) => {
     const book = useBook(group.bookId);
-    // Scoped selector: one block per book in the Notes view — a bare
-    // useAnnotationStore() call would re-render every block on any
-    // annotation-store change.
-    const update = useAnnotationStore(state => state.update);
     const [isReassignDialogOpen, setIsReassignDialogOpen] = React.useState(false);
 
     // Fallback metadata if the book was deleted from inventory
@@ -42,7 +38,10 @@ export const BookNotesBlock: React.FC<BookNotesBlockProps> = ({ group, onNavigat
     }
 
     const handleReassign = (newBookId: string) => {
-        group.annotations.forEach(ann => {
+        // Every note of the missing book, not `group.annotations`: with a search
+        // active the group holds only the matches, and the rest stayed behind.
+        const { getByBook, update } = useAnnotationStore.getState();
+        getByBook(group.bookId).forEach(ann => {
             update(ann.id, { bookId: newBookId });
         });
     };
