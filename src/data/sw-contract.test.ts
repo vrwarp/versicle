@@ -378,4 +378,14 @@ describe('regression: the cover route serves the type the bytes actually are', (
             expect((await createCoverResponse('book-2')).status).toBe(404);
         });
     });
+
+    it('sniffs in-memory bytes without reading them back out of a Blob', async () => {
+        const blobReads = vi.spyOn(Blob.prototype, 'arrayBuffer');
+        try {
+            expect(await servedType(stored([0xff, 0xd8, 0xff]))).toBe('image/jpeg');
+            expect(blobReads).not.toHaveBeenCalled();
+        } finally {
+            blobReads.mockRestore();
+        }
+    });
 });
