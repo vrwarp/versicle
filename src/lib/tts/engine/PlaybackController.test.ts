@@ -410,6 +410,21 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: a sentence that never sounded is not marked as heard', () => {
+        it('records nothing when the start fails', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [];
+            const completed = vi.spyOn(ctx.readingState, 'addCompletedRange');
+            const { svc, backend } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.setQueue([{ text: 'One', cfi: '1' }]);
+            vi.spyOn(backend, 'play').mockRejectedValueOnce(new Error('no voice'));
+            await svc.play();
+            expect(svc.snapshot().status).toBe('stopped');
+            expect(completed).not.toHaveBeenCalled();
+        });
+    });
+
     describe('regression: a paused position survives browsing to another chapter and back', () => {
         it('reloads the chapter at the sentence it was paused on, not sentence 1', async () => {
             const ctx = new FakeEngineContext();

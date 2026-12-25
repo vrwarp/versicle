@@ -1231,8 +1231,9 @@ export class PlaybackController implements TtsEngine {
     private setStatus(status: TTSStatus) {
         this.assertSequencedMutation('setStatus');
         const oldStatus = this.status;
-        // A preview speaks sample text, not the current sentence.
-        if (!this.isPreviewing && (oldStatus === 'playing' || oldStatus === 'loading') && (status === 'paused' || status === 'stopped')) {
+        // Only what was audible counts as heard: not a start that never came
+        // through, and not a preview, which speaks sample text.
+        if (!this.isPreviewing && !this.startPending && (oldStatus === 'playing' || oldStatus === 'loading') && (status === 'paused' || status === 'stopped')) {
             if (this.queueBookId) {
                 const item = this.stateManager.getCurrentItem();
                 if (item && item.cfi && !item.isPreroll) {
