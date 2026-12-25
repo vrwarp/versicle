@@ -295,6 +295,50 @@ describe('extractContentOffscreen', () => {
     expect(mockRendition.display).toHaveBeenCalledTimes(1);
   });
 
+  describe('regression: a cancelled import stops inside a long section', () => {
+    beforeEach(() => {
+      const doc = document.implementation.createHTMLDocument();
+      doc.body.innerHTML = '<table><tr><td>x</td></tr></table>'.repeat(50);
+      mockBook.spine.items = [{ href: 'whole-book.xhtml' }];
+      mockRendition.getContents.mockReturnValue([
+        { document: doc, cfiFromRange: vi.fn(), cfiFromNode: vi.fn() },
+      ]);
+    });
+
+    it('captures no further tables', async () => {
+      const controller = new AbortController();
+      vi.mocked(snapdom.toBlob).mockImplementation(async () => {
+        controller.abort();
+        return new Blob(['x']);
+      });
+
+      await expect(
+        extractContentOffscreen(new Blob(['x']), {}, undefined, controller.signal),
+      ).rejects.toThrow('Extraction cancelled');
+
+      expect(snapdom.toBlob).toHaveBeenCalledTimes(1);
+      expect(mockBook.destroy).toHaveBeenCalled();
+    });
+
+    it('extracts no further sentences once a yield sees the cancellation', async () => {
+      const controller = new AbortController();
+      const resumed = vi.fn();
+      vi.mocked(extractSentencesFromNodeAsync).mockImplementationOnce(async (_root, _cfi, _options, control) => {
+        controller.abort();
+        await control!.yieldFn!();
+        resumed();
+        return { sentences: [], citationMarkers: [] };
+      });
+
+      await expect(
+        extractContentOffscreen(new Blob(['x']), {}, undefined, controller.signal),
+      ).rejects.toThrow('Extraction cancelled');
+
+      expect(resumed).not.toHaveBeenCalled();
+      expect(snapdom.toBlob).not.toHaveBeenCalled();
+    });
+  });
+
   it('reports no base styles when nothing could be measured', async () => {
     mockRendition.getContents.mockReturnValue([]);
 

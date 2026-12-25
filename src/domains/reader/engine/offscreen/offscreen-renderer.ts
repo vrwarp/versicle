@@ -364,6 +364,15 @@ export async function extractContentOffscreen(
     // helper also patches iframes already present).
     disconnectSandboxObserver = observeAndPatchSandbox(container);
 
+    /**
+     * Cancellation point (extractBook's `signal`). A book can be one long
+     * section, so it is honored inside a chapter as well as between them.
+     * The finally block below releases the rendition/container.
+     */
+    const throwIfCancelled = () => {
+      if (signal?.aborted) throw new CancellationError('Extraction cancelled');
+    };
+
     // Access spine items (epub.js exposes `each` or `items` by version)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const items = collectSpineItems<any>(book.spine);
@@ -379,11 +388,7 @@ export async function extractContentOffscreen(
     let tablesMs = 0;
 
     for (let i = 0; i < totalItems; i++) {
-      // Cancellation point between chapters (extractBook's `signal`). The
-      // finally block below releases the rendition/container.
-      if (signal?.aborted) {
-        throw new CancellationError('Extraction cancelled');
-      }
+      throwIfCancelled();
       const item = items[i];
       const progress = Math.round((i / totalItems) * 100);
       onProgress?.(progress, `Processing chapter ${i + 1} of ${totalItems}`);
@@ -436,6 +441,7 @@ export async function extractContentOffscreen(
             await new Promise((r) => setTimeout(r, 0));
             lastYieldTime = performance.now();
             yieldedMs += lastYieldTime - yieldStart;
+            throwIfCancelled();
           },
         });
         sentencesMs += performance.now() - sentencesStart - yieldedMs;
@@ -468,6 +474,7 @@ export async function extractContentOffscreen(
         // once for the tab. One observer beats re-probing every tag per table.
         let resetCachesForChapter = true;
         for (const table of tables) {
+          throwIfCancelled();
           try {
             const cfi = contents.cfiFromNode(table);
             const cache = resetCachesForChapter ? 'disabled' : 'soft';
