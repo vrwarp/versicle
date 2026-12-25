@@ -137,6 +137,27 @@ product and keep the scenario as the test.
   `broken(rig)` that returns a description or `null`. It applies to every
   scenario, so it must be true of all of them.
 
+## Layers beyond the browser voice
+
+`TtsRig` covers the browser's own voice. These cover the rest of the path. The
+header comment of each file is the full account, and the test beside it shows
+how to drive it.
+
+| To test | Start from | File |
+|---|---|---|
+| the controls and stores the listener sees | `AppRig` | `appRig.ts` |
+| a cloud voice: server, `fetch`, audio element | `CloudSession`, `SimCloudServer` | `cloudServer.ts`, `audioElement.ts` |
+| the Piper voice and its synthesis worker | `SimPiper`, `SimAudioSink` | `piperWorker.ts` |
+| the phone's native speech engine | `createNativeRig` (the test file must `vi.mock` the plugin) | `nativeTts.ts` |
+| the engine behind the worker boundary | `createWorkerRig` | `workerRig.ts` |
+| the real media session and keep-alive audio | `SimLockScreen` | `lockScreen.ts` |
+| a chapter's XHTML through to spoken words | `listenTo` | `listen.ts` |
+| random sessions, shrunk when they fail | `randomSession`, `playSession`, `shrinkSession` | `randomSession.ts` |
+
+Scenario suites by subject: `faults` (every speech fault at every place),
+`bookmarks`, `skipping`, `restore`, `settings`, and `polyfill` (the unit and
+Playwright speech doubles held to one table), each a `*.test.ts` here.
+
 ## Which test tool
 
 | Use | When the question is |
