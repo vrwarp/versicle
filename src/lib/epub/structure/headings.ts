@@ -68,15 +68,25 @@ const KEYWORD_ORDINAL = new RegExp(
 const LETTER_IS_WORD = /^(?:unit|lesson|lecture|letter|week|day|session|step|episode|scene)$/;
 /** The word without its number: never a name. */
 const LONE_KEYWORD = new RegExp(`^(?:${KEYWORD})[.:]?$`, 'iu');
-/** Chinese/Japanese `第三章`, `第12回`. */
-const CJK_ORDINAL = /^第\s*[〇零一二三四五六七八九十百千\d]+\s*[章节節回部卷篇話话集]/u;
+const CJK_NUMERAL = '[〇○零一二三四五六七八九十百千两兩廿卅\\d０-９]';
+/**
+ * Chinese/Japanese `第三章`, `第１２回`, `第一部分`, `卷一`, `上篇`. The
+ * characters after some counters make another word of them: 第三回合 is a round
+ * and 第一集團 a group. The counters that also count everyday things (第一場雪)
+ * must end the number.
+ */
+const CJK_ORDINAL = new RegExp(
+  `^(?:第\\s*${CJK_NUMERAL}(?:\\s*${CJK_NUMERAL})*\\s*(?:部分|章|[节節](?![课課日目])|回(?![合见見到来來])|部(?![队隊门門])|[卷篇]|[話话](?![题題])|集(?![团團合])|[编編辑輯幕场場课課讲講册冊折](?!\\p{L}))` +
+    `|卷\\s*(?:之\\s*)?${CJK_NUMERAL}+(?!\\p{L})|卷\\s*[上中下](?!\\p{L})|[上中下]\\s*[篇卷部编編册冊](?!\\p{L}))`,
+  'u',
+);
 const BARE_NUMBER = new RegExp(`^(?:\\d{1,3}|${NUMBER_WORD})$`, 'i');
 /** Longest text that can be nothing but a number, ornaments included. */
 const MAX_BARE_LENGTH = 60;
 /** A numeral with no keyword must be upper case and below 200: "Mix" and "MD" are words. */
 const BARE_ROMAN = /^(?=[CLXVI])(?!C$)C?(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/;
 const UPPER_ROMAN = /^[MDCLXVI]+$/;
-const TRAILING_SEPARATOR = /^\s*[:.,\-–—|•·]*\s*/;
+const TRAILING_SEPARATOR = /^\s*[:.,\-–—|•·：．，、。｜・】］）〕]*\s*/;
 
 export interface Ordinal {
   /** As written, without trailing punctuation. */
@@ -88,7 +98,7 @@ export interface Ordinal {
 
 /** Split a leading "Chapter 7" / "第三章" (or a text that is ONLY a number) from what follows. */
 export function parseOrdinal(value: string): Ordinal | null {
-  const text = value.replace(/\s+/g, ' ').trim().replace(/^[-–—•·*~[(\s]+(?=[\p{L}\d])/u, '');
+  const text = value.replace(/\s+/g, ' ').trim().replace(/^[-–—•·*~[(【［（〔\s]+(?=[\p{L}\d])/u, '');
   if (!text) return null;
   const keyed = KEYWORD_ORDINAL.exec(text);
   if (keyed) {
@@ -117,7 +127,11 @@ const ROMAN_VALUES: Record<string, number> = { I: 1, V: 5, X: 10, L: 50, C: 100,
 
 /** What the number counts: chapters (the default) or something that holds chapters. */
 function ordinalKind(ordinal: Ordinal): string {
-  if (ordinal.keyword === '第') return /[部卷篇集]$/u.test(ordinal.text) ? 'part' : 'chapter';
+  if (ordinal.keyword === '第') {
+    // A section lies inside a chapter: the first one's heading does not name the chapter.
+    if (/[节節]$/u.test(ordinal.text)) return 'section';
+    return /(?:部分|[部卷篇集编編辑輯册冊])$|^卷/u.test(ordinal.text) ? 'part' : 'chapter';
+  }
   const keyword = ordinal.keyword.replace(/\.$/, '');
   if (/^(?:|chapter|chap|ch|kapitel|chapitre|cap[ií]tulo|capitolo|hoofdstuk)$/.test(keyword)) return 'chapter';
   if (/^(?:part|teil|partie|parte|deel)$/.test(keyword)) return 'part';
@@ -131,7 +145,8 @@ const CJK_UNITS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 };
 function cjkNumber(numeral: string): number {
   let total = 0;
   let digits = 0;
-  for (const char of numeral.replace(/零/g, '〇')) {
+  const plain = numeral.replace(/[零○]/g, '〇').replace(/[两兩]/g, '二').replace(/廿/g, '二十').replace(/卅/g, '三十');
+  for (const char of plain) {
     const unit = CJK_UNITS[char];
     if (unit) total += (digits || 1) * unit;
     digits = unit ? 0 : digits * 10 + CJK_DIGITS.indexOf(char);
@@ -141,14 +156,16 @@ function cjkNumber(numeral: string): number {
 
 /** The number as written, without what it counts: "XII", "twelve", "十二". */
 function numeralOf(ordinal: Ordinal): string {
-  return ordinal.keyword === '第' ? ordinal.text.slice(1, -1).trim() : ordinal.text.slice(ordinal.keyword.length).trim();
+  if (ordinal.keyword !== '第') return ordinal.text.slice(ordinal.keyword.length).trim();
+  const text = ordinal.text.replace(/\s+/g, '').normalize('NFKC');
+  return new RegExp(`${CJK_NUMERAL}+`, 'u').exec(text)?.[0] ?? text.replace(/[^上中下]/gu, '');
 }
 
 /** "XII", "12", "Twelve", "十二" → `12`; "3.4" and "B" stay as written. */
 function ordinalNumber(ordinal: Ordinal): number | string {
   const token = numeralOf(ordinal);
   if (/^\d+$/.test(token)) return Number(token);
-  if (ordinal.keyword === '第') return cjkNumber(token);
+  if (ordinal.keyword === '第') return /[上中下]/u.test(token) ? token : cjkNumber(token);
   const words = token.toLowerCase().split(/[\s-]+/).filter((w) => w !== 'and' && w !== 'a');
   if (words.length > 0 && words.every((w) => WORD_VALUES.has(w))) {
     return words.reduce((sum, w) => (w === 'hundred' ? (sum || 1) * 100 : sum + (WORD_VALUES.get(w) ?? 0)), 0);
@@ -643,7 +660,7 @@ function isTitleCase(text: string): boolean {
 
 /** Without a separator left over at either end (": Rain"). ".NET" and "...And Then" are written that way. */
 function trimSeparators(text: string): string {
-  return flat(text).replace(/^[:.\-–—|•·]\s+(?=\S)/, '').replace(/[:|–—-]$/, '').trim();
+  return flat(text).replace(/^[:.\-–—|•·]\s+(?=\S)/, '').replace(/[:|–—：｜-]$/, '').trim();
 }
 
 /** A heading that stands on one line keeps the words, case and punctuation it was printed with. */

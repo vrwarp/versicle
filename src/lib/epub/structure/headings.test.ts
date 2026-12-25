@@ -665,3 +665,46 @@ describe('regression: hostile text', () => {
     expect(performance.now() - started).toBeLessThan(1000);
   });
 });
+
+describe('regression: Chinese chapter numbers', () => {
+  it.each([
+    ['第１２章　雨夜', '第１２章', '雨夜'],
+    ['第一部分 春天', '第一部分', '春天'],
+    ['第兩百零三章', '第兩百零三章', ''],
+    ['第 一 章　雨夜', '第 一 章', '雨夜'],
+    ['第一章：雨夜', '第一章', '雨夜'],
+    ['第三章、雨夜', '第三章', '雨夜'],
+    ['【第三章】雨夜', '第三章', '雨夜'],
+    ['第三幕', '第三幕', ''],
+    ['第二編 制度', '第二編', '制度'],
+    ['第五課', '第五課', ''],
+    ['第二冊', '第二冊', ''],
+    ['卷一　風起', '卷一', '風起'],
+    ['卷之三', '卷之三', ''],
+    ['上篇', '上篇', ''],
+    ['下卷 歸來', '下卷', '歸來'],
+  ])('%j', (text, ordinal, rest) => {
+    expect(parseOrdinal(text)).toMatchObject({ text: ordinal, rest });
+  });
+
+  it.each(['第三回合', '第一集團軍', '第一場雪', '第二部隊', '卷一百姓', '上部隊', '第一節課'])('leaves the word %j whole', (text) => {
+    expect(parseOrdinal(text)).toBeNull();
+  });
+
+  it('counts parts, chapters and sections apart', () => {
+    const same = (a: string, b: string) => sameOrdinal(parseOrdinal(a)!, parseOrdinal(b)!);
+    expect(same('第１２章', '第十二章')).toBe(true);
+    expect(same('第兩百章', '第二百章')).toBe(true);
+    expect(same('第廿一回', '第二十一回')).toBe(true);
+    expect(same('卷二', '第二卷')).toBe(true);
+    expect(same('第 二 十 章', '第20章')).toBe(true);
+    expect(mayCountSame(parseOrdinal('第一章')!, parseOrdinal('第一節')!)).toBe(false);
+    for (const part of ['第一部分', '第二編', '卷一', '上篇']) expect(isGroupOrdinal(parseOrdinal(part)!)).toBe(true);
+  });
+
+  it('joins a number that ends in a fullwidth colon to the title below it', () => {
+    expect(headingOf(`<h1>第一章：</h1><h2>雨夜</h2>${PROSE}`)).toMatchObject({ title: '第一章 雨夜', ordinal: '第一章', name: '雨夜' });
+    expect(headingOf(`<h1>第１章</h1><h2>雨夜</h2>${PROSE}`).title).toBe('第１章 雨夜');
+    expect(headingOf(`<h1>上篇</h1><h2>雨夜</h2>${PROSE}`).title).toBe('上篇 雨夜');
+  });
+});
