@@ -3,7 +3,7 @@ import {
   extractContentOffscreen,
   isHeavyMediaAsset,
   tableMarkupOf,
-  referencesAssetFile,
+  assetReferenceMatcher,
   withinChapterTimeLimit,
 } from './offscreen-renderer';
 import ePub from 'epubjs';
@@ -765,12 +765,28 @@ describe('extractContentOffscreen', () => {
 
     it('matches a reference across relative-path and encoding shapes', () => {
       const markup = '<table><img src="../img/pea%20cock.png"/></table>';
-      expect(referencesAssetFile(markup, 'OEBPS/img/pea cock.png')).toBe(true);
-      expect(referencesAssetFile(markup, 'img/pea%20cock.png')).toBe(true);
-      expect(referencesAssetFile(markup, 'img/other.png')).toBe(false);
-      expect(referencesAssetFile('<table>x</table>', '')).toBe(false);
+      expect(assetReferenceMatcher('OEBPS/img/pea cock.png')(markup)).toBe(true);
+      expect(assetReferenceMatcher('img/pea%20cock.png')(markup)).toBe(true);
+      expect(assetReferenceMatcher('img/other.png')(markup)).toBe(false);
+      expect(assetReferenceMatcher('')('<table>x</table>')).toBe(false);
       // Same matcher serves stylesheet text.
-      expect(referencesAssetFile('td{background-image:url(../i/bg.png)}', 'i/bg.png')).toBe(true);
+      expect(assetReferenceMatcher('i/bg.png')('td{background-image:url(../i/bg.png)}')).toBe(true);
+    });
+
+    it('derives the spellings of an asset name once, not once per section', async () => {
+      const decode = vi.spyOn(globalThis, 'decodeURIComponent');
+      const html = Array.from({ length: 20 }, (_, i) => ({ href: `ch${i}.xhtml` }));
+      mockBook.resources = makeResources({
+        assets: [{ href: 'images/plate1.jpg', type: 'image/jpeg' }],
+        html,
+        sections: Object.fromEntries(html.map(({ href }) => [href, '<table><td>x</td></table>'])),
+      });
+      renderEmptyChapters();
+
+      await extractContentOffscreen(new Blob(['x']));
+
+      expect(decode.mock.calls.filter(([name]) => name === 'plate1.jpg')).toHaveLength(1);
+      decode.mockRestore();
     });
   });
 });
