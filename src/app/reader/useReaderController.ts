@@ -830,7 +830,8 @@ export function useReaderController(
         navigate('/', { replace: true, state: { restoreBookId: bookId } });
         return;
       }
-      useToastStore.getState().showToast(hookError, 'error');
+      // Any other failure is already logged, and ReaderShell shows its own
+      // screen with a way to try again.
       if (hookError === 'Book file not found') {
         navigate('/');
       }

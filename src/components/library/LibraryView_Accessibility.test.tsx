@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { LibraryView } from './LibraryView';
 import { useLibraryStore } from '@store/useLibraryStore';
 import { MemoryRouter } from 'react-router-dom';
@@ -61,5 +61,22 @@ describe('LibraryView Accessibility', () => {
         // This check ensures we find the specific loading spinner with the correct accessible name
         const loadingSpinner = screen.getByRole('status', { name: 'Loading library' });
         expect(loadingSpinner).toBeInTheDocument();
+    });
+
+    it('regression: the error banner can be dismissed', () => {
+        useLibraryStore.setState({ isLoading: false, error: 'Failed to import book.' });
+        render(<MemoryRouter><LibraryView /></MemoryRouter>);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }));
+        expect(screen.queryByText('Failed to import book.')).not.toBeInTheDocument();
+    });
+
+    it('regression: the page has a heading and the import button keeps its name', () => {
+        useLibraryStore.setState({ isLoading: false, error: null, isImporting: true });
+        render(<MemoryRouter><LibraryView /></MemoryRouter>);
+
+        expect(screen.getByRole('heading', { level: 1, name: 'Library' })).toBeInTheDocument();
+        expect(screen.getByTestId('header-add-button')).toHaveAccessibleName('Importing...');
+        useLibraryStore.setState({ isImporting: false });
     });
 });

@@ -290,7 +290,7 @@ test.describe('Reading history', () => {
     await openHistory(page);
     // Newest first, one entry per visit to a chapter.
     await expect(page.getByTestId('history-label')).toHaveText(['Night', 'Morning']);
-    await expect(page.getByText('Showing 2 read segments.')).toBeVisible();
+    await expect(page.getByText('2 entries, newest first')).toBeVisible();
     await captureScreenshot(page, 'reading-progress_history');
 
     await historyEntry(page, 'Morning').click();
@@ -417,7 +417,7 @@ test.describe('Keeping the place', () => {
     await turnPage(page);
     await openHistory(page);
     await expect(page.getByTestId('history-label')).toHaveText(['Alpha']);
-    await expect(page.getByText('Showing 1 read segment.', { exact: true })).toBeVisible();
+    await expect(page.getByText('1 entry, newest first', { exact: true })).toBeVisible();
     await page.getByTestId('reader-back-button').click(); // closes the side bar
     await expect(page.getByTestId('reader-toc-sidebar')).toBeHidden();
     await backToLibrary(page);

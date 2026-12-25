@@ -27,6 +27,15 @@ describe('ObsoleteLockView', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  describe('regression: the lock is usable from the keyboard and over another dialog', () => {
+    it('is a modal that takes the focus', () => {
+      render(<ObsoleteLockView />);
+      const lock = screen.getByRole('alertdialog', { name: 'Update Required' });
+      expect(lock).toContainElement(document.activeElement as HTMLElement);
+      expect(lock).toHaveStyle({ pointerEvents: 'auto' });
+    });
+  });
+
   describe('regression: the lock carries its own working update button', () => {
     it('on the web, switches to the newer service worker instead of plainly reloading', async () => {
       mocks.updateServiceWorkerNow.mockResolvedValue('reloading');
@@ -71,16 +80,16 @@ describe('ObsoleteLockView', () => {
   });
 
   describe('regression: the app behind the lock is out of reach for the keyboard', () => {
-    it('makes the rest of the page inert and takes the focus', () => {
+    it('hides the rest of the page and takes the focus', () => {
       const { container, unmount } = render(<ObsoleteLockView />);
 
       const lock = screen.getByRole('alertdialog');
       expect(container.contains(lock)).toBe(false);
-      expect(container.inert).toBe(true);
+      expect(container).toHaveAttribute('aria-hidden', 'true');
       expect(lock.contains(document.activeElement)).toBe(true);
 
       unmount();
-      expect(container.inert).toBe(false);
+      expect(container).not.toHaveAttribute('aria-hidden');
     });
   });
 });

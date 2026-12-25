@@ -97,6 +97,40 @@ describe('ConfirmDialog (useConfirm / confirmDialog)', () => {
     fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
     await promise;
   });
+
+  describe('regression: a queued confirm inherited focus on the confirm button', () => {
+    it('opens each queued request with focus on Cancel', async () => {
+      render(<ConfirmHost />);
+      const first = confirmDialog({ titleKey: 'data.clearAll.title' });
+      const second = confirmDialog({ titleKey: 'data.regenerate.title' });
+
+      const confirmButton = await screen.findByTestId('confirm-dialog-confirm');
+      confirmButton.focus();
+      fireEvent.click(confirmButton);
+      await expect(first).resolves.toBe(true);
+
+      await screen.findByText('Regenerate metadata?');
+      await waitFor(() => expect(screen.getByTestId('confirm-dialog-cancel')).toHaveFocus());
+      fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
+      await expect(second).resolves.toBe(false);
+    });
+  });
+
+  describe('regression: the confirm body was not announced as an alert', () => {
+    it('is an alertdialog described by its body, or by nothing without one', async () => {
+      render(<ConfirmHost />);
+      const withBody = confirmDialog({ titleKey: 'data.clearAll.title', bodyKey: 'data.clearAll.body' });
+      expect(await screen.findByRole('alertdialog')).toHaveAccessibleDescription();
+      fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
+      await withBody;
+
+      const withoutBody = confirmDialog({ titleKey: 'data.regenerate.title' });
+      await screen.findByText('Regenerate metadata?');
+      expect(screen.getByRole('alertdialog')).not.toHaveAttribute('aria-describedby');
+      fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
+      await withoutBody;
+    });
+  });
 });
 
 describe('regression: closing a confirm dialog dropped focus to <body>', () => {

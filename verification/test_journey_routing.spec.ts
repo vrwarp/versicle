@@ -25,10 +25,10 @@ test('an unknown address shows a not-found screen with a way home', async ({ pag
   await resetApp(page);
   await page.goto('/no/such/page');
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
-  await expect(page.getByText('A critical error occurred')).toHaveCount(0);
+  await expect(page.getByText('Versicle ran into a problem')).toHaveCount(0);
   await captureScreenshot(page, 'routing_not_found');
 
-  await page.getByRole('link', { name: 'Back to Library' }).click();
+  await page.getByRole('link', { name: 'Go to library' }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByTestId('library-view')).toBeVisible();
 });

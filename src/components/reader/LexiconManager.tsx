@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo, useEffect, useCallback, memo } from 'react';
+import { useState, useRef, useMemo, useEffect, useLayoutEffect, useCallback, memo, type ReactNode, type KeyboardEvent } from 'react';
 import { LexiconService } from '@lib/tts/LexiconService';
 import { effectiveBiblePreference, resolveBiblePreference, type BiblePreference } from '@lib/tts/biblePreference';
 import { citesScripture, type ScriptureProfile } from '@lib/tts/scriptureProfile';
@@ -14,7 +14,7 @@ import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useBookStore } from '@store/useBookStore';
 import { LEXICON_SAMPLE_CSV } from '@lib/tts/lexiconSample';
 import { LexiconCSV } from '@lib/tts/CsvUtils';
-import { exportFile } from '@lib/export';
+import { exportFile, isExportCancelled } from '@lib/export';
 import { useConfirm } from '../ui/ConfirmDialog';
 import { useToastStore } from '@store/useToastStore';
 
@@ -67,16 +67,159 @@ function describeBibleLexiconState(preference: BiblePreference, globalEnabled: b
     return auto.on === undefined ? chosen : `${chosen} Auto would be ${autoState} — ${auto.reason}.`;
 }
 
-/** Why the applier could not compile this rule's pattern, if it could not. */
-function regexError(rule: Partial<LexiconRule> | null): string | null {
-    const matchType = rule?.matchType || (rule?.isRegex ? 'regex' : 'ignore_case');
-    if (matchType !== 'regex' || !rule?.original) return null;
+type MatchType = 'ignore_case' | 'match_case' | 'regex';
+
+const matchTypeOf = (rule: Partial<LexiconRule>): MatchType =>
+    rule.matchType || (rule.isRegex ? 'regex' : 'ignore_case');
+
+const countRules = (count: number) => `${formatNumber(count)} ${count === 1 ? 'rule' : 'rules'}`;
+
+function isValidRegex(source: string): boolean {
     try {
-        new RegExp(rule.original.normalize('NFKD'), 'gi');
-        return null;
-    } catch (e) {
-        return e instanceof Error ? e.message : String(e);
+        new RegExp(source.normalize('NFKD'), 'gi');
+        return true;
+    } catch {
+        return false;
     }
+}
+
+/** Why the draft cannot be used yet, in words for the reader; `null` when it can. */
+function draftProblem(draft: Partial<LexiconRule>): string | null {
+    if (!draft.original?.trim()) return 'Enter the text to replace.';
+    if (!draft.replacement?.trim()) return 'Enter what should be read instead.';
+    if (matchTypeOf(draft) === 'regex' && !isValidRegex(draft.original)) {
+        return 'This regular expression is not valid. Check for unclosed brackets, or choose Ignore Case to match the text as typed.';
+    }
+    return null;
+}
+
+/**
+ * Phone keyboards leave a space after a suggested word, and "Hello " would
+ * then miss "Hello,". Spaces beside punctuation (" - ") can be deliberate.
+ */
+const trimWordEdges = (text: string) =>
+    text.replace(/^\s+(?=[\p{L}\p{N}])/u, '').replace(/([\p{L}\p{N}])\s+$/u, '$1');
+
+const FIELD_CLASS = 'border p-1 pointer-coarse:p-2 rounded flex-1 min-w-0 text-sm pointer-coarse:text-base bg-background border-input text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+const SELECT_CLASS = 'h-7 pointer-coarse:h-11 text-xs rounded border border-input bg-background text-foreground px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+const ICON_BUTTON_CLASS = 'h-7 w-7 pointer-coarse:h-11 pointer-coarse:w-11';
+
+interface RuleFormProps {
+    draft: Partial<LexiconRule>;
+    onChange: (draft: Partial<LexiconRule>) => void;
+    onSave: () => void;
+    onCancel: () => void;
+    cancelLabel: string;
+    showPriority: boolean;
+    error: string | null;
+    isSaving: boolean;
+}
+
+/** The fields of one rule, used both for a new rule and in place of the row being edited. */
+function RuleForm({ draft, onChange, onSave, onCancel, cancelLabel, showPriority, error, isSaving }: RuleFormProps) {
+    return (
+        <form
+            className="flex flex-1 min-w-0 flex-col gap-2"
+            onSubmit={e => {
+                e.preventDefault();
+                onSave();
+            }}
+        >
+            <input
+                data-testid="lexicon-input-original"
+                aria-label="Original text"
+                aria-describedby={error ? 'lexicon-rule-error' : undefined}
+                className={`${FIELD_CLASS} font-mono`}
+                value={draft.original || ''}
+                onChange={e => onChange({ ...draft, original: e.target.value })}
+                placeholder="Original"
+                autoCapitalize="none"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="done"
+                autoFocus={!draft.original}
+            />
+            <div className="flex items-center gap-2">
+                <CornerDownRight size={16} className="text-muted-foreground shrink-0" aria-hidden="true" />
+                <input
+                    data-testid="lexicon-input-replacement"
+                    aria-label="Replacement text"
+                    aria-describedby={error ? 'lexicon-rule-error' : undefined}
+                    className={FIELD_CLASS}
+                    value={draft.replacement || ''}
+                    onChange={e => onChange({ ...draft, replacement: e.target.value })}
+                    placeholder="Replacement"
+                    autoCapitalize="none"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    enterKeyHint="done"
+                    autoFocus={!!draft.original}
+                />
+            </div>
+            {error && <p id="lexicon-rule-error" data-testid="lexicon-rule-error" role="alert" className="text-xs text-destructive">{error}</p>}
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-x-4 gap-y-2 flex-wrap">
+                    <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                        Language:
+                        <select
+                            aria-label="Rule language"
+                            data-testid="lexicon-rule-language-select"
+                            className={SELECT_CLASS}
+                            value={draft.language || ''}
+                            onChange={e => onChange({ ...draft, language: e.target.value || undefined })}
+                        >
+                            <option value="">All</option>
+                            <option value="en">English</option>
+                            <option value="zh">Chinese</option>
+                        </select>
+                    </label>
+                    <select
+                        aria-label="How to match"
+                        data-testid="lexicon-match-type-select"
+                        value={matchTypeOf(draft)}
+                        onChange={e => {
+                            const matchType = e.target.value as MatchType;
+                            onChange({ ...draft, matchType, isRegex: matchType === 'regex' });
+                        }}
+                        className={SELECT_CLASS}
+                    >
+                        <option value="ignore_case">Ignore Case</option>
+                        <option value="match_case">Match Case</option>
+                        <option value="regex">Regular Expression</option>
+                    </select>
+                    {showPriority && (
+                        <label className="flex items-center gap-2 text-xs text-muted-foreground pointer-coarse:min-h-11" title="Apply this rule before global rules">
+                            <input
+                                data-testid="lexicon-priority-checkbox"
+                                aria-label="Apply this rule before global rules"
+                                type="checkbox"
+                                checked={draft.applyBeforeGlobal || false}
+                                onChange={e => onChange({ ...draft, applyBeforeGlobal: e.target.checked })}
+                                className="rounded border-input"
+                            />
+                            Apply before global rules
+                        </label>
+                    )}
+                </div>
+                <div className="flex gap-2 ml-auto">
+                    <Button type="submit" variant="ghost" size="icon" aria-label="Save rule" title="Save rule" data-testid="lexicon-save-rule-btn" disabled={isSaving} className={`${ICON_BUTTON_CLASS} text-success hover:bg-success/10 hover:text-success`}><Save size={18} /></Button>
+                    <Button type="button" variant="ghost" size="icon" aria-label={cancelLabel} title={cancelLabel} data-testid="lexicon-cancel-rule-btn" onClick={onCancel} className={`${ICON_BUTTON_CLASS} text-destructive hover:bg-destructive/10 hover:text-destructive`}><X size={18} /></Button>
+                </div>
+            </div>
+        </form>
+    );
+}
+
+/** A short mark on a rule; the letters alone mean nothing read aloud, so `meaning` is spoken. */
+function RuleBadge({ testId, meaning, children }: { testId: string; meaning: string; children: ReactNode }) {
+    return (
+        <>
+            <span data-testid={testId} title={meaning} aria-hidden="true" className="text-[10px] uppercase font-bold text-foreground border border-border bg-muted px-1 rounded shrink-0">{children}</span>
+            <span className="sr-only">{meaning}</span>
+        </>
+    );
 }
 
 interface RuleRowProps {
@@ -84,8 +227,8 @@ interface RuleRowProps {
     index: number;
     isLast: boolean;
     onMove: (index: number, direction: 'up' | 'down') => void;
-    onEdit: (rule: Partial<LexiconRule>) => void;
-    onDelete: (id: string) => void;
+    onEdit: (rule: LexiconRule) => void;
+    onDelete: (rule: LexiconRule, index: number) => void;
 }
 
 /**
@@ -95,47 +238,49 @@ interface RuleRowProps {
 const RuleRow = memo(function RuleRow({ rule, index, isLast, onMove, onEdit, onDelete }: RuleRowProps) {
     return (
         <>
-            <div className="flex-1 flex flex-col gap-1 min-w-0 py-1">
+            <div className="basis-full sm:basis-0 grow flex flex-col gap-1 min-w-0 py-1">
                 {/* No flex-wrap: a long original (a regex) wraps inside its own
                     column, beside the badges, instead of dropping below them. */}
                 <div className="flex items-baseline gap-2">
-                    {(rule.matchType === 'regex' || (!rule.matchType && rule.isRegex)) && <span data-testid="lexicon-regex-badge" className="text-[10px] uppercase font-bold text-purple-600 border border-purple-200 bg-purple-50 px-1 rounded shrink-0">Re</span>}
-                    {rule.matchType === 'match_case' && <span data-testid="lexicon-match-case-badge" className="text-[10px] uppercase font-bold text-blue-600 border border-blue-200 bg-blue-50 px-1 rounded shrink-0">Aa</span>}
-                    {rule.applyBeforeGlobal && <span data-testid="lexicon-priority-badge" className="text-[10px] uppercase font-bold text-orange-600 border border-orange-200 bg-orange-50 px-1 rounded shrink-0">Pre</span>}
+                    {matchTypeOf(rule) === 'regex' && <RuleBadge testId="lexicon-regex-badge" meaning="Regular expression">Re</RuleBadge>}
+                    {rule.matchType === 'match_case' && <RuleBadge testId="lexicon-match-case-badge" meaning="Matches case">Aa</RuleBadge>}
+                    {rule.applyBeforeGlobal && <RuleBadge testId="lexicon-priority-badge" meaning="Applied before global rules">Pre</RuleBadge>}
                     <span data-testid="lexicon-rule-original" className="font-mono text-sm break-all text-foreground min-w-0">{rule.original}</span>
                 </div>
                 <div className="flex items-center gap-2 pl-1">
                     <CornerDownRight size={14} className="text-muted-foreground shrink-0" />
-                    <span className="font-semibold text-foreground/80 text-sm break-words">{rule.replacement}</span>
+                    <span className="font-semibold text-foreground/80 text-sm break-words min-w-0">{rule.replacement}</span>
                 </div>
             </div>
-            <div className="flex gap-2 items-center">
-                <div className="flex flex-col mr-2">
+            <div className="flex gap-2 items-center ml-auto">
+                <div className="flex flex-col pointer-coarse:flex-row mr-2">
                     <Button
                         variant="ghost"
                         size="icon"
-                        aria-label="Move rule up"
+                        aria-label={`Move rule up: ${rule.original}`}
+                        data-move-rule={`up:${rule.id}`}
                         data-testid={`lexicon-move-up-${index}`}
                         onClick={() => onMove(index, 'up')}
                         disabled={index === 0}
-                        className="h-5 w-5 text-muted-foreground hover:text-foreground"
+                        className="h-5 w-5 pointer-coarse:h-11 pointer-coarse:w-11 text-muted-foreground hover:text-foreground"
                     >
                         <ArrowUp size={12} />
                     </Button>
                     <Button
                         variant="ghost"
                         size="icon"
-                        aria-label="Move rule down"
+                        aria-label={`Move rule down: ${rule.original}`}
+                        data-move-rule={`down:${rule.id}`}
                         data-testid={`lexicon-move-down-${index}`}
                         onClick={() => onMove(index, 'down')}
                         disabled={isLast}
-                        className="h-5 w-5 text-muted-foreground hover:text-foreground"
+                        className="h-5 w-5 pointer-coarse:h-11 pointer-coarse:w-11 text-muted-foreground hover:text-foreground"
                     >
                         <ArrowDown size={12} />
                     </Button>
                 </div>
-                <Button variant="ghost" size="sm" aria-label="Edit rule" onClick={() => onEdit({ ...rule, matchType: rule.matchType || (rule.isRegex ? 'regex' : 'ignore_case') })} className="h-7 px-2 text-xs text-primary hover:text-primary hover:bg-primary/10">Edit</Button>
-                <Button variant="ghost" size="icon" aria-label="Delete rule" onClick={() => onDelete(rule.id)} className="h-7 w-7 text-destructive hover:bg-destructive/10 hover:text-destructive"><Trash2 size={16} /></Button>
+                <Button variant="ghost" size="sm" aria-label={`Edit rule: ${rule.original}`} data-edit-rule={rule.id} onClick={() => onEdit(rule)} className="h-7 pointer-coarse:h-11 px-2 text-xs text-primary hover:text-primary hover:bg-primary/10">Edit</Button>
+                <Button variant="ghost" size="icon" aria-label={`Delete rule: ${rule.original}`} title="Delete rule" onClick={() => onDelete(rule, index)} className={`${ICON_BUTTON_CLASS} text-destructive hover:bg-destructive/10 hover:text-destructive`}><Trash2 size={16} /></Button>
             </div>
         </>
     );
@@ -173,24 +318,25 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
     const [languageFilter, setLanguageFilter] = useState<string>(bookLanguage);
 
     const [testInput, setTestInput] = useState('');
-    const [testRun, setTestRun] = useState<{
-        /** What the result was computed from. */
-        sources: readonly unknown[];
-        output: string;
-        trace: { rule: LexiconRule, before: string, after: string }[];
-    } | null>(null);
-    const fileInputRef = useRef<HTMLInputElement>(null);
+    const [testOutput, setTestOutput] = useState('');
     // Which test button the user pressed last, so Play re-runs the same one.
     const lastTestUsedAllRef = useRef(true);
-    const showToast = useToastStore(state => state.showToast);
-    const patternError = regexError(editingRule);
+    const [testTrace, setTestTrace] = useState<{ rule: LexiconRule, before: string, after: string }[]>([]);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const listRef = useRef<HTMLDivElement>(null);
+    // Selector for the control to focus once the pending list change has rendered.
+    const focusNext = useRef<string | null>(null);
+    const [formError, setFormError] = useState<string | null>(null);
+    const [isSaving, setIsSaving] = useState(false);
+    const [isImporting, setIsImporting] = useState(false);
     const confirm = useConfirm();
+    const showToast = useToastStore(state => state.showToast);
 
     // Subscribe to store
     const rulesMap = useLexiconStore(state => state.rules);
     const settings = useLexiconStore(state => state.settings);
 
-    const rules = useMemo(() => {
+    const { rules, scopeCount } = useMemo(() => {
         const list = Object.values(rulesMap || {}).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
         let filtered = list;
         if (scope === 'global') {
@@ -200,6 +346,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
         } else {
             filtered = [];
         }
+        const scopeCount = filtered.length;
 
         if (languageFilter && languageFilter !== 'all') {
             if (languageFilter === 'unscoped') {
@@ -208,14 +355,8 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                 filtered = filtered.filter(r => r.language === languageFilter || !r.language);
             }
         }
-        return filtered;
+        return { rules: filtered, scopeCount };
     }, [rulesMap, scope, currentBookId, languageFilter]);
-
-    // A result is shown (and played) only while everything it came from is unchanged.
-    const testSources = [testInput, editingRule, rulesMap, settings, scope];
-    const freshRun = testRun?.sources.every((source, i) => source === testSources[i]) ? testRun : null;
-    const testOutput = freshRun?.output ?? '';
-    const testTrace = freshRun?.trace ?? [];
 
     const biblePreference = currentBookId ? (settings[currentBookId]?.bibleLexiconEnabled || 'default') : 'default';
     const isBibleLexiconEnabled = useTTSSettingsStore(state => state.isBibleLexiconEnabled);
@@ -251,32 +392,141 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
 
     const handleBiblePreferenceChange = async (pref: BiblePreference) => {
         if (currentBookId) {
-            await lexiconService.setBibleLexiconPreference(currentBookId, pref);
+            await lexiconService.setBibleLexiconPreference(currentBookId, pref)
+                .catch(() => showToast('lexicon.change.failed', 'error'));
         }
     };
 
-    const handleSave = async () => {
-        if (!editingRule?.original || !editingRule?.replacement || patternError) return;
+    // Saving, cancelling, deleting and moving all remove or move the focused
+    // button; without this, keyboard focus would fall back to the dialog.
+    useEffect(() => {
+        if (!focusNext.current) return;
+        const target = listRef.current?.querySelector<HTMLElement>(focusNext.current);
+        if (target) {
+            focusNext.current = null;
+            target.focus();
+        }
+    }, [rules, editingRule, isAdding]);
 
-        await lexiconService.saveRule({
-            id: editingRule.id,
-            original: editingRule.original,
-            replacement: editingRule.replacement,
-            isRegex: editingRule.isRegex,
-            matchType: editingRule.matchType || (editingRule.isRegex ? 'regex' : 'ignore_case'),
-            bookId: scope === 'book' ? (currentBookId || undefined) : undefined,
-            applyBeforeGlobal: editingRule.applyBeforeGlobal,
-            language: editingRule.language
-        });
+    // A result describes one sentence under one set of rules. Left on screen
+    // after either changes it is wrong, and Play would speak it.
+    const clearTestResult = useCallback(() => {
+        setTestOutput('');
+        setTestTrace([]);
+    }, []);
 
-        setIsAdding(false);
-        setEditingRule(null);
+    const updateDraft = (draft: Partial<LexiconRule>) => {
+        setEditingRule(draft);
+        setFormError(null);
+        clearTestResult();
     };
 
-    const startEditing = useCallback((rule: Partial<LexiconRule>) => {
+    const closeForm = () => {
+        focusNext.current = isAdding || !editingRule?.id
+            ? '[data-testid="lexicon-add-rule-btn"]'
+            : `[data-edit-rule="${editingRule.id}"]`;
         setIsAdding(false);
-        setEditingRule(rule);
-    }, []);
+        setEditingRule(null);
+        setFormError(null);
+    };
+
+    const savedRule = editingRule?.id ? rulesMap[editingRule.id] : undefined;
+    const hasUnsavedDraft = !!editingRule && (savedRule
+        ? editingRule.original !== savedRule.original
+            || editingRule.replacement !== savedRule.replacement
+            || matchTypeOf(editingRule) !== matchTypeOf(savedRule)
+            || !!editingRule.applyBeforeGlobal !== !!savedRule.applyBeforeGlobal
+            || (editingRule.language || '') !== (savedRule.language || '')
+        : !!editingRule.replacement?.trim()
+            || (!!editingRule.original?.trim() && editingRule.original !== initialTerm));
+
+    const confirmDiscard = () => confirm({
+        titleKey: 'lexicon.discard.title',
+        bodyKey: 'lexicon.discard.body',
+        params: { original: editingRule?.original || editingRule?.replacement || '' },
+        confirmKey: 'lexicon.discard.confirm',
+        cancelKey: 'lexicon.discard.keep',
+        danger: true,
+    });
+
+    const handleClose = async () => {
+        if (hasUnsavedDraft && !(await confirmDiscard())) return;
+        setIsAdding(false);
+        setEditingRule(null);
+        setFormError(null);
+        onOpenChange(false);
+    };
+
+    const startAdding = async () => {
+        if (hasUnsavedDraft && !(await confirmDiscard())) return;
+        setIsAdding(true);
+        updateDraft({});
+    };
+
+    const startEditing = async (rule: LexiconRule) => {
+        if (editingRule?.id === rule.id) return;
+        if (hasUnsavedDraft && !(await confirmDiscard())) return;
+        // Without this the open "add" form would show the same rule a second time.
+        setIsAdding(false);
+        updateDraft({ ...rule, matchType: matchTypeOf(rule) });
+        // The rule may belong to the other tab or be hidden by the language filter.
+        if (!rules.some(r => r.id === rule.id)) {
+            setScope(rule.bookId && rule.bookId !== 'global' ? 'book' : 'global');
+            setLanguageFilter('all');
+        }
+    };
+
+    // Starting an edit depends on the open draft, which changes on every
+    // keystroke; the memoized rows get one stable handler.
+    const startEditingRef = useRef(startEditing);
+    useLayoutEffect(() => {
+        startEditingRef.current = startEditing;
+    });
+    const editRule = useCallback((rule: LexiconRule) => void startEditingRef.current(rule), []);
+
+    /** Changes which rules are listed. A row being edited may leave the list, taking its form with it. */
+    const changeView = async (apply: () => void) => {
+        if (editingRule && !isAdding) {
+            if (hasUnsavedDraft && !(await confirmDiscard())) return;
+            setEditingRule(null);
+            setFormError(null);
+        }
+        clearTestResult();
+        apply();
+    };
+
+    const handleSave = async () => {
+        if (!editingRule || isSaving) return;
+        const problem = draftProblem(editingRule);
+        setFormError(problem);
+        if (problem || !editingRule.original || !editingRule.replacement) return;
+
+        const matchType = matchTypeOf(editingRule);
+        const original = matchType === 'regex' ? editingRule.original : trimWordEdges(editingRule.original);
+        setIsSaving(true);
+        try {
+            await lexiconService.saveRule({
+                id: editingRule.id,
+                original,
+                replacement: original === editingRule.original ? editingRule.replacement : trimWordEdges(editingRule.replacement),
+                isRegex: editingRule.isRegex,
+                matchType,
+                bookId: scope === 'book' ? (currentBookId || undefined) : undefined,
+                applyBeforeGlobal: editingRule.applyBeforeGlobal,
+                language: editingRule.language
+            });
+        } catch (error) {
+            console.error('Failed to save lexicon rule', error);
+            setFormError('The rule could not be saved. Try again.');
+            return;
+        } finally {
+            setIsSaving(false);
+        }
+
+        // A rule saved for a language the filter hides would seem to have vanished.
+        if (editingRule.language && editingRule.language !== languageFilter) setLanguageFilter('all');
+        closeForm();
+    };
 
     const moveRule = useCallback(async (index: number, direction: 'up' | 'down') => {
         const newRules = [...rules];
@@ -287,6 +537,11 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
         const temp = newRules[index];
         newRules[index] = newRules[targetIndex];
         newRules[targetIndex] = temp;
+
+        // The pressed button is disabled once the rule reaches an end of the list.
+        const atEnd = targetIndex === 0 || targetIndex === newRules.length - 1;
+        const opposite = direction === 'up' ? 'down' : 'up';
+        focusNext.current = `[data-move-rule="${atEnd ? opposite : direction}:${temp.id}"]`;
 
         // Renumber the whole scope, not just the rows the language filter shows,
         // so hidden rules keep their slots and never tie with a moved one.
@@ -299,12 +554,24 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
             .filter(inScope)
             .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
             .map((r, idx) => ({ id: visible.has(r.id) ? newRules[next++].id : r.id, order: idx }));
-        await lexiconService.reorderRules(updates);
-    }, [rules, rulesMap, scope, currentBookId, lexiconService]);
+        await lexiconService.reorderRules(updates)
+            .catch(() => showToast('lexicon.change.failed', 'error'));
+    }, [rules, rulesMap, scope, currentBookId, lexiconService, showToast]);
 
-    const handleDelete = useCallback(async (id: string) => {
-        await lexiconService.deleteRule(id);
-    }, [lexiconService]);
+    const handleDelete = useCallback(async (rule: LexiconRule, index: number) => {
+        const proceed = await confirm({
+            titleKey: 'lexicon.delete.title',
+            bodyKey: rule.bookId && rule.bookId !== 'global' ? 'lexicon.delete.bodyBook' : 'lexicon.delete.bodyGlobal',
+            params: { original: rule.original, replacement: rule.replacement },
+            danger: true,
+        });
+        if (!proceed) return;
+        const neighbour = rules[index + 1] ?? rules[index - 1];
+        focusNext.current = neighbour ? `[data-edit-rule="${neighbour.id}"]` : '[data-testid="lexicon-add-rule-btn"]';
+        clearTestResult();
+        await lexiconService.deleteRule(rule.id)
+            .catch(() => showToast('lexicon.change.failed', 'error'));
+    }, [rules, lexiconService, confirm, clearTestResult, showToast]);
 
     const performReplacement = async (useAllRules: boolean) => {
         let rulesToApply: LexiconRule[] = [];
@@ -365,11 +632,15 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
         }
 
         const { final, trace } = lexiconService.applyLexiconWithTrace(testInput, rulesToApply);
-        setTestRun({ sources: testSources, output: final, trace });
+        setTestOutput(final);
+        setTestTrace(trace);
         return final;
     };
 
     const handleReplaceCurrent = async () => {
+        const problem = editingRule && draftProblem(editingRule);
+        setFormError(problem);
+        if (problem) return;
         lastTestUsedAllRef.current = false;
         await performReplacement(false);
     };
@@ -388,8 +659,28 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
         }
     };
 
+    // Left and right arrows move between the two scope tabs.
+    const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        const tab = event.currentTarget;
+        const other = (tab.nextElementSibling ?? tab.previousElementSibling) as HTMLButtonElement | null;
+        if (!other) return;
+        event.preventDefault();
+        other.focus();
+        other.click();
+    };
+
+    const saveFile = async (file: Parameters<typeof exportFile>[0]) => {
+        try {
+            await exportFile(file);
+        } catch (error) {
+            // Closing the share sheet is a choice, not a failure.
+            if (!isExportCancelled(error)) showToast('lexicon.export.failed', 'error');
+        }
+    };
+
     const handleDownloadSample = async () => {
-        await exportFile({
+        await saveFile({
             filename: 'lexicon_sample.csv',
             data: LEXICON_SAMPLE_CSV,
             mimeType: 'text/csv'
@@ -398,54 +689,56 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
 
     const handleExport = async () => {
         const csv = LexiconCSV.generate(rules);
-        const filename = `lexicon_${scope}${scope === 'book' ? '_' + currentBookId : ''}.csv`;
-        await exportFile({
+        const bookName = (inventory?.customTitle || inventory?.title || '')
+            .replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_|_$/g, '').slice(0, 60);
+        const filename = `lexicon_${scope}${scope === 'book' ? '_' + (bookName || currentBookId) : ''}.csv`;
+        await saveFile({
             filename,
             data: csv,
             mimeType: 'text/csv'
         });
     };
 
-    const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
+    const handleImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const input = e.target;
+        const file = input.files?.[0];
         if (!file) return;
 
         const reader = new FileReader();
+        reader.onerror = () => {
+            showToast('lexicon.import.failed', 'error');
+            input.value = '';
+        };
         reader.onload = async (evt) => {
-            const text = evt.target?.result as string;
-            if (text) {
-                // Rows the applier would ignore are not imported.
-                const newRules = LexiconCSV.parse(text)
-                    .filter(r => r.original && r.replacement && !regexError(r));
-                if (newRules.length === 0) {
-                    // Nothing usable must not read as "replace everything with nothing".
-                    showToast('lexicon.import.empty', 'error');
-                    if (fileInputRef.current) fileInputRef.current.value = '';
-                    return;
-                }
+            // Cleared first, so choosing the same file again is still a change.
+            input.value = '';
+            const parsed = LexiconCSV.parse((evt.target?.result as string) || '');
+            const newRules = parsed.filter(r => r.original.trim() && r.replacement && (matchTypeOf(r) !== 'regex' || isValidRegex(r.original)));
+            const skipped = parsed.length - newRules.length;
+            if (newRules.length === 0) {
+                // Going on would delete the current rules and add nothing.
+                showToast('lexicon.import.empty', 'error');
+                return;
+            }
 
-                // Replace exactly the rules this view is showing: the user's own
-                // rules for the scope AND language filter. Asking the service
-                // instead returned the compiled set, which counted the built-in
-                // Bible rules as "to be replaced" and deleted every other
-                // language's rules along with the filtered one.
-                const rulesToDelete: LexiconRule[] = rules;
+            // Replace exactly the rules this view is showing: the user's own
+            // rules for the scope AND language filter. Asking the service
+            // instead returned the compiled set, which counted the built-in
+            // Bible rules as "to be replaced" and deleted every other
+            // language's rules along with the filtered one.
+            const rulesToDelete: LexiconRule[] = rules;
 
-                const proceed = await confirm({
-                    titleKey: 'lexicon.import.replace.title',
-                    bodyKey: 'lexicon.import.replace.body',
-                    params: { oldCount: rulesToDelete.length, newCount: newRules.length },
-                    confirmKey: 'common.continue',
-                });
-                if (!proceed) {
-                    if (fileInputRef.current) fileInputRef.current.value = '';
-                    return;
-                }
+            const proceed = await confirm({
+                titleKey: rulesToDelete.length > 0 ? 'lexicon.import.replace.title' : 'lexicon.import.add.title',
+                bodyKey: rulesToDelete.length > 0 ? 'lexicon.import.replace.body' : 'lexicon.import.add.body',
+                params: { oldRules: countRules(rulesToDelete.length), newRules: countRules(newRules.length) },
+                confirmKey: rulesToDelete.length > 0 ? 'lexicon.import.replace.confirm' : 'lexicon.import.add.confirm',
+            });
+            if (!proceed) return;
 
-                if (rulesToDelete.length > 0) {
-                    await lexiconService.deleteRules(rulesToDelete.map(r => r.id));
-                }
-
+            setIsImporting(true);
+            try {
+                // Added before the old ones go, so a failure part-way loses nothing.
                 await lexiconService.addRules(newRules.map((r) => ({
                     original: r.original,
                     replacement: r.replacement,
@@ -455,9 +748,24 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                     applyBeforeGlobal: r.applyBeforeGlobal,
                     language: r.language
                 })));
+                if (rulesToDelete.length > 0) {
+                    await lexiconService.deleteRules(rulesToDelete.map(r => r.id));
+                }
+                // Imported rules the language filter hides would seem to be missing.
+                if (newRules.some(r => r.language && r.language !== languageFilter)) setLanguageFilter('all');
+                clearTestResult();
+                showToast(
+                    skipped > 0
+                        ? { key: 'lexicon.import.doneSkipped', params: { newRules: countRules(newRules.length), skippedRules: countRules(skipped) } }
+                        : { key: 'lexicon.import.done', params: { newRules: countRules(newRules.length) } },
+                    'success',
+                );
+            } catch (error) {
+                console.error('Failed to import lexicon rules', error);
+                showToast('lexicon.import.failed', 'error');
+            } finally {
+                setIsImporting(false);
             }
-            // Reset input
-            if (fileInputRef.current) fileInputRef.current.value = '';
         };
         reader.readAsText(file);
     };
@@ -465,7 +773,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
     return (
         <UiDialog
             isOpen={open}
-            onClose={() => onOpenChange(false)}
+            onClose={handleClose}
             title="Pronunciation Lexicon"
             description="Define custom pronunciation rules for specific words or names."
             // The shared Dialog defaults to a confirmation-prompt width (28rem);
@@ -473,17 +781,18 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
             // Narrower viewports are unaffected (the dialog is full-width there).
             className="max-w-3xl"
             footer={
-                <Button data-testid="lexicon-close-btn" variant="ghost" onClick={() => onOpenChange(false)}>Close</Button>
+                <Button data-testid="lexicon-close-btn" variant="ghost" onClick={handleClose}>Close</Button>
             }
         >
-            <div className="flex justify-between items-center mb-4 border-b border-border pb-2 overflow-x-auto gap-4">
-                <div className="flex items-center gap-4 shrink-0">
+            <div className="flex flex-wrap justify-between items-center mb-4 border-b border-border pb-2 gap-x-4 gap-y-2">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                     <div className="flex space-x-4" role="tablist" aria-label="Lexicon Scope">
                     <button
                         role="tab"
                         aria-selected={scope === 'global'}
-                        onClick={() => setScope('global')}
-                        className={`pb-1 px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded ${scope === 'global' ? 'border-b-2 border-primary font-bold text-primary' : 'text-muted-foreground hover:text-foreground'}`}
+                        onKeyDown={handleTabKeyDown}
+                        onClick={() => changeView(() => setScope('global'))}
+                        className={`pb-1 px-2 pointer-coarse:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded ${scope === 'global' ? 'border-b-2 border-primary font-bold text-primary' : 'text-muted-foreground hover:text-foreground'}`}
                     >
                         Global
                     </button>
@@ -491,17 +800,21 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                         <button
                             role="tab"
                             aria-selected={scope === 'book'}
-                            onClick={() => setScope('book')}
-                            className={`pb-1 px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded ${scope === 'book' ? 'border-b-2 border-primary font-bold text-primary' : 'text-muted-foreground hover:text-foreground'}`}
+                            onKeyDown={handleTabKeyDown}
+                            onClick={() => changeView(() => setScope('book'))}
+                            className={`pb-1 px-2 pointer-coarse:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded ${scope === 'book' ? 'border-b-2 border-primary font-bold text-primary' : 'text-muted-foreground hover:text-foreground'}`}
                         >
                             This Book
                         </button>
                     )}
                     </div>
                     <select
-                        className="h-8 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                        className="h-8 pointer-coarse:h-11 rounded-md border border-input bg-background text-foreground px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                         value={languageFilter}
-                        onChange={(e) => setLanguageFilter(e.target.value)}
+                        onChange={(e) => {
+                            const next = e.target.value;
+                            void changeView(() => setLanguageFilter(next));
+                        }}
                         aria-label="Filter by Language"
                     >
                         <option value="all">All Languages</option>
@@ -511,27 +824,25 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                         {bookLanguage !== 'en' && bookLanguage !== 'zh' && (
                             <option value={bookLanguage}>This book ({bookLanguage})</option>
                         )}
-                        <option value="unscoped">Unscoped (Legacy)</option>
+                        <option value="unscoped">No language set</option>
                     </select>
                 </div>
 
-                <div className="flex gap-2 shrink-0">
+                <div className="flex flex-wrap gap-x-2">
                     <Button data-testid="lexicon-download-sample" variant="ghost" size="sm" onClick={handleDownloadSample} title="Download Sample CSV">
                         <Download size={14} className="mr-1" /> Sample
                     </Button>
                     <Button data-testid="lexicon-export" variant="ghost" size="sm" onClick={handleExport} title="Export to CSV">
                         <Download size={14} className="mr-1" /> Export
                     </Button>
-                    <Button data-testid="lexicon-import-btn" asChild variant="ghost" size="sm" title="Import from CSV">
-                        <label className="cursor-pointer flex items-center">
-                            <Upload size={14} className="mr-1" /> Import
-                            <input data-testid="lexicon-import-input" ref={fileInputRef} type="file" className="hidden" accept=".csv" onChange={handleImport} />
-                        </label>
+                    <Button data-testid="lexicon-import-btn" variant="ghost" size="sm" onClick={() => fileInputRef.current?.click()} disabled={isImporting} title="Import from CSV">
+                        <Upload size={14} className="mr-1" /> {isImporting ? 'Importing…' : 'Import'}
                     </Button>
+                    <input data-testid="lexicon-import-input" ref={fileInputRef} type="file" className="hidden" aria-label="Import from CSV" accept=".csv" onChange={handleImport} />
                 </div>
             </div>
 
-            <div data-testid="lexicon-list-container" className="space-y-4 max-h-[50vh] overflow-y-auto pr-2">
+            <div ref={listRef} data-testid="lexicon-list-container" className="space-y-4 max-h-[50dvh] overflow-y-auto pr-2">
                 {scope === 'book' && currentBookId && (
                     <div className="mb-4 p-3 bg-muted/20 border rounded flex flex-col gap-2">
                         {/* The control sits beside the heading when there is room and
@@ -546,7 +857,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                                     data-testid="lexicon-pref-default"
                                     onClick={() => handleBiblePreferenceChange('default')}
                                     title="On when this book cites scripture and Bible abbreviations are enabled in Settings"
-                                    className={`px-3 py-1 text-xs rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${biblePreference === 'default' ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/50 text-muted-foreground'}`}
+                                    className={`px-3 py-1 pointer-coarse:min-h-11 text-xs rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${biblePreference === 'default' ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/50 text-muted-foreground'}`}
                                 >
                                     Auto
                                     {/* What Auto resolves to for this book — shown whichever option is selected. */}
@@ -555,7 +866,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                                             {' '}
                                             <span
                                                 data-testid="lexicon-pref-auto-state"
-                                                className={biblePreference !== 'default' ? undefined : autoBibleState.on ? 'text-green-600' : 'text-destructive'}
+                                                className={biblePreference !== 'default' ? undefined : autoBibleState.on ? 'text-success' : 'text-destructive'}
                                             >
                                                 · {autoBibleState.on ? 'On' : 'Off'}
                                             </span>
@@ -567,7 +878,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                                     aria-pressed={biblePreference === 'on'}
                                     data-testid="lexicon-pref-on"
                                     onClick={() => handleBiblePreferenceChange('on')}
-                                    className={`px-3 py-1 text-xs rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${biblePreference === 'on' ? 'bg-background shadow-sm font-medium text-green-600' : 'hover:bg-background/50 text-muted-foreground'}`}
+                                    className={`px-3 py-1 pointer-coarse:min-h-11 text-xs rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${biblePreference === 'on' ? 'bg-background shadow-sm font-medium text-success' : 'hover:bg-background/50 text-muted-foreground'}`}
                                 >
                                     On
                                 </button>
@@ -576,7 +887,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                                     aria-pressed={biblePreference === 'off'}
                                     data-testid="lexicon-pref-off"
                                     onClick={() => handleBiblePreferenceChange('off')}
-                                    className={`px-3 py-1 text-xs rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${biblePreference === 'off' ? 'bg-background shadow-sm font-medium text-destructive' : 'hover:bg-background/50 text-muted-foreground'}`}
+                                    className={`px-3 py-1 pointer-coarse:min-h-11 text-xs rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${biblePreference === 'off' ? 'bg-background shadow-sm font-medium text-destructive' : 'hover:bg-background/50 text-muted-foreground'}`}
                                 >
                                     Off
                                 </button>
@@ -591,93 +902,25 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                 {/* List */}
                 <div data-testid="lexicon-rules-list" className="space-y-2">
                     {rules.map((rule, index) => (
-                        <div key={rule.id} className="flex items-center justify-between p-2 bg-card rounded border border-border">
-                            {editingRule?.id === rule.id ? (
-                                <div className="flex flex-1 items-center gap-2">
-                                    <div className="flex flex-col gap-1 w-full">
-                                        <div className="flex flex-col gap-2 w-full">
-                                            <input
-                                                data-testid="lexicon-input-original"
-                                                aria-label="Original text"
-                                                className="border p-1 rounded flex-1 min-w-0 text-sm font-mono bg-background border-input text-foreground"
-                                                value={editingRule.original}
-                                                onChange={e => setEditingRule({ ...editingRule, original: e.target.value })}
-                                                placeholder="Original"
-                                            />
-                                            <div className="flex items-center gap-2 w-full">
-                                                <CornerDownRight size={16} className="text-muted-foreground shrink-0" />
-                                                <input
-                                                    data-testid="lexicon-input-replacement"
-                                                    aria-label="Replacement text"
-                                                    className="border p-1 rounded flex-1 min-w-0 text-sm bg-background border-input text-foreground"
-                                                    value={editingRule.replacement}
-                                                    onChange={e => setEditingRule({ ...editingRule, replacement: e.target.value })}
-                                                    placeholder="Replacement"
-                                                />
-                                            </div>
-                                        </div>
-                                        {patternError && (
-                                            <p role="alert" data-testid="lexicon-rule-error" className="text-xs text-destructive break-words">
-                                                Invalid regular expression: {patternError}
-                                            </p>
-                                        )}
-                                        <div className="flex items-center justify-between gap-2 mt-2 flex-wrap">
-                                            <div className="flex items-center gap-4 flex-wrap">
-                                                <div className="flex items-center gap-2">
-                                                    <label className="text-xs font-medium text-muted-foreground">Lang:</label>
-                                                    <select
-                                                        aria-label="Rule language"
-                                                        data-testid="lexicon-rule-language-select"
-                                                        className="h-7 text-xs rounded border border-input bg-transparent px-2 py-1"
-                                                        value={editingRule.language || ''}
-                                                        onChange={e => setEditingRule({ ...editingRule, language: e.target.value || undefined })}
-                                                    >
-                                                        <option value="">All</option>
-                                                        <option value="en">en</option>
-                                                        <option value="zh">zh</option>
-                                                    </select>
-                                                </div>
-                                                <select
-                                                    data-testid="lexicon-match-type-select"
-                                                    value={editingRule.matchType || (editingRule.isRegex ? 'regex' : 'ignore_case')}
-                                                    onChange={e => {
-                                                        const matchType = e.target.value as 'ignore_case' | 'match_case' | 'regex';
-                                                        setEditingRule({ ...editingRule, matchType, isRegex: matchType === 'regex' });
-                                                    }}
-                                                    className="rounded border-input text-xs bg-background h-6 text-muted-foreground"
-                                                >
-                                                    <option value="ignore_case">Ignore Case</option>
-                                                    <option value="match_case">Match Case</option>
-                                                    <option value="regex">Regular Expression</option>
-                                                </select>
-                                                {scope === 'book' && (
-                                                    <label className="flex items-center gap-2 text-xs text-muted-foreground" title="Apply this rule before global rules">
-                                                        <input
-                                                            data-testid="lexicon-priority-checkbox"
-                                                            aria-label="Apply this rule before global rules"
-                                                            type="checkbox"
-                                                            checked={editingRule.applyBeforeGlobal || false}
-                                                            onChange={e => setEditingRule({ ...editingRule, applyBeforeGlobal: e.target.checked })}
-                                                            className="rounded border-input"
-                                                        />
-                                                        High Priority
-                                                    </label>
-                                                )}
-                                            </div>
-                                            <div className="flex gap-2">
-                                                <Button variant="ghost" size="icon" aria-label="Save rule" data-testid="lexicon-save-rule-btn" onClick={handleSave} className="h-7 w-7 text-green-600 hover:bg-green-500/10 hover:text-green-600"><Save size={18} /></Button>
-                                                <Button variant="ghost" size="icon" aria-label="Cancel editing" data-testid="lexicon-cancel-rule-btn" onClick={() => setEditingRule(null)} className="h-7 w-7 text-destructive hover:bg-destructive/10 hover:text-destructive"><X size={18} /></Button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
+                        <div key={rule.id} className="flex flex-wrap sm:flex-nowrap items-center justify-between p-2 bg-card rounded border border-border">
+                            {editingRule && editingRule.id === rule.id ? (
+                                <RuleForm
+                                    draft={editingRule}
+                                    onChange={updateDraft}
+                                    onSave={handleSave}
+                                    onCancel={closeForm}
+                                    cancelLabel="Cancel editing"
+                                    showPriority={scope === 'book'}
+                                    error={formError}
+                                    isSaving={isSaving}
+                                />
                             ) : (
                                 <RuleRow
                                     rule={rule}
                                     index={index}
                                     isLast={index === rules.length - 1}
                                     onMove={moveRule}
-                                    onEdit={startEditing}
+                                    onEdit={editRule}
                                     onDelete={handleDelete}
                                 />
                             )}
@@ -686,94 +929,34 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
 
                     {rules.length === 0 && !isAdding && (
                         <div className="text-center py-8 text-muted-foreground text-sm">
-                            No rules defined for this scope.
+                            {scopeCount > 0 ? (
+                                <>
+                                    <p>No rules for this language. {countRules(scopeCount)} hidden by the language filter.</p>
+                                    <Button variant="link" size="sm" onClick={() => setLanguageFilter('all')}>Show all languages</Button>
+                                </>
+                            ) : scope === 'book'
+                                ? 'No rules for this book yet. Rules added here apply only to this book.'
+                                : 'No pronunciation rules yet. Add one to change how a word or name is read aloud.'}
                         </div>
                     )}
                 </div>
 
                 {/* Add New */}
                 {isAdding ? (
-                    <div className="flex flex-col gap-2 p-2 border rounded bg-card border-border">
-                        <div className="flex flex-col gap-2">
-                            <input
-                                data-testid="lexicon-input-original"
-                                aria-label="Original text"
-                                className="border p-1 rounded flex-1 min-w-0 text-sm font-mono bg-background border-input text-foreground"
-                                value={editingRule?.original || ''}
-                                onChange={e => setEditingRule({ ...editingRule, original: e.target.value })}
-                                placeholder="Original"
-                                autoFocus
-                            />
-                            <div className="flex items-center gap-2">
-                                <CornerDownRight size={16} className="text-muted-foreground shrink-0" />
-                                <input
-                                    data-testid="lexicon-input-replacement"
-                                    aria-label="Replacement text"
-                                    className="border p-1 rounded flex-1 min-w-0 text-sm bg-background border-input text-foreground"
-                                    value={editingRule?.replacement || ''}
-                                    onChange={e => setEditingRule({ ...editingRule, replacement: e.target.value })}
-                                    placeholder="Replacement"
-                                />
-                            </div>
-                        </div>
-                        {patternError && (
-                            <p role="alert" data-testid="lexicon-rule-error" className="text-xs text-destructive break-words">
-                                Invalid regular expression: {patternError}
-                            </p>
-                        )}
-                        <div className="flex items-center justify-between gap-2 mt-2 flex-wrap">
-                            <div className="flex items-center gap-4 flex-wrap">
-                                <div className="flex items-center gap-2">
-                                    <label className="text-xs font-medium text-muted-foreground">Lang:</label>
-                                    <select
-                                        aria-label="Rule language"
-                                        data-testid="lexicon-rule-language-select"
-                                        className="h-7 text-xs rounded border border-input bg-transparent px-2 py-1"
-                                        value={editingRule?.language || ''}
-                                        onChange={e => setEditingRule({ ...editingRule, language: e.target.value || undefined })}
-                                    >
-                                        <option value="">All</option>
-                                        <option value="en">en</option>
-                                        <option value="zh">zh</option>
-                                    </select>
-                                </div>
-                                <select
-                                    data-testid="lexicon-match-type-select"
-                                    value={editingRule?.matchType || (editingRule?.isRegex ? 'regex' : 'ignore_case')}
-                                    onChange={e => {
-                                        if (editingRule) {
-                                            const matchType = e.target.value as 'ignore_case' | 'match_case' | 'regex';
-                                            setEditingRule({ ...editingRule, matchType, isRegex: matchType === 'regex' });
-                                        }
-                                    }}
-                                    className="rounded border-input text-xs bg-background h-6 text-muted-foreground"
-                                >
-                                    <option value="ignore_case">Ignore Case</option>
-                                    <option value="match_case">Match Case</option>
-                                    <option value="regex">Regular Expression</option>
-                                </select>
-                                {scope === 'book' && (
-                                    <label className="flex items-center gap-2 text-xs text-muted-foreground" title="Apply this rule before global rules">
-                                        <input
-                                            data-testid="lexicon-priority-checkbox"
-                                            aria-label="Apply this rule before global rules"
-                                            type="checkbox"
-                                            checked={editingRule?.applyBeforeGlobal || false}
-                                            onChange={e => setEditingRule({ ...editingRule, applyBeforeGlobal: e.target.checked })}
-                                            className="rounded border-input"
-                                        />
-                                        High Priority
-                                    </label>
-                                )}
-                            </div>
-                            <div className="flex gap-2">
-                                <Button variant="ghost" size="icon" aria-label="Save rule" data-testid="lexicon-save-rule-btn" onClick={handleSave} className="h-7 w-7 text-green-600 hover:bg-green-500/10 hover:text-green-600"><Save size={18} /></Button>
-                                <Button variant="ghost" size="icon" aria-label="Cancel adding" data-testid="lexicon-cancel-rule-btn" onClick={() => { setIsAdding(false); setEditingRule(null); }} className="h-7 w-7 text-destructive hover:bg-destructive/10 hover:text-destructive"><X size={18} /></Button>
-                            </div>
-                        </div>
+                    <div className="flex flex-col p-2 border rounded bg-card border-border">
+                        <RuleForm
+                            draft={editingRule ?? {}}
+                            onChange={updateDraft}
+                            onSave={handleSave}
+                            onCancel={closeForm}
+                            cancelLabel="Cancel adding"
+                            showPriority={scope === 'book'}
+                            error={formError}
+                            isSaving={isSaving}
+                        />
                     </div>
                 ) : (
-                    <Button data-testid="lexicon-add-rule-btn" onClick={() => { setIsAdding(true); setEditingRule({}); }} variant="outline" className="w-full flex items-center justify-center gap-2 text-sm">
+                    <Button data-testid="lexicon-add-rule-btn" onClick={startAdding} variant="outline" className="w-full flex items-center justify-center gap-2 text-sm">
                         <Plus size={16} /> Add Rule
                     </Button>
                 )}
@@ -785,10 +968,17 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                         <input
                             data-testid="lexicon-test-input"
                             aria-label="Test sentence"
-                            className="w-full border p-2 rounded text-sm bg-background border-input text-foreground"
+                            className="w-full border p-2 rounded text-sm pointer-coarse:text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring bg-background border-input text-foreground"
                             placeholder="Type a sentence containing your words..."
                             value={testInput}
-                            onChange={e => setTestInput(e.target.value)}
+                            onChange={e => {
+                                setTestInput(e.target.value);
+                                clearTestResult();
+                            }}
+                            onKeyDown={e => {
+                                if (e.key === 'Enter' && !e.nativeEvent.isComposing && testInput.trim()) void handleReplaceAll();
+                            }}
+                            enterKeyHint="go"
                         />
                         <div className="flex flex-wrap gap-2">
                             <Button
@@ -796,7 +986,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                                 onClick={handleReplaceCurrent}
                                 variant="outline"
                                 size="sm"
-                                disabled={!editingRule}
+                                disabled={!editingRule || !testInput.trim()}
                                 title="Replace using only the current rule being edited"
                             >
                                 <RefreshCw size={14} className="mr-2" /> Current
@@ -804,6 +994,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                             <Button
                                 data-testid="lexicon-test-all-btn"
                                 onClick={handleReplaceAll}
+                                disabled={!testInput.trim()}
                                 variant="outline"
                                 size="sm"
                                 title="Replace using all rules (including current edits)"
@@ -813,6 +1004,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                             <Button
                                 data-testid="lexicon-play-btn"
                                 onClick={handlePlay}
+                                disabled={!testInput.trim()}
                                 variant="outline"
                                 size="sm"
                                 title="Play the processed text"
@@ -821,11 +1013,14 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                             </Button>
                         </div>
                     </div>
-                    {testOutput && (
-                        <div className="mt-2 text-sm text-muted-foreground">
-                            Processed: <span className="italic text-foreground">{testOutput}</span>
-                        </div>
-                    )}
+                    <div role="status" className="mt-2 text-sm text-muted-foreground break-words">
+                        {testOutput && (
+                            <>
+                                <div>Processed: <span className="italic text-foreground">{testOutput}</span></div>
+                                {testTrace.length === 0 && <div className="text-xs">No rule matched this text.</div>}
+                            </>
+                        )}
+                    </div>
 
                     {testTrace.length > 0 && (
                         <div className="mt-4 flex flex-col gap-2">
@@ -842,23 +1037,13 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                                                     <span className="bg-muted text-muted-foreground px-1 rounded text-[10px] uppercase font-bold shrink-0">Rule</span>
                                                 )}
 
-                                                {isBible ? (
-                                                    <span className="font-mono text-muted-foreground truncate">
+                                                {isBible || !rulesMap[item.rule.id] ? (
+                                                    <span className="font-mono text-muted-foreground truncate" title={`${item.rule.original} → ${item.rule.replacement}`}>
                                                         {item.rule.original} &rarr; {item.rule.replacement}
                                                     </span>
                                                 ) : (
                                                     <button
-                                                        onClick={() => {
-                                                            // The trace can name a rule the current tab or
-                                                            // language filter hides; bring it into view.
-                                                            const found = rulesMap[item.rule.id];
-                                                            if (found) {
-                                                                setScope(found.bookId && found.bookId !== 'global' ? 'book' : 'global');
-                                                                setLanguageFilter('all');
-                                                                setEditingRule({ ...found, matchType: found.matchType || (found.isRegex ? 'regex' : 'ignore_case') });
-                                                                setIsAdding(false);
-                                                            }
-                                                        }}
+                                                        onClick={() => startEditing(rulesMap[item.rule.id])}
                                                         className="font-mono font-semibold text-primary hover:underline truncate text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded"
                                                         title="Click to edit rule"
                                                     >
@@ -867,7 +1052,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                                                 )}
                                             </div>
                                             <div className="pl-2 border-l-2 border-border ml-1">
-                                                <div className="text-muted-foreground truncate">
+                                                <div className="text-muted-foreground break-words">
                                                     <span className="italic text-foreground/90">{item.after}</span>
                                                 </div>
                                             </div>

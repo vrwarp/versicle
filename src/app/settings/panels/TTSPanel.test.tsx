@@ -1,5 +1,5 @@
 import type React from 'react';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import TTSPanel from './TTSPanel';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
@@ -57,6 +57,7 @@ describe('TTSPanel', () => {
         commands.checkVoiceDownloaded.mockImplementation(async (id: string) => id === english.id);
         commands.deleteVoice.mockResolvedValue(undefined);
         commands.downloadVoice.mockResolvedValue(undefined);
+        commands.loadVoices.mockResolvedValue(undefined);
     });
 
     describe('regression: voice data status follows the voice shown', () => {
@@ -73,10 +74,12 @@ describe('TTSPanel', () => {
         });
     });
 
-    describe('regression: a failed voice deletion is reported', () => {
-        it('tells the listener instead of leaving an unhandled rejection', async () => {
-            const toasts = captureToasts();
-            commands.deleteVoice.mockRejectedValue(new Error('storage busy'));
+    describe('regression: the outcome of deleting voice data is reported', () => {
+        it.each([
+            ['tts.voices.deleted', () => commands.deleteVoice.mockResolvedValue(undefined)],
+            ['tts.voices.deleteFailed', () => commands.deleteVoice.mockRejectedValue(new Error('storage busy'))],
+        ])('%s', async (key, arrange) => {
+            arrange();
             render(<TTSPanel />);
 
             fireEvent.click(await screen.findByLabelText('Delete Voice Data'));
@@ -84,16 +87,15 @@ describe('TTSPanel', () => {
                 fireEvent.click(screen.getByTestId('confirm-delete-voice'));
             });
 
-            expect(toasts.messages()).toContainEqual(expect.stringContaining('storage busy'));
+            expect(useToastStore.getState().toasts.map((t) => t.key)).toEqual([key]);
         });
     });
 
     describe('regression: a failed voice download is reported', () => {
-        it('tells the listener why the download button came back', async () => {
-            const toasts = captureToasts();
+        it('says so beside the download button', async () => {
             commands.checkVoiceDownloaded.mockResolvedValue(false);
-            commands.downloadVoice.mockImplementation(async () => {
-                useTTSPlaybackStore.setState({ downloadStatus: 'Failed', lastError: 'network down' });
+            commands.downloadVoice.mockImplementation(async (id: string) => {
+                useTTSPlaybackStore.setState({ downloadStatus: 'Failed', downloadingVoiceId: id });
             });
             render(<TTSPanel />);
 
@@ -101,7 +103,18 @@ describe('TTSPanel', () => {
                 fireEvent.click(await screen.findByRole('button', { name: 'Download Voice Data' }));
             });
 
-            expect(toasts.messages()).toContainEqual(expect.stringContaining('network down'));
+            expect(screen.getByRole('alert')).toHaveTextContent(/download/i);
+        });
+    });
+
+    describe('regression: settings opened before any book has loaded the voices', () => {
+        it('loads the voice list, and offers a retry when that fails', async () => {
+            seedStore(useTTSPlaybackStore, { voice: null, voices: [] });
+            render(<TTSPanel />);
+
+            fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+
+            await waitFor(() => expect(commands.loadVoices).toHaveBeenCalledTimes(2));
         });
     });
 
@@ -132,7 +145,7 @@ describe('TTSPanel', () => {
                 fireEvent.click(screen.getByTestId('tts-openai-test-key'));
             });
 
-            await vi.waitFor(() => expect(toasts.messages()).toContainEqual(expect.stringContaining('key test failed')));
+            await vi.waitFor(() => expect(toasts.messages()).toContainEqual(expect.stringContaining('the key check failed')));
             fetchMock.mockRestore();
             expect(toasts.messages()).not.toContainEqual(expect.stringContaining('key OK'));
         });

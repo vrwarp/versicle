@@ -109,14 +109,15 @@ export class MaintenanceService {
    * Regenerates metadata for all books using the stored EPUB files.
    *
    * @param onProgress - Callback to report progress.
-   * @returns How many books failed (a book without a stored file is skipped, not failed).
+   * @returns How many books failed, and how many have no file on this device.
    */
   async regenerateAllMetadata(
     onProgress: (current: number, total: number, message: string) => void
-  ): Promise<{ failed: number }> {
+  ): Promise<{ failed: number; missing: number }> {
+    let failed = 0;
+    let missing = 0;
     const books = useBookStore.getState().books;
     const bookIds = Object.keys(books);
-    let failed = 0;
     const total = bookIds.length;
     let current = 0;
 
@@ -179,6 +180,7 @@ export class MaintenanceService {
           });
 
         } else {
+          missing++;
           logger.warn(`No file found for book ${bookId}, skipping regeneration.`);
         }
       } catch (e) {
@@ -188,7 +190,7 @@ export class MaintenanceService {
       current++;
       onProgress(current, total, `Completed ${current} of ${total}`);
     }
-    return { failed };
+    return { failed, missing };
   }
 }
 

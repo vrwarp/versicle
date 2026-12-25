@@ -1,13 +1,12 @@
-/**
- * VocabTriageCard suite (jsdom): the real pinyin engine and the real dictionary
- * repository, seeded with a few CC-CEDICT rows in their compiled form.
- */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { VocabTriageCard } from './VocabTriageCard';
 import { dictionary, type DictEntryTuple } from '@data/repos/dictionary';
 import { META_IMPORTED_AT } from '@domains/chinese/dictionary/importDictionary';
+import { KeyboardShortcutHost } from '@app/shortcuts/KeyboardShortcutHost';
+import { getDictionaryService } from '@domains/chinese/dictionary/DictionaryService';
 import { useVocabularyStore } from '@store/useVocabularyStore';
-import { VocabTriageCard } from './VocabTriageCard';
+import { useReaderUIStore } from '@store/useReaderUIStore';
 
 const ROWS: [string, DictEntryTuple][] = [
   ['还', ['Huan2 / hai2 / huan2', 'surname Huan | still; yet | to pay back']],
@@ -31,7 +30,8 @@ function tile(char: string, nth = 0): HTMLElement {
   return tiles[nth];
 }
 
-describe('VocabTriageCard', () => {
+/** The real pinyin engine and the real dictionary repository, seeded with a few CC-CEDICT rows. */
+describe('VocabTriageCard on the real dictionary', () => {
   beforeEach(async () => {
     await dictionary.clearAll();
     useVocabularyStore.setState({ knownCharacters: {} });
@@ -42,15 +42,15 @@ describe('VocabTriageCard', () => {
     // jsdom has no Worker, so the import cannot start: the failure is real.
     render(<VocabTriageCard text="银行" />);
     const retry = await screen.findByRole('button', { name: 'Try again' }, LOADED);
-    expect(screen.getByText(/Dictionary unavailable/)).toBeTruthy();
-    // The readings are not the dictionary's, and no button opens an empty meaning.
+    expect(screen.getByText(/Couldn’t load meanings/)).toBeTruthy();
+    // The readings are not the dictionary's.
     await waitFor(() => expect(tile('银').textContent).toBe('yín银'), LOADED);
-    expect(screen.queryByRole('button', { name: /Show the meaning/ })).toBeNull();
 
     await seedDictionary();
     fireEvent.click(retry);
-    expect(await screen.findByRole('button', { name: 'Show the meaning of 银' }, LOADED)).toBeTruthy();
-    expect(screen.queryByText(/Dictionary unavailable/)).toBeNull();
+    await waitFor(() => expect(screen.queryByText(/Looking up|Couldn’t load/)).toBeNull(), LOADED);
+    fireEvent.click(screen.getByRole('button', { name: 'Show meaning of 银' }));
+    expect((await screen.findByTestId('vocab-tile-details')).textContent).toContain('silver');
   });
 
   it('regression: tiles show the reading in context, not the first one in the dictionary', async () => {
@@ -64,8 +64,9 @@ describe('VocabTriageCard', () => {
   it('regression: readings in the details carry tone marks, not CC-CEDICT numbers', async () => {
     await seedDictionary();
     render(<VocabTriageCard text="银行" />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Show the meaning of 银' }, LOADED));
+    fireEvent.click(await screen.findByRole('button', { name: 'Show meaning of 银' }, LOADED));
     const details = await screen.findByTestId('vocab-tile-details');
+    await waitFor(() => expect(details.textContent).toContain('silver'), LOADED);
     expect(details.textContent).toContain('[yín]');
     expect(details.textContent).toContain('银行 [yín háng]');
     expect(details.textContent).toContain('CL:家[jiā]');
@@ -74,11 +75,83 @@ describe('VocabTriageCard', () => {
   it('regression: marking a character known does not open its meaning', async () => {
     await seedDictionary();
     render(<VocabTriageCard text="银行" />);
-    await screen.findByRole('button', { name: 'Show the meaning of 银' }, LOADED);
+    await screen.findByRole('button', { name: 'Show meaning of 银' }, LOADED);
     fireEvent.click(tile('银'));
     expect(tile('银').getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByTestId('vocab-tile-details')).toBeNull();
     // The details button stands beside the toggle, not inside it.
     expect(tile('银').querySelector('button')).toBeNull();
+  });
+});
+
+describe('VocabTriageCard', () => {
+  const service = getDictionaryService();
+  const dispatchCompass = vi.fn();
+
+  beforeEach(() => {
+    useVocabularyStore.setState({ knownCharacters: {} });
+    useReaderUIStore.setState({ dispatchCompass });
+    vi.spyOn(service, 'ensureReady').mockResolvedValue(undefined);
+    vi.spyOn(service, 'getEntries').mockResolvedValue(new Map([['中', ['zhōng', 'middle']]]));
+    vi.spyOn(service, 'getCompounds').mockResolvedValue(new Map());
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    dispatchCompass.mockClear();
+  });
+
+  describe('regression: the meaning button is separate from the known toggle', () => {
+    it('opens the meaning without marking the character, and is not nested in the tile', async () => {
+      render(<VocabTriageCard text="中" />);
+      const tile = await screen.findByRole('button', { name: /zhōng/ });
+      const info = screen.getByRole('button', { name: 'Show meaning of 中' });
+      expect(tile).not.toContainElement(info);
+
+      fireEvent.click(info);
+      expect(await screen.findByText('middle')).toBeInTheDocument();
+      expect(tile).toHaveAttribute('aria-pressed', 'false');
+
+      fireEvent.click(info);
+      await waitFor(() => expect(screen.queryByText('middle')).not.toBeInTheDocument());
+    });
+
+    it('marks the character without opening the meaning', async () => {
+      render(<VocabTriageCard text="中" />);
+      const tile = await screen.findByRole('button', { name: /zhōng/ });
+      fireEvent.click(tile);
+      expect(tile).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByText('middle')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('regression: a failed dictionary can be tried again', () => {
+    it('says so, keeps the tiles, and loads on retry', async () => {
+      vi.spyOn(service, 'ensureReady').mockRejectedValueOnce(new Error('offline'));
+      render(<VocabTriageCard text="中" />);
+      const retry = await screen.findByRole('button', { name: 'Try again' });
+      expect(screen.getByRole('status')).toHaveTextContent('Couldn’t load meanings');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Show meaning of 中' }));
+      expect(await screen.findByText('The dictionary could not be loaded.')).toBeInTheDocument();
+
+      fireEvent.click(retry);
+      expect(await screen.findByText('middle')).toBeInTheDocument();
+      expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    });
+  });
+
+  describe('regression: Escape', () => {
+    it('closes an open meaning first, then the card', async () => {
+      render(<><KeyboardShortcutHost /><VocabTriageCard text="中" /></>);
+      const info = await screen.findByRole('button', { name: 'Show meaning of 中' });
+      fireEvent.click(info);
+      const meaning = await screen.findByRole('dialog', { name: 'Meaning of 中' });
+      fireEvent.keyDown(meaning, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(dispatchCompass).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(info, { key: 'Escape' });
+      expect(dispatchCompass).toHaveBeenCalledWith({ type: 'DISMISSED' });
+    });
   });
 });

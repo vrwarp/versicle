@@ -6,6 +6,7 @@ import type { Page } from '@playwright/test';
 import {
   test,
   expect,
+  ensureLibraryWithBook,
   resetApp,
   openSettings,
   gotoSettingsTab,
@@ -70,6 +71,7 @@ test.describe('Toasts and confirm dialog', () => {
   });
 
   test('Cancel, Escape and pressing outside all decline, and focus returns', async ({ page }) => {
+    await ensureLibraryWithBook(page);
     await openSettings(page);
     await gotoSettingsTab(page, 'data');
     const regenerate = page.getByRole('button', { name: /Regenerate/ });

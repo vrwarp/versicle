@@ -230,7 +230,7 @@ describe('ContentAnalysisLegend', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Copy CFI' }));
         await vi.waitFor(() =>
           expect(useToastStore.getState().toasts).toEqual([
-            expect.objectContaining({ message: 'Failed to copy', type: 'error' }),
+            expect.objectContaining({ message: expect.stringContaining('Could not copy.'), type: 'error' }),
           ]),
         );
       } finally {
@@ -255,7 +255,7 @@ describe('ContentAnalysisLegend', () => {
       fireEvent.click(screen.getByLabelText('View Content Analysis Report'));
 
       expect(tocReads).toBeGreaterThan(0);
-      expect(screen.getByText('No content detected matching current filter.')).toBeInTheDocument();
+      expect(screen.getByText(/^This book has not been analyzed yet\./)).toBeInTheDocument();
     });
   });
 });

@@ -4,6 +4,9 @@
    replacement for tailwindcss-animate), under the global reduced-motion
    override at the end of this file. */
 @import "tw-animate-css";
+/* The theme is a class on <html> chosen in the app, so `dark:` utilities must
+   follow that class; Tailwind's default follows the operating system. */
+@custom-variant dark (&:where(.dark, .dark *));
 /* Versicle Sans Narrow: the pinyin-overlay derivative, renamed off the OFL
    Reserved Font Names. Built from the glyph-injected binaries by
    scripts/build-pinyin-font.py (provenance + hashes in
@@ -90,6 +93,7 @@
   /* Slate 100 */
   --secondary-foreground: #0f172a;
   /* Slate 900 */
+  color-scheme: light;
 
   --background: #ffffff;
   --foreground: #0f172a;
@@ -104,12 +108,12 @@
   /* Red 600 */
   --destructive-foreground: #ffffff;
 
-  --success: #16a34a;
-  /* Green 600 */
+  --success: #15803d;
+  /* Green 700 */
   --success-foreground: #ffffff;
 
-  --warning: #ca8a04;
-  /* Yellow 600 */
+  --warning: #a16207;
+  /* Yellow 700 */
   --warning-foreground: #ffffff;
 
   --muted: #f1f5f9;
@@ -134,10 +138,12 @@
 }
 
 .dark {
+  /* Native scrollbars, pickers and form controls take their colours from this. */
+  color-scheme: dark;
   /* Dark Theme */
   --primary: #3b82f6;
   /* Blue 500 */
-  --primary-foreground: #ffffff;
+  --primary-foreground: #020617;
 
   --secondary: #1e293b;
   /* Slate 800 */
@@ -156,11 +162,11 @@
 
   --destructive: #ef4444;
   /* Red 500 */
-  --destructive-foreground: #ffffff;
+  --destructive-foreground: #020617;
 
   --success: #22c55e;
   /* Green 500 */
-  --success-foreground: #ffffff;
+  --success-foreground: #020617;
 
   --warning: #eab308;
   /* Yellow 500 */
@@ -188,9 +194,10 @@
 }
 
 .sepia {
+  color-scheme: light;
   /* Sepia Theme */
-  --primary: #ea580c;
-  /* Orange 600 */
+  --primary: #c2410c;
+  /* Orange 700 */
   --primary-foreground: #ffffff;
 
   --secondary: #fde68a;
@@ -235,7 +242,7 @@
 
   --input: #fcd34d;
   /* Amber 300 */
-  --ring: #ea580c;
+  --ring: #c2410c;
   /* Match Primary */
 
   --card: #fffbeb;

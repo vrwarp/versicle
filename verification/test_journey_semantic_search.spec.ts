@@ -9,6 +9,7 @@ import {
   openSettings,
   gotoSettingsTab,
   closeSettings,
+  acceptConfirm,
   captureScreenshot,
   getReaderFrame,
 } from './utils';
@@ -272,7 +273,7 @@ const resultsFor = (page: Page, query: string) =>
   page.getByRole('heading', { name: `Search results for "${query}"`, exact: true });
 /** The passages found, best first. */
 const passages = (page: Page) =>
-  page.getByTestId('global-semantic-search-view').getByRole('button', { name: /\d+% Match/ });
+  page.getByTestId('global-semantic-search-view').getByRole('button', { name: /\d+% match/ });
 
 async function search(page: Page, query: string) {
   await searchBox(page).fill(query);
@@ -281,7 +282,7 @@ async function search(page: Page, query: string) {
 
 async function clearSearch(page: Page) {
   await page.getByRole('button', { name: 'Clear search input' }).click();
-  await expect(page.getByRole('heading', { name: 'Library Indexing Status' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Books ready to search' })).toBeVisible();
 }
 
 /** A promise with its resolver, to hold a reply until the journey lets it go. */
@@ -300,7 +301,7 @@ test.describe('semantic search journey', () => {
     await openSearchView(page);
 
     // Both books are fully indexed: no badge, no progress.
-    await expect(page.getByText('Unindexed')).toHaveCount(0);
+    await expect(page.getByText('Not ready')).toHaveCount(0);
     await expect(page.getByTestId('indexing-progress-overlay')).toHaveCount(0);
 
     const query = 'lighthouse keeper lantern storm';
@@ -309,7 +310,7 @@ test.describe('semantic search journey', () => {
     await expect(passages(page).first()).toContainText('The Lighthouse');
     await expect(passages(page).first()).toContainText('trimmed the lantern');
     // Passages that share nothing with the query are not padded into the list.
-    await expect(page.getByText(/across \d+ book/)).toHaveText('Found 1 match(es) across 1 book(s)');
+    await expect(page.getByText(/^Found \d+ match(es)? in /)).toHaveText('Found 1 match in 1 book');
     await captureScreenshot(page, 'semantic_search_01_results');
 
     // The best passage opens its own book, on its own chapter, highlighted.
@@ -363,47 +364,48 @@ test.describe('semantic search journey', () => {
     await recent('rose petals').click();
     await expect(resultsFor(page, 'rose petals')).toBeVisible();
     await expect(searchBox(page)).toHaveValue('rose petals');
-    await page.getByRole('button', { name: 'Save query' }).click();
+    await page.getByRole('button', { name: 'Save search' }).click();
     await search(page, 'compost heap');
     await expect(resultsFor(page, 'compost heap')).toBeVisible();
     await clearSearch(page);
-    await expect(page.getByRole('button', { name: 'Unstar search rose petals' })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Remove rose petals from saved searches' })).toHaveCount(1);
     await expect(recent('compost heap')).toHaveCount(1);
     await captureScreenshot(page, 'semantic_search_02_history');
 
     // It all survives a reload.
     await waitForPersistedWrites(page);
     await page.reload();
-    await expect(page.getByRole('button', { name: 'Unstar search rose petals' })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Remove rose petals from saved searches' })).toHaveCount(1);
     await expect(recent('compost heap')).toHaveCount(1);
 
     // The star reads "saved" for the search however it is typed, so taking it
     // off must take it off — not save a second spelling.
     await search(page, 'ROSE petals');
     await expect(resultsFor(page, 'ROSE petals')).toBeVisible();
-    await page.getByRole('button', { name: 'Unsave query' }).click();
-    await expect(page.getByRole('button', { name: 'Save query', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Remove from saved searches' }).click();
+    await expect(page.getByRole('button', { name: 'Save search', exact: true })).toBeVisible();
     await clearSearch(page);
-    await expect(page.getByRole('button', { name: /^Unstar search/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /from saved searches$/ })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^rose petals$/i })).toHaveCount(1);
 
     // Delete one entry, then clear the rest; neither comes back.
     await page.getByRole('button', { name: 'Delete compost heap from history' }).click();
     await expect(recent('compost heap')).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^rose petals$/i })).toHaveCount(1);
-    await page.getByRole('button', { name: 'Clear History' }).click();
-    await expect(page.getByText('Search History')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Clear recent' }).click();
+    await acceptConfirm(page);
+    await expect(page.getByText('Search history')).toHaveCount(0);
     await waitForPersistedWrites(page);
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Library Indexing Status' })).toBeVisible();
-    await expect(page.getByText('Search History')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Books ready to search' })).toBeVisible();
+    await expect(page.getByText('Search history')).toHaveCount(0);
   });
 
   test('a failed search says why and Search tries the same query again', async ({ page }) => {
     const gemini = await fakeGemini(page);
     await indexedLibrary(page, [GARDEN]);
     await openSearchView(page);
-    const alert = page.getByRole('alert').filter({ hasNotText: /^$/ });
+    const problem = (name: string) => page.getByTestId('global-semantic-search-view').getByRole('heading', { name });
 
     // Refused for quota. The server words it its own way.
     gemini.onQuery = () => ({
@@ -412,12 +414,12 @@ test.describe('semantic search journey', () => {
       body: { error: { code: 429, message: 'Too many requests, slow down.', status: 'UNAVAILABLE' } },
     });
     await search(page, 'compost heap');
-    await expect(alert).toContainText('API Rate Limit Exceeded');
+    await expect(problem('Too many requests')).toBeVisible();
 
     // The query is unchanged; pressing Search must still search.
     gemini.onQuery = () => ({ status: 400, body: { error: { code: 400, message: 'API key not valid.' } } });
     await searchButton(page).click();
-    await expect(alert).toContainText('Search Failed');
+    await expect(problem('Your API key was not accepted')).toBeVisible();
     expect(gemini.queries).toHaveLength(2);
     await captureScreenshot(page, 'semantic_search_03_error');
 
@@ -426,7 +428,7 @@ test.describe('semantic search journey', () => {
     gemini.onQuery = () => ({ status: 200, body: {} });
     await searchButton(page).click();
     await expect.poll(() => gemini.queries.length).toBe(3);
-    await expect(alert).toContainText('Search Failed');
+    await expect(problem('Search failed')).toBeVisible();
 
     gemini.onQuery = undefined;
     await searchButton(page).click();
@@ -444,11 +446,11 @@ test.describe('semantic search journey', () => {
 
     await context.setOffline(true);
     await search(page, 'compost heap');
-    await expect(page.getByRole('heading', { name: 'You are Offline' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'You are offline' })).toBeVisible();
     await search(page, 'rose petals');
     await expect(passages(page).first()).toContainText('Rose petals bruise easily');
     await search(page, 'compost heap');
-    await expect(page.getByRole('heading', { name: 'You are Offline' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'You are offline' })).toBeVisible();
     expect(gemini.queries).toEqual(['rose petals']);
 
     await context.setOffline(false);
@@ -461,7 +463,7 @@ test.describe('semantic search journey', () => {
     const gemini = await fakeGemini(page);
     await indexedLibrary(page, [GARDEN, HARBOUR]);
     await openSearchView(page);
-    const searching = page.getByRole('status').filter({ hasText: 'Running semantic search' });
+    const searching = page.getByRole('status').filter({ hasText: 'Searching your library' });
 
     // The first search is still waiting on its vector when the second is made.
     const slow = gate();
@@ -499,7 +501,7 @@ test.describe('semantic search journey', () => {
     cancelled.open();
     await (await cancelledAnswer).finished();
     await waitForPersistedWrites(page);
-    await expect(page.getByRole('heading', { name: 'Library Indexing Status' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Books ready to search' })).toBeVisible();
     await expect(searchBox(page)).toHaveValue('');
     await expect(page.getByRole('button', { name: 'lighthouse lantern', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'compost heap', exact: true })).toHaveCount(0);
@@ -509,15 +511,15 @@ test.describe('semantic search journey', () => {
     const gemini = await fakeGemini(page);
     await resetApp(page);
     await openSearchView(page);
-    await expect(page.getByText('Your library is empty. Import books to start semantic search.')).toBeVisible();
+    await expect(page.getByText(/^Your library is empty\./)).toBeVisible();
 
     await page.getByRole('combobox', { name: 'Select view context' }).click();
     await page.getByRole('option', { name: /library/i }).click();
     await importBook(page, GARDEN);
     await openSearchView(page);
-    await expect(page.getByText('Unindexed')).toBeVisible();
+    await expect(page.getByText('Not ready')).toBeVisible();
     await search(page, 'rose petals');
-    await expect(page.getByRole('heading', { name: 'API Key Required' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'API key required' })).toBeVisible();
 
     await openSettings(page);
     await gotoSettingsTab(page, 'genai');
@@ -528,8 +530,8 @@ test.describe('semantic search journey', () => {
     // Nothing is embedded yet, so no wording of the query could match: say
     // that, and do not spend a request on it.
     await searchButton(page).click();
-    await expect(page.getByText(/None of your books are indexed for semantic search yet/)).toBeVisible();
-    await expect(page.getByText('Try another query')).toHaveCount(0);
+    await expect(page.getByText(/None of your books are ready to search yet\./)).toBeVisible();
+    await expect(page.getByText('No matching passages found')).toHaveCount(0);
     expect(gemini.queries).toEqual([]);
 
     // Open the book as the message says, and the same search finds it.
@@ -540,7 +542,7 @@ test.describe('semantic search journey', () => {
     await expect.poll(() => fullyIndexedBooks(page), { timeout: 20000 }).toBe(1);
     await backToLibrary(page);
     await openSearchView(page);
-    await expect(page.getByText('Unindexed')).toHaveCount(0);
+    await expect(page.getByText('Not ready')).toHaveCount(0);
     await search(page, 'rose petals');
     await expect(passages(page).first()).toContainText('Rose petals bruise easily');
   });
@@ -569,7 +571,7 @@ test.describe('semantic search journey', () => {
     await backToLibrary(page);
     await openSearchView(page);
 
-    const progress = page.getByRole('progressbar', { name: 'Indexing progress: 71%' });
+    const progress = page.getByRole('progressbar', { name: `Getting ${long.title} ready to search` });
     await expect(progress).toBeVisible();
     await expect(progress).toHaveAttribute('aria-valuenow', '71');
     await captureScreenshot(page, 'semantic_search_04_indexing');
@@ -577,7 +579,7 @@ test.describe('semantic search journey', () => {
     // The rest is embedded while this view is open; the badge must say so.
     sixth.open();
     await expect(page.getByTestId('indexing-progress-overlay')).toHaveCount(0);
-    await expect(page.getByText('Unindexed')).toHaveCount(0);
+    await expect(page.getByText('Not ready')).toHaveCount(0);
     expect(gemini.passages).toHaveLength(7);
   });
 
@@ -594,7 +596,7 @@ test.describe('semantic search journey', () => {
     await resetApp(page);
     await importBook(page, GARDEN);
     await openSearchView(page);
-    await expect(page.getByText('Unindexed')).toBeVisible();
+    await expect(page.getByText('Not ready')).toBeVisible();
     await expect(page.getByText('Your library is empty')).toHaveCount(0);
   });
 });

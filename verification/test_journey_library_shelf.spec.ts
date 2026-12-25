@@ -230,18 +230,18 @@ test('shelf search: matches titles and authors as people type them, and clears c
   const noMatches = page.getByTestId('library-no-matches');
   await expect(noMatches).toContainText('No books found matching "zzz"');
   await expect(noMatches.getByRole('button')).toHaveText(['Clear search']);
-  await noMatches.getByRole('button', { name: 'Clear search' }).click();
+  await noMatches.getByRole('button', { name: 'Clear search' }).press('Enter');
   await expect(shelfTitles(page)).toHaveText(everyTitle);
   await expect(searchInput(page)).toBeFocused();
 
-  // A search does not outlive a trip to another view behind an empty field.
+  // After a trip to another view the field still says why the shelf is short.
   await searchInput(page).fill('emma');
   await expect(shelfTitles(page)).toHaveText(['Emma']);
   await switchContext(page, 'Notes');
   await expect(searchInput(page)).toHaveCount(0);
   await switchContext(page, 'My Library');
-  await expect(searchInput(page)).toHaveValue('');
-  await expect(shelfTitles(page)).toHaveText(everyTitle);
+  await expect(searchInput(page)).toHaveValue('emma');
+  await expect(shelfTitles(page)).toHaveText(['Emma']);
 });
 
 test('shelf filter: On Device says what it hides and always offers a way back', async ({ page }) => {
@@ -270,8 +270,8 @@ test('shelf filter: On Device says what it hides and always offers a way back', 
   // The search matches a book that only the filter hides.
   await searchInput(page).fill('nights');
   const noMatches = page.getByTestId('library-no-matches');
-  await expect(noMatches).toContainText('No books on this device matching "nights"');
-  await noMatches.getByRole('button', { name: 'Show all books' }).click();
+  await expect(noMatches).toContainText('Only books on this device were searched.');
+  await noMatches.getByRole('button', { name: 'Search all books' }).click();
   await expect(shelfTitles(page)).toHaveText(['Harbour Nights']);
   await expect(searchInput(page)).toHaveValue('nights');
   await expect(allBooks).toHaveAttribute('aria-pressed', 'true');
@@ -291,7 +291,7 @@ test('shelf filter: On Device says what it hides and always offers a way back', 
   await removeDownload(page, 'Harbour Lights');
   await removeDownload(page, 'Mountain Air');
   await onDevice.click();
-  await expect(noMatches).toContainText('No books are downloaded to this device');
+  await expect(noMatches).toContainText('No books on this device');
   await expect(noMatches.getByRole('button')).toHaveText(['Show all books']);
   await captureScreenshot(page, 'library_shelf_2_nothing_on_device');
   await noMatches.getByRole('button', { name: 'Show all books' }).click();
@@ -323,7 +323,7 @@ test('shelf paging: later pages load on scroll, and the reader returns you to wh
   const lastBook = bookCard(page, 'Volume 30');
   // Focus scrolls the card into view; a click could scroll again after the
   // offset below is read.
-  await lastBook.focus();
+  await lastBook.getByRole('heading').getByRole('button').focus();
   await expect(lastBook).toBeInViewport();
   const leftAt = await page.evaluate(() => window.scrollY);
   expect(leftAt).toBeGreaterThan(600);
@@ -356,10 +356,12 @@ test('shelf controls: the import button is named and books open from the keyboar
   await page.keyboard.press('Escape');
   await expect(importDialog).toHaveCount(0);
 
-  // The shelf follows the toolbar in the tab order, first book first.
+  // The shelf follows the toolbar in the tab order: the first book's options, then the book.
   await page.getByTestId('sort-select').focus();
   await page.keyboard.press('Tab');
-  await expect(bookCard(page, 'First Steps')).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Options for First Steps' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(bookCard(page, 'First Steps').getByRole('heading').getByRole('button')).toBeFocused();
   await page.keyboard.press('Enter');
   await waitForReaderReady(page);
   await backToLibrary(page);

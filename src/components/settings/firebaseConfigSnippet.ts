@@ -17,14 +17,6 @@ const FIREBASE_CONFIG_KEYS = [
 
 export type FirebaseConfigKey = (typeof FIREBASE_CONFIG_KEYS)[number];
 
-/** What sign-in cannot work without, with the label its input carries. */
-export const REQUIRED_FIREBASE_FIELDS: ReadonlyArray<{ key: FirebaseConfigKey; label: string }> = [
-    { key: 'apiKey', label: 'API Key' },
-    { key: 'authDomain', label: 'Auth Domain' },
-    { key: 'projectId', label: 'Project ID' },
-    { key: 'appId', label: 'App ID' },
-];
-
 /**
  * A string literal or a comment, whichever starts first — so the `//` of a
  * URL inside quotes is not taken for a comment.

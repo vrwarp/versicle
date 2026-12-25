@@ -10,7 +10,10 @@ import { formatBytes, formatPercent } from '@kernel/locale/format';
  * component, and this is a read of a browser API with no app state — it
  * renders nothing when the API is unavailable (older WebViews, jsdom).
  */
-export const StorageUsageSummary: React.FC = () => {
+export const StorageUsageSummary: React.FC<{
+  /** Change this to measure again, e.g. after a repair has freed space. */
+  refreshKey?: unknown;
+}> = ({ refreshKey }) => {
   const [estimate, setEstimate] = useState<{ usage: number; quota: number } | null>(null);
 
   useEffect(() => {
@@ -31,14 +34,15 @@ export const StorageUsageSummary: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshKey]);
 
   if (!estimate) return null;
+  const ratio = estimate.usage / estimate.quota;
 
   return (
     <p className="text-xs text-muted-foreground" data-testid="storage-usage-summary">
-      Storage used: {formatBytes(estimate.usage)} of {formatBytes(estimate.quota)} available (
-      {formatPercent(estimate.usage / estimate.quota)})
+      Storage used: {formatBytes(estimate.usage)} of {formatBytes(estimate.quota)} (
+      {ratio > 0 && ratio < 0.01 ? `less than ${formatPercent(0.01)}` : formatPercent(ratio)})
     </p>
   );
 };

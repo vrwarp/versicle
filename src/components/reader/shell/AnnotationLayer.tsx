@@ -332,21 +332,29 @@ export const AnnotationLayer = memo<AnnotationLayerProps>(function AnnotationLay
 
   // Merge coordinates with annotation metadata
   const markers = useMemo(() => {
-    // The first annotation on a passage wins, in store order.
-    const byCfi = new Map<string, UserAnnotation>();
+    // Several notes can sit on one passage. Each is measured separately but at
+    // the same point, so hand them out in store order and fan the markers out —
+    // otherwise only the first note could ever be opened from the page.
+    const byCfi = new Map<string, UserAnnotation[]>();
     for (const annotation of noteAnnotations) {
-      if (!byCfi.has(annotation.cfiRange)) byCfi.set(annotation.cfiRange, annotation);
+      const sameCfi = byCfi.get(annotation.cfiRange);
+      if (sameCfi) sameCfi.push(annotation);
+      else byCfi.set(annotation.cfiRange, [annotation]);
     }
-    return markerCoords.map(coord => {
-      const annotation = byCfi.get(coord.cfi);
-      return {
-        id: annotation?.id || '',
+    const seen = new Map<string, number>();
+    return markerCoords.flatMap(coord => {
+      const nth = seen.get(coord.cfi) ?? 0;
+      seen.set(coord.cfi, nth + 1);
+      const annotation = byCfi.get(coord.cfi)?.[nth];
+      if (!annotation) return []; // deleted since the last measurement
+      return [{
+        id: annotation.id,
         cfi: coord.cfi,
-        top: coord.top,
+        top: coord.top + nth * 20,
         left: coord.left,
-        note: annotation?.note || '',
-        text: annotation?.text || ''
-      };
+        note: annotation.note || '',
+        text: annotation.text
+      }];
     });
   }, [markerCoords, noteAnnotations]);
 

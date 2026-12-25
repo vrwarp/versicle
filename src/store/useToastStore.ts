@@ -16,6 +16,8 @@ export interface ToastAction {
   label: MessageInput | string;
   /** Invoked on click; the host dismisses the toast afterwards. */
   onAction: () => void;
+  /** The book the action opens. The toast goes away once that book is open. */
+  opensBookId?: string;
 }
 
 /** One queued toast. */
@@ -33,7 +35,7 @@ export interface ToastEntry {
   /** Auto-dismiss after this many ms; <= 0 or Infinity = persistent. */
   duration: number;
   /** Resolved action button, when the call site passed one. */
-  action?: { label: string; onAction: () => void };
+  action?: { label: string; onAction: () => void; opensBookId?: string };
 }
 
 /** Queue cap: per-file import errors must not flood the screen. */
@@ -89,6 +91,8 @@ interface ToastState {
   ) => void;
   /** Dismiss one toast by id. */
   dismissToast: (id: number) => void;
+  /** Dismiss the toasts that offer to open a book which is now open. */
+  dismissOpenBookOffers: (bookId: string) => void;
   /** Dismiss everything (kept for tests). */
   hideToast: () => void;
 }
@@ -109,7 +113,7 @@ export const useToastStore = create<ToastState>((set) => ({
     const groupKey = explicitGroupKey ?? deriveLifecycleGroupKey(key);
     const effectiveDuration = duration ?? (type === 'error' ? 5000 : 3000);
     const resolvedAction = action
-      ? { label: resolveMessage(action.label), onAction: action.onAction }
+      ? { label: resolveMessage(action.label), onAction: action.onAction, opensBookId: action.opensBookId }
       : undefined;
     set((state) => {
       // Dedupe: an identical visible toast refreshes instead of
@@ -144,5 +148,10 @@ export const useToastStore = create<ToastState>((set) => ({
     });
   },
   dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
+  dismissOpenBookOffers: (bookId) =>
+    set((state) => {
+      const toasts = state.toasts.filter((t) => t.action?.opensBookId !== bookId);
+      return toasts.length === state.toasts.length ? state : { toasts };
+    }),
   hideToast: () => set({ toasts: [] }),
 }));

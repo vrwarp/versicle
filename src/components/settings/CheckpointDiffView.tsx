@@ -1,9 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { DiffResult } from '@domains/sync/checkpoints/CheckpointInspector';
 import { ChevronDown, ChevronRight, Plus, Minus, RefreshCw, Maximize2, Download } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Modal, ModalContent, ModalHeader, ModalTitle, ModalDescription } from '../ui/Modal';
 import { JsonDiffViewer } from './JsonDiffViewer';
+
+/** What a backup or restore is doing, or how it ended. */
+export interface RecoveryStatus {
+  text: string;
+  failed?: boolean;
+}
 
 interface CheckpointDiffViewProps {
   diffData: Record<string, DiffResult>;
@@ -13,23 +19,26 @@ interface CheckpointDiffViewProps {
   isRestoring: boolean;
   /** Sync is on: the restore goes into a new cloud library — say so. */
   usesNewCloudLibrary?: boolean;
-  /** How the backup or restore started here is going; shown above the buttons. */
-  status?: React.ReactNode;
+  /** The restore or backup started from this view. */
+  status?: RecoveryStatus | null;
 }
 
-const PREVIEW_CHARS = 50;
+/** "readingState" -> "Reading state" */
+const storeLabel = (name: string) => {
+  const words = name.replace(/([a-z0-9])([A-Z])/g, (_, a: string, b: string) => `${a} ${b.toLowerCase()}`);
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
 
-/** A value on one line, cut short when it is long. */
-function preview(value: unknown): string {
+const preview = (value: unknown) => {
   const text = typeof value === 'object' ? JSON.stringify(value) : String(value);
-  return text.length > PREVIEW_CHARS ? `${text.substring(0, PREVIEW_CHARS)}...` : text;
-}
+  return text.length > 50 ? `${text.substring(0, 50)}…` : text;
+};
 
 /**
  * What a person would call this record: a book's or list entry's title, a
  * device's name, the highlighted words. Record keys are mostly generated ids.
  */
-function recordName(value: unknown): string | null {
+const recordName = (value: unknown): string | null => {
   if (typeof value !== 'object' || value === null) return null;
   const record = value as Record<string, unknown>;
   for (const field of ['title', 'name', 'text', 'original']) {
@@ -37,13 +46,13 @@ function recordName(value: unknown): string | null {
     if (typeof name === 'string' && name.trim() !== '') return name.trim();
   }
   return null;
-}
+};
 
 type SelectedDiff = { title: string; old: unknown; new: unknown };
 
 /** A one-line, ellipsized preview: the full value belongs to the detail dialog. */
-const CHANGE_PREVIEW_CHARS = 500;
-const previewJson = (value: unknown) => JSON.stringify(value)?.slice(0, CHANGE_PREVIEW_CHARS);
+const PREVIEW_CHARS = 500;
+const previewJson = (value: unknown) => JSON.stringify(value)?.slice(0, PREVIEW_CHARS);
 
 const renderDiffSection = (title: string, data: Record<string, unknown>, colorClass: string, icon: React.ReactNode) => {
   if (Object.keys(data).length === 0) return null;
@@ -91,11 +100,11 @@ const renderModifiedSection = (
           return (
           <div key={key} className="group relative">
             <div className="font-mono opacity-70 mb-0.5 flex items-center gap-2">
-              <span className="truncate">{name}:</span>
+              <span className="min-w-0 break-all">{name}:</span>
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-5 w-5 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none transition-opacity hover:bg-primary/20 rounded"
+                className="h-5 w-5 shrink-0 [@media(hover:none)]:h-11 [@media(hover:none)]:w-11 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none transition-opacity hover:bg-primary/20 rounded"
                 onClick={openDetails}
                 title="View detailed diff"
                 aria-label={`View detailed diff for ${name}`}
@@ -131,6 +140,13 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
   isRestoring,
   status
 }) => {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  // The button that opened this view is gone; start reading from its heading.
+  useEffect(() => {
+    headingRef.current?.focus();
+  }, []);
+  const hasAnyChange = Object.values(diffData).some((result) =>
+    [result.added, result.removed, result.modified].some((group) => Object.keys(group).length > 0));
   const [expandedStores, setExpandedStores] = useState<Set<string>>(new Set());
   const [selectedDiff, setSelectedDiff] = useState<SelectedDiff | null>(null);
 
@@ -146,7 +162,7 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
         return (
           <div key={storeName} className="p-2 border rounded bg-muted/20 opacity-60">
             <div className="flex items-center justify-between">
-              <span className="font-medium capitalize">{storeName}</span>
+              <span className="font-medium break-all">{storeLabel(storeName)}</span>
               <span className="text-xs text-muted-foreground">No changes</span>
             </div>
           </div>
@@ -166,16 +182,16 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
             })}
             aria-expanded={isExpanded}
             aria-controls={`diff-section-${storeName}`}
-            aria-label={isExpanded ? `Collapse ${storeName} changes` : `Expand ${storeName} changes`}
+            aria-label={`${storeLabel(storeName)}: ${Object.keys(result.added).length} added, ${Object.keys(result.removed).length} removed, ${Object.keys(result.modified).length} modified`}
           >
             <div className="flex items-center gap-2">
               {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-              <span className="font-medium capitalize">{storeName}</span>
+              <span className="font-medium break-all">{storeLabel(storeName)}</span>
             </div>
             <div className="flex items-center gap-2 text-xs">
-              {Object.keys(result.added).length > 0 && <span className="text-green-600 font-bold">+{Object.keys(result.added).length}</span>}
-              {Object.keys(result.removed).length > 0 && <span className="text-red-600 font-bold">-{Object.keys(result.removed).length}</span>}
-              {Object.keys(result.modified).length > 0 && <span className="text-blue-600 font-bold">~{Object.keys(result.modified).length}</span>}
+              {Object.keys(result.added).length > 0 && <span className="text-success font-bold">+{Object.keys(result.added).length}</span>}
+              {Object.keys(result.removed).length > 0 && <span className="text-destructive font-bold">-{Object.keys(result.removed).length}</span>}
+              {Object.keys(result.modified).length > 0 && <span className="text-primary font-bold">~{Object.keys(result.modified).length}</span>}
             </div>
           </button>
 
@@ -196,7 +212,7 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
     <>
       <div className="flex flex-col h-full min-h-0">
         <div className="p-4 border-b">
-          <h3 className="text-lg font-semibold">Checkpoint Inspection</h3>
+          <h3 ref={headingRef} tabIndex={-1} className="text-lg font-semibold focus:outline-none">Checkpoint Inspection</h3>
           <p className="text-sm text-muted-foreground">
             Review changes before restoring. This action will overwrite your current library.
             {usesNewCloudLibrary && (
@@ -210,24 +226,32 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {!hasAnyChange && (
+            <p className="text-sm font-medium">
+              This checkpoint matches your current library. Restoring it would change nothing.
+            </p>
+          )}
           {storeSections}
         </div>
 
-        <div className="p-4 border-t bg-muted/10">
-          {status}
-          <div className="flex flex-col-reverse sm:flex-row justify-between gap-3">
-            <Button variant="outline" className="w-full sm:w-auto" onClick={onBackup} disabled={isRestoring}>
-              <Download className="w-4 h-4 mr-2" />
-              Backup Current State
+        {status && (
+          <p role={status.failed ? 'alert' : 'status'} className={`px-4 py-2 border-t text-sm ${status.failed ? 'text-destructive' : ''}`}>
+            {status.text}
+          </p>
+        )}
+
+        <div className="p-4 border-t bg-muted/10 flex flex-col-reverse sm:flex-row justify-between gap-3">
+          <Button variant="outline" className="w-full sm:w-auto" onClick={onBackup} disabled={isRestoring}>
+            <Download className="w-4 h-4 mr-2" />
+            Backup Current State
+          </Button>
+          <div className="flex flex-col-reverse sm:flex-row gap-2 w-full sm:w-auto">
+            <Button variant="ghost" className="w-full sm:w-auto" onClick={onCancel} disabled={isRestoring}>
+                Cancel
             </Button>
-            <div className="flex flex-col-reverse sm:flex-row gap-2 w-full sm:w-auto">
-              <Button variant="ghost" className="w-full sm:w-auto" onClick={onCancel} disabled={isRestoring}>
-                  Cancel
-              </Button>
-              <Button variant="destructive" className="w-full sm:w-auto" onClick={onConfirm} disabled={isRestoring}>
-                  {isRestoring ? 'Restoring...' : 'Confirm Restore'}
-              </Button>
-            </div>
+            <Button variant="destructive" className="w-full sm:w-auto" onClick={onConfirm} disabled={isRestoring}>
+                {isRestoring ? 'Restoring...' : 'Confirm Restore'}
+            </Button>
           </div>
         </div>
       </div>

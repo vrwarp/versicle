@@ -36,13 +36,13 @@ export interface ConfirmRequest {
 }
 
 interface PendingConfirm {
+  id: number;
   request: ConfirmRequest;
   resolve: (confirmed: boolean) => void;
-  /** What had focus when the question was asked; focus goes back there. */
-  opener: Element | null;
 }
 
 // Module-level queue + subscription (one source of truth, host-agnostic).
+let nextId = 0;
 let queue: readonly PendingConfirm[] = [];
 const subscribers = new Set<() => void>();
 
@@ -66,7 +66,7 @@ function getSnapshot(): readonly PendingConfirm[] {
  */
 export function confirmDialog(request: ConfirmRequest): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
-    setQueue([...queue, { request, resolve, opener: document.activeElement }]);
+    setQueue([...queue, { id: nextId++, request, resolve }]);
   });
 }
 
@@ -85,7 +85,7 @@ export const ConfirmHost: React.FC = () => {
 
   if (!active) return null;
 
-  const { request, opener } = active;
+  const { request } = active;
   const settle = (confirmed: boolean) => {
     active.resolve(confirmed);
     setQueue(queue.filter((entry) => entry !== active));
@@ -97,19 +97,16 @@ export const ConfirmHost: React.FC = () => {
   );
 
   return (
-    <Modal open onOpenChange={(open) => { if (!open) settle(false); }}>
+    // Keyed so that a queued request opens as a new dialog, with focus back on
+    // Cancel. Reusing this one would leave focus on the confirm button just
+    // pressed, and a second Enter would accept an unread question.
+    <Modal key={active.id} open onOpenChange={(open) => { if (!open) settle(false); }}>
       <ModalContent
+        role="alertdialog"
         data-testid="confirm-dialog"
         className="max-w-md"
         hideCloseButton
-        // There is no Radix trigger to return to, and Radix would otherwise
-        // leave focus on <body>.
-        onCloseAutoFocus={(event) => {
-          if (opener instanceof HTMLElement && opener.isConnected) {
-            event.preventDefault();
-            opener.focus();
-          }
-        }}
+        {...(request.bodyKey ? {} : { 'aria-describedby': undefined })}
       >
         <ModalHeader>
           <ModalTitle>{formatMessage(request.titleKey, request.params)}</ModalTitle>
@@ -119,7 +116,7 @@ export const ConfirmHost: React.FC = () => {
             </ModalDescription>
           )}
         </ModalHeader>
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <Button
             variant="secondary"
             data-testid="confirm-dialog-cancel"

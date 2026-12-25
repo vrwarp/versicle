@@ -236,7 +236,9 @@ test('a blank note is never stored', async ({ page }) => {
   await selectPassage(page, 0);
   await page.getByTestId('popover-add-note-button').click();
   await page.locator(NOTE_FIELD).fill('   ');
-  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.keyboard.press('Escape');
   await expect(page.getByTestId('compass-pill-annotation-edit')).not.toBeVisible();
   let sidebar = await openAnnotationsSidebar(page);
   await expect(sidebar.getByText('No annotations yet')).toBeVisible();

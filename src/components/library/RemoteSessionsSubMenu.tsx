@@ -41,7 +41,7 @@ export const RemoteSessionsSubMenu: React.FC<RemoteSessionsSubMenuProps> = React
         const device = devices[deviceId];
         return {
           deviceId,
-          name: device?.name || 'Unknown Device',
+          name: device?.name || 'Unnamed device',
           platform: device?.platform || 'desktop',
           percentage: p.percentage || 0,
           cfi: p.currentCfi || '',
@@ -59,20 +59,17 @@ export const RemoteSessionsSubMenu: React.FC<RemoteSessionsSubMenuProps> = React
         <Monitor className="mr-2 h-4 w-4" />
         <span>Resume from...</span>
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="w-48">
+      <DropdownMenuSubContent className="w-48 max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto">
         {remoteSessions.map((session) => (
           <DropdownMenuItem
             key={session.deviceId}
-            onClick={(e) => {
-              e.stopPropagation();
-              onResumeClick(session.deviceId, session.cfi);
-            }}
+            onClick={() => onResumeClick(session.deviceId, session.cfi)}
           >
-            <DeviceIcon platform={session.platform} className="mr-2 h-4 w-4 opacity-70" />
-            <div className="flex flex-col gap-0.5">
-              <span>{session.name}</span>
+            <DeviceIcon platform={session.platform} className="mr-2 h-4 w-4 shrink-0 opacity-70" />
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="break-words">{session.name}</span>
               <span className="text-xs text-muted-foreground">
-                {Math.round(session.percentage * 100)}% • {formatRelativeTime(session.lastRead)}
+                {Math.round(session.percentage * 100)}%{session.lastRead > 0 && ` • ${formatRelativeTime(session.lastRead)}`}
               </span>
             </div>
           </DropdownMenuItem>

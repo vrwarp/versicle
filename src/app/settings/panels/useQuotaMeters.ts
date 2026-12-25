@@ -16,8 +16,8 @@ import { useState, useEffect } from 'react';
 import { useGenAIStore, DEFAULT_QUOTA_LIMITS } from '@store/useGenAIStore';
 import { useDeviceStore } from '@store/useDeviceStore';
 import { getDeviceId } from '@lib/device-id';
-import { msSincePtDayStart } from '@kernel/quota';
 import { sumActiveDeviceSpend } from '@app/quota/embedSpendReconciler';
+import { msSincePtDayStart, msUntilNextPtDay } from '@kernel/quota';
 import type { QuotaMeters } from '@components/settings';
 
 /** How often the live meters re-poll the injected snapshot. */
@@ -29,17 +29,19 @@ const WINDOW_MS = 60_000;
  * `setQuotaStore` hook), so the only one their spend can be counted against.
  */
 const SHARED_SPEND_POOL = 'gemini-embedding-2';
+const HOUR_MS = 3_600_000;
 
 /**
- * ms until a metric exhausts at its current fill rate: remaining headroom
- * divided by the per-ms fill (`used / elapsedMs`), where `elapsedMs` is how long
- * the counter has been filling — a rolling minute for RPM/TPM, the Pacific day so
- * far for RPD. Returns null when idle (no fill) or already at the limit — the tab
- * renders that as a dash.
+ * ms until a metric exhausts at the current fill rate: remaining headroom
+ * divided by the per-ms fill (`used / windowMs`). Returns null when idle (no
+ * fill) or already at the limit — the tab renders that as a dash. Pure: derived
+ * from the snapshot alone, so the ETA is reproducible from the meters.
  */
-function fillEta(used: number, limit: number, elapsedMs: number): number | null {
+function fillEta(used: number, limit: number, windowMs = WINDOW_MS): number | null {
   if (used <= 0 || used >= limit) return null;
-  return ((limit - used) * elapsedMs) / used;
+  const ratePerMs = used / windowMs;
+  if (ratePerMs <= 0) return null;
+  return (limit - used) / ratePerMs;
 }
 
 const EMPTY_METERS: QuotaMeters = {
@@ -124,8 +126,11 @@ export function useQuotaMeters(): QuotaMeters {
       const deviceId = getDeviceId();
       const nowMs = Date.now();
       const siblingSpend = sumActiveDeviceSpend(activeDevices, deviceId, nowMs);
-      // At least a minute, so a request just after midnight is not an infinite rate.
-      const dayElapsedMs = Math.max(WINDOW_MS, msSincePtDayStart(nowMs));
+      // Daily counters start again at midnight Pacific, so a daily fill rate is
+      // measured over the part of that day already gone — at least half an
+      // hour, so the first requests of a day do not read as a rush.
+      const msToReset = msUntilNextPtDay(nowMs);
+      const dayElapsedMs = Math.max(HOUR_MS / 2, msSincePtDayStart(nowMs));
 
       for (const poolKey of keys) {
         const snapshot = getQuotaSnapshot(poolKey);
@@ -173,7 +178,8 @@ export function useQuotaMeters(): QuotaMeters {
 
         const poolProjectRpd = bg.rpd + (poolKey === SHARED_SPEND_POOL ? siblingSpend : 0);
         const rpdEta = fillEta(poolProjectRpd, fg.limits.rpd, dayElapsedMs);
-        if (rpdEta !== null) {
+        // At this rate the counter resets first: the limit will not be reached.
+        if (rpdEta !== null && rpdEta < msToReset) {
           if (minRpdMs === null || rpdEta < minRpdMs) {
             minRpdMs = rpdEta;
             minRpdPool = poolKey;

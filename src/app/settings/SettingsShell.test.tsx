@@ -194,6 +194,31 @@ describe('SettingsShell', () => {
   });
 });
 
+describe('regression: opening settings starts on the current section', () => {
+  it('focuses the active tab, not the close button', async () => {
+    renderShellAt('/settings/diagnostics');
+    const tab = await screen.findByRole('tab', { name: 'Diagnostics' });
+    await waitFor(() => expect(tab).toHaveFocus());
+  });
+});
+
+describe('regression: Escape in a field being edited closed the whole of Settings', () => {
+  it('stays open for that field and still closes on Escape anywhere else', async () => {
+    renderShellAt('/settings/general');
+    const dialog = await screen.findByRole('dialog');
+    const field = document.createElement('input');
+    field.setAttribute('data-escape-cancels-edit', '');
+    dialog.append(field);
+
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    field.remove();
+
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+});
+
 describe('TTSPanel (absorbed: GlobalSettingsDialog Piper wiring)', () => {
   const piperSeeds = () => [
     storeSeed(useTTSSettingsStore, { providerId: 'piper' as const }),
@@ -261,14 +286,14 @@ describe('TTSPanel (absorbed: GlobalSettingsDialog Piper wiring)', () => {
   });
 
   describe('regression: opened from the library, the panel had no voices to offer', () => {
-    it('loads the list when there is none, and leaves a loaded one alone', () => {
+    it('loads the list when there is none, and leaves a loaded one alone', async () => {
       audioCommands.loadVoices.mockReset().mockResolvedValue(undefined);
       const { unmount } = renderWithStores(<TTSPanel />, { seeds: piperSeeds() });
       expect(audioCommands.loadVoices).not.toHaveBeenCalled();
       unmount();
 
       renderWithStores(<TTSPanel />, { seeds: [storeSeed(useTTSPlaybackStore, { voice: null, voices: [] })] });
-      expect(audioCommands.loadVoices).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(audioCommands.loadVoices).toHaveBeenCalledTimes(1));
     });
   });
 });

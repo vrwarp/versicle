@@ -112,6 +112,8 @@ test('every settings tab and the reading list dialog are accessible', async ({ p
   await openSettings(page);
   for (const id of ['general', 'tts', 'genai', 'sync', 'devices', 'dictionary', 'recovery', 'diagnostics', 'data']) {
     await gotoSettingsTab(page, id);
+    // Each tab loads on first use, and only then starts to fade in.
+    await expect(page.getByRole('tabpanel').getByRole('heading').first()).toBeVisible();
     await expectAccessible(page, `settings tab ${id}`);
   }
   const trigger = page.getByRole('button', { name: 'View List' });

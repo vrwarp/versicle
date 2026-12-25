@@ -325,7 +325,7 @@ test('a damaged file fails out loud, leaves the book offloaded, and the right fi
   const damaged = { ...file, buffer: file.buffer.subarray(0, 900) };
   await page.getByTestId('restore-file-input').setInputFiles(damaged);
   await page.getByTestId('restore-mismatch-proceed').click();
-  await expect(page.getByTestId('toast').filter({ hasText: 'Failed to restore book' })).toBeVisible();
+  await expect(page.getByTestId('toast').filter({ hasText: 'Couldn\'t restore "' })).toBeVisible();
 
   // Nothing is stuck: the dialog can be left, and the shelf is unchanged.
   await expect(page.getByTestId('restore-mismatch-proceed')).toBeEnabled();
@@ -409,19 +409,18 @@ test('a book that only synced here is a ghost, not something this device offload
 
   await page.getByTestId('view-toggle-button').click();
   const row = page.getByTestId(`book-list-item-${id}`);
-  await expect(row).toContainText('(Cloud)');
-  await expect(row).not.toContainText('(Offloaded)');
+  await expect(row).toContainText('Not on this device');
   await page.getByTestId(`book-actions-${id}`).click();
   await expect(page.getByTestId('menu-offload')).toHaveCount(0);
   await page.getByTestId('menu-restore').click();
 
-  await expect(contentMissing(page)).toContainText('Ghost Book');
+  await expect(contentMissing(page)).toContainText('has not been added to this device yet');
   await expect(contentMissing(page)).not.toContainText('You offloaded this book');
   await captureScreenshot(page, 'offload_restore_4_ghost');
 
   await page.getByTestId('restore-file-input').setInputFiles(file);
   await expect(contentMissing(page)).toBeHidden({ timeout: 20000 });
-  await expect(row).not.toContainText('(Cloud)');
+  await expect(row).not.toContainText('Not on this device');
   expect(await storedLocally(page, id)).toEqual({ file: true, manifest: true });
 
   // From here on it is an ordinary local book, so it can be offloaded.

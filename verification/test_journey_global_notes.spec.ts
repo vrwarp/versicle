@@ -203,7 +203,7 @@ test('a passage highlighted in the reader is found from Notes and opened again',
     await expect(page.getByText('No results found')).toBeVisible();
     await search(page).fill(query);
     await expect(cards(page), `searching for "${query}"`).toHaveCount(1);
-    await expect(page.getByTestId('global-notes-view').getByRole('status')).toHaveText('1 annotation found across 1 book');
+    await expect(page.getByTestId('global-notes-view').getByRole('status')).toHaveText('1 annotation found in 1 book');
   }
 
   // The card opens the book at the passage, not at its beginning.
@@ -245,12 +245,12 @@ test('editing a note from its card keeps line breaks and never drops the draft',
     .toBe(3);
   await captureScreenshot(page, 'global_notes_multiline');
 
-  // A click that misses the editor by a few pixels, or a second click on the
-  // pencil, must not cost the reader what they typed.
+  // A click that misses the editor by a few pixels must not cost the reader
+  // what they typed, and the pencil can't start the edit over.
   await noteCard.getByRole('button', { name: 'Edit Note' }).click();
   await editor.fill('Half-written thought');
   await noteCard.click({ position: { x: 4, y: 4 } });
-  await noteCard.getByRole('button', { name: 'Edit Note' }).click();
+  await expect(noteCard.getByRole('button', { name: 'Edit Note' })).toBeDisabled();
   await expect(page).toHaveURL(/\/notes$/);
   await expect(editor).toHaveValue('Half-written thought');
   await editor.press('Escape');
@@ -417,7 +417,7 @@ test('an audio bookmark is listed once until it is kept or discarded', async ({ 
   await search(page).fill('');
   await expect(view.getByText('Audio Bookmarks Inbox (2)')).toBeVisible();
 
-  const inboxItem = (text: string) => page.locator("[data-testid^='pending-bookmark-']", { hasText: text });
+  const inboxItem = (text: string) => page.locator('[data-bookmark-row]', { hasText: text });
   await inboxItem('Heard by mistake').getByRole('button', { name: 'Discard' }).click();
   await expect(view.getByText('Audio Bookmarks Inbox (1)')).toBeVisible();
   await inboxItem('Heard while walking').getByRole('button', { name: 'Keep' }).click();

@@ -74,8 +74,8 @@ export const SyncPulseIndicator: React.FC<SyncPulseIndicatorProps> = ({
         if (isError) return `Sync Error`; // Detailed error not in store currently
         if (status === 'offline') return 'Offline. Changes will sync when you are back online.';
         if (status === 'connected') {
-            const timeStr = syncedMinute !== null ? formatLastSync(syncedMinute * 60_000) : 'Just now';
-            return `Synced (Last: ${timeStr})`;
+            if (syncedMinute === null) return 'Synced';
+            return `Synced (Last: ${formatLastSync(syncedMinute * 60_000)})`;
         }
         if (status === 'connecting') return 'Syncing...';
         return 'Not Synced';
@@ -89,7 +89,9 @@ export const SyncPulseIndicator: React.FC<SyncPulseIndicatorProps> = ({
             role="status"
         >
             <SyncIcon status={status} />
-            <span className="sr-only">{titleText}</span>
+            {/* The time changes with every save; leaving it out of the live
+                region keeps screen readers from announcing each one. */}
+            <span className="sr-only">{status === 'connected' ? 'Synced' : titleText}</span>
             {isError && (
                 <span className="text-xs text-destructive hidden sm:inline-block" aria-hidden="true">Sync Error</span>
             )}

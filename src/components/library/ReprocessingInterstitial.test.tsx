@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ReprocessingInterstitial } from './ReprocessingInterstitial';
 import { libraryController } from '@app/library/useImportController';
 
@@ -58,9 +58,39 @@ describe('ReprocessingInterstitial', () => {
         );
 
         await waitFor(() => {
-            expect(getByText(/Failed to upgrade book: Reprocessing failed/)).toBeInTheDocument();
+            expect(getByText("Couldn't upgrade this book")).toBeInTheDocument();
         });
 
         expect(mockOnComplete).not.toHaveBeenCalled();
+    });
+
+    describe('regression: one upgrade per opening, with a way out of a failure', () => {
+        const reprocess = reprocessBook as unknown as ReturnType<typeof vi.fn>;
+
+        it('does not start over when the parent re-renders with new callbacks', async () => {
+            let finish!: () => void;
+            reprocess.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+            const latest = vi.fn();
+            const { rerender } = render(
+                <ReprocessingInterstitial isOpen bookId="b" onComplete={() => mockOnComplete()} onClose={mockOnClose} />
+            );
+            rerender(<ReprocessingInterstitial isOpen bookId="b" onComplete={latest} onClose={mockOnClose} />);
+            finish();
+
+            await waitFor(() => expect(latest).toHaveBeenCalledTimes(1));
+            expect(reprocess).toHaveBeenCalledTimes(1);
+            expect(mockOnComplete).not.toHaveBeenCalled();
+        });
+
+        it('hides the raw error and retries', async () => {
+            vi.spyOn(console, 'error').mockImplementation(() => {});
+            reprocess.mockRejectedValueOnce(new Error('raw detail')).mockResolvedValueOnce(undefined);
+            render(<ReprocessingInterstitial isOpen bookId="b" onComplete={mockOnComplete} onClose={mockOnClose} />);
+
+            fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+
+            expect(screen.queryByText(/raw detail/)).not.toBeInTheDocument();
+            await waitFor(() => expect(mockOnComplete).toHaveBeenCalledTimes(1));
+        });
     });
 });

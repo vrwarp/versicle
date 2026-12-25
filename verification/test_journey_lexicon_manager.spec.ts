@@ -75,8 +75,8 @@ test('match case and regex rules apply as badged; a broken pattern is refused', 
   await page.getByTestId('lexicon-input-original').fill('(broken');
   await page.getByTestId('lexicon-input-replacement').fill('fixed');
   await page.getByTestId('lexicon-match-type-select').selectOption('regex');
-  await expect(page.getByTestId('lexicon-rule-error')).toContainText('Invalid regular expression');
   await page.getByTestId('lexicon-save-rule-btn').click();
+  await expect(page.getByTestId('lexicon-rule-error')).toContainText('This regular expression is not valid');
   await expect(page.getByTestId('lexicon-save-rule-btn')).toBeVisible();
   await captureScreenshot(page, 'lexicon_manager_invalid_regex');
   await page.getByTestId('lexicon-cancel-rule-btn').click();
@@ -94,6 +94,7 @@ test('match case and regex rules apply as badged; a broken pattern is refused', 
   await page.getByTestId('lexicon-save-rule-btn').click();
 
   await page.getByRole('button', { name: 'Delete rule' }).nth(1).click();
+  await acceptConfirm(page);
   await expect(originals(page)).toHaveText(['Polish']);
   await waitForPersistedWrites(page);
 
@@ -114,7 +115,7 @@ test('CSV export and import round-trip; a file with no rules changes nothing', a
       '"gr[ae]y","silver",regex,false,\n' +
       '"(broken","never",regex,false,\n',
   );
-  await expect(page.getByTestId('confirm-dialog')).toContainText('0 entries will be replaced with 3 new');
+  await expect(page.getByTestId('confirm-dialog')).toContainText('3 rules will be added from the file.');
   await acceptConfirm(page);
   await expect(originals(page)).toHaveCount(3);
   await processed(page, 'Smith, John wore gray', 'Johnny "J" Smith wore silver');
@@ -126,13 +127,14 @@ test('CSV export and import round-trip; a file with no rules changes nothing', a
 
   // Unusable files report an error instead of offering to delete every rule.
   await importCsv(page, 'this is not a lexicon\n');
-  await expect(page.getByText('No pronunciation rules found in that file')).toBeVisible();
+  await expect(page.getByText('No usable rules found in the file.')).toBeVisible();
   await expect(page.getByTestId('confirm-dialog')).toBeHidden();
   await expect(originals(page)).toHaveCount(3);
 
   // Delete everything, then restore from the exported file.
   for (let left = 3; left > 0; left--) {
     await page.getByRole('button', { name: 'Delete rule' }).first().click();
+    await acceptConfirm(page);
     await expect(originals(page)).toHaveCount(left - 1);
   }
   await importCsv(page, exported);

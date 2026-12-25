@@ -21,7 +21,7 @@ test('Import Error Journey Test', async ({ page }) => {
     await fileInput.setInputFiles(dummyFile);
 
     // 2. The rejection is reported to the user and nothing lands in the library
-    await expect(page.getByTestId('toast').filter({ hasText: 'Import failed' })).toBeVisible();
+    await expect(page.getByTestId('toast').filter({ hasText: 'Only .epub and .zip files are supported' })).toBeVisible();
     await expect(page.locator("[data-testid^='book-card-']")).toHaveCount(0);
     await utils.captureScreenshot(page, 'import_error_visible');
 

@@ -47,7 +47,7 @@ async function inspectSnapshot(page: Page) {
 
 /** Expand one store of the restore preview and return its list of changes. */
 async function expandStore(page: Page, store: string): Promise<Locator> {
-  await page.getByRole('button', { name: `Expand ${store} changes` }).click();
+  await page.getByRole('button', { name: new RegExp(`^${store}:`, 'i') }).click();
   return page.locator(`#diff-section-${store}`);
 }
 
@@ -145,10 +145,10 @@ test('a snapshot inspected right away shows no changes', async ({ page }) => {
   await inspectSnapshot(page);
 
   const preview = page.getByRole('dialog');
-  for (const store of ['library', 'progress']) {
+  for (const store of ['Library', 'Progress']) {
     await expect(preview.getByText(store, { exact: true }).locator('..')).toContainText('No changes');
   }
-  await expect(page.getByRole('button', { name: /^Expand .* changes$/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /: \d+ added, \d+ removed, \d+ modified$/ })).toHaveCount(0);
 });
 
 test('a restore that fails says so and leaves the library alone', async ({ page }) => {
@@ -237,7 +237,7 @@ test.describe('a page that crashes', () => {
     await ensureLibraryWithBook(page);
 
     await bookCards(page).first().click();
-    const crashed = page.getByRole('heading', { name: 'Something went wrong' });
+    const crashed = page.getByRole('heading', { name: 'This page could not be loaded' });
     await expect(crashed).toBeVisible({ timeout: 20000 });
     await captureScreenshot(page, 'recovery_page_crashed');
 
@@ -248,7 +248,7 @@ test.describe('a page that crashes', () => {
 
     await bookCards(page).first().click();
     await expect(crashed).toBeVisible({ timeout: 20000 });
-    await page.getByRole('button', { name: 'Go to Library' }).click();
+    await page.getByRole('link', { name: 'Go to library' }).click();
     await expect(bookCards(page)).toHaveCount(1);
     expect(new URL(page.url()).pathname).toBe('/');
   });

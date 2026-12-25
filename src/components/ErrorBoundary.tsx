@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { Button } from './ui/Button';
 import { createLogger } from '@lib/logger';
+import { isChunkLoadError } from '@lib/chunkReload';
 import { DataRecoveryView } from './settings/DataRecoveryView';
 import { MigrationStateService } from '@domains/sync/workspaces/MigrationStateService';
 import { CriticalMigrationFailureView } from './sync/CriticalMigrationFailureView';
@@ -9,6 +10,8 @@ const logger = createLogger('ErrorBoundary');
 
 interface Props {
   children: ReactNode;
+  /** A caught error is dropped when this changes, e.g. on moving to another page. */
+  resetKey?: string;
 }
 
 interface State {
@@ -16,8 +19,6 @@ interface State {
   error: Error | null;
   errorInfo: ErrorInfo | null;
   showRecovery: boolean;
-  /** The page the error happened on. */
-  errorPath: string | null;
 }
 
 /**
@@ -32,19 +33,12 @@ export class ErrorBoundary extends Component<Props, State> {
       error: null,
       errorInfo: null,
       showRecovery: false,
-      errorPath: null,
     };
   }
 
   static getDerivedStateFromError(error: Error): State {
     // Update state so the next render will show the fallback UI.
-    return {
-      hasError: true,
-      error,
-      errorInfo: null,
-      showRecovery: false,
-      errorPath: window.location.pathname,
-    };
+    return { hasError: true, error, errorInfo: null, showRecovery: false };
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
@@ -53,22 +47,16 @@ export class ErrorBoundary extends Component<Props, State> {
     this.setState({ errorInfo });
   }
 
-  componentDidUpdate() {
-    // The route table renders one boundary per route, all in the same place in
-    // the tree, so React keeps this instance across a navigation. Without this
-    // the error of the page just left would stay over the next one.
-    if (this.state.hasError && this.state.errorPath !== window.location.pathname) {
-      this.setState({ hasError: false, error: null, errorInfo: null, showRecovery: false, errorPath: null });
+  componentDidUpdate(prevProps: Props, prevState: State) {
+    // prevState: a page that fails as soon as it is opened changes the key and
+    // errors in one update, and must not be retried straight away.
+    if (prevState.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, error: null, errorInfo: null, showRecovery: false });
     }
   }
 
   handleReload = () => {
     window.location.reload();
-  };
-
-  /** A full load, so nothing of the failed page is carried along. */
-  handleGoToLibrary = () => {
-    window.location.assign('/');
   };
 
   handleToggleRecovery = () => {
@@ -104,13 +92,20 @@ export class ErrorBoundary extends Component<Props, State> {
         );
       }
 
-      // You can render any custom fallback UI
+      // A page whose code could not be fetched is a connection problem, not a bug.
+      const loadFailed = isChunkLoadError(this.state.error);
       return (
         <div className="flex flex-col items-center justify-center min-h-screen p-4 bg-background text-foreground text-center">
-          <h2 className="text-2xl font-bold mb-4">Something went wrong</h2>
-          <p className="mb-6 text-muted-foreground max-w-md">
-            We encountered an unexpected error. You can try reloading the page.
-          </p>
+          <div role="alert">
+            <h2 className="text-2xl font-bold mb-4">
+              {loadFailed ? 'This page could not be loaded' : 'Something went wrong'}
+            </h2>
+            <p className="mb-6 text-muted-foreground max-w-md">
+              {loadFailed
+                ? 'Part of Versicle could not be downloaded. Check your connection, then reload the page.'
+                : 'We encountered an unexpected error. You can try reloading the page.'}
+            </p>
+          </div>
           {/* Optional: Show error details in development */}
           {process.env.NODE_ENV === 'development' && this.state.error && (
             <pre className="mb-6 p-4 bg-muted text-left overflow-auto w-full max-w-2xl text-xs rounded border border-border">
@@ -124,10 +119,9 @@ export class ErrorBoundary extends Component<Props, State> {
             <Button onClick={this.handleReload} variant="default">
               Reload Page
             </Button>
-            {/* Reloading cannot help when it is this page's book that fails. */}
             {window.location.pathname !== '/' && (
-              <Button onClick={this.handleGoToLibrary} variant="outline">
-                Go to Library
+              <Button variant="outline" asChild>
+                <a href="/">Go to library</a>
               </Button>
             )}
             <Button onClick={this.handleToggleRecovery} variant="outline">

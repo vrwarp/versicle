@@ -60,7 +60,10 @@ test.describe('Devices panel', () => {
         await renameTo(page, '  Kitchen tablet  ');
         await expect(heading(page, 'Kitchen tablet')).toBeVisible();
 
+        // A blank name is not saved: the field stays open until it is cancelled.
         await renameTo(page, '   ');
+        await expect(page.getByRole('button', { name: 'Save name' })).toBeDisabled();
+        await page.getByRole('button', { name: 'Cancel editing' }).click();
         await expect(heading(page, 'Kitchen tablet')).toBeVisible();
 
         // A discarded draft must not come back.
@@ -126,7 +129,7 @@ test.describe('Diagnostics panel', () => {
         await expect(page.getByText('No recordings found')).toBeVisible();
         const capture = page.getByRole('button', { name: 'Capture Snapshot' });
         const exportButtons = page.getByRole('button', { name: 'Share or Export JSON' });
-        const eventCounts = page.getByText(/^\d+ events \(/);
+        const eventCounts = page.getByText(/^\d+ events? \(/);
         await capture.click();
         await expect(exportButtons).toHaveCount(1);
         await capture.click();
@@ -154,8 +157,9 @@ test.describe('Diagnostics panel', () => {
         await expect(page.getByRole('status').filter({ hasText: 'Exported ' })).toBeVisible();
 
         await page.getByRole('button', { name: 'Delete Snapshot' }).first().click();
+        await acceptConfirm(page);
         await expect(exportButtons).toHaveCount(1);
-        await expect(eventCounts).toHaveText(new RegExp(`^${oldest} events`));
+        await expect(eventCounts).toHaveText(new RegExp(`^${oldest} events? `));
 
         await page.getByRole('button', { name: 'Clear All' }).click();
         await page.getByTestId('confirm-dialog').getByRole('button', { name: /cancel/i }).click();

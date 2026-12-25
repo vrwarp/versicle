@@ -15,12 +15,19 @@ const logger = createLogger('RecoveryPanel');
 const RecoveryPanel: React.FC = () => {
   const showToast = useToastStore((state) => state.showToast);
   const [checkpoints, setCheckpoints] = useState<Awaited<ReturnType<typeof CheckpointService.listCheckpoints>>>([]);
+  const [listState, setListState] = useState<'loading' | 'ready' | 'error'>('loading');
 
   useEffect(() => {
     let ignore = false;
     CheckpointService.listCheckpoints().then(list => {
       if (!ignore) {
         setCheckpoints(list);
+        setListState('ready');
+      }
+    }).catch(e => {
+      logger.error('Failed to list checkpoints', e);
+      if (!ignore) {
+        setListState('error');
       }
     });
     return () => { ignore = true; };
@@ -31,6 +38,7 @@ const RecoveryPanel: React.FC = () => {
       await CheckpointService.createCheckpoint('manual');
       const list = await CheckpointService.listCheckpoints();
       setCheckpoints(list);
+      setListState('ready');
       showToast('Snapshot created', 'success');
     } catch (e) {
       logger.error('Failed to create checkpoint', e);
@@ -43,6 +51,7 @@ const RecoveryPanel: React.FC = () => {
       <RecoverySettingsTab
         checkpoints={checkpoints}
         recoveryStatus={null}
+        listState={listState}
         onCreateCheckpoint={handleCreateCheckpoint}
       />
       {/* Android only, and only while a downloaded build is running. */}

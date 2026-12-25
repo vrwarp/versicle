@@ -3,7 +3,8 @@
  * (Settings > General > Advanced Import), and what the outcome summary tells
  * the reader about files that were imported, already there, or unreadable.
  */
-import { test, expect, resetApp, waitForReaderReady, waitForPersistedWrites, openSettings, gotoSettingsTab, captureScreenshot } from './utils';
+import { test, expect, resetApp, waitForReaderReady, waitForPersistedWrites, openSettings, gotoSettingsTab, captureScreenshot, closeSettings,
+} from './utils';
 import type { Locator, Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -68,6 +69,8 @@ async function archive(name: string, entries: Record<string, Buffer | string>): 
 /** What Finder leaves next to a file it copied: not a book, whatever its name ends in. */
 const APPLE_DOUBLE = Buffer.from([0x00, 0x05, 0x16, 0x07, 0x00, 0x02, 0x00, 0x00]);
 
+const NO_BOOKS = 'No EPUB books were found there. Choose a folder or ZIP archive that contains .epub files.';
+
 const bookCards = (page: Page): Locator => page.locator("[data-testid^='book-card-']");
 const bookCard = (page: Page, title: string): Locator => bookCards(page).filter({ hasText: title });
 const summaryOf = (page: Page): Locator => page.getByTestId('batch-import-summary');
@@ -75,7 +78,7 @@ const summaryOf = (page: Page): Locator => page.getByTestId('batch-import-summar
 async function expectSummary(page: Page, imported: number, skipped: number, failed: number): Promise<Locator> {
   const summary = summaryOf(page);
   await expect(summary.getByRole('status')).toHaveText(
-    `Import complete: ${imported} imported, ${skipped} duplicates skipped, ${failed} failed`,
+    `${imported === 0 ? 'No books imported' : `Import complete: ${imported} imported`}, ${skipped} ${skipped === 1 ? 'duplicate' : 'duplicates'} skipped, ${failed} failed`,
     { timeout: 45000 },
   );
   return summary;
@@ -101,12 +104,17 @@ function recordProgressBars(page: Page) {
   });
 }
 
-/** Pick files under Settings > General > Advanced Import. Settings closes, so that the shelf shows the import. */
-async function importFromSettings(page: Page, input: 'zip-import-input' | 'folder-import-input', files: Upload | string) {
+/** Pick files under Settings > General > Advanced Import. */
+async function pickInSettings(page: Page, input: 'zip-import-input' | 'folder-import-input', files: Upload | string) {
   await openSettings(page);
   await gotoSettingsTab(page, 'general');
   await expect(page.getByRole('heading', { name: 'Advanced Import' })).toBeVisible();
   await page.getByTestId(input).setInputFiles(files);
+}
+
+/** The same, for a pick with books in it: Settings closes, so that the shelf shows the import. */
+async function importFromSettings(page: Page, input: 'zip-import-input' | 'folder-import-input', files: Upload | string) {
+  await pickInSettings(page, input, files);
   await expect(page.getByRole('dialog')).toHaveCount(0);
 }
 
@@ -238,9 +246,9 @@ test('Batch import: a folder imports its books and does not report the other fil
   const empty = testInfo.outputPath('Papers');
   fs.mkdirSync(empty, { recursive: true });
   fs.writeFileSync(path.join(empty, 'letter.txt'), 'Dear reader');
-  await importFromSettings(page, 'folder-import-input', empty);
-  const summary = await expectSummary(page, 0, 0, 1);
-  await expect(summary.getByRole('listitem').filter({ hasText: 'Papers' })).toContainText(/no epub/i);
+  await pickInSettings(page, 'folder-import-input', empty);
+  await expect(page.getByTestId('toast').filter({ hasText: NO_BOOKS })).toBeVisible();
+  await closeSettings(page);
   await expect(bookCards(page)).toHaveCount(2);
 });
 

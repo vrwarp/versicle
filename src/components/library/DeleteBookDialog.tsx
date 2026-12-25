@@ -52,6 +52,7 @@ export const DeleteBookDialog: React.FC<DeleteBookDialogProps> = ({ isOpen, onCl
             onClose={() => {
                 if (!isDeleting) onClose();
             }}
+            hideCloseButton={isDeleting}
             title="Delete Book"
             description={`Are you sure you want to delete "${book.title}"? This cannot be undone.`}
             footer={
@@ -81,6 +82,10 @@ export const DeleteBookDialog: React.FC<DeleteBookDialogProps> = ({ isOpen, onCl
                     </Button>
                 </>
             }
-        />
+        >
+            <p className="text-sm text-muted-foreground">
+                If you use cloud sync, it is removed from your other devices too.
+            </p>
+        </Dialog>
     );
 };

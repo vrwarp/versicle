@@ -386,19 +386,19 @@ test('double-clicking a folder in the picker opens it once', async ({ page }) =>
   await gotoSettingsTab(page, 'sync');
   await page.getByRole('button', { name: 'Link Folder' }).click();
   await picker(page).getByRole('button', { name: 'Open folder Fiction' }).dblclick();
-  const crumbs = picker(page).getByRole('button', { name: /^(Navigate to|Current folder) / });
-  await expect(crumbs).toHaveText(['My Drive', 'Fiction']);
+  const crumbs = picker(page).getByLabel('Folder path');
+  await expect(crumbs).toHaveText(/^\W*My Drive\W*Fiction$/);
   // Nothing of the folder just left stays clickable, and it can't be selected yet.
   await expect(picker(page).getByRole('button', { name: /^Open folder / })).toHaveCount(0);
   await expect(picker(page).getByRole('button', { name: 'Select This Folder' })).toBeDisabled();
 
   listing.open();
   await expect(picker(page).getByRole('button', { name: 'Open folder Sci-Fi' })).toBeVisible();
-  await expect(crumbs).toHaveText(['My Drive', 'Fiction']);
+  await expect(crumbs).toHaveText(/^\W*My Drive\W*Fiction$/);
 
   await picker(page).getByRole('button', { name: 'Navigate to My Drive' }).click();
   await expect(picker(page).getByRole('button', { name: 'Open folder Fiction' })).toBeVisible();
-  await expect(crumbs).toHaveText(['My Drive']);
+  await expect(crumbs).toHaveText(/^\W*My Drive$/);
 });
 
 test.describe('changing the linked folder', () => {
@@ -421,7 +421,7 @@ test.describe('changing the linked folder', () => {
     await startOnOldShelf(page);
     await changeFolder(page, 'New Shelf');
 
-    await expect(page.getByText('0 files indexed in New Shelf • Last scan never')).toBeVisible();
+    await expect(page.getByText('0 files indexed in New Shelf • Not scanned yet')).toBeVisible();
     await expect(cards(page)).toHaveCount(0);
 
     await page.getByTestId('drive-refresh-button').click();
@@ -533,7 +533,7 @@ test('the shelf filters, searches and sorts what it has indexed', async ({ page 
   await search.fill('étranger "p');
   await expect(cardTitles(page)).toHaveText([CAMUS]);
   await search.fill('alice');
-  await expect(page.getByText('No files found matching "alice"')).toBeVisible();
+  await expect(page.getByText('No files left to import match "alice"')).toBeVisible();
   await page.getByTestId('drive-view').getByText('Clear search').click();
   await expect(cards(page)).toHaveCount(3);
 
@@ -584,13 +584,13 @@ test('a failed refresh says why, keeps the shelf, and can be retried', async ({ 
 
   drive.before = () => ({ status: 500, reason: 'backendError' });
   await refresh.click();
-  await expect(toast(page, 'Failed to refresh index: Something went wrong')).toBeVisible();
+  await expect(toast(page, 'Could not refresh the list. Something went wrong')).toBeVisible();
   await expect(cardTitles(page)).toHaveText(['Kept.epub']);
   drive.before = undefined;
 
   await page.context().setOffline(true);
   await refresh.click();
-  await expect(toast(page, 'Failed to refresh index: You appear to be offline.')).toBeVisible();
+  await expect(toast(page, 'Could not refresh the list. You appear to be offline.')).toBeVisible();
   await expect(refresh).toBeEnabled();
   await page.context().setOffline(false);
 
@@ -608,7 +608,7 @@ test('a failed refresh says why, keeps the shelf, and can be retried', async ({ 
   await refresh.click();
   const reconnect = toast(page, 'Google Drive needs to be reconnected');
   await reconnect.getByTestId('toast-action').click();
-  await expect(toast(page, 'Failed to connect Google Drive. Please try again.')).toBeVisible();
+  await expect(toast(page, 'Google Drive was not reconnected. Try again.')).toBeVisible();
   await expect(cards(page)).toHaveCount(2);
 
   signIn.outcome = 'grant';

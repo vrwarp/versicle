@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import { AudioTriagePill } from './AudioTriagePill';
 import { useReaderUIStore } from '@store/useReaderUIStore';
+import { useToastStore } from '@store/useToastStore';
 import { useAnnotationStore } from '@store/useAnnotationStore';
 
 vi.mock('@store/useReaderUIStore', () => ({
@@ -85,5 +86,24 @@ describe('AudioTriagePill', () => {
 
         expect(mockRemove).toHaveBeenCalledWith('ab-1');
         expect(mockDispatchCompass).toHaveBeenCalledWith({ type: 'ACTION_COMMITTED' });
+    });
+
+    describe('regression: reviewing a bookmark reports the result', () => {
+        beforeEach(() => useToastStore.getState().hideToast());
+
+        it('confirms that the bookmark became a highlight', () => {
+            render(<AudioTriagePill />);
+            fireEvent.click(screen.getByText('Confirm'));
+            expect(useToastStore.getState().toasts[0].key).toBe('reader.bookmark.saved');
+        });
+
+        it('lets a discarded bookmark be brought back', () => {
+            render(<AudioTriagePill />);
+            fireEvent.click(screen.getByText('Discard'));
+            const toast = useToastStore.getState().toasts[0];
+            expect(toast.key).toBe('reader.bookmark.discarded');
+            toast.action?.onAction();
+            expect(mockAdd).toHaveBeenCalledWith(annotation);
+        });
     });
 });

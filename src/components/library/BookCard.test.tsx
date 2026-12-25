@@ -115,7 +115,7 @@ describe('BookCard', () => {
   it('should render book info', () => {
     renderCard();
 
-    expect(screen.getByText('Test Title')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Test Title' })).toBeInTheDocument();
     expect(screen.getByText('Test Author')).toBeInTheDocument();
   });
 
@@ -135,14 +135,13 @@ describe('BookCard', () => {
     expect(screen.getByText('Aa')).toBeInTheDocument();
   });
 
-  it('should render offloaded overlay with accessibility attributes', () => {
+  it('should mark an offloaded book as not on this device', () => {
     const offloadedBook = { ...mockBook, isOffloaded: true };
     renderCard(offloadedBook);
 
     const overlay = screen.getByTestId('offloaded-overlay');
     expect(overlay).toBeInTheDocument();
-    expect(overlay).toHaveAttribute('title', 'Offloaded - Click to restore');
-    expect(screen.getByText('Offloaded')).toHaveClass('sr-only');
+    expect(screen.getByRole('button', { name: 'Test Title' })).toHaveAccessibleDescription('Not on this device');
   });
 
   it('should render progress bar when progress > 0', () => {
@@ -167,12 +166,9 @@ describe('BookCard', () => {
   it('should have accessibility attributes', () => {
     renderCard();
 
-    const card = screen.getByTestId(`book-card-${mockBook.id}`);
-    expect(card).toHaveAttribute('role', 'button');
-    expect(card).toHaveAttribute('tabIndex', '0');
-
-    // Check for the menu trigger instead of the mocked menu
-    expect(screen.getByTestId('book-context-menu-trigger')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Test Title' }));
+    expect(mockOnOpen).toHaveBeenCalledWith(mockBook);
+    expect(screen.getByTestId('book-context-menu-trigger')).toHaveAccessibleName('Options for Test Title');
   });
 
   describe('regression: the menu of a book with no file on this device offers a restore', () => {
@@ -205,5 +201,54 @@ describe('BookCard', () => {
     });
 
     expect(mockOnDelete).toHaveBeenCalledWith(mockBook);
+  });
+
+  describe('regression: the card is not a button wrapped around other buttons', () => {
+    it('keeps the menu trigger outside the control that opens the book', () => {
+      renderCard();
+      const trigger = screen.getByTestId('book-context-menu-trigger');
+      expect(trigger.parentElement?.closest('button, [role="button"]')).toBeNull();
+      fireEvent.click(trigger);
+      expect(mockOnOpen).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('regression: the menu only offers what works for a book without its file', () => {
+    it('offers a restore, and neither Open nor Remove download, for a ghost book', () => {
+      renderWithRouter(
+        <BookCard
+          book={mockBook}
+          isGhostBook
+          onOpen={mockOnOpen}
+          onDelete={mockOnDelete}
+          onOffload={mockOnOffload}
+          onRestore={mockOnRestore}
+        />
+      );
+      expect(screen.queryByText('Open')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('menu-offload')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('menu-restore'));
+      expect(mockOnRestore).toHaveBeenCalledWith(mockBook);
+    });
+  });
+
+  describe('regression: a session on another device says how long ago it was', () => {
+    it('shows days, not a bare time of day', () => {
+      const book = {
+        ...mockBook,
+        allProgress: { 'other-device': { bookId: mockBook.id, percentage: 0.4, currentCfi: '/2', lastRead: Date.now() - 3 * 86_400_000, completedRanges: [] } },
+      };
+      renderWithRouter(
+        <BookCard
+          book={book}
+          onOpen={mockOnOpen}
+          onDelete={mockOnDelete}
+          onOffload={mockOnOffload}
+          onRestore={mockOnRestore}
+          onResume={vi.fn()}
+        />
+      );
+      expect(screen.getByText(/40% • 3d ago/)).toBeInTheDocument();
+    });
   });
 });

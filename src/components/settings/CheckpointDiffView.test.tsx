@@ -16,7 +16,7 @@ const props = { diffData, onConfirm: vi.fn(), onCancel: vi.fn(), onBackup: vi.fn
 describe('regression: the store list is not re-stringified for unrelated renders', () => {
   it('keeps its rows when only the restore state changes', () => {
     const { rerender } = render(<CheckpointDiffView {...props} isRestoring={false} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Expand library changes' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Library:/, expanded: false }));
     expect(screen.getByText('- {"marker":1}')).toBeInTheDocument();
 
     const stringify = vi.spyOn(JSON, 'stringify');
@@ -27,7 +27,7 @@ describe('regression: the store list is not re-stringified for unrelated renders
     stringify.mockRestore();
 
     expect(markerCalls).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse library changes' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Library:/, expanded: true }));
     expect(screen.queryByText('- {"marker":1}')).not.toBeInTheDocument();
   });
 });

@@ -16,12 +16,13 @@
  * vocabulary + readerUI stores, which domains-no-store forbids inside
  * domains/.
  */
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useId, useMemo, useRef } from 'react';
+import { useShortcut } from '@app/shortcuts/useShortcut';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useVocabularyStore } from '@store/useVocabularyStore';
 import {
   getDictionaryService,
-  type DictionaryStatus,
+  type DictionaryProgress,
 } from '@domains/chinese/dictionary/DictionaryService';
 import type { CompoundHit } from '@domains/chinese/dictionary/compoundLookup';
 import { definitionToToneMarks, toToneMarks } from '@domains/chinese/dictionary/toneMarks';
@@ -35,7 +36,7 @@ import { createLogger } from '@lib/logger';
 
 const logger = createLogger('VocabTriageCard');
 
-interface TileDetails {
+interface TileData {
   /** Every reading the dictionary has, "zhōng / zhòng". */
   readings: string;
   definition: string;
@@ -48,47 +49,43 @@ interface TileDetails {
  */
 const VocabTile = React.memo<{
   char: string;
+  /** The reading in the selected text. */
   pinyin: string;
-  /** Null until (or unless) the dictionary has answered. */
-  details: TileDetails | null;
+  /** Every reading the dictionary has; empty until (or unless) it answers. */
+  readings: string;
+  definition: string;
+  compound: CompoundHit | null;
+  /** Shown in place of a definition when the lookup found none. */
+  emptyText: string;
   isKnown: boolean;
   onToggle: (char: string) => void;
-}>(({ char, pinyin, details, isKnown, onToggle }) => {
-  const [showDetails, setShowDetails] = useState(false);
+}>(({ char, pinyin, readings, definition, compound, emptyText, isKnown, onToggle }) => {
+  // 'hover' closes again when the mouse leaves; 'pinned' (tap, click, Enter)
+  // stays until dismissed and takes focus like any other popover.
+  const [meaning, setMeaning] = useState<'closed' | 'hover' | 'pinned'>('closed');
+  const pinnedRef = useRef(false);
   const tileRef = useRef<HTMLDivElement>(null);
-  // A meaning shown because the mouse passed over is a tooltip: it must not
-  // take keyboard focus, and it goes when the mouse does. One opened with the
-  // details button stays until it is dismissed.
-  const openedByHover = useRef(false);
-  const keepFocusOnHover = (event: Event) => {
-    if (openedByHover.current) event.preventDefault();
-  };
 
   return (
-    <Popover
-      open={showDetails && details !== null}
-      onOpenChange={(open) => {
-        openedByHover.current = false;
-        setShowDetails(open);
-      }}
-    >
+    <Popover open={meaning !== 'closed'} onOpenChange={(open) => { if (!open) setMeaning('closed'); }}>
       <div
         ref={tileRef}
-        className="relative flex flex-col items-center"
+        className="relative"
+        // Touch also fires enter events just before its click, which would
+        // open the meaning on every tap — only a real mouse can hover.
         onPointerEnter={(e) => {
-          if (e.pointerType !== 'mouse' || showDetails) return;
-          openedByHover.current = true;
-          setShowDetails(true);
+          if (e.pointerType !== 'mouse' || meaning !== 'closed' || !(pinyin || definition)) return;
+          pinnedRef.current = false;
+          setMeaning('hover');
         }}
-        onPointerLeave={() => {
-          if (openedByHover.current) setShowDetails(false);
-        }}
+        onPointerLeave={() => setMeaning((m) => (m === 'hover' ? 'closed' : m))}
       >
         {/* Main Tile */}
         <button
+          type="button"
           onClick={() => onToggle(char)}
           className={cn(
-            "relative flex flex-col items-center justify-center w-12 h-14 rounded-xl border transition-all duration-200 select-none",
+            "relative flex flex-col items-center justify-center w-12 h-14 rounded-xl border transition-all duration-200 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             isKnown
               ? "bg-primary/10 border-primary text-primary font-medium shadow-sm hover:bg-primary/15"
               : "bg-card border-border text-foreground hover:bg-accent hover:border-accent-foreground/30"
@@ -96,39 +93,36 @@ const VocabTile = React.memo<{
           style={{ touchAction: 'manipulation' }}
           aria-pressed={isKnown}
         >
-          <span className="text-[10px] text-muted-foreground/80 leading-none h-3 select-none font-pinyin">
+          <span className="text-[10px] text-muted-foreground leading-none h-3 select-none font-pinyin">
             {pinyin}
           </span>
           <span className="text-lg font-semibold leading-none mt-1 select-none">
             {char}
           </span>
-
           {isKnown && (
-            <div className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-primary flex items-center justify-center text-primary-foreground shadow-sm">
-              <Check size={8} strokeWidth={3} />
-            </div>
+            <span className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-primary flex items-center justify-center text-primary-foreground shadow-sm">
+              <Check size={8} strokeWidth={3} aria-hidden="true" />
+            </span>
           )}
         </button>
 
-        {/* Small [i] for touch and keyboard. A sibling of the tile, not a
-            button inside a button. The ::after widens the 16px dot to 24px. */}
-        {details && (
-          <PopoverTrigger asChild>
-            <button
-              onClick={(e) => {
-                if (!openedByHover.current) return;
-                // Already showing because the mouse is here: keep it open.
-                e.preventDefault();
-                openedByHover.current = false;
-              }}
-              className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-muted border border-border flex items-center justify-center text-[9px] text-muted-foreground hover:bg-accent hover:text-foreground shadow-sm transition-colors after:absolute after:-inset-1 after:content-['']"
-              title="Show meaning"
-              aria-label={`Show the meaning of ${char}`}
-            >
-              i
-            </button>
-          </PopoverTrigger>
-        )}
+        {/* The corner badge is small; its ::before widens the touch target. */}
+        <PopoverTrigger
+          type="button"
+          lang="en"
+          onClick={(e) => {
+            // Replaces the trigger's own open/close toggle, which would close
+            // a meaning that hovering has already opened.
+            e.preventDefault();
+            pinnedRef.current = true;
+            setMeaning((m) => (m === 'pinned' ? 'closed' : 'pinned'));
+          }}
+          className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-muted border border-border flex items-center justify-center text-[10px] text-muted-foreground hover:bg-accent hover:text-foreground shadow-sm transition-colors before:content-[''] before:absolute before:-inset-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          title="Show meaning"
+          aria-label={`Show meaning of ${char}`}
+        >
+          i
+        </PopoverTrigger>
       </div>
       <PopoverContent
         side="top"
@@ -136,27 +130,27 @@ const VocabTile = React.memo<{
         sideOffset={8}
         aria-label={`Meaning of ${char}`}
         data-testid="vocab-tile-details"
-        className="w-48 bg-popover text-popover-foreground border border-border text-xs rounded-lg p-2.5 shadow-xl pointer-events-auto leading-relaxed z-[100]"
-        style={{ textShadow: 'none' }}
-        onOpenAutoFocus={keepFocusOnHover}
-        onCloseAutoFocus={keepFocusOnHover}
+        onOpenAutoFocus={(e) => { if (!pinnedRef.current) e.preventDefault(); }}
+        onCloseAutoFocus={(e) => { if (!pinnedRef.current) e.preventDefault(); }}
         onInteractOutside={(e) => {
-          // Marking the character known is not a dismissal of its meaning.
+          // Marking the character as known keeps its meaning on screen.
           if (tileRef.current?.contains(e.target as Node)) e.preventDefault();
         }}
+        className="w-56 max-h-[min(18rem,var(--radix-popover-content-available-height))] overflow-y-auto bg-popover text-popover-foreground border border-border text-xs rounded-lg p-2.5 shadow-xl pointer-events-auto leading-relaxed z-[100]"
+        style={{ textShadow: 'none' }}
       >
         <div className="font-semibold border-b border-border/40 pb-1 mb-1.5 flex items-center justify-between">
-          <span className="text-sm">{char}</span>
-          {(details?.readings || pinyin) && (
-            <span className="text-muted-foreground font-normal">[{details?.readings || pinyin}]</span>
+          <span lang="zh" className="text-base">{char}</span>
+          {(readings || pinyin) && (
+            <span className="text-muted-foreground font-normal">[{readings || pinyin}]</span>
           )}
         </div>
-        <p className="text-muted-foreground break-words mb-1.5">{details?.definition || 'No standalone definition'}</p>
-        {details?.compound && (
-          <div className="border-t border-border/40 pt-1.5 mt-1.5 text-[10px]">
+        <p className="text-muted-foreground break-words mb-1.5">{definition || emptyText}</p>
+        {compound && (
+          <div className="border-t border-border/40 pt-1.5 mt-1.5">
             <span className="font-semibold text-primary">In selection: </span>
-            <span className="font-semibold">{details.compound.word}</span> <span className="text-muted-foreground">[{details.compound.pinyin}]</span>
-            <p className="text-muted-foreground mt-0.5 break-words">{details.compound.definition}</p>
+            <span lang="zh" className="font-semibold">{compound.word}</span> <span className="text-muted-foreground">[{compound.pinyin}]</span>
+            <p className="text-muted-foreground mt-0.5 break-words">{compound.definition}</p>
           </div>
         )}
       </PopoverContent>
@@ -180,34 +174,38 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
   // every vocabulary store change.
   const knownCharacters = useVocabularyStore(state => state.knownCharacters);
   const toggleKnownCharacter = useVocabularyStore(state => state.toggleKnownCharacter);
-  const chars = useMemo(() => Array.from(text), [text]);
-  const [readings, setReadings] = useState<string[]>([]);
-  const [tiles, setTiles] = useState<Map<number, TileDetails>>(new Map());
-  const [dictStatus, setDictStatus] = useState<DictionaryStatus>('empty');
-  // Bumped by "Try again": re-runs the import after a failed download.
+  // Kept with the text it was looked up for: tiles are matched by position,
+  // so another selection must not borrow them while its own lookup runs.
+  const [lookup, setLookup] = useState<{ text: string; tiles: Map<number, TileData> } | null>(null);
+  const [progress, setProgress] = useState<DictionaryProgress | null>(null);
+  const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const tiles = lookup?.text === text ? lookup.tiles : null;
+  const chars = useMemo(() => Array.from(text), [text]);
+  const [contextual, setContextual] = useState<{ text: string; readings: string[] } | null>(null);
+  const contextReadings = contextual?.text === text ? contextual.readings : null;
 
   // The tile readings, from the simplified form like the overlay's.
   useEffect(() => {
     let cancelled = false;
     ensurePinyin().then(
       () => {
-        if (!cancelled) setReadings(getPinyin(chars.map(canonicalizeChar).join('')));
+        if (!cancelled) setContextual({ text, readings: getPinyin(chars.map(canonicalizeChar).join('')) });
       },
       (error) => logger.warn('Pinyin unavailable for triage', error),
     );
     return () => {
       cancelled = true;
     };
-  }, [chars]);
+  }, [text, chars]);
 
   // Dictionary load is gated on TRIAGE OPEN (this mount): import on first
   // use, then one batched entry lookup + per-character compound resolution.
   useEffect(() => {
     let cancelled = false;
     const service = getDictionaryService();
-    const unsubscribe = service.subscribe((progress) => {
-      if (!cancelled) setDictStatus(progress.status);
+    const unsubscribe = service.subscribe((next) => {
+      if (!cancelled) setProgress(next);
     });
 
     (async () => {
@@ -223,7 +221,7 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
         // transaction re-splitting the text).
         const entries = await service.getEntries(hanChars);
         const compounds = await service.getCompounds(text, hanIndices);
-        const next = new Map<number, TileDetails>();
+        const next = new Map<number, TileData>();
         for (const index of hanIndices) {
           const entry = entries.get(chars[index]);
           next.set(index, {
@@ -232,9 +230,13 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
             compound: displayCompound(compounds.get(index)),
           });
         }
-        if (!cancelled) setTiles(next);
+        if (!cancelled) {
+          setLookup({ text, tiles: next });
+          setFailed(false);
+        }
       } catch (error) {
-        // Status surface already flipped to 'error' (CH-13: never silent).
+        // Covers a failed import and a failed lookup in a ready dictionary.
+        if (!cancelled) setFailed(true);
         logger.warn('Dictionary unavailable for triage', error);
       }
     })();
@@ -245,61 +247,90 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
     };
   }, [text, chars, attempt]);
 
+  const titleId = useId();
+  const importPercent = progress?.status === 'importing' && progress.total > 0
+    ? Math.round((progress.imported / progress.total) * 100)
+    : null;
+  const emptyText = failed
+    ? 'The dictionary could not be loaded.'
+    : tiles
+      ? 'No standalone definition'
+      : 'Loading meaning…';
+
   const close = () => {
     useReaderUIStore.getState().dispatchCompass({ type: 'DISMISSED' });
   };
 
+  // Outranks the reader's own Escape actions (closing a panel, stopping audio).
+  useShortcut({
+    id: 'vocab.close',
+    key: 'Escape',
+    scope: 'overlay',
+    descriptionKey: 'shortcuts.vocab.close',
+    handler: (event) => {
+      // An open meaning popover has already used, and prevented, this press.
+      if (!event.defaultPrevented) close();
+    },
+  });
+
   return (
     <div
       data-testid="compass-pill-vocab-triage"
+      role="group"
+      aria-labelledby={titleId}
       className="relative z-50 flex flex-col justify-between w-full max-w-md mx-auto transition-all duration-300 bg-background/95 backdrop-blur-md border border-border shadow-2xl rounded-2xl p-4 min-h-[160px]"
     >
       {/* Header */}
       <div className="flex items-center justify-between border-b border-border/40 pb-2 mb-3">
         <div className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-          <GraduationCap size={16} className="text-primary animate-pulse" />
-          <span>Manage Pinyin annotations</span>
+          <GraduationCap size={16} className="text-primary" aria-hidden="true" />
+          <span id={titleId}>Manage Pinyin annotations</span>
         </div>
         <Button
           variant="ghost"
           size="icon"
-          className="w-6 h-6 rounded-full hover:bg-muted"
+          className="w-11 h-11 -my-2 -mr-2 rounded-full hover:bg-muted"
           onClick={close}
           aria-label="Close"
         >
-          <X size={14} />
+          <X size={16} aria-hidden="true" />
         </Button>
       </div>
 
       {/* Subtitle instructions */}
-      <p className="text-xs text-muted-foreground mb-3">
-        Tap characters to toggle Pinyin. Pinyin will be hidden for checked words.
+      <p className="text-xs text-muted-foreground mb-2">
+        Tap the characters you know. Their Pinyin is hidden everywhere until you tap them again.
       </p>
-      {dictStatus === 'importing' && (
-        <p className="text-[10px] text-muted-foreground mb-2" role="status">
-          Preparing dictionary…
+      {/* Always mounted, one line high: the tiles below do not jump when the
+          message goes, and screen readers hear it appear. */}
+      <div className="flex flex-wrap items-center gap-x-2 mb-2 min-h-4 text-xs">
+        <p role="status" className={failed ? 'text-destructive' : 'text-muted-foreground'}>
+          {failed
+            ? 'Couldn’t load meanings. You can still mark characters as known.'
+            : !tiles && (progress?.status === 'importing' ? 'Preparing dictionary…' : 'Looking up characters…')}
         </p>
-      )}
-      {dictStatus === 'error' && (
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <p className="text-[10px] text-destructive" role="status">
-            Dictionary unavailable — definitions are hidden, toggling still works.
-          </p>
+        {!failed && importPercent !== null && (
+          <span aria-hidden="true" className="text-muted-foreground tabular-nums">{importPercent}%</span>
+        )}
+        {failed && (
           <Button
-            variant="outline"
+            variant="link"
             size="sm"
-            className="h-7 px-2 text-xs"
-            onClick={() => setAttempt((n) => n + 1)}
+            className="h-8 px-0 text-xs"
+            onClick={() => {
+              setFailed(false);
+              setAttempt((n) => n + 1);
+            }}
           >
             Try again
           </Button>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Body: Tactile Character Tiles — lang: the tiles render Chinese
           book text + dictionary entries (i18n ADR §3: content language for
           Han-unification glyph selection + SR voice choice) */}
-      <div lang="zh" className="flex flex-wrap items-center gap-2 mb-4 justify-center max-h-[300px] overflow-y-auto p-1 custom-scrollbar">
+      <div lang="zh" className="flex flex-wrap items-center gap-2 mb-4 justify-center max-h-[min(300px,40vh)] overflow-y-auto p-1.5 custom-scrollbar">
         {chars.map((char, index) => {
           if (!HAN_RE.test(char)) {
             return (
@@ -316,19 +347,21 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
           // path, CRDT v7) — the tile shows known-state regardless of the
           // display script; the store action canonicalizes the write.
           const isKnown = !!knownCharacters[canonicalizeChar(char)];
-          const details = tiles.get(index) ?? null;
+          const tile = tiles?.get(index);
           // The engine answers a character it cannot read with the character
           // itself; then the dictionary's first reading is the best there is.
-          const reading = readings[index];
-          const pinyin =
-            reading && !HAN_RE.test(reading) ? reading : (details?.readings.split(' / ')[0] ?? '');
+          const reading = contextReadings?.[index];
+          const pinyin = reading && !HAN_RE.test(reading) ? reading : (tile?.readings.split(' / ')[0] ?? '');
 
           return (
             <VocabTile
               key={`${char}-${index}`}
               char={char}
               pinyin={pinyin}
-              details={details}
+              readings={tile?.readings || ''}
+              definition={tile?.definition || ''}
+              compound={tile?.compound ?? null}
+              emptyText={emptyText}
               isKnown={isKnown}
               onToggle={toggleKnownCharacter}
             />
@@ -340,7 +373,7 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
       <div className="flex justify-end pt-1">
         <Button
           size="sm"
-          className="px-4 py-1.5 h-8 text-xs rounded-full font-medium"
+          className="px-5 h-9 [@media(hover:none)]:h-11 rounded-full font-medium"
           onClick={close}
         >
           Done

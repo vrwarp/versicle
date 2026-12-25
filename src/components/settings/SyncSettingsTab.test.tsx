@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { SyncSettingsTab, type SyncSettingsTabProps } from './SyncSettingsTab';
 import { parseFirebaseConfigSnippet } from './firebaseConfigSnippet';
 import { useSyncStore } from '@store/useSyncStore';
+import * as createSync from '@app/sync/createSync';
 
 const { listWorkspaces, createWorkspace } = vi.hoisted(() => ({
     listWorkspaces: vi.fn(),
@@ -60,6 +61,7 @@ vi.mock('@store/useGoogleServicesStore', async (importOriginal) => {
         ),
     };
 });
+
 
 describe('SyncSettingsTab', () => {
     beforeEach(() => {
@@ -296,7 +298,7 @@ describe('SyncSettingsTab', () => {
 
         it('lists again when a first sign-in gets its library after the first look', async () => {
             render(<SyncSettingsTab {...signedIn} />);
-            expect(await screen.findByText(/No additional workspaces/)).toBeInTheDocument();
+            expect(await screen.findByText(/No workspaces yet/)).toBeInTheDocument();
 
             listWorkspaces.mockResolvedValue([library]);
             act(() => useSyncStore.setState({ activeWorkspaceId: 'ws_1' }));
@@ -310,7 +312,7 @@ describe('SyncSettingsTab', () => {
             const { useToastStore } = await import('@store/useToastStore');
             useToastStore.setState({ toasts: [] });
             render(<SyncSettingsTab {...signedIn} />);
-            await screen.findByText(/No additional workspaces/);
+            await screen.findByText(/No workspaces yet/);
 
             listWorkspaces.mockRejectedValue(new Error('offline'));
             fireEvent.change(screen.getByLabelText('New workspace name'), { target: { value: 'Book Club' } });
@@ -327,7 +329,7 @@ describe('SyncSettingsTab', () => {
             const { rerender } = render(<SyncSettingsTab {...signedIn} firestoreStatus="error" />);
             await screen.findByText('● Active', {}, { timeout: 100 }).catch(() => undefined);
             const card = screen.getByTestId('sync-connection-card');
-            expect(card).toHaveTextContent('Sync Error');
+            expect(card).toHaveTextContent('Sync error');
 
             rerender(<SyncSettingsTab {...signedIn} firestoreStatus="connecting" />);
             expect(card).toHaveTextContent('Connecting...');
@@ -336,8 +338,86 @@ describe('SyncSettingsTab', () => {
                 useSyncStore.setState({ activeWorkspaceId: null });
             });
             rerender(<SyncSettingsTab {...signedIn} firestoreStatus="disconnected" />);
-            expect(card).toHaveTextContent('Not Syncing');
+            expect(card).toHaveTextContent('Not syncing yet');
         });
+    });
+
+    describe('regression: Firebase setup by hand', () => {
+        it('offers every required field and waits for Continue before leaving the form', () => {
+            const onFirebaseConfigChange = vi.fn();
+            render(
+                <SyncSettingsTab
+                    {...defaultProps}
+                    firebaseConfig={{ ...defaultProps.firebaseConfig, apiKey: 'k', authDomain: 'a.test', projectId: 'p' }}
+                    onFirebaseConfigChange={onFirebaseConfigChange}
+                />
+            );
+            expect(screen.getByText('Still needed: App ID')).toBeInTheDocument();
+
+            fireEvent.change(screen.getByLabelText('App ID'), { target: { value: '1:2:web:3' } });
+            expect(onFirebaseConfigChange).not.toHaveBeenCalled();
+            expect(screen.getByLabelText('App ID')).toHaveValue('1:2:web:3');
+
+            fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+            expect(onFirebaseConfigChange).toHaveBeenCalledWith({ appId: '1:2:web:3' });
+        });
+
+        it('says so when pasted text holds no Firebase settings', () => {
+            render(<SyncSettingsTab {...defaultProps} />);
+            fireEvent.change(screen.getByTestId('firebase-config-paste'), { target: { value: 'hello' } });
+            expect(screen.getByRole('alert')).toHaveTextContent('No Firebase settings found');
+        });
+    });
+
+    describe('regression: sync state is described as it is', () => {
+        const renderSignedIn = async (props: Partial<SyncSettingsTabProps>) => {
+            await act(async () => {
+                render(<SyncSettingsTab {...defaultProps} isFirebaseAvailable firebaseAuthStatus="signed-in" {...props} />);
+            });
+        };
+
+        it('reports an error instead of connecting forever', async () => {
+            await renderSignedIn({ firestoreStatus: 'error' });
+            expect(screen.getByText('Sync error')).toBeInTheDocument();
+            expect(screen.queryByText('Connecting...')).not.toBeInTheDocument();
+        });
+
+        it('does not claim to be syncing before a workspace is chosen', async () => {
+            await renderSignedIn({ firestoreStatus: 'disconnected' });
+            expect(screen.getByText('Not syncing yet')).toBeInTheDocument();
+            expect(screen.queryByText(/syncing automatically/)).not.toBeInTheDocument();
+        });
+
+        it('shows sign-out progress and blocks a second click', async () => {
+            const onFirebaseSignOut = vi.fn(() => new Promise<void>(() => {}));
+            await renderSignedIn({ firestoreStatus: 'connected', onFirebaseSignOut });
+            fireEvent.click(screen.getByRole('button', { name: 'Sign Out' }));
+            expect(screen.getByRole('button', { name: 'Signing out...' })).toBeDisabled();
+        });
+
+        it('says so when switching workspace fails', async () => {
+            const showToast = vi.fn();
+            useToastStore.setState({ showToast });
+            const spy = vi.spyOn(createSync, 'getSyncOrchestratorAsync').mockResolvedValue({
+                listWorkspaces: async () => [{ workspaceId: 'w1', name: 'Home', schemaVersion: 1 }],
+                switchWorkspace: async () => { throw new Error('offline'); },
+            } as unknown as Awaited<ReturnType<typeof createSync.getSyncOrchestratorAsync>>);
+            await renderSignedIn({ firestoreStatus: 'disconnected' });
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: 'Switch to workspace Home' }));
+            });
+            expect(showToast).toHaveBeenCalledWith(expect.stringContaining('Could not switch'), 'error');
+            spy.mockRestore();
+        });
+    });
+
+    it('regression: saves the device name with Enter', () => {
+        const onDeviceRename = vi.fn();
+        render(<SyncSettingsTab {...defaultProps} onDeviceRename={onDeviceRename} />);
+        const input = screen.getByLabelText('Device Name');
+        fireEvent.change(input, { target: { value: ' Tablet ' } });
+        fireEvent.submit(input);
+        expect(onDeviceRename).toHaveBeenCalledWith('Tablet');
     });
 
     describe('regression: toasts and Drive scan state do not re-render the tab', () => {

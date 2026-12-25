@@ -53,7 +53,7 @@ export const FileUploader: React.FC = () => {
             `Imported "${label}"`,
             'success',
             bookId ? 5000 : undefined,
-            bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`) } : undefined,
+            bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`), opensBookId: bookId } : undefined,
           );
         } catch (error) {
           if (error instanceof DuplicateBookError) {
@@ -63,17 +63,21 @@ export const FileUploader: React.FC = () => {
           }
         }
       } else {
-        showToast(`Invalid EPUB file (header mismatch): ${file.name}`, 'error');
+        showToast(`"${file.name}" isn't a valid EPUB. It may be damaged or not fully downloaded.`, 'error');
       }
     } else if (lowerName.endsWith('.zip')) {
       const isValid = await validateZipSignature(file);
       if (isValid) {
-        await controller.importFiles([file]);
+        try {
+          await controller.importFiles([file]);
+        } catch (error) {
+          showToast(`Import failed: ${presentError(error)}`, 'error');
+        }
       } else {
-        showToast(`Invalid ZIP file (header mismatch): ${file.name}`, 'error');
+        showToast(`"${file.name}" isn't a valid ZIP. It may be damaged or not fully downloaded.`, 'error');
       }
     } else {
-      showToast(`Unsupported file type: ${file.name}`, 'error');
+      showToast(`Can't import "${file.name}". Only EPUB and ZIP files are supported.`, 'error');
     }
   }, [controller, navigate, showToast]);
 
@@ -87,7 +91,11 @@ export const FileUploader: React.FC = () => {
       // The batch checks each file and names the ones it cannot import, with
       // the reason, in its summary. A file turned away here instead would be
       // missing from that summary: a few seconds of toast, then "0 failed".
-      await controller.importFiles(files);
+      try {
+        await controller.importFiles(files);
+      } catch (error) {
+        showToast(`Import failed: ${presentError(error)}`, 'error');
+      }
     }
   }, [controller, processSingleFile]);
 
@@ -137,6 +145,7 @@ export const FileUploader: React.FC = () => {
   const { isServiceConnected } = useGoogleServicesStore();
   const isDriveConnected = isServiceConnected('drive');
   const [isDriveConnecting, setIsDriveConnecting] = useState(false);
+  const [isDriveOpening, setIsDriveOpening] = useState(false);
 
   const handleDriveConnect = async () => {
     setIsDriveConnecting(true);
@@ -144,7 +153,7 @@ export const FileUploader: React.FC = () => {
       await getGoogleAuthClient().connect('drive');
     } catch (error) {
       logger.error("Failed to connect Drive", error);
-      showToast("Failed to connect Google Drive", 'error');
+      showToast("Couldn't connect Google Drive. Please try again.", 'error');
     } finally {
       setIsDriveConnecting(false);
     }
@@ -154,6 +163,7 @@ export const FileUploader: React.FC = () => {
   // acquired from this gesture so the shelf can hydrate previews and import
   // without needing a popup of its own.
   const handleBrowseDrive = async () => {
+    setIsDriveOpening(true);
     try {
       await getGoogleAuthClient().getTokenInteractive('drive');
       logger.debug("Drive token valid, opening the Drive shelf");
@@ -161,6 +171,8 @@ export const FileUploader: React.FC = () => {
     } catch (error) {
       logger.error("Failed to access Drive", error);
       showToast("Failed to access Google Drive. Please reconnect.", 'error');
+    } finally {
+      setIsDriveOpening(false);
     }
   };
 
@@ -191,13 +203,16 @@ export const FileUploader: React.FC = () => {
             size="sm"
             className="gap-2 text-primary border-primary/20 hover:bg-primary/5"
             onClick={handleBrowseDrive}
+            disabled={isDriveOpening}
+            aria-busy={isDriveOpening}
             aria-label="Browse Google Drive"
           >
-            <svg className="w-4 h-4" viewBox="0 0 87.3 78" xmlns="http://www.w3.org/2000/svg">
+            {isDriveOpening ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> :
+            <svg className="w-4 h-4" viewBox="0 0 87.3 78" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
               <path d="m6.6 66.85 25.3-43.8 25.3 43.8z" fill="currentColor" />
               <path d="m43.85 66.85 25.3-43.8 18.15 31.45-8.35 14.35h-35.1z" fill="currentColor" fillOpacity="0.7" />
               <path d="m87.3 52.5-18.15-31.45-18.15-31.45h-36.3l18.15 31.45z" fill="currentColor" fillOpacity="0.5" />
-            </svg>
+            </svg>}
             Browse Google Drive
           </Button>
         )}
@@ -242,7 +257,10 @@ export const FileUploader: React.FC = () => {
                 {dragActive ? (
                   "Release to drop files here"
                 ) : (
-                  <>Drop EPUBs or ZIPs here, or <span className="text-primary hover:underline">browse</span></>
+                  <>
+                    <span className="pointer-coarse:hidden">Drop EPUBs or ZIPs here, or <span className="text-primary group-hover:underline">browse</span></span>
+                    <span className="hidden pointer-coarse:inline">Tap to choose EPUB or ZIP files</span>
+                  </>
                 )}
               </p>
               <p className="text-sm text-muted-foreground">
@@ -273,7 +291,7 @@ export const FileUploader: React.FC = () => {
               `Replaced "${label}"`,
               "success",
               bookId ? 5000 : undefined,
-              bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`) } : undefined,
+              bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`), opensBookId: bookId } : undefined,
             );
           } catch (error) {
             showToast(`Replace failed: ${presentError(error)}`, 'error');

@@ -33,19 +33,9 @@ export const DriveBookListItem: React.FC<DriveShelfItemProps> = React.memo(({
   const title = preview.title || file.name;
 
   return (
-    <div ref={ref} className="px-4 py-2" data-testid={`drive-list-item-${file.id}`}>
+    <div ref={ref} className="sm:px-4 py-2" data-testid={`drive-list-item-${file.id}`}>
       <div
-        className="flex items-center gap-4 p-2 rounded-lg hover:bg-muted/50 transition-colors cursor-pointer group h-full border border-transparent hover:border-border"
-        onClick={() => onOpenPreview(file)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            if (e.target !== e.currentTarget) return;
-            e.preventDefault();
-            onOpenPreview(file);
-          }
-        }}
-        role="button"
-        tabIndex={0}
+        className="flex items-center gap-4 p-2 rounded-lg hover:bg-muted/50 transition-colors relative group h-full border border-transparent hover:border-border"
       >
         {/* Thumbnail */}
         <div
@@ -69,22 +59,35 @@ export const DriveBookListItem: React.FC<DriveShelfItemProps> = React.memo(({
             className="text-sm font-semibold truncate text-foreground pr-2"
             title={title}
           >
-            {title}
+            {/* Stretched over the whole row, so any point on it opens the preview
+                while the import button stays a separate control above it. */}
+            <button
+              type="button"
+              onClick={() => onOpenPreview(file)}
+              aria-haspopup="dialog"
+              className="block w-full truncate text-left focus-visible:outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring"
+            >
+              {title}
+            </button>
           </h3>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5 truncate">
+          {/* "In library" drops to its own line on a narrow phone rather than
+              being cut off behind a long author. */}
+          <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground mt-0.5">
+            <div className="flex min-w-0 max-w-full items-center gap-2">
             {preview.author && (
               <>
-                <span lang={preview.language} className="truncate max-w-[150px]">
+                <span lang={preview.language} className="truncate max-w-[150px]" title={preview.author}>
                   {preview.author}
                 </span>
-                <span>•</span>
+                <span aria-hidden="true">•</span>
               </>
             )}
-            <span>{formatBytes(file.size)}</span>
-            <span>•</span>
-            <span className="truncate">{formatDate(file.modifiedTime)}</span>
+            <span className="shrink-0">{formatBytes(file.size)}</span>
+            <span aria-hidden="true">•</span>
+            <span className="shrink-0">{formatDate(file.modifiedTime)}</span>
+            </div>
             {inLibrary && (
-              <span className="text-blue-500 font-medium ml-1 flex items-center gap-1 shrink-0">
+              <span className="text-primary font-medium flex items-center gap-1 shrink-0">
                 <Check className="w-3 h-3" aria-hidden="true" />
                 In library
               </span>
@@ -92,17 +95,16 @@ export const DriveBookListItem: React.FC<DriveShelfItemProps> = React.memo(({
           </div>
         </div>
 
-        {/* Actions — the button stops propagation itself, so the row's own
-            click handler doesn't also fire the preview sheet. */}
-        <div className="flex-none">
+        {/* Actions — lifted above the title button's stretched hit area. */}
+        <div className="relative z-10 flex-none">
           <Button
             size="sm"
             variant={importing ? 'ghost' : 'secondary'}
-            onClick={(e) => { e.stopPropagation(); onImport(file); }}
+            onClick={() => onImport(file)}
             disabled={disabled}
             data-testid={`drive-import-${file.id}`}
-            aria-label={`Import ${title}`}
-            className={cn('shrink-0', 'touch-manipulation')}
+            aria-label={`${importing ? 'Importing' : 'Import'} ${title}`}
+            className="shrink-0 touch-manipulation pointer-coarse:h-11 pointer-coarse:min-w-11"
           >
             {importing ? (
               <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />

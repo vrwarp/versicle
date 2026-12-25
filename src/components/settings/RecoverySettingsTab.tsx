@@ -1,59 +1,67 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { FileSearch } from 'lucide-react';
 import { CheckpointService } from '@domains/sync/checkpoints/CheckpointService';
 import { CheckpointInspector, type DiffResult } from '@domains/sync/checkpoints/CheckpointInspector';
 import { stopSyncConnections } from '@app/sync/createSync';
 import { restoreWillUseNewCloudLibrary, runWithRestoreFork } from '@app/sync/restoreFork';
-import { CheckpointDiffView } from './CheckpointDiffView';
+import { CheckpointDiffView, type RecoveryStatus } from './CheckpointDiffView';
 import { backupService } from '@lib/BackupService';
 import type { SyncCheckpointSummary } from '~types/sync';
 import { DataRecoveryView } from './DataRecoveryView';
 import { Modal, ModalContent, ModalHeader, ModalTitle } from '../ui/Modal';
-import { formatDateTime } from '@kernel/locale/format';
+import { formatBytes, formatDateTime } from '@kernel/locale/format';
 import { cn } from '@lib/utils';
 
-/** What the last action is doing or how it ended. */
-interface RecoveryStatus {
-    text: string;
-    kind: 'busy' | 'done' | 'failed';
-}
-
-const StatusLine: React.FC<{ status: RecoveryStatus }> = ({ status }) => (
-    <div
-        role={status.kind === 'failed' ? 'alert' : 'status'}
-        className={cn(
-            'mb-4 p-2 text-sm rounded',
-            status.kind === 'failed' ? 'bg-destructive/10 text-destructive' : 'bg-muted',
-            status.kind === 'busy' && 'animate-pulse',
-        )}
-    >
-        {status.text}
-    </div>
-);
+/** Readable names for the automatic triggers; other values show as stored. */
+const TRIGGER_LABELS: Record<string, string> = {
+    'pre-sync': 'before sync',
+    'pre-migration': 'before workspace switch',
+};
+const triggerLabel = (trigger: string) =>
+    trigger.startsWith('pre-crdt-migration') ? 'before upgrade' : TRIGGER_LABELS[trigger] ?? trigger;
 
 export interface RecoverySettingsTabProps {
     checkpoints: SyncCheckpointSummary[];
     recoveryStatus: string | null;
-    onCreateCheckpoint?: () => void;
+    onCreateCheckpoint?: () => void | Promise<void>;
+    /** The checkpoint list is still being read, or could not be read. */
+    listState?: 'loading' | 'ready' | 'error';
 }
 
 export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
     checkpoints,
     recoveryStatus: initialStatus,
-    onCreateCheckpoint
+    onCreateCheckpoint,
+    listState = 'ready'
 }) => {
+    const [isCreating, setIsCreating] = useState(false);
+    // The inspector replaces the list, so remember which Inspect button to
+    // hand focus back to when it closes.
+    const [returnFocusId, setReturnFocusId] = useState<number | null>(null);
+    const returnFocusRef = useRef<HTMLButtonElement>(null);
     const [inspectingCheckpoint, setInspectingCheckpoint] = useState<SyncCheckpointSummary | null>(null);
     const [diffData, setDiffData] = useState<Record<string, DiffResult> | null>(null);
     const [isRestoring, setIsRestoring] = useState(false);
-    const [status, setStatus] = useState<RecoveryStatus | null>(
-        initialStatus ? { text: initialStatus, kind: 'busy' } : null,
-    );
+    const [status, setStatus] = useState<RecoveryStatus | null>(initialStatus ? { text: initialStatus } : null);
     const [isRawRecoveryOpen, setIsRawRecoveryOpen] = useState(false);
     const [usesNewCloudLibrary, setUsesNewCloudLibrary] = useState(false);
 
+    useEffect(() => {
+        if (!inspectingCheckpoint && returnFocusId !== null) returnFocusRef.current?.focus();
+    }, [inspectingCheckpoint, returnFocusId]);
+
+    const handleCreate = async () => {
+        setIsCreating(true);
+        try {
+            await onCreateCheckpoint?.();
+        } finally {
+            setIsCreating(false);
+        }
+    };
+
     const handleInspect = async (checkpoint: SyncCheckpointSummary) => {
-        setStatus({ text: 'Analyzing checkpoint...', kind: 'busy' });
+        setStatus({ text: 'Analyzing checkpoint...' });
         try {
             // The list carries no document copies: read the one being inspected.
             const stored = await CheckpointService.getCheckpoint(checkpoint.id);
@@ -61,13 +69,14 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
             const diff = CheckpointInspector.diffCheckpoint(stored.blob);
             setDiffData(diff);
             setInspectingCheckpoint(checkpoint);
+            setReturnFocusId(checkpoint.id);
             // Worded into the confirmation; a failure to read sync state only
             // costs the extra sentence (the restore itself re-checks).
             restoreWillUseNewCloudLibrary().then(setUsesNewCloudLibrary, () => setUsesNewCloudLibrary(false));
             setStatus(null);
         } catch (error) {
             console.error(error);
-            setStatus({ text: 'Failed to inspect checkpoint.', kind: 'failed' });
+            setStatus({ text: 'Failed to inspect checkpoint. It may be damaged; try another one.', failed: true });
         }
     };
 
@@ -75,7 +84,7 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
         if (!inspectingCheckpoint) return;
 
         setIsRestoring(true);
-        setStatus({ text: 'Restoring...', kind: 'busy' });
+        setStatus({ text: 'Restoring...' });
         try {
             // pauseSync: injected handle that severs live cloud sync before the wipe.
             // With sync on, the restored library goes into a new cloud
@@ -86,13 +95,13 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
                     pauseSync: stopSyncConnections,
                 }),
             );
-            setStatus({ text: 'Restore complete. Reloading...', kind: 'busy' });
+            setStatus({ text: 'Restore complete. Reloading...' });
             setTimeout(() => {
                 window.location.reload();
             }, 1000);
         } catch (error) {
             console.error(error);
-            setStatus({ text: 'Restore failed.', kind: 'failed' });
+            setStatus({ text: 'Restore failed. Try again, or choose another checkpoint.', failed: true });
             setIsRestoring(false);
         }
     };
@@ -104,13 +113,13 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
     };
 
     const handleBackup = async () => {
-        setStatus({ text: 'Creating backup...', kind: 'busy' });
         try {
+            setStatus({ text: 'Creating backup...' });
             await backupService.createLightBackup();
-            setStatus({ text: 'Backup created.', kind: 'done' });
+            setStatus({ text: 'Backup created.' });
         } catch (error) {
             console.error('Backup failed:', error);
-            setStatus({ text: 'Backup failed.', kind: 'failed' });
+            setStatus({ text: 'Backup failed. Try again before restoring.', failed: true });
         }
     };
 
@@ -123,7 +132,7 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
                 onBackup={handleBackup}
                 isRestoring={isRestoring}
                 usesNewCloudLibrary={usesNewCloudLibrary}
-                status={status && <StatusLine status={status} />}
+                status={status}
             />
         );
     }
@@ -134,34 +143,53 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
                 <div className="flex items-center justify-between mb-4">
                     <h3 className="text-lg font-medium">Disaster Recovery</h3>
                     {onCreateCheckpoint && (
-                        <Button size="sm" onClick={onCreateCheckpoint}>
-                            Create Snapshot
+                        <Button size="sm" onClick={handleCreate} disabled={isCreating}>
+                            {isCreating ? 'Creating…' : 'Create Snapshot'}
                         </Button>
                     )}
                 </div>
                 <p className="text-sm text-muted-foreground mb-4">
                     Restore your library state from local checkpoints. Checkpoints are created automatically before sync.
                 </p>
-                {status && <StatusLine status={status} />}
+                {status && (
+                    <div
+                        role={status.failed ? 'alert' : 'status'}
+                        className={cn('mb-4 p-2 text-sm rounded', status.failed ? 'bg-destructive/10 text-destructive' : 'bg-muted')}
+                    >
+                        {status.text}
+                    </div>
+                )}
                 <div className="space-y-2">
-                    {checkpoints.length === 0 ? (
+                    {listState === 'loading' ? (
+                        <p role="status" className="text-sm text-muted-foreground">Loading checkpoints…</p>
+                    ) : listState === 'error' ? (
+                        <p role="alert" className="text-sm text-destructive">
+                            Could not load checkpoints. Reopen this tab to try again.
+                        </p>
+                    ) : checkpoints.length === 0 ? (
                         <p className="text-sm text-muted-foreground">No checkpoints available.</p>
                     ) : (
                         checkpoints.map((cp) => (
                             <div key={cp.id} className="flex items-center justify-between p-3 border rounded-md">
                                 <div className="flex flex-col">
-                                    <span className="font-medium text-sm">
+                                    <span id={`checkpoint-${cp.id}`} className="font-medium text-sm">
                                         {formatDateTime(cp.timestamp)}
                                     </span>
                                     <div className="flex gap-2 text-xs text-muted-foreground mt-1">
-                                        <span className="capitalize bg-secondary px-1.5 py-0.5 rounded text-secondary-foreground">
-                                            {cp.trigger}
+                                        <span className="first-letter:uppercase inline-block bg-secondary px-1.5 py-0.5 rounded text-secondary-foreground">
+                                            {triggerLabel(cp.trigger)}
                                         </span>
-                                        <span className="py-0.5">{cp.size} KB</span>
+                                        <span className="py-0.5">{formatBytes(cp.size * 1024)}</span>
                                     </div>
                                 </div>
                                 <div className="flex gap-2">
-                                    <Button size="sm" variant="outline" onClick={() => handleInspect(cp)}>
+                                    <Button
+                                        ref={cp.id === returnFocusId ? returnFocusRef : undefined}
+                                        size="sm"
+                                        variant="outline"
+                                        aria-describedby={`checkpoint-${cp.id}`}
+                                        onClick={() => handleInspect(cp)}
+                                    >
                                         <FileSearch className="h-4 w-4 mr-2" />
                                         Inspect
                                     </Button>
@@ -192,7 +220,7 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
                         <ModalTitle>Raw Data Recovery</ModalTitle>
                     </ModalHeader>
                     <div className="flex-1 overflow-hidden pt-4">
-                        <DataRecoveryView />
+                        <DataRecoveryView hideTitle />
                     </div>
                 </ModalContent>
             </Modal>

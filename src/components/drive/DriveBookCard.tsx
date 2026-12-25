@@ -44,23 +44,11 @@ export const DriveBookCard: React.FC<DriveShelfItemProps> = React.memo(({
   });
   const title = preview.title || file.name;
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      if (e.target !== e.currentTarget) return;
-      e.preventDefault();
-      onOpenPreview(file);
-    }
-  };
-
   return (
     <div
       ref={ref}
-      onClick={() => onOpenPreview(file)}
-      onKeyDown={handleKeyDown}
-      role="button"
-      tabIndex={0}
       data-testid={`drive-card-${file.id}`}
-      className="group flex flex-col bg-card text-card-foreground rounded-lg shadow-sm hover:shadow-md transition-shadow overflow-hidden border border-border h-full cursor-pointer relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring w-full max-w-[240px]"
+      className="group flex flex-col bg-card text-card-foreground rounded-lg shadow-sm hover:shadow-md transition-shadow overflow-hidden border border-border h-full relative w-full max-w-[240px]"
     >
       <div className="relative">
         <div
@@ -72,7 +60,7 @@ export const DriveBookCard: React.FC<DriveShelfItemProps> = React.memo(({
           {preview.coverUrl ? (
             <img
               src={preview.coverUrl}
-              alt={`Cover of ${title}`}
+              alt=""
               className="w-full h-full object-cover transition-transform group-hover:scale-105"
             />
           ) : (
@@ -94,17 +82,17 @@ export const DriveBookCard: React.FC<DriveShelfItemProps> = React.memo(({
             "absolute top-2 right-2 z-20 transition-opacity",
             importing
               ? "opacity-100"
-              : "opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100"
+              : "opacity-100 md:pointer-fine:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100"
           )}
         >
           <Button
             variant="secondary"
             size="icon"
-            className="h-8 w-8 rounded-full shadow-md bg-background/80 backdrop-blur-sm"
-            onClick={(e) => { e.stopPropagation(); onImport(file); }}
+            className="h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-full shadow-md bg-background/80 backdrop-blur-sm"
+            onClick={() => onImport(file)}
             disabled={disabled}
             data-testid={`drive-import-${file.id}`}
-            aria-label={`Import ${title}`}
+            aria-label={`${importing ? 'Importing' : 'Import'} ${title}`}
           >
             {importing ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -119,17 +107,28 @@ export const DriveBookCard: React.FC<DriveShelfItemProps> = React.memo(({
         {/* lang: book-sourced text carries the CONTENT language (i18n ADR §3) */}
         <h3
           lang={preview.language}
-          className="font-semibold text-foreground line-clamp-2 mb-1"
+          className="font-semibold text-foreground mb-1"
           title={title}
         >
-          {title}
+          {/* Stretched over the whole card, so any point on it opens the preview
+              while the import button stays a separate control above it. */}
+          <button
+            type="button"
+            onClick={() => onOpenPreview(file)}
+            aria-haspopup="dialog"
+            className="block w-full text-left focus-visible:outline-none after:absolute after:inset-0 after:z-10 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+          >
+            <span className="line-clamp-2 break-words">{title}</span>
+          </button>
         </h3>
         <p
           lang={preview.author ? preview.language : undefined}
           className={cn('text-sm text-muted-foreground line-clamp-1', !preview.author && 'italic')}
           title={preview.author}
         >
-          {preview.author || 'Unknown Author'}
+          {/* Only a loaded preview can say the author is unknown; until then the
+              line just holds its place. */}
+          {preview.author || (preview.status === 'ok' ? 'Unknown Author' : '\u00a0')}
         </p>
         <p className="text-xs text-muted-foreground mt-1">{formatBytes(file.size)}</p>
       </div>

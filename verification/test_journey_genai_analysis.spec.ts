@@ -128,8 +128,8 @@ test('AI settings survive a reload and the key stays masked', async ({ page }) =
   await page.getByRole('switch', { name: 'Content Type Detection & Filtering' }).click();
   await page.getByRole('checkbox', { name: 'reference' }).click();
   await page.getByRole('switch', { name: 'Table Teleprompter' }).click();
-  await page.getByLabel('Background Throttle (%)').fill('75');
-  await page.getByLabel('Foreground RPD Headroom').fill('20');
+  await page.getByLabel('Background Indexing Speed (%)').fill('75');
+  await page.getByLabel('Daily Requests Kept for Search').fill('20');
 
   await waitForPersistedWrites(page);
   await page.reload();
@@ -149,8 +149,8 @@ test('AI settings survive a reload and the key stays masked', async ({ page }) =
   await expect(page.getByRole('switch', { name: 'Content Type Detection & Filtering' })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'reference' })).not.toBeChecked();
   await expect(page.getByRole('switch', { name: 'Table Teleprompter' })).toBeChecked();
-  await expect(page.getByLabel('Background Throttle (%)')).toHaveValue('75');
-  await expect(page.getByLabel('Foreground RPD Headroom')).toHaveValue('20');
+  await expect(page.getByLabel('Background Indexing Speed (%)')).toHaveValue('75');
+  await expect(page.getByLabel('Daily Requests Kept for Search')).toHaveValue('20');
 });
 
 test('quota fields save whole numbers only, never a blank or a negative', async ({ page }) => {
@@ -169,13 +169,13 @@ test('quota fields save whole numbers only, never a blank or a negative', async 
   for (const unusable of ['', '-5', '2.5']) {
     await rpm.fill(unusable);
     await expect(rpm).toHaveAttribute('aria-invalid', 'true');
-    await expect(dialog.getByRole('alert')).toContainText('Enter a whole number');
+    await expect(rpm).toHaveAccessibleDescription(/Enter a whole number/);
     await expect(save).toBeDisabled();
   }
   await captureScreenshot(page, 'genai_analysis_invalid_limit');
 
   await rpm.fill('7');
-  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await expect(rpm).toHaveAttribute('aria-invalid', 'false');
   await save.click();
   await expect(dialog).toHaveCount(0);
   await expect(row.getByRole('cell').nth(1)).toHaveText('0/7');
@@ -187,26 +187,25 @@ test('quota fields save whole numbers only, never a blank or a negative', async 
   await expect(maxLogs).toHaveValue('250');
   await maxLogs.fill('-5');
   await maxLogs.blur();
-  await expect(maxLogs).toHaveValue('250');
+  await expect(maxLogs).toHaveValue('1');
 
   // A negative reserve would let embedding run past the daily limit.
-  const headroom = page.getByLabel('Foreground RPD Headroom');
+  const headroom = page.getByLabel('Daily Requests Kept for Search');
   await headroom.fill('-5');
-  await expect(headroom).toHaveAttribute('aria-invalid', 'true');
   await headroom.blur();
   await expect(headroom).toHaveValue('0');
 
   await waitForPersistedWrites(page);
   await page.reload();
   await expect(row.getByRole('cell').nth(1)).toHaveText('0/7');
-  await expect(maxLogs).toHaveValue('250');
+  await expect(maxLogs).toHaveValue('1');
   await expect(headroom).toHaveValue('0');
 
   // Reset puts the pool back without touching the other settings.
   await row.getByText('Default / General').click();
   await dialog.getByRole('button', { name: 'Reset to Default' }).click();
   await expect(row.getByRole('cell').nth(1)).toHaveText('0/100');
-  await expect(maxLogs).toHaveValue('250');
+  await expect(maxLogs).toHaveValue('1');
 });
 
 test("a real request fills the meters and the log, and today's spend survives a restart", async ({ page }) => {
@@ -237,7 +236,7 @@ test("a real request fills the meters and the log, and today's spend survives a 
   await page.goto('/settings/genai');
   const total = sent.generate + sent.embed;
   await expect(spend).toHaveText(`${total} requests (all devices, all pools)`);
-  const model = page.getByRole('row', { name: 'Edit limits for Gemini 3.8 Flash', exact: true });
+  const model = page.getByRole('row', { name: / Edit limits for Gemini 3\.8 Flash$/ });
   await expect(model.getByRole('cell').nth(3)).toHaveText(`${sent.generate}/20`);
 
   // The log came back too: exported in full, without the key.
@@ -251,7 +250,7 @@ test("a real request fills the meters and the log, and today's spend survives a 
     };
   });
   await page.getByRole('button', { name: 'Download GenAI debug logs' }).click();
-  await expect(page.getByText('Failed to export logs.')).toBeVisible();
+  await expect(page.getByText('The AI debug logs were not exported. Try again.')).toBeVisible();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download GenAI debug logs' }).click();
   const file = await download;
@@ -263,6 +262,7 @@ test("a real request fills the meters and the log, and today's spend survives a 
   expect(log).not.toContain(API_KEY);
 
   await page.getByRole('button', { name: 'Clear GenAI debug logs' }).click();
+  await acceptConfirm(page);
   await expect(page.getByText('No logs available.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Download GenAI debug logs' })).toBeDisabled();
   await waitForPersistedWrites(page);
@@ -407,7 +407,7 @@ test('the analysis report lists this book only, jumps to its findings and emptie
   });
   await cfiField.fill(cfi);
   await copyCfi.click();
-  await expect(page.getByText('Failed to copy')).toBeVisible();
+  await expect(page.getByText('Could not copy. Select the text and copy it by hand.')).toBeVisible();
 
   // Leave the chapter, then come back through the report.
   await page.evaluate((href) => window.__versicleTest!.reader.display(href!), cover);
@@ -415,7 +415,7 @@ test('the analysis report lists this book only, jumps to its findings and emptie
   expect(cover).not.toBe(chapter);
   await page.getByRole('button', { name: 'View Content Analysis Report' }).click();
   const report = page.getByRole('dialog', { name: 'Content Analysis Report' });
-  await expect(report.getByText('Found 1 items in 1 sections.')).toBeVisible();
+  await expect(report.getByText('Found 1 item in 1 section.')).toBeVisible();
   await expect(report).not.toContainText('other-chapter.xhtml');
   await report.getByRole('button', { name: 'reference', exact: true }).click();
   await report.getByRole('button', { name: /^Section / }).click();
@@ -435,7 +435,7 @@ test('the analysis report lists this book only, jumps to its findings and emptie
   await page.goto(bookUrl);
   await waitForReaderReady(page);
   await page.getByRole('button', { name: 'View Content Analysis Report' }).click();
-  await expect(report.getByText('No content detected matching current filter.')).toBeVisible();
+  await expect(report.getByText('No reference sections were detected in this book.')).toBeVisible();
 
   // Closing the panel turns the debug mode off for good.
   await page.keyboard.press('Escape');

@@ -43,6 +43,13 @@ describe('Toast (presentational item, Phase 8 §D)', () => {
         expect(onClose).toHaveBeenCalledTimes(1);
     });
 
+    describe('regression: long messages lost their ending', () => {
+        it('does not clamp the message', () => {
+            render(<Toast message="A long error" type="error" onClose={() => {}} />);
+            expect(screen.getByText('A long error').className).not.toMatch(/line-clamp/);
+        });
+    });
+
     describe('regression: re-render with a new onClose restarted the dismiss timer', () => {
         it('keeps the original deadline and calls the latest onClose', () => {
             const first = vi.fn();

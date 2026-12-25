@@ -4,7 +4,7 @@ import { FileUploader } from './FileUploader';
 import { useLibraryStore } from '@store/useLibraryStore';
 import { useToastStore } from '@store/useToastStore';
 import { validateZipSignature } from '@lib/ingestion';
-import { DuplicateBookError } from '~types/errors';
+import { AppError, DuplicateBookError } from '~types/errors';
 import { MemoryRouter } from 'react-router-dom';
 
 // Mock dependencies
@@ -142,7 +142,7 @@ describe('FileUploader', () => {
 
     await waitFor(() => {
       expect(mockAddBook).not.toHaveBeenCalled();
-      expect(mockShowToast).toHaveBeenCalledWith('Unsupported file type: test.pdf', 'error');
+      expect(mockShowToast).toHaveBeenCalledWith('Can\'t import "test.pdf". Only EPUB and ZIP files are supported.', 'error');
     });
   });
 
@@ -160,7 +160,7 @@ describe('FileUploader', () => {
     await waitFor(() => {
       expect(validateZipSignature).toHaveBeenCalledWith(file);
       expect(mockAddBook).not.toHaveBeenCalled();
-      expect(mockShowToast).toHaveBeenCalledWith('Invalid EPUB file (header mismatch): test.epub', 'error');
+      expect(mockShowToast).toHaveBeenCalledWith('"test.epub" isn\'t a valid EPUB. It may be damaged or not fully downloaded.', 'error');
     });
   });
 
@@ -178,7 +178,7 @@ describe('FileUploader', () => {
     await waitFor(() => {
       expect(validateZipSignature).toHaveBeenCalledWith(file);
       expect(mockAddBook).not.toHaveBeenCalled();
-      expect(mockShowToast).toHaveBeenCalledWith('Invalid ZIP file (header mismatch): test.zip', 'error');
+      expect(mockShowToast).toHaveBeenCalledWith('"test.zip" isn\'t a valid ZIP. It may be damaged or not fully downloaded.', 'error');
     });
   });
 
@@ -217,7 +217,7 @@ describe('FileUploader', () => {
       'Replaced "test"',
       "success",
       5000,
-      { label: 'common.open', onAction: expect.any(Function) },
+      { label: 'common.open', onAction: expect.any(Function), opensBookId: expect.any(String) },
     );
   });
 
@@ -233,15 +233,19 @@ describe('FileUploader', () => {
       await waitFor(() => expect(mockAddBooks).toHaveBeenCalledWith(files));
     });
 
-    it('says that a single import failed', async () => {
-      mockAddBook.mockRejectedValueOnce(new Error('damaged'));
-      const { container } = render(<FileUploader />, { wrapper: MemoryRouter });
-      const file = new File(['dummy'], 'damaged.epub', { type: 'application/epub+zip' });
+    it('shows why a single import failed', async () => {
+      mockAddBook.mockRejectedValueOnce(new AppError('raw parser text', { code: 'INGEST_PROTECTED_FILE' }));
+      render(<FileUploader />, { wrapper: MemoryRouter });
 
-      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+      fireEvent.change(screen.getByTestId('file-upload-input'), {
+        target: { files: [new File(['x'], 'locked.epub')] },
+      });
 
       await waitFor(() => {
-        expect(mockShowToast).toHaveBeenCalledWith(expect.stringMatching(/^Import failed: /), 'error');
+        expect(mockShowToast).toHaveBeenCalledWith(
+          'Import failed: This book is copy-protected and cannot be opened here.',
+          'error',
+        );
       });
     });
   });
@@ -274,7 +278,7 @@ describe('FileUploader', () => {
           'Imported "The Pilgrim’s Progress"',
           'success',
           5000,
-          { label: 'common.open', onAction: expect.any(Function) },
+          { label: 'common.open', onAction: expect.any(Function), opensBookId: expect.any(String) },
         );
       });
     });

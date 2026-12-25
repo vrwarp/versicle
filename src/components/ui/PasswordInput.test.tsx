@@ -34,4 +34,14 @@ describe('PasswordInput', () => {
     render(<PasswordInput ref={ref} />);
     expect(ref.current).toBeInstanceOf(HTMLInputElement);
   });
+
+  describe('regression: a revealed secret was auto-capitalised and spell-checked', () => {
+    it('turns off text correction', () => {
+      render(<PasswordInput placeholder="Key" />);
+      const input = screen.getByPlaceholderText('Key');
+      expect(input).toHaveAttribute('autocapitalize', 'none');
+      expect(input).toHaveAttribute('autocorrect', 'off');
+      expect(input).toHaveAttribute('spellcheck', 'false');
+    });
+  });
 });

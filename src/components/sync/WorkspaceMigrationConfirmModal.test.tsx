@@ -78,4 +78,28 @@ describe('WorkspaceMigrationConfirmModal', () => {
       await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
     });
   });
+
+  describe('regression: the question opens with the keyboard on it', () => {
+    it('focuses the dialog itself, not one of the two answers', () => {
+      render(
+        <WorkspaceMigrationConfirmModal targetWorkspaceId="ws" backupCheckpointId={7} onResolved={vi.fn()} />,
+      );
+      expect(screen.getByRole('dialog')).toHaveFocus();
+    });
+  });
+
+  describe('regression: Tab stays in the question', () => {
+    it('wraps between the two answers instead of reaching the page behind', () => {
+      render(
+        <WorkspaceMigrationConfirmModal targetWorkspaceId="ws" backupCheckpointId={7} onResolved={vi.fn()} />,
+      );
+      const finalize = screen.getByRole('button', { name: 'Yes, Finalize' });
+      const rollBack = screen.getByRole('button', { name: 'Roll Back' });
+
+      fireEvent.keyDown(finalize, { key: 'Tab', shiftKey: true });
+      expect(rollBack).toHaveFocus();
+      fireEvent.keyDown(rollBack, { key: 'Tab' });
+      expect(finalize).toHaveFocus();
+    });
+  });
 });

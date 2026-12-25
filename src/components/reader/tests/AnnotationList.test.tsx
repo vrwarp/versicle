@@ -2,7 +2,11 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AnnotationList } from '../AnnotationList';
 import { ConfirmHost } from '@components/ui/ConfirmDialog';
 import { useAnnotationStore } from '@store/useAnnotationStore';
+import type { UserAnnotation } from '~types/user-data';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+// Other tests here replace the store actions with spies.
+const realActions = useAnnotationStore.getState();
 
 const trashRender = vi.hoisted(() => vi.fn());
 
@@ -85,7 +89,7 @@ describe('AnnotationList', () => {
     render(<AnnotationList onNavigate={vi.fn()} />);
 
     // Click edit button to show input
-    fireEvent.click(screen.getByTitle('Edit Note'));
+    fireEvent.click(screen.getByTitle('Add note'));
 
     // Find input and type
     const input = screen.getByRole('textbox');
@@ -97,49 +101,90 @@ describe('AnnotationList', () => {
     expect(updateAnnotationMock).toHaveBeenCalledWith('1', { note: 'New Note' });
   });
 
-  describe('regression: the inline note editor', () => {
-    const open = (note: string) => {
-      useAnnotationStore.setState({
-        annotations: {
-          a1: { id: 'a1', bookId: 'b1', cfiRange: 'cfi1', text: 'Words', type: 'note', color: 'yellow', note, created: 1 },
-        },
-        update: (id, updates) =>
-          useAnnotationStore.setState((state) => ({
-            annotations: { ...state.annotations, [id]: { ...state.annotations[id], ...updates } },
-          })),
-      });
-      render(<AnnotationList onNavigate={vi.fn()} />);
-      fireEvent.click(screen.getByTestId('annotation-edit-button'));
-      return screen.getByTestId<HTMLTextAreaElement>('annotation-note-input');
-    };
-    const stored = () => useAnnotationStore.getState().annotations.a1.note;
+  const seed = (...list: Partial<UserAnnotation>[]) =>
+    useAnnotationStore.setState({
+      annotations: Object.fromEntries(
+        list.map((a, i) => {
+          const id = a.id ?? `a${i + 1}`;
+          return [id, { id, bookId: 'b1', cfiRange: `cfi${i + 1}`, text: `Passage ${i + 1}`, type: 'highlight', color: 'yellow', created: i, ...a } as UserAnnotation];
+        }),
+      ),
+      update: realActions.update,
+      remove: realActions.remove,
+    });
+  const noteOf = (id: string) => useAnnotationStore.getState().annotations[id]?.note;
 
-    it('keeps the line breaks of a note written in the reader', () => {
-      const field = open('one\ntwo');
-      expect(field.value).toBe('one\ntwo');
-      fireEvent.change(field, { target: { value: `${field.value}!` } });
-      fireEvent.keyDown(field, { key: 'Enter' });
-      expect(stored()).toBe('one\ntwo!');
+  describe('regression: editing a note from the list', () => {
+    it('keeps the line breaks of a multi-line note', () => {
+      seed({ note: 'line one\nline two' });
+      render(<AnnotationList onNavigate={vi.fn()} />);
+      fireEvent.click(screen.getByTitle('Edit note'));
+      expect(screen.getByRole('textbox', { name: 'Annotation note' })).toHaveValue('line one\nline two');
+      fireEvent.click(screen.getByText('Save'));
+      expect(noteOf('a1')).toBe('line one\nline two');
     });
 
-    it('starts a new line on Shift+Enter and ignores the Enter of an input method', () => {
-      const field = open('one');
-      fireEvent.keyDown(field, { key: 'Enter', shiftKey: true });
-      fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
-      expect(screen.getByTestId('annotation-note-input')).toBeInTheDocument();
+    it('does not save while Enter is only picking an input-method candidate', () => {
+      seed({});
+      render(<AnnotationList onNavigate={vi.fn()} />);
+      fireEvent.click(screen.getByTitle('Add note'));
+      const input = screen.getByRole('textbox');
+      fireEvent.change(input, { target: { value: 'ni hao' } });
+      fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+      expect(screen.getByRole('textbox')).toBeInTheDocument();
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+      expect(noteOf('a1')).toBe('ni hao');
+    });
+
+    it('keeps the passage in view and returns focus to the note button', () => {
+      seed({});
+      render(<AnnotationList onNavigate={vi.fn()} />);
+      fireEvent.click(screen.getByTitle('Add note'));
+      expect(screen.getByText('Passage 1')).toBeInTheDocument();
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
+      expect(screen.getByTestId('annotation-edit-button')).toHaveFocus();
+    });
+
+    it('saves a half-written note when another annotation is opened', () => {
+      seed({}, {});
+      const onNavigate = vi.fn();
+      render(<AnnotationList onNavigate={onNavigate} />);
+      fireEvent.click(screen.getAllByTitle('Add note')[0]);
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'half-written' } });
+      fireEvent.click(screen.getByText('Passage 2'));
+      expect(onNavigate).toHaveBeenCalledWith('cfi2');
+      expect(noteOf('a1')).toBe('half-written');
     });
 
     it('removes the note instead of storing only spaces', () => {
-      const field = open('one');
-      fireEvent.change(field, { target: { value: '   ' } });
+      seed({ note: 'one' });
+      render(<AnnotationList onNavigate={vi.fn()} />);
+      fireEvent.click(screen.getByTitle('Edit note'));
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: '   ' } });
       fireEvent.click(screen.getByTestId('annotation-save-button'));
-      expect(stored()).toBe('');
+      expect(noteOf('a1')).toBe('');
       expect(screen.queryByTestId('annotation-note-text')).not.toBeInTheDocument();
     });
+  });
 
-    it('gives focus back to the Edit button when it closes', () => {
-      fireEvent.keyDown(open('one'), { key: 'Escape' });
-      expect(screen.getByTestId('annotation-edit-button')).toHaveFocus();
+  describe('regression: deleting from the list', () => {
+    it('names the passage and its note, then moves focus to the next row', async () => {
+      seed({ note: 'mine' }, {});
+      render(<><ConfirmHost /><AnnotationList onNavigate={vi.fn()} /></>);
+      fireEvent.click(screen.getByRole('button', { name: 'Delete annotation: Passage 1' }));
+      expect(await screen.findByText(/“Passage 1” will be removed.*along with its note/)).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Go to annotation: Passage 2' })).toHaveFocus());
+    });
+  });
+
+  describe('regression: audio bookmarks are told apart from highlights', () => {
+    it('labels the row', () => {
+      seed({ type: 'audio-bookmark', color: '#ff9800' });
+      render(<AnnotationList onNavigate={vi.fn()} />);
+      expect(screen.getByText(/Audio bookmark ·/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Go to audio bookmark: Passage 1' })).toBeInTheDocument();
     });
   });
 });
@@ -156,7 +201,7 @@ describe('regression: list rows re-render only when their annotation changes', (
   it('a note keystroke renders one row and a parent render renders none', () => {
     useAnnotationStore.setState({ annotations: seed(20) });
     const { rerender } = render(<AnnotationList onNavigate={() => {}} />);
-    fireEvent.click(screen.getAllByTitle('Edit Note')[3]);
+    fireEvent.click(screen.getAllByTitle('Add note')[3]);
 
     trashRender.mockClear();
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'x' } });

@@ -84,57 +84,7 @@ function formatEtaWithPool(ms: number | null, poolKey: string | null): string {
     return timeStr;
 }
 
-/** The whole number `text` spells out, or null when it is empty, malformed or out of range. */
-function parseWholeNumber(text: string, min: number, max = Number.MAX_SAFE_INTEGER): number | null {
-    if (!/^\d+$/.test(text)) return null;
-    const value = Number(text);
-    return value >= min && value <= max ? value : null;
-}
 
-interface NumberSettingProps {
-    id: string;
-    'aria-label'?: string;
-    className?: string;
-    value: number;
-    min: number;
-    max?: number;
-    onChange: (value: number) => void;
-}
-
-/**
- * A number setting that applies as soon as its text is a whole number in range,
- * and never before: a cleared, negative or oversized field stays a draft (marked
- * invalid) instead of being saved as some other number, and leaving the field
- * puts the saved value back.
- */
-const NumberSetting: React.FC<NumberSettingProps> = ({ value, min, max, onChange, ...input }) => {
-    const [draft, setDraft] = React.useState<string | null>(null);
-    return (
-        <Input
-            {...input}
-            type="number"
-            min={min}
-            max={max}
-            value={draft ?? value}
-            aria-invalid={draft !== null && parseWholeNumber(draft, min, max) === null}
-            onChange={(e) => {
-                setDraft(e.target.value);
-                const next = parseWholeNumber(e.target.value, min, max);
-                if (next !== null) onChange(next);
-            }}
-            onBlur={() => setDraft(null)}
-        />
-    );
-};
-
-/** The three limits of a pool, as the edit dialog's fields show them. */
-const LIMIT_FIELDS = [
-    { key: 'rpm', label: 'Requests / min' },
-    { key: 'tpm', label: 'Tokens / min' },
-    { key: 'rpd', label: 'Requests / day' },
-] as const;
-
-type LimitDrafts = Record<(typeof LIMIT_FIELDS)[number]['key'], string>;
 
 /**
  * How many log entries the 160px debug box actually renders (newest first).
@@ -143,6 +93,61 @@ type LimitDrafts = Record<(typeof LIMIT_FIELDS)[number]['key'], string>;
  * summarized by a line, and Download Logs still exports the whole buffer.
  */
 const MAX_RENDERED_LOGS = 50;
+
+/**
+ * At or above these figures a limit means "the provider does not meter this"
+ * (see the unmetered sentinels in useGenAIStore).
+ */
+const UNLIMITED_REQUESTS = 999_999;
+const UNLIMITED_TOKENS = 999_999_999;
+
+function formatLimit(limit: number, unlimitedFrom: number): string {
+    return limit >= unlimitedFrom ? 'No limit' : formatNumber(limit);
+}
+
+/** A typed limit as a whole number, or null when it is not one yet. */
+function parseWholeNumber(text: string): number | null {
+    return /^\d+$/.test(text.trim()) ? Number(text) : null;
+}
+
+/**
+ * Number box that keeps what is being typed. A value outside min..max (or an
+ * empty box) is not passed on while typing; leaving the box settles it on the
+ * nearest allowed value, or back on the current one when it was left empty.
+ */
+const NumberField: React.FC<
+    Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'min' | 'max'> & {
+        value: number;
+        min: number;
+        max?: number;
+        onValueChange: (value: number) => void;
+    }
+> = ({ value, min, max = Number.MAX_SAFE_INTEGER, onValueChange, ...props }) => {
+    const [draft, setDraft] = React.useState<string | null>(null);
+    return (
+        <Input
+            {...props}
+            type="number"
+            inputMode="numeric"
+            min={min}
+            max={max === Number.MAX_SAFE_INTEGER ? undefined : max}
+            value={draft ?? value}
+            onChange={(e) => {
+                setDraft(e.target.value);
+                const next = parseWholeNumber(e.target.value);
+                if (next !== null && next >= min && next <= max) onValueChange(next);
+            }}
+            onBlur={() => {
+                const typed = draft === null || draft.trim() === '' ? NaN : Math.round(Number(draft));
+                if (Number.isFinite(typed)) {
+                    const settled = Math.min(max, Math.max(min, typed));
+                    if (settled !== value) onValueChange(settled);
+                }
+                setDraft(null);
+            }}
+        />
+    );
+};
 
 export interface GenAISettingsTabProps {
     // Core settings
@@ -170,7 +175,7 @@ export interface GenAISettingsTabProps {
     logs: GenAILog[];
     maxLogs: number;
     onMaxLogsChange: (max: number) => void;
-    onDownloadLogs: () => void;
+    onDownloadLogs: () => void | Promise<void>;
     onClearLogs: () => void;
     // Quota & Usage
     quotaLimitsMap: Record<string, QuotaLimits>;
@@ -238,6 +243,16 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
 }) => {
     const contentTypes: ContentType[] = ['reference'];
 
+    const [isDownloadingLogs, setIsDownloadingLogs] = React.useState(false);
+    const handleDownloadLogs = async () => {
+        setIsDownloadingLogs(true);
+        try {
+            await onDownloadLogs();
+        } finally {
+            setIsDownloadingLogs(false);
+        }
+    };
+
     const [searchQuery, setSearchQuery] = React.useState('');
     const [, setTick] = React.useState(0);
     // What the pool table shows: the keys and usage of the last commit.
@@ -279,23 +294,15 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
 
     // Modal state for editing a specific rate limit pool
     const [editingPoolKey, setEditingPoolKey] = React.useState<string | null>(null);
-    // Text, not numbers: a field being cleared or retyped must not turn into a
-    // limit of 0, which blocks every request through the pool.
-    const [limitDrafts, setLimitDrafts] = React.useState<LimitDrafts>({ rpm: '', tpm: '', rpd: '' });
-    const editedLimits = {
-        rpm: parseWholeNumber(limitDrafts.rpm, 0),
-        tpm: parseWholeNumber(limitDrafts.tpm, 0),
-        rpd: parseWholeNumber(limitDrafts.rpd, 0),
-    };
-    const canSaveLimits = Object.values(editedLimits).every((limit) => limit !== null);
+    const [editRpm, setEditRpm] = React.useState('');
+    const [editTpm, setEditTpm] = React.useState('');
+    const [editRpd, setEditRpd] = React.useState('');
 
     const handleStartEdit = (poolKey: string, currentLimits: QuotaLimits) => {
         setEditingPoolKey(poolKey);
-        setLimitDrafts({
-            rpm: String(currentLimits.rpm),
-            tpm: String(currentLimits.tpm),
-            rpd: String(currentLimits.rpd),
-        });
+        setEditRpm(String(currentLimits.rpm));
+        setEditTpm(String(currentLimits.tpm));
+        setEditRpd(String(currentLimits.rpd));
     };
 
     const handleCancelEdit = () => {
@@ -308,8 +315,17 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
         setEditingPoolKey(null);
     };
 
-    const handleSaveEdit = () => {
-        const { rpm, tpm, rpd } = editedLimits;
+    // An emptied box must not silently save as 0, which would block the pool.
+    const parsedEdit = {
+        rpm: parseWholeNumber(editRpm),
+        tpm: parseWholeNumber(editTpm),
+        rpd: parseWholeNumber(editRpd),
+    };
+    const isEditValid = parsedEdit.rpm !== null && parsedEdit.tpm !== null && parsedEdit.rpd !== null;
+
+    const handleSaveEdit = (e: React.FormEvent) => {
+        e.preventDefault();
+        const { rpm, tpm, rpd } = parsedEdit;
         if (!editingPoolKey || rpm === null || tpm === null || rpd === null) return;
         onQuotaLimitsForPoolChange(editingPoolKey, { rpm, tpm, rpd });
         setEditingPoolKey(null);
@@ -330,8 +346,6 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
             try {
                 const snap = getQuotaSnapshot(poolKey);
                 if (snap) {
-                    // Every lane spends the pool's minute budget, embedding of
-                    // the book being read (`fgd`) included.
                     rpmUsage = snap.fg.rpm + snap.fgd.rpm + snap.bg.rpm;
                     tpmUsage = snap.fg.tpm + snap.fgd.tpm + snap.bg.tpm;
                     rpdUsage = snap.fg.rpd;
@@ -350,13 +364,18 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
     // Filter and sort pools based on search query and usage
     const filteredPools = Object.entries(RATE_POOL_LABELS)
         .filter(([key, label]) => {
-            const query = searchQuery.toLowerCase();
+            const query = searchQuery.trim().toLowerCase();
             return label.toLowerCase().includes(query) || key.toLowerCase().includes(query);
         })
         .map(([key, label]) => {
             const { limits, usage } = getPoolUsageAndLimits(key);
             const hasUsage = usage.rpm > 0 || usage.tpm > 0 || usage.rpd > 0;
-            return { key, label, limits, usage, hasUsage };
+            const reachedLimit =
+                usage.rpd > 0 && usage.rpd >= limits.rpd ? 'Daily limit reached'
+                : (usage.rpm > 0 && usage.rpm >= limits.rpm) || (usage.tpm > 0 && usage.tpm >= limits.tpm)
+                    ? 'Limit for this minute reached'
+                    : null;
+            return { key, label, limits, usage, hasUsage, reachedLimit };
         })
         .sort((a, b) => {
             if (a.hasUsage && !b.hasUsage) return -1;
@@ -403,15 +422,16 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                     Enable advanced features powered by Google Gemini (e.g., smart TOC, pronunciation guides).
                 </p>
                 <div className="space-y-4">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-4">
                         <div className="space-y-0.5">
                             <label htmlFor="genai-toggle" className="text-sm font-medium">Enable AI Features</label>
-                            <p className="text-xs text-muted-foreground">
+                            <p id="genai-toggle-hint" className="text-xs text-muted-foreground">
                                 Allows the app to send content to the AI provider.
                             </p>
                         </div>
                         <Switch
                             id="genai-toggle"
+                            aria-describedby="genai-toggle-hint"
                             checked={isEnabled}
                             onCheckedChange={onEnabledChange}
                         />
@@ -419,28 +439,65 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
 
                     {isEnabled && (
                         <>
+                            {pauseAllGenAI && (
+                                <div role="status" className="flex items-center justify-between gap-4 rounded-md border bg-muted p-3 text-sm">
+                                    <span>AI requests are paused, so AI features will not run.</span>
+                                    <Button
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => {
+                                            onPauseAllGenAIChange(false);
+                                            // This notice, and its button, go away: keep the keyboard nearby.
+                                            document.getElementById('genai-toggle')?.focus();
+                                        }}
+                                    >
+                                        Resume
+                                    </Button>
+                                </div>
+                            )}
                             <div className="space-y-2">
                                 <Label htmlFor="genai-api-key">Gemini API Key</Label>
                                 <PasswordInput
                                     id="genai-api-key"
                                     value={apiKey}
-                                    onChange={(e) => onApiKeyChange(e.target.value)}
+                                    // A key never contains spaces; a copied one often ends with one.
+                                    onChange={(e) => onApiKeyChange(e.target.value.trim())}
+                                    autoComplete="off"
+                                    autoCapitalize="none"
+                                    autoCorrect="off"
+                                    spellCheck={false}
+                                    aria-describedby="genai-api-key-hint"
                                     placeholder="Enter your Google Gemini API Key"
                                 />
-                                <p className="text-xs text-muted-foreground">
+                                <p id="genai-api-key-hint" className="text-xs text-muted-foreground">
+                                    {!apiKey && (
+                                        <>
+                                            AI features need a key.{' '}
+                                            <a
+                                                href="https://aistudio.google.com/apikey"
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="text-primary underline underline-offset-4"
+                                            >
+                                                Get one from Google AI Studio
+                                            </a>
+                                            .{' '}
+                                        </>
+                                    )}
                                     Your key is stored locally on this device.
                                 </p>
                             </div>
 
-                            <div className="flex items-center justify-between border-b pb-4">
+                            <div className="flex items-center justify-between gap-4 border-b pb-4">
                                 <div className="space-y-0.5">
                                     <label htmlFor="genai-rotation" className="text-sm font-medium">Free Tier Rotation</label>
-                                    <p className="text-xs text-muted-foreground max-w-sm">
+                                    <p id="genai-rotation-hint" className="text-xs text-muted-foreground max-w-sm">
                                         Pools the free daily allowance of seven models — about 1,100 requests/day — by falling through to the next model as each one runs out. Starts with the newest premium models, then the high-volume lite ones.
                                     </p>
                                 </div>
                                 <Switch
                                     id="genai-rotation"
+                                    aria-describedby="genai-rotation-hint"
                                     checked={isModelRotationEnabled}
                                     onCheckedChange={onModelRotationChange}
                                 />
@@ -468,15 +525,16 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                             <div className="pt-4 border-t space-y-4">
                                 <h4 className="text-sm font-medium">Advanced Features</h4>
                                 <div className="space-y-4">
-                                    <div className="flex items-center justify-between">
+                                    <div className="flex items-center justify-between gap-4">
                                         <div className="space-y-0.5">
                                             <label htmlFor="genai-content-detection" className="text-sm font-medium">Content Type Detection & Filtering</label>
-                                            <p className="text-xs text-muted-foreground">
+                                            <p id="genai-content-detection-hint" className="text-xs text-muted-foreground">
                                                 Automatically detects and skips non-narrative content.
                                             </p>
                                         </div>
                                         <Switch
                                             id="genai-content-detection"
+                                            aria-describedby="genai-content-detection-hint"
                                             checked={isContentAnalysisEnabled}
                                             onCheckedChange={onContentAnalysisChange}
                                         />
@@ -499,7 +557,7 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                                                 }
                                                             }}
                                                         />
-                                                        <label htmlFor={`skip-${type}`} className="text-sm capitalize">
+                                                        <label htmlFor={`skip-${type}`} className="flex min-h-11 flex-1 items-center text-sm capitalize">
                                                             {type}
                                                         </label>
                                                     </div>
@@ -514,29 +572,31 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                         </div>
                                     )}
 
-                                    <div className="flex items-center justify-between">
+                                    <div className="flex items-center justify-between gap-4">
                                         <div className="space-y-0.5">
                                             <label htmlFor="genai-table-adaptation" className="text-sm font-medium">Table Teleprompter</label>
-                                            <p className="text-xs text-muted-foreground">
+                                            <p id="genai-table-adaptation-hint" className="text-xs text-muted-foreground">
                                                 Uses GenAI to convert table images into natural speech.
                                             </p>
                                         </div>
                                         <Switch
                                             id="genai-table-adaptation"
+                                            aria-describedby="genai-table-adaptation-hint"
                                             checked={isTableAdaptationEnabled}
                                             onCheckedChange={onTableAdaptationChange}
                                         />
                                     </div>
 
-                                    <div className="flex items-center justify-between">
+                                    <div className="flex items-center justify-between gap-4">
                                         <div className="space-y-0.5">
                                             <label htmlFor="genai-debug" className="text-sm font-medium">Enable GenAI Debug Panel</label>
-                                            <p className="text-xs text-muted-foreground">
+                                            <p id="genai-debug-hint" className="text-xs text-muted-foreground">
                                                 Shows a debug panel for content analysis and table teleprompter features.
                                             </p>
                                         </div>
                                         <Switch
                                             id="genai-debug"
+                                            aria-describedby="genai-debug-hint"
                                             checked={isDebugModeEnabled}
                                             onCheckedChange={onDebugModeChange}
                                         />
@@ -550,26 +610,31 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                     <div className="flex flex-wrap items-center gap-2">
                                         <div className="flex items-center space-x-2">
                                             <Label htmlFor="max-logs" className="text-xs whitespace-nowrap">Max Logs:</Label>
-                                            <NumberSetting
+                                            <NumberField
                                                 id="max-logs"
                                                 aria-label="Max GenAI debug logs"
-                                                className="h-8 w-20 text-xs"
                                                 min={1}
                                                 max={1000}
+                                                className="w-20 text-xs"
                                                 value={maxLogs}
-                                                onChange={onMaxLogsChange}
+                                                onValueChange={onMaxLogsChange}
                                             />
                                         </div>
                                         <Button variant="outline" size="sm" onClick={onClearLogs} disabled={logs.length === 0} aria-label="Clear GenAI debug logs">
                                             Clear Logs
                                         </Button>
-                                        <Button variant="outline" size="sm" onClick={onDownloadLogs} disabled={logs.length === 0} aria-label="Download GenAI debug logs">
+                                        <Button variant="outline" size="sm" onClick={() => void handleDownloadLogs()} disabled={logs.length === 0 || isDownloadingLogs} aria-label="Download GenAI debug logs">
                                             <Download className="h-4 w-4 mr-2" aria-hidden="true" />
-                                            Download Logs
+                                            {isDownloadingLogs ? 'Preparing…' : 'Download Logs'}
                                         </Button>
                                     </div>
                                 </div>
-                                <div className="bg-muted p-2 rounded-md h-40 overflow-y-auto font-mono text-xs">
+                                <div
+                                    role="region"
+                                    aria-label="Debug log entries"
+                                    tabIndex={0}
+                                    className="bg-muted p-2 rounded-md h-40 overflow-y-auto break-words font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                >
                                     {logs.length === 0 ? (
                                         <span className="text-muted-foreground">No logs available.</span>
                                     ) : (
@@ -581,9 +646,11 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                                     </div>
                                                     {(row.bookTitle || row.sectionTitle || row.correlationId) && (
                                                         <div className="text-muted-foreground mb-1">
-                                                            {row.bookTitle && <span>Book: {row.bookTitle} </span>}
-                                                            {row.sectionTitle && <span>| Section: {row.sectionTitle} </span>}
-                                                            {row.correlationId && <span>| Correlation: {row.correlationId}</span>}
+                                                            {[
+                                                                row.bookTitle && `Book: ${row.bookTitle}`,
+                                                                row.sectionTitle && `Section: ${row.sectionTitle}`,
+                                                                row.correlationId && `Correlation: ${row.correlationId}`,
+                                                            ].filter(Boolean).join(' | ')}
                                                         </div>
                                                     )}
                                                     <div className="whitespace-pre-wrap truncate line-clamp-2">
@@ -605,19 +672,20 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                 <div>
                                     <h4 className="text-sm font-medium">Quota & Usage</h4>
                                     <p className="text-xs text-muted-foreground">
-                                        Per-lane rate limits (read fresh on each request) and live usage meters.
+                                        Limits on how many requests and tokens each model may use, and how much has been used so far.
                                     </p>
                                 </div>
 
-                                <div className="flex items-center justify-between border-b pb-2">
+                                <div className="flex items-center justify-between gap-4 border-b pb-2">
                                     <div className="space-y-0.5">
                                         <Label htmlFor="genai-pause-all" className="text-sm font-medium">Pause All AI Requests</Label>
-                                        <p className="text-xs text-muted-foreground">
+                                        <p id="genai-pause-all-hint" className="text-xs text-muted-foreground">
                                             Stops every outgoing AI request before it leaves this device.
                                         </p>
                                     </div>
                                     <Switch
                                         id="genai-pause-all"
+                                        aria-describedby="genai-pause-all-hint"
                                         checked={pauseAllGenAI}
                                         onCheckedChange={onPauseAllGenAIChange}
                                     />
@@ -626,10 +694,11 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                 <div className="space-y-4">
                                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                                         <div className="relative flex-1 max-w-sm">
-                                            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                                            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" aria-hidden="true" />
                                             <Input
                                                 id="genai-search-pools"
                                                 type="search"
+                                                aria-label="Search rate limit pools"
                                                 placeholder="Search rate limit pools..."
                                                 className="pl-9 h-9 text-xs"
                                                 value={searchQuery}
@@ -661,7 +730,7 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                                     </tr>
                                                 </thead>
                                                 <tbody className="divide-y">
-                                                    {filteredPools.map(({ key: poolKey, label, limits, usage }) => {
+                                                    {filteredPools.map(({ key: poolKey, label, limits, usage, reachedLimit }) => {
                                                         return (
                                                             <tr
                                                                 key={poolKey}
@@ -670,41 +739,54 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                                                 // Actions column is hidden, so a tap on the row is THE
                                                                 // way to edit a pool's limits there.
                                                                 onClick={() => handleStartEdit(poolKey, limits)}
-                                                                aria-label={`Edit limits for ${label}`}
                                                             >
                                                                 <td className="p-2 sm:p-3">
-                                                                    <div>{label}</div>
-                                                                    <div className="text-[10px] text-muted-foreground font-mono">{poolKey}</div>
+                                                                    <div className="flex items-start justify-between gap-1">
+                                                                        <span>{label}</span>
+                                                                        <Button
+                                                                            variant="ghost"
+                                                                            size="icon"
+                                                                            className="sm:hidden -my-2 h-11 w-8 shrink-0"
+                                                                            aria-label={`Edit limits for ${label}`}
+                                                                        >
+                                                                            <Edit2 className="h-3 w-3" aria-hidden="true" />
+                                                                        </Button>
+                                                                    </div>
+                                                                    <div className="text-[10px] text-muted-foreground font-mono break-all">{poolKey}</div>
+                                                                    {reachedLimit && (
+                                                                        <div className="text-destructive font-medium">{reachedLimit}</div>
+                                                                    )}
                                                                 </td>
                                                                 <td className="p-2 sm:p-3 text-right font-mono">
                                                                     <span className={usage.rpm > 0 ? "text-primary font-semibold" : "text-muted-foreground"}>
-                                                                        {usage.rpm}
+                                                                        {formatNumber(usage.rpm)}
                                                                     </span>
                                                                     <span className="text-muted-foreground/60 mx-1">/</span>
-                                                                    <span>{formatNumber(limits.rpm)}</span>
+                                                                    <span>{formatLimit(limits.rpm, UNLIMITED_REQUESTS)}</span>
                                                                 </td>
                                                                 <td className="p-2 sm:p-3 text-right font-mono">
                                                                     <span className={usage.tpm > 0 ? "text-primary font-semibold" : "text-muted-foreground"}>
                                                                         {formatNumber(usage.tpm)}
                                                                     </span>
                                                                     <span className="text-muted-foreground/60 mx-1">/</span>
-                                                                    <span>{formatNumber(limits.tpm)}</span>
+                                                                    <span>{formatLimit(limits.tpm, UNLIMITED_TOKENS)}</span>
                                                                 </td>
                                                                 <td className="p-2 sm:p-3 text-right font-mono">
                                                                     <span className={usage.rpd > 0 ? "text-primary font-semibold" : "text-muted-foreground"}>
                                                                         {formatNumber(usage.rpd)}
                                                                     </span>
                                                                     <span className="text-muted-foreground/60 mx-1">/</span>
-                                                                    <span>{formatNumber(limits.rpd)}</span>
+                                                                    <span>{formatLimit(limits.rpd, UNLIMITED_REQUESTS)}</span>
                                                                 </td>
                                                                 <td className="hidden sm:table-cell p-3 text-center" onClick={(e) => e.stopPropagation()}>
                                                                     <Button
                                                                         variant="ghost"
                                                                         size="sm"
                                                                         className="h-7 px-2 text-xs"
+                                                                        aria-label={`Edit limits for ${label}`}
                                                                         onClick={() => handleStartEdit(poolKey, limits)}
                                                                     >
-                                                                        <Edit2 className="h-3 w-3 mr-1" />
+                                                                        <Edit2 className="h-3 w-3 mr-1" aria-hidden="true" />
                                                                         Edit
                                                                     </Button>
                                                                 </td>
@@ -714,7 +796,13 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                                     {filteredPools.length === 0 && (
                                                         <tr>
                                                             <td colSpan={5} className="p-8 text-center text-muted-foreground">
-                                                                No rate limit pools found matching your search.
+                                                                <p className="break-words">No rate limit pools found matching “{searchQuery.trim()}”.</p>
+                                                                <Button variant="outline" size="sm" className="mt-3" onClick={() => {
+                                                                    setSearchQuery('');
+                                                                    document.getElementById('genai-search-pools')?.focus();
+                                                                }}>
+                                                                    Clear search
+                                                                </Button>
                                                             </td>
                                                         </tr>
                                                     )}
@@ -730,7 +818,7 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                         isOpen={true}
                                         onClose={handleCancelEdit}
                                         title={`Edit Limits: ${RATE_POOL_LABELS[editingPoolKey] || editingPoolKey}`}
-                                        description="Configure individual rate and token limit thresholds for this pool."
+                                        description="Versicle stops sending requests to this pool when a limit is reached."
                                         footer={
                                             <div className="flex flex-col-reverse sm:flex-row justify-between w-full gap-2">
                                                 <Button
@@ -739,68 +827,97 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                                     onClick={handleResetEditToDefault}
                                                     className="text-xs"
                                                 >
-                                                    <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                                                    <RotateCcw className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
                                                     Reset to Default
                                                 </Button>
                                                 <div className="flex gap-2 justify-end">
                                                     <Button variant="outline" size="sm" onClick={handleCancelEdit}>
                                                         Cancel
                                                     </Button>
-                                                    <Button size="sm" onClick={handleSaveEdit} disabled={!canSaveLimits}>
+                                                    <Button size="sm" type="submit" form="edit-quota-form" disabled={!isEditValid}>
                                                         Save Changes
                                                     </Button>
                                                 </div>
                                             </div>
                                         }
                                     >
-                                        <div className="space-y-4 py-2">
-                                            {LIMIT_FIELDS.map(({ key, label }) => (
-                                                <div key={key} className="space-y-1">
-                                                    <Label htmlFor={`edit-quota-${key}`} className="text-xs">{label}</Label>
-                                                    <Input
-                                                        id={`edit-quota-${key}`}
-                                                        type="number"
-                                                        min={0}
-                                                        value={limitDrafts[key]}
-                                                        aria-invalid={editedLimits[key] === null}
-                                                        aria-describedby={editedLimits[key] === null ? 'edit-quota-error' : undefined}
-                                                        onChange={(e) => setLimitDrafts({ ...limitDrafts, [key]: e.target.value })}
-                                                    />
-                                                </div>
-                                            ))}
-                                            {!canSaveLimits && (
-                                                <p id="edit-quota-error" role="alert" className="text-xs text-destructive">
-                                                    Enter a whole number for every limit. 0 blocks all requests through this pool.
-                                                </p>
-                                            )}
-                                        </div>
+                                        <form id="edit-quota-form" noValidate onSubmit={handleSaveEdit} className="space-y-4 py-2">
+                                            <div className="space-y-1">
+                                                <Label htmlFor="edit-quota-rpm" className="text-xs">Requests / min</Label>
+                                                <Input
+                                                    id="edit-quota-rpm"
+                                                    type="number"
+                                                    inputMode="numeric"
+                                                    min={0}
+                                                    aria-invalid={parsedEdit.rpm === null}
+                                                    aria-describedby="edit-quota-hint"
+                                                    value={editRpm}
+                                                    onChange={(e) => setEditRpm(e.target.value)}
+                                                />
+                                            </div>
+                                            <div className="space-y-1">
+                                                <Label htmlFor="edit-quota-tpm" className="text-xs">Tokens / min</Label>
+                                                <Input
+                                                    id="edit-quota-tpm"
+                                                    type="number"
+                                                    inputMode="numeric"
+                                                    min={0}
+                                                    aria-invalid={parsedEdit.tpm === null}
+                                                    aria-describedby="edit-quota-hint"
+                                                    value={editTpm}
+                                                    onChange={(e) => setEditTpm(e.target.value)}
+                                                />
+                                            </div>
+                                            <div className="space-y-1">
+                                                <Label htmlFor="edit-quota-rpd" className="text-xs">Requests / day</Label>
+                                                <Input
+                                                    id="edit-quota-rpd"
+                                                    type="number"
+                                                    inputMode="numeric"
+                                                    min={0}
+                                                    aria-invalid={parsedEdit.rpd === null}
+                                                    aria-describedby="edit-quota-hint"
+                                                    value={editRpd}
+                                                    onChange={(e) => setEditRpd(e.target.value)}
+                                                />
+                                            </div>
+                                            <p
+                                                id="edit-quota-hint"
+                                                role="status"
+                                                className={`text-xs ${isEditValid ? 'text-muted-foreground' : 'text-destructive'}`}
+                                            >
+                                                {isEditValid
+                                                    ? 'Setting any limit to 0 blocks every request in this pool.'
+                                                    : 'Enter a whole number, 0 or higher, in every box to save.'}
+                                            </p>
+                                        </form>
                                     </Dialog>
                                 )}
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <div className="space-y-1">
-                                        <Label htmlFor="genai-bg-throttle" className="text-xs">Background Throttle (%)</Label>
-                                        <NumberSetting
+                                        <Label htmlFor="genai-bg-throttle" className="text-xs">Background Indexing Speed (%)</Label>
+                                        <NumberField
                                             id="genai-bg-throttle"
                                             min={0}
                                             max={100}
                                             value={bgThrottlePercent}
-                                            onChange={onBgThrottlePercentChange}
+                                            onValueChange={onBgThrottlePercentChange}
                                         />
                                         <p className="text-xs text-muted-foreground">
-                                            Share of the per-minute budget used to pre-embed <em>other</em> books in the background. The book you're reading now embeds at full speed and isn't throttled by this.
+                                            Higher is faster. Share of the per-minute limit used to prepare <em>other</em> books for semantic search in the background. The book you're reading now is prepared at full speed and isn't affected by this.
                                         </p>
                                     </div>
                                     <div className="space-y-1">
-                                        <Label htmlFor="genai-fg-headroom" className="text-xs">Foreground RPD Headroom</Label>
-                                        <NumberSetting
+                                        <Label htmlFor="genai-fg-headroom" className="text-xs">Daily Requests Kept for Search</Label>
+                                        <NumberField
                                             id="genai-fg-headroom"
                                             min={0}
                                             value={fgRpdHeadroom}
-                                            onChange={onFgRpdHeadroomChange}
+                                            onValueChange={onFgRpdHeadroomChange}
                                         />
                                         <p className="text-xs text-muted-foreground">
-                                            Daily requests held back for interactive search. Embedding (any book) stops short of this reserve, so search keeps working.
+                                            Preparing books for semantic search stops when only this many requests are left for the day, so search keeps working.
                                         </p>
                                     </div>
                                 </div>
@@ -808,9 +925,9 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                 <div className="space-y-3 pt-2">
                                     <h5 className="text-sm font-medium">Overall AI & TTS Live Status</h5>
                                     <div className="p-3 border rounded-md bg-muted/30 space-y-2.5 text-xs">
-                                        <div className="flex items-center justify-between">
+                                        <div className="flex items-center justify-between gap-4">
                                             <span className="font-medium text-muted-foreground">Active Pools</span>
-                                            <span className="font-semibold text-primary text-right max-w-[70%] truncate">
+                                            <span className="font-semibold text-primary text-right max-w-[70%] break-words">
                                                 {meters.activePools && meters.activePools.length > 0
                                                     ? meters.activePools.map(key => RATE_POOL_LABELS[key] || key).join(', ')
                                                     : 'None'}
@@ -818,13 +935,13 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                         </div>
                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-muted">
                                             <div className="space-y-1">
-                                                <div className="text-muted-foreground text-[10px] uppercase font-semibold tracking-wider">Project Daily Spend</div>
+                                                <div className="text-muted-foreground text-[10px] uppercase font-semibold tracking-wider">Requests Used Today</div>
                                                 <div className="font-mono text-foreground font-semibold" data-testid="genai-project-rpd">
-                                                    {meters.projectRpd} requests <span className="text-[10px] font-normal text-muted-foreground">(all devices, all pools)</span>
+                                                    {formatNumber(meters.projectRpd)} {meters.projectRpd === 1 ? 'request' : 'requests'} <span className="text-[10px] font-normal text-muted-foreground">(all devices, all pools)</span>
                                                 </div>
                                             </div>
                                             <div className="space-y-1">
-                                                <div className="text-muted-foreground text-[10px] uppercase font-semibold tracking-wider">Time to Exhaustion</div>
+                                                <div className="text-muted-foreground text-[10px] uppercase font-semibold tracking-wider">Time Until a Limit Is Reached</div>
                                                 <div className="font-mono text-foreground space-x-2">
                                                     <span>RPM: <span className="font-semibold">{formatEtaWithPool(meters.etas.rpmMs, meters.etas.rpmPool)}</span></span>
                                                     <span className="text-muted-foreground">|</span>
@@ -836,13 +953,16 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                         </div>
                                         <div className="pt-1 border-t border-muted flex flex-col sm:flex-row sm:items-center justify-between text-[11px] text-muted-foreground gap-1">
                                             <div>
-                                                <span className="font-medium">Foreground:</span> {meters.fg.rpm} RPM, {formatNumber(meters.fg.tpm)} TPM, {meters.fg.rpd} RPD
+                                                <span className="font-medium">Foreground:</span> {formatNumber(meters.fg.rpm)} RPM, {formatNumber(meters.fg.tpm)} TPM, {formatNumber(meters.fg.rpd)} RPD
                                             </div>
                                             <div className="hidden sm:block text-muted-foreground/45">|</div>
                                             <div>
-                                                <span className="font-medium">Background:</span> {meters.bg.rpm} RPM, {formatNumber(meters.bg.tpm)} TPM, {meters.bg.rpd} RPD
+                                                <span className="font-medium">Background:</span> {formatNumber(meters.bg.rpm)} RPM, {formatNumber(meters.bg.tpm)} TPM, {formatNumber(meters.bg.rpd)} RPD
                                             </div>
                                         </div>
+                                        <p className="text-[11px] text-muted-foreground">
+                                            RPM is requests per minute, TPM is tokens per minute and RPD is requests per day.
+                                        </p>
                                     </div>
                                 </div>
                             </div>
@@ -856,17 +976,18 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                 </div>
 
                                 <div className="space-y-2 border-b pb-4">
-                                    <div className="flex items-center justify-between">
+                                    <div className="flex items-center justify-between gap-4">
                                         <div className="space-y-0.5 max-w-md">
                                             <label htmlFor="genai-preembed" className="text-sm font-medium">
                                                 Pre-embed my library for semantic search
                                             </label>
-                                            <p className="text-xs text-muted-foreground">
+                                            <p id="genai-preembed-hint" className="text-xs text-muted-foreground">
                                                 Allows background embedding of books to enable searching passages by meaning.
                                             </p>
                                         </div>
                                         <Switch
                                             id="genai-preembed"
+                                            aria-describedby="genai-preembed-hint"
                                             checked={preEmbedLibrary}
                                             onCheckedChange={onPreEmbedLibraryChange}
                                         />
@@ -875,16 +996,18 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                         <button
                                             type="button"
                                             onClick={() => setShowPreEmbedDetails(!showPreEmbedDetails)}
-                                            className="inline-flex items-center text-xs text-primary/80 hover:text-primary transition-colors focus:outline-none cursor-pointer"
+                                            aria-expanded={showPreEmbedDetails}
+                                            aria-controls="genai-preembed-details"
+                                            className="inline-flex min-h-11 items-center rounded-sm text-xs text-primary/80 hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
                                         >
-                                            <span>{showPreEmbedDetails ? 'Show less' : 'Learn more...'}</span>
+                                            <span>{showPreEmbedDetails ? 'Show less' : 'Learn more...'}<span className="sr-only"> about preparing my library for semantic search</span></span>
                                             {showPreEmbedDetails ? (
-                                                <ChevronUp className="ml-1 h-3.5 w-3.5" />
+                                                <ChevronUp className="ml-1 h-3.5 w-3.5" aria-hidden="true" />
                                             ) : (
-                                                <ChevronDown className="ml-1 h-3.5 w-3.5" />
+                                                <ChevronDown className="ml-1 h-3.5 w-3.5" aria-hidden="true" />
                                             )}
                                         </button>
-                                        <p className={`text-xs text-muted-foreground mt-2 bg-muted/30 border border-muted p-3 rounded-md max-w-md ${showPreEmbedDetails ? 'block' : 'hidden'}`}>
+                                        <p id="genai-preembed-details" className={`text-xs text-muted-foreground mt-1 bg-muted/30 border border-muted p-3 rounded-md max-w-md ${showPreEmbedDetails ? 'block' : 'hidden'}`}>
                                             When ON, the <strong>full text</strong> of every book on this device
                                             is sent to Google during idle time to build search
                                             embeddings, and your <strong>search query terms</strong> leave the
@@ -897,17 +1020,18 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                 </div>
 
                                 <div className="space-y-2">
-                                    <div className="flex items-center justify-between">
+                                    <div className="flex items-center justify-between gap-4">
                                         <div className="space-y-0.5 max-w-md">
                                             <label htmlFor="genai-share-ai-caches" className="text-sm font-medium">
                                                 Share AI caches across my devices
                                             </label>
-                                            <p className="text-xs text-muted-foreground">
+                                            <p id="genai-share-ai-caches-hint" className="text-xs text-muted-foreground">
                                                 Syncs built embeddings to your private cloud to reuse across devices without spending quota.
                                             </p>
                                         </div>
                                         <Switch
                                             id="genai-share-ai-caches"
+                                            aria-describedby="genai-share-ai-caches-hint"
                                             checked={shareAiCaches}
                                             onCheckedChange={onShareAiCachesChange}
                                         />
@@ -916,24 +1040,25 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                         <button
                                             type="button"
                                             onClick={() => setShowShareCachesDetails(!showShareCachesDetails)}
-                                            className="inline-flex items-center text-xs text-primary/80 hover:text-primary transition-colors focus:outline-none cursor-pointer"
+                                            aria-expanded={showShareCachesDetails}
+                                            aria-controls="genai-share-ai-caches-details"
+                                            className="inline-flex min-h-11 items-center rounded-sm text-xs text-primary/80 hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
                                         >
-                                            <span>{showShareCachesDetails ? 'Show less' : 'Learn more...'}</span>
+                                            <span>{showShareCachesDetails ? 'Show less' : 'Learn more...'}<span className="sr-only"> about sharing AI caches</span></span>
                                             {showShareCachesDetails ? (
-                                                <ChevronUp className="ml-1 h-3.5 w-3.5" />
+                                                <ChevronUp className="ml-1 h-3.5 w-3.5" aria-hidden="true" />
                                             ) : (
-                                                <ChevronDown className="ml-1 h-3.5 w-3.5" />
+                                                <ChevronDown className="ml-1 h-3.5 w-3.5" aria-hidden="true" />
                                             )}
                                         </button>
-                                        <p className={`text-xs text-muted-foreground mt-2 bg-muted/30 border border-muted p-3 rounded-md max-w-md ${showShareCachesDetails ? 'block' : 'hidden'}`}>
-                                            When ON, the <strong>whole-book embeddings</strong> a device builds
-                                            (the full-corpus search vectors, roughly ~251&nbsp;KB per book — far
-                                            heavier than the small annotation/progress data normal sync uploads)
-                                            are uploaded to <strong>your own cloud</strong>, so your other devices
-                                            can <strong>hydrate them without re-spending Gemini quota</strong>.
-                                            Nothing is shared with anyone else — the cache lands only in your own
-                                            Firebase project, content-addressed by the book and embedding stamp.
-                                            Default OFF — no embeddings leave the device unless you turn this on.
+                                        <p id="genai-share-ai-caches-details" className={`text-xs text-muted-foreground mt-1 bg-muted/30 border border-muted p-3 rounded-md max-w-md ${showShareCachesDetails ? 'block' : 'hidden'}`}>
+                                            When on, the search data a device builds for a book (about 251&nbsp;KB per
+                                            book, much more than your notes and progress) is uploaded to{' '}
+                                            <strong>your own cloud</strong>, so your other devices can use it{' '}
+                                            <strong>without spending Gemini requests again</strong>. This needs
+                                            cloud sync to be set up. Nothing is shared with anyone else: the data
+                                            goes only to your own Firebase project. Off by default, and nothing is
+                                            uploaded unless you turn this on.
                                         </p>
                                     </div>
                                 </div>

@@ -129,42 +129,29 @@ describe('LibrarySearchBar', () => {
         vi.useRealTimers();
     });
 
-    describe('regression: clearing the search drops keyboard focus on <body>', () => {
-        it('moves focus to the field, from the clear button and from the ref', () => {
-            const ref = React.createRef<LibrarySearchBarRef>();
-            render(<LibrarySearchBar ref={ref} onQueryChange={vi.fn()} filteredCount={0} isFilteredEmpty={false} />);
-            const input = screen.getByTestId('library-search-input');
+    describe('regression: clearing the search', () => {
+        const renderWith = (query: string, count = 5) => {
+            const onQueryChange = vi.fn();
+            render(<LibrarySearchBar onQueryChange={onQueryChange} filteredCount={count} isFilteredEmpty={false} initialQuery={query} />);
+            return { onQueryChange, input: screen.getByTestId('library-search-input') };
+        };
 
-            fireEvent.change(input, { target: { value: 'test' } });
-            const clearButton = screen.getByRole('button', { name: 'Clear search' });
-            clearButton.focus();
-            fireEvent.click(clearButton);
-            expect(clearButton).not.toBeInTheDocument();
-            expect(input).toHaveFocus();
-
-            input.blur();
-            act(() => ref.current?.clearSearch());
+        it('applies at once and keeps focus in the field', () => {
+            const { onQueryChange, input } = renderWith('test');
+            fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+            expect(onQueryChange).toHaveBeenLastCalledWith('');
             expect(input).toHaveFocus();
         });
-    });
 
-    describe('regression: the result count reads "1 books found"', () => {
-        it.each([
-            ['books', '1 book found'],
-            ['files', '1 file found'],
-        ])('uses the singular of %s for one result', (itemNoun, expected) => {
-            vi.useFakeTimers();
-            render(<LibrarySearchBar onQueryChange={vi.fn()} filteredCount={1} isFilteredEmpty={false} itemNoun={itemNoun} />);
+        it('happens on Escape', () => {
+            const { input } = renderWith('test');
+            fireEvent.keyDown(input, { key: 'Escape' });
+            expect(input).toHaveValue('');
+        });
 
-            act(() => {
-                fireEvent.change(screen.getByTestId('library-search-input'), { target: { value: 'test' } });
-            });
-            act(() => {
-                vi.advanceTimersByTime(350);
-            });
-
-            expect(screen.getByRole('status')).toHaveTextContent(expected);
-            vi.useRealTimers();
+        it('announces a single match in the singular', () => {
+            renderWith('test', 1);
+            expect(screen.getByText('1 book found')).toBeInTheDocument();
         });
     });
 });

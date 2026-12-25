@@ -84,7 +84,7 @@ describe('MaintenanceService', () => {
                 setupBookStore('book-1', { title: 'Old Title', author: 'Old Author' });
                 mockGetBookFile.mockRejectedValue(new Error('unreadable'));
 
-                await expect(service.regenerateAllMetadata(onProgress)).resolves.toEqual({ failed: 1 });
+                await expect(service.regenerateAllMetadata(onProgress)).resolves.toEqual({ failed: 1, missing: 0 });
             });
         });
 
@@ -195,7 +195,7 @@ describe('MaintenanceService', () => {
 
             mockGetBookFile.mockResolvedValue(undefined);
 
-            await service.regenerateAllMetadata(onProgress);
+            await expect(service.regenerateAllMetadata(onProgress)).resolves.toEqual({ failed: 0, missing: 1 });
 
             expect(mockImportBookWithId).not.toHaveBeenCalled();
             expect(mockUpdateBook).not.toHaveBeenCalled();
@@ -221,7 +221,7 @@ describe('MaintenanceService', () => {
                     coverPalette: [1, 2, 3, 4, 5],
                 });
 
-            await service.regenerateAllMetadata(onProgress);
+            await expect(service.regenerateAllMetadata(onProgress)).resolves.toEqual({ failed: 1, missing: 0 });
 
             // First book failed, second succeeded
             expect(mockUpdateBook).toHaveBeenCalledTimes(1);

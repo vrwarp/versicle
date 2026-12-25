@@ -153,6 +153,7 @@ describe('LibraryView', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        resetLibraryPagingForTests();
 
         // Mock useToastStore
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -323,6 +324,48 @@ describe('LibraryView', () => {
         });
     });
 
+    describe('regression: the file picker takes several books', () => {
+        it('imports every picked file, as a drop does', async () => {
+            render(
+                <MemoryRouter>
+                    <LibraryView />
+                </MemoryRouter>
+            );
+            const input = screen.getByTestId('hidden-file-input');
+            expect(input).toHaveAttribute('multiple');
+            const files = [new File(['a'], 'a.epub'), new File(['b'], 'b.zip')];
+            fireEvent.change(input, { target: { files } });
+
+            await waitFor(() => expect(mockImportFiles).toHaveBeenCalledWith(files));
+        });
+    });
+
+    describe('regression: the drop overlay', () => {
+        const Shelf = () => (
+            <MemoryRouter>
+                <LibraryView />
+            </MemoryRouter>
+        );
+        const overlay = () => screen.queryByText(/^Drop EPUB/);
+
+        it('goes away when a drop zone inside the page takes the files', () => {
+            render(<Shelf />);
+            const inner = screen.getByTestId('empty-library');
+            inner.addEventListener('drop', (e) => e.stopPropagation());
+            fireEvent.dragEnter(inner, { dataTransfer: { types: ['Files'] } });
+            expect(overlay()).toBeInTheDocument();
+
+            fireEvent.drop(inner, { dataTransfer: { files: [] } });
+            expect(overlay()).not.toBeInTheDocument();
+        });
+
+        it('stays away while text is dragged', () => {
+            render(<Shelf />);
+            fireEvent.dragEnter(screen.getByTestId('library-view'), { dataTransfer: { types: ['text/plain'] } });
+            expect(overlay()).not.toBeInTheDocument();
+        });
+    });
+
     describe('regression: a single dropped ZIP is imported like any other archive', () => {
         it('goes through the batch import instead of being refused', async () => {
             mockImportFiles.mockClear();
@@ -363,7 +406,7 @@ describe('LibraryView', () => {
                 'Imported "test"',
                 'success',
                 5000,
-                { label: 'common.open', onAction: expect.any(Function) },
+                { label: 'common.open', onAction: expect.any(Function), opensBookId: expect.any(String) },
             );
         });
     });
@@ -448,7 +491,7 @@ describe('LibraryView', () => {
             );
 
             expect(screen.getByTestId('batch-import-summary')).toHaveTextContent(
-                'Import complete: 3 imported, 1 duplicates skipped, 0 failed',
+                'Import complete: 3 imported, 1 duplicate skipped, 0 failed',
             );
             useLibraryStore.setState({ batchImportSummary: null });
         });
@@ -552,6 +595,7 @@ describe('regression: the empty On Device shelf blames a search nobody made', ()
         usePreferencesStore.setState({ libraryFilterMode: 'downloaded', librarySortOrder: 'title', libraryLayout: 'grid' });
     });
     afterEach(() => {
+        resetLibraryPagingForTests();
         usePreferencesStore.setState({ libraryFilterMode: 'all' });
         useLibraryStore.setState({ staticMetadata: {}, offloadedBookIds: new Set<string>() });
     });
@@ -560,7 +604,7 @@ describe('regression: the empty On Device shelf blames a search nobody made', ()
         renderShelf();
 
         const empty = screen.getByTestId('library-no-matches');
-        expect(empty).toHaveTextContent('No books are downloaded to this device');
+        expect(empty).toHaveTextContent('No books on this device');
         expect(empty).not.toHaveTextContent('matching');
         expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument();
 
@@ -575,10 +619,10 @@ describe('regression: the empty On Device shelf blames a search nobody made', ()
         renderShelf();
         fireEvent.change(screen.getByTestId('library-search-input'), { target: { value: 'offloaded' } });
 
-        expect(await screen.findByText('No books on this device matching "offloaded"')).toBeInTheDocument();
+        expect(await screen.findByText('Only books on this device were searched.')).toBeInTheDocument();
         // The empty state's own link, next to the field's clear button.
         expect(screen.getAllByRole('button', { name: 'Clear search' })).toHaveLength(2);
-        expect(screen.getByRole('button', { name: 'Show all books' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Search all books' })).toBeInTheDocument();
     });
 });
 

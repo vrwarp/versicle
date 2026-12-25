@@ -84,15 +84,11 @@ export const ResumeBadge: React.FC<ResumeBadgeProps> = React.memo(({ allProgress
     <Button
       variant="default"
       size="sm"
-      onClick={(e) => {
-        e.stopPropagation();
-        onResumeClick(resumeInfo.deviceId, resumeInfo.cfi);
-      }}
-      className="absolute bottom-[calc(100%-var(--cover-height)+1rem)] right-2 z-10 flex items-center gap-1 px-2 py-1 h-auto rounded-full text-xs font-medium shadow-md transition-colors translate-y-[-50%]"
+      onClick={() => onResumeClick(resumeInfo.deviceId, resumeInfo.cfi)}
+      className="absolute bottom-2 right-2 z-20 flex items-center gap-1 px-2 py-1 h-auto pointer-coarse:h-11 pointer-coarse:px-3 rounded-full text-xs font-medium shadow-md transition-colors"
       data-testid="resume-badge"
-      title={`Continue from ${deviceName || 'Other device'} at ${Math.round(resumeInfo.percentage * 100)}%`}
-      aria-label={`Continue from ${deviceName || 'Other device'} at ${Math.round(resumeInfo.percentage * 100)}%`}
-      style={{ bottom: '90px' }} // Approximate position above text
+      title={`Continue from ${deviceName || 'another device'} at ${Math.round(resumeInfo.percentage * 100)}%`}
+      aria-label={`Continue from ${deviceName || 'another device'} at ${Math.round(resumeInfo.percentage * 100)}%`}
     >
       <DeviceIcon platform={platform || ''} className="w-3 h-3" />
       <span>{Math.round(resumeInfo.percentage * 100)}%</span>

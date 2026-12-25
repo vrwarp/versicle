@@ -30,7 +30,7 @@ describe('SyncPanel', () => {
       await waitFor(() =>
         expect(useToastStore.getState().toasts.at(-1)).toMatchObject({
           type: 'error',
-          message: 'Sign out failed: network down',
+          message: 'Could not sign out. Please try again.',
         }),
       );
     });

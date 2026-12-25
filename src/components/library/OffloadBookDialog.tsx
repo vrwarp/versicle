@@ -44,6 +44,7 @@ export const OffloadBookDialog: React.FC<OffloadBookDialogProps> = ({ isOpen, on
             onClose={() => {
                 if (!isOffloading) onClose();
             }}
+            hideCloseButton={isOffloading}
             title="Offload Book"
             description={`Offload "${book.title}"? This will delete the local file to save space but keep your reading progress and annotations.`}
             footer={
@@ -75,6 +76,10 @@ export const OffloadBookDialog: React.FC<OffloadBookDialogProps> = ({ isOpen, on
                     </Button>
                 </>
             }
-        />
+        >
+            <p className="text-sm text-muted-foreground">
+                To read it on this device again, you will need the original EPUB file or a copy in your Google Drive.
+            </p>
+        </Dialog>
     );
 };

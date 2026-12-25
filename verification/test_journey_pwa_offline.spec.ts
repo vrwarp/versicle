@@ -139,7 +139,7 @@ test.describe('installed app', () => {
       await gotoSettingsTab(page, tab);
       await expect(page.getByRole('status', { name: 'Loading settings panel' })).toHaveCount(0);
       await expect(page.getByRole('tabpanel')).not.toBeEmpty();
-      await expect(page.getByText('Something went wrong')).toHaveCount(0);
+      await expect(page.getByText(/Something went wrong|could not be loaded/)).toHaveCount(0);
     }
     await closeSettings(page);
     await expect(page.getByTestId(`book-card-${bookId}`)).toBeVisible();
@@ -219,7 +219,7 @@ test.describe('failed lazy chunks without a service worker', () => {
 
     // Reloading here would swap the app for the browser's "no internet" page.
     await page.getByTestId('header-settings-button').click();
-    await expect(page.getByText('Something went wrong')).toBeVisible();
+    await expect(page.getByText('This page could not be loaded')).toBeVisible();
 
     await context.setOffline(false);
     await page.getByRole('button', { name: 'Reload Page' }).click();
@@ -240,6 +240,6 @@ test.describe('failed lazy chunks without a service worker', () => {
     await expect.poll(() => failures).toBeGreaterThan(1);
     await expect(page.getByTestId('settings-tab-tts')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('tabpanel')).toContainText('Provider Configuration');
-    await expect(page.getByText('Something went wrong')).toHaveCount(0);
+    await expect(page.getByText(/Something went wrong|could not be loaded/)).toHaveCount(0);
   });
 });

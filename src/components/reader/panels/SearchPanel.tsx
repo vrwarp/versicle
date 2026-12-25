@@ -17,13 +17,28 @@ import { Input } from '../../ui/Input';
 import { Button } from '../../ui/Button';
 import { Search, Loader2, X } from 'lucide-react';
 import { cn } from '@lib/utils';
-import type { IndexOutcome, SearchSession } from '@domains/search';
+import type { SearchSession } from '@domains/search';
 import type { DetailedSearchResult, EmbeddingStatus } from '~types/search';
 import { useImportController } from '@app/library/useImportController';
 import { useToastStore } from '@store/useToastStore';
 import { createLogger } from '@lib/logger';
 
 const logger = createLogger('SearchPanel');
+
+interface LastSearch {
+    bookId: string;
+    query: string;
+    results: DetailedSearchResult[];
+    truncated: boolean;
+    openedIndex: number | null;
+}
+
+/**
+ * The last completed search of each reader session. The panel unmounts when
+ * it closes, so a reader who closes it to look at a match would otherwise
+ * come back to an empty box and have to search again.
+ */
+const lastSearches = new WeakMap<SearchSession, LastSearch>();
 
 export interface SearchPanelProps {
     bookId: string | undefined;
@@ -36,14 +51,16 @@ export interface SearchPanelProps {
 interface SearchResultListProps {
     results: DetailedSearchResult[];
     truncated: boolean;
-    onNavigate: (result: DetailedSearchResult) => void;
+    /** The match the reader last jumped to. */
+    openedIndex: number | null;
+    onOpen: (result: DetailedSearchResult, index: number) => void;
 }
 
 /**
  * The rendered matches. Memoized: the panel re-renders on every keystroke and
  * embedding-status poll, and the list holds up to hundreds of rows.
  */
-const SearchResultList = memo(function SearchResultList({ results, truncated, onNavigate }: SearchResultListProps) {
+const SearchResultList = memo(function SearchResultList({ results, truncated, openedIndex, onOpen }: SearchResultListProps) {
     return (
     <ul className="space-y-4">
         {results.map((result, idx) => {
@@ -52,8 +69,9 @@ const SearchResultList = memo(function SearchResultList({ results, truncated, on
                     <Button
                         variant="ghost"
                         data-testid={`search-result-${idx}`}
-                        className="text-left w-full h-auto p-2 block items-start justify-start font-normal overflow-hidden"
-                        onClick={() => onNavigate(result)}
+                        aria-current={idx === openedIndex ? 'true' : undefined}
+                        className={cn("text-left w-full h-auto p-2 block items-start justify-start font-normal overflow-hidden", idx === openedIndex && "bg-accent/50")}
+                        onClick={() => onOpen(result, idx)}
                     >
                         <p className="text-xs text-muted-foreground mb-1 truncate" title={result.sectionTitle ? `${result.sectionTitle} · Result ${idx + 1}` : `Result ${idx + 1}`}>
                             {result.sectionTitle ? `${result.sectionTitle} · ` : ''}Result {idx + 1}
@@ -62,7 +80,7 @@ const SearchResultList = memo(function SearchResultList({ results, truncated, on
                             {result.matchStartInExcerpt !== undefined && result.matchLengthInExcerpt !== undefined ? (
                                 <>
                                     {result.excerpt.substring(0, result.matchStartInExcerpt)}
-                                    <strong className="font-semibold text-foreground bg-primary/5 px-0.5 rounded">
+                                    <strong className="font-semibold text-foreground bg-primary/20 px-0.5 rounded">
                                         {result.excerpt.substring(result.matchStartInExcerpt, result.matchStartInExcerpt + result.matchLengthInExcerpt)}
                                     </strong>
                                     {result.excerpt.substring(result.matchStartInExcerpt + result.matchLengthInExcerpt)}
@@ -76,27 +94,13 @@ const SearchResultList = memo(function SearchResultList({ results, truncated, on
             );
         })}
         {truncated && (
-            <li className="text-center text-muted-foreground text-xs" role="status">
+            <li className="text-center text-muted-foreground text-xs">
                 Showing the first {results.length} matches
             </li>
         )}
     </ul>
     );
 });
-
-/** What the panel shows for a finished search. */
-interface FinishedSearch {
-    query: string;
-    results: DetailedSearchResult[];
-    truncated: boolean;
-}
-
-/**
- * The last search of each reading session. The panel unmounts when it closes —
- * on a phone, every time a result is opened — and reopening it returns to the
- * same list. Keyed by the session, so another book starts blank.
- */
-const lastSearch = new WeakMap<SearchSession, FinishedSearch>();
 
 /**
  * One panel per book: `/read/A` -> `/read/B` reuses the reader's elements, and
@@ -112,50 +116,39 @@ const BookSearchPanel: React.FC<SearchPanelProps> = ({
     onNavigate
 }) => {
     // Search State
-    const [searchQuery, setSearchQuery] = useState(() => lastSearch.get(session)?.query ?? '');
-    /** The finished search on screen; null before one, while one runs, and once cleared. */
-    const [finished, setFinished] = useState<FinishedSearch | null>(() => lastSearch.get(session) ?? null);
+    const [restored] = useState(() => {
+        const last = lastSearches.get(session);
+        return last?.bookId === bookId ? last : undefined;
+    });
+    const [searchQuery, setSearchQuery] = useState(restored?.query ?? '');
+    const [activeSearchQuery, setActiveSearchQuery] = useState(restored?.query ?? '');
+    const [searchResults, setSearchResults] = useState<DetailedSearchResult[]>(restored?.results ?? []);
+    const [truncated, setTruncated] = useState(restored?.truncated ?? false);
+    const [openedIndex, setOpenedIndex] = useState<number | null>(restored?.openedIndex ?? null);
     const [isSearching, setIsSearching] = useState(false);
+    const [searchFailed, setSearchFailed] = useState(false);
     const inputRef = useRef<HTMLInputElement>(null);
+
+    // Opening the panel means typing a query — unless it reopens on earlier
+    // results, which the on-screen keyboard would cover.
+    useEffect(() => {
+        if (!restored) inputRef.current?.focus();
+    }, [restored]);
     const [embedStatus, setEmbedStatus] = useState<EmbeddingStatus | null>(null);
 
-    // Indexing State: opening the panel on a book without an index builds it.
-    const [isIndexing, setIsIndexing] = useState(() => bookId !== undefined && !session.isIndexed(bookId));
+    // Indexing State
+    const [isIndexing, setIsIndexing] = useState(false);
+    const [indexProblem, setIndexProblem] = useState<'no-text' | 'failed' | null>(null);
+    const [indexAttempt, setIndexAttempt] = useState(0);
+
+    const retryIndexing = useCallback(() => {
+        setIndexProblem(null);
+        setIsIndexing(true);
+        setIndexAttempt((attempt) => attempt + 1);
+    }, []);
 
     const { showToast } = useToastStore();
     const importController = useImportController();
-
-    // The running "make this book searchable" pass, shared by opening the panel
-    // and by a search submitted before it finished.
-    const preparing = useRef<Promise<IndexOutcome> | null>(null);
-    // A book with no text to index even after the reprocess: not worth another.
-    const hasNoText = useRef(false);
-
-    const prepareIndex = useCallback((id: string): Promise<IndexOutcome> => {
-        if (preparing.current) return preparing.current;
-
-        const prepare = async (): Promise<IndexOutcome> => {
-            if (hasNoText.current) return 'no-text';
-            let outcome = await session.index(id);
-            if (outcome === 'no-text') {
-                // Pre-corpus book (imported before the cache_search_text
-                // store existed): one reprocess through the orchestrator
-                // queue repopulates the persisted text, then indexing
-                // retries.
-                await importController.reprocessBook(id);
-                outcome = await session.index(id);
-            }
-            hasNoText.current = outcome === 'no-text';
-            return outcome;
-        };
-
-        const task = prepare().finally(() => {
-            preparing.current = null;
-            setIsIndexing(false);
-        });
-        preparing.current = task;
-        return task;
-    }, [session, importController]);
 
     // A stable handler for the memoized list: the owner passes a new
     // `onNavigate` on each of its renders.
@@ -163,26 +156,51 @@ const BookSearchPanel: React.FC<SearchPanelProps> = ({
     useLayoutEffect(() => {
         onNavigateRef.current = onNavigate;
     });
-    const navigateToResult = useCallback((result: DetailedSearchResult) => onNavigateRef.current(result), []);
+    const openResult = useCallback((result: DetailedSearchResult, index: number) => {
+        setOpenedIndex(index);
+        const last = lastSearches.get(session);
+        if (last) last.openedIndex = index;
+        onNavigateRef.current(result);
+    }, [session]);
 
     useEffect(() => {
-        if (!bookId) return;
+        // A retry always runs to the end, because that is what clears its progress bar.
+        if (!bookId || (indexAttempt === 0 && session.isIndexed(bookId))) return;
 
         let mounted = true;
-        prepareIndex(bookId)
-            .then((outcome) => {
+        setIsIndexing(true);
+
+        const prepare = async () => {
+            try {
+                let outcome = await session.index(bookId);
+                if (outcome === 'no-text') {
+                    // Pre-corpus book (imported before the cache_search_text
+                    // store existed): one reprocess through the orchestrator
+                    // queue repopulates the persisted text, then indexing
+                    // retries.
+                    await importController.reprocessBook(bookId);
+                    outcome = await session.index(bookId);
+                }
                 if (outcome === 'no-text' && mounted) {
+                    setIndexProblem('no-text');
                     showToast('Search is unavailable for this book', 'error');
                 }
-            })
-            .catch((e) => {
+            } catch (e) {
                 logger.error('Indexing failed', e);
-            });
+                if (mounted) setIndexProblem('failed');
+            } finally {
+                if (mounted) {
+                    setIsIndexing(false);
+                }
+            }
+        };
+
+        void prepare();
 
         return () => {
             mounted = false;
         };
-    }, [bookId, prepareIndex, showToast]);
+    }, [bookId, session, importController, showToast, indexAttempt]);
 
     useEffect(() => {
         if (!bookId || !session) return;
@@ -190,7 +208,7 @@ const BookSearchPanel: React.FC<SearchPanelProps> = ({
         let mounted = true;
         let timer: NodeJS.Timeout | undefined;
 
-        const fetchStatus = async (): Promise<EmbeddingStatus | null> => {
+        const fetchStatus = async () => {
             try {
                 const status = await session.getEmbeddingStatus(bookId);
                 if (mounted) {
@@ -205,7 +223,6 @@ const BookSearchPanel: React.FC<SearchPanelProps> = ({
                 return status;
             } catch (e) {
                 logger.error('Failed to fetch embedding status', e);
-                return null;
             }
         };
 
@@ -229,15 +246,30 @@ const BookSearchPanel: React.FC<SearchPanelProps> = ({
 
     const requestCounter = useRef(0);
 
+    // A search submitted while the book is still being indexed runs against
+    // an empty index and reports nothing; remember it so it is repeated once
+    // indexing settles instead of leaving "no results" on screen. The query
+    // itself, because the field may have been typed in since.
+    const searchedWhileIndexing = useRef<string | null>(null);
+
     // A search that outlives the panel (closed, or the reader left) has nobody
     // to answer, and nothing to report when the session goes away under it.
     useEffect(() => () => {
         requestCounter.current += 1;
     }, []);
 
-    const handleSearch = useCallback(async () => {
-        const capturedQuery = searchQuery.trim();
-        if (!capturedQuery || !bookId) return;
+    const runSearch = useCallback(async (query: string) => {
+        const capturedQuery = query.trim();
+        if (!capturedQuery || !bookId || indexProblem === 'no-text') return;
+        // Without an index every query would report "no results": build it
+        // first; the search is repeated once that settles. The session also
+        // drops the index when its engine crashes.
+        if (indexProblem === 'failed' || (!isIndexing && !session.isIndexed(bookId))) {
+            searchedWhileIndexing.current = capturedQuery;
+            retryIndexing();
+            return;
+        }
+        searchedWhileIndexing.current = isIndexing ? capturedQuery : null;
 
         // Always increment to invalidate any currently pending request
         const currentReq = (requestCounter.current += 1);
@@ -245,14 +277,12 @@ const BookSearchPanel: React.FC<SearchPanelProps> = ({
         setIsSearching(true);
         // Clear previous results while searching to prevent stale data from showing
         // before the new search completes.
-        setFinished(null);
+        setSearchResults([]);
+        setTruncated(false);
+        setOpenedIndex(null);
+        setSearchFailed(false);
 
         try {
-            // Wait for the index rather than scan a partial one and report
-            // "no results"; and build it again if the engine crashed, because
-            // the session drops the index with the engine.
-            if (!session.isIndexed(bookId)) setIsIndexing(true);
-            await prepareIndex(bookId);
             let batch = await session.search(bookId, capturedQuery);
             // A book stored in Simplified can be DISPLAYED in Traditional
             // (Force Traditional Characters), so the text a reader sees and
@@ -266,31 +296,67 @@ const BookSearchPanel: React.FC<SearchPanelProps> = ({
             }
             // Re-verify after async operation
             if (currentReq === requestCounter.current) {
-                const search: FinishedSearch = { query: capturedQuery, ...batch };
-                lastSearch.set(session, search);
-                setFinished(search);
+                setActiveSearchQuery(capturedQuery);
+                setSearchResults(batch.results);
+                setTruncated(batch.truncated);
                 setIsSearching(false);
+                if (batch.results.length > 0) {
+                    lastSearches.set(session, {
+                        bookId,
+                        query: capturedQuery,
+                        results: batch.results,
+                        truncated: batch.truncated,
+                        openedIndex: null,
+                    });
+                }
             }
         } catch (e) {
             // Re-verify after async operation
             if (currentReq === requestCounter.current) {
                 logger.error("Search failed", e);
                 showToast("Search failed", "error");
+                setSearchFailed(true);
                 setIsSearching(false);
             }
         }
-    }, [searchQuery, bookId, session, showToast, prepareIndex]);
+    }, [bookId, session, showToast, isIndexing, indexProblem, retryIndexing]);
+    const handleSearch = () => runSearch(searchQuery);
 
-    const handleQueryChange = (value: string) => {
-        setSearchQuery(value);
-        if (value) return;
-        // An emptied field is a cleared search: drop what the old query left on
-        // screen, and any request that would put it back.
+    useEffect(() => {
+        const waiting = searchedWhileIndexing.current;
+        if (isIndexing || waiting === null) return;
+        searchedWhileIndexing.current = null;
+        if (indexProblem) return;
+        void runSearch(waiting);
+    }, [isIndexing, indexProblem, runSearch]);
+
+    const clearSearch = () => {
+        // Drop a search still in flight too, so its results cannot land in
+        // the emptied panel.
         requestCounter.current += 1;
-        lastSearch.delete(session);
-        setFinished(null);
+        searchedWhileIndexing.current = null;
+        lastSearches.delete(session);
+        setSearchQuery('');
+        setActiveSearchQuery('');
+        setSearchResults([]);
+        setTruncated(false);
+        setOpenedIndex(null);
         setIsSearching(false);
+        setSearchFailed(false);
+        inputRef.current?.focus();
     };
+
+    const waitingForIndex = isIndexing && !!activeSearchQuery && searchResults.length === 0;
+    const noResults = !!activeSearchQuery && searchResults.length === 0 && !isSearching && !isIndexing && !searchFailed && !indexProblem;
+
+    let status = '';
+    if (isSearching) status = 'Searching...';
+    else if (waitingForIndex) status = 'Results will appear when indexing finishes.';
+    else if (searchFailed) status = 'Search failed. Try again.';
+    else if (noResults) status = 'No results found';
+    else if (searchResults.length > 0) {
+        status = `${truncated ? 'First ' : ''}${searchResults.length} ${searchResults.length === 1 ? 'result' : 'results'} for “${activeSearchQuery}”`;
+    }
 
     return (
         <div data-testid="reader-search-sidebar" className="w-64 shrink-0 bg-surface border-r border-border overflow-y-auto overflow-x-hidden z-50 absolute inset-y-0 left-0 flex flex-col">
@@ -305,13 +371,24 @@ const BookSearchPanel: React.FC<SearchPanelProps> = ({
                             data-testid="search-input"
                             aria-label="Search query"
                             type="search"
+                            enterKeyHint="search"
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            autoComplete="off"
+                            spellCheck={false}
                             value={searchQuery}
-                            onChange={(e) => handleQueryChange(e.target.value)}
+                            onChange={(e) => {
+                                // An emptied field is a cleared search.
+                                if (e.target.value) setSearchQuery(e.target.value);
+                                else clearSearch();
+                            }}
                             onKeyDown={(e) => {
                                 // Enter that commits an IME composition
                                 // (pinyin, kana) is not a submit.
                                 if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                                     void handleSearch();
+                                    // Put the on-screen keyboard away: it covers the results.
+                                    if (window.matchMedia?.('(pointer: coarse)')?.matches) e.currentTarget.blur();
                                 }
                             }}
                             placeholder="Search in book..."
@@ -322,11 +399,7 @@ const BookSearchPanel: React.FC<SearchPanelProps> = ({
                                 variant="ghost"
                                 size="icon"
                                 className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 text-muted-foreground hover:text-foreground"
-                                onClick={() => {
-                                    handleQueryChange('');
-                                    // The button goes away with the text.
-                                    inputRef.current?.focus();
-                                }}
+                                onClick={clearSearch}
                                 aria-label="Clear search"
                             >
                                 <X className="h-4 w-4" />
@@ -337,7 +410,7 @@ const BookSearchPanel: React.FC<SearchPanelProps> = ({
                         size="icon"
                         variant="ghost"
                         onClick={handleSearch}
-                        disabled={isSearching || !searchQuery.trim()}
+                        disabled={isSearching || !searchQuery.trim() || indexProblem === 'no-text'}
                         aria-label="Search"
                         className="shrink-0"
                     >
@@ -360,14 +433,35 @@ const BookSearchPanel: React.FC<SearchPanelProps> = ({
                         </div>
                     </div>
                 )}
+                {indexProblem && (
+                    <div className="mt-3 space-y-2 text-sm" role="alert">
+                        {indexProblem === 'no-text' ? (
+                            <p className="text-muted-foreground">This book has no text that can be searched.</p>
+                        ) : (
+                            <>
+                                <p className="text-destructive">This book could not be prepared for search.</p>
+                                <Button size="sm" variant="outline" onClick={retryIndexing}>Try again</Button>
+                            </>
+                        )}
+                    </div>
+                )}
             </div>
-            <div className="flex-1 overflow-y-auto p-4" aria-live="polite">
-                {isSearching ? (
-                    <div className="text-center text-muted-foreground" role="status" aria-live="polite">Searching...</div>
-                ) : finished && finished.results.length > 0 ? (
-                    <SearchResultList results={finished.results} truncated={finished.truncated} onNavigate={navigateToResult} />
-                ) : finished ? (
-                    <div className="text-center text-muted-foreground text-sm" role="status" aria-live="polite">No results found</div>
+            <div className="flex-1 overflow-y-auto p-4">
+                {/* Always mounted, so screen readers announce each change once
+                    instead of reading out the whole result list. */}
+                <div
+                    className={cn("text-center text-muted-foreground text-sm break-words", searchResults.length > 0 && "mb-3 text-xs")}
+                    role="status"
+                    aria-live="polite"
+                >
+                    {status}
+                </div>
+                {isSearching || waitingForIndex ? null : searchResults.length > 0 ? (
+                    <SearchResultList results={searchResults} truncated={truncated} openedIndex={openedIndex} onOpen={openResult} />
+                ) : noResults ? (
+                    <p className="mt-1 text-center text-muted-foreground text-xs break-words">
+                        Nothing matches “{activeSearchQuery}”. Check the spelling or try fewer words.
+                    </p>
                 ) : (
                     // Show embedding progress before any search starts
                     embedStatus && (
@@ -400,7 +494,7 @@ const BookSearchPanel: React.FC<SearchPanelProps> = ({
                                         </div>
                                     </div>
                                     <p className="text-[10px] text-muted-foreground italic">
-                                        Indexing fanning out from your page.
+                                        Starting with the pages nearest to where you are.
                                     </p>
                                 </>
                             )}

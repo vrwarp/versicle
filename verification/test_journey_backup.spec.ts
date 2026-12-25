@@ -119,7 +119,7 @@ test('Journey Backup & Restore (Light JSON)', async ({ page }) => {
   await expect(bookCard).toBeVisible({ timeout: 15000 });
 
   // Since it was a light backup, the book should be "Offloaded" (cloud icon)
-  await expect(page.locator(".bg-black\\/20")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByTestId('offloaded-overlay')).toBeVisible({ timeout: 10000 });
 
   await utils.captureScreenshot(page, "backup_restore_complete");
 
@@ -204,7 +204,7 @@ test('Journey Full Backup & Restore (ZIP)', async ({ page }) => {
   await expect(bookCard).toBeVisible({ timeout: 20000 });
 
   // Should NOT be offloaded (no cloud icon overlay)
-  await expect(page.locator(".bg-black\\/20")).not.toBeVisible({ timeout: 10000 });
+  await expect(page.getByTestId('offloaded-overlay')).not.toBeVisible({ timeout: 10000 });
 
   await utils.captureScreenshot(page, "full_backup_restore_complete");
 

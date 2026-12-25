@@ -98,7 +98,7 @@ export const Toast: React.FC<ToastProps> = ({
       <div className="shrink-0">
         {getIcon()}
       </div>
-      <div className="flex-1 min-w-0 mr-2 line-clamp-2 break-words">
+      <div className="flex-1 min-w-0 mr-2 max-h-[40vh] overflow-y-auto break-words">
         {message}
       </div>
       {action && (
@@ -110,7 +110,7 @@ export const Toast: React.FC<ToastProps> = ({
             action.onAction();
             onClose();
           }}
-          className="shrink-0 font-semibold underline underline-offset-2 hover:bg-black/10"
+          className="shrink-0 font-semibold underline underline-offset-2 hover:bg-black/10 hover:text-inherit pointer-coarse:h-11 pointer-coarse:-my-2"
         >
           {action.label}
         </Button>
@@ -119,7 +119,7 @@ export const Toast: React.FC<ToastProps> = ({
         variant="ghost"
         size="icon"
         onClick={onClose}
-        className="h-6 w-6 shrink-0 rounded-full transition-colors hover:bg-black/10"
+        className="h-6 w-6 shrink-0 rounded-full transition-colors hover:bg-black/10 hover:text-inherit pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:-my-2 pointer-coarse:-mr-3"
         aria-label="Dismiss notification"
       >
         <X className="w-4 h-4" />

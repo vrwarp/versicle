@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useAnnotationStore } from '@store/useAnnotationStore';
+import { useBookStore } from '@store/useBookStore';
 import type { UserAnnotation } from '~types/user-data';
 
 export interface BookAnnotationGroup {
@@ -29,10 +30,20 @@ export const foldForSearch = (text: string): string =>
 
 export const useGroupedAnnotations = (searchQuery: string): BookAnnotationGroup[] => {
     const annotations = useAnnotationStore(state => state.annotations);
+    const books = useBookStore(state => state.books);
 
     return useMemo(() => {
         const query = foldForSearch(searchQuery);
         const grouped = new Map<string, UserAnnotation[]>();
+
+        // Searching for a book by its title or author finds every note made in it.
+        const matchedBooks = new Set<string>();
+        if (query) {
+            for (const [bookId, book] of Object.entries(books)) {
+                const names = [book.customTitle || book.title, book.customAuthor || book.author];
+                if (names.some(name => name?.toLowerCase().includes(query))) matchedBooks.add(bookId);
+            }
+        }
 
         Object.values(annotations).forEach(ann => {
             // 1. Filter. A pending audio bookmark is listed by the inbox above
@@ -41,6 +52,7 @@ export const useGroupedAnnotations = (searchQuery: string): BookAnnotationGroup[
             // aside during a search, so there the groups list it.
             if (!query && ann.type === 'audio-bookmark') return;
             if (query &&
+                !matchedBooks.has(ann.bookId) &&
                 !foldForSearch(ann.text).includes(query) &&
                 !(ann.note && foldForSearch(ann.note).includes(query))) {
                 return;
@@ -59,5 +71,5 @@ export const useGroupedAnnotations = (searchQuery: string): BookAnnotationGroup[
             const latestActivity = sortedAnns[sortedAnns.length - 1].created;
             return { bookId, annotations: sortedAnns, latestActivity };
         }).sort((a, b) => b.latestActivity - a.latestActivity);
-    }, [annotations, searchQuery]);
+    }, [annotations, books, searchQuery]);
 };

@@ -6,7 +6,7 @@
  */
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { useReadingListStore } from '@store/useReadingListStore';
 import { useReadingStateStore } from '@store/useReadingStateStore';
 import { useBookStore } from '@store/useLibraryStore';
@@ -15,7 +15,7 @@ import { backupService } from '@lib/BackupService';
 import { WipeBlockedError, wipeAllData } from '@data/wipe';
 import { restoreWillUseNewCloudLibrary, runWithRestoreFork } from '@app/sync/restoreFork';
 import { exportReadingListToCSV, parseReadingListCSV } from '@lib/csv';
-import { exportFile } from '@lib/export';
+import { exportFile, isExportCancelled } from '@lib/export';
 import { Button } from '@components/ui/Button';
 import { ReadingListDialog } from '@components/ReadingListDialog';
 import { DataManagementTab } from '@components/settings';
@@ -23,6 +23,7 @@ import { useConfirm } from '@components/ui/ConfirmDialog';
 import { useToastStore } from '@store/useToastStore';
 import { useNavigationGuard } from '@hooks/useNavigationGuard';
 import { BackButtonPriority } from '@store/useBackNavigationStore';
+import { formatNumber } from '@kernel/locale/format';
 import { createLogger } from '@lib/logger';
 import { rescanCovers } from '@app/boot/coverBackfill';
 
@@ -30,6 +31,37 @@ const logger = createLogger('DataPanel');
 
 /** How long a failed CSV import's message stays up before the overlay closes. */
 const CSV_FAILURE_DISMISS_MS = 2000;
+
+const EXPORT_CANCELLED = 'Export cancelled. Nothing was saved.';
+
+/** `1 entry`, `1,204 entries`. */
+const countOf = (count: number, one: string, many: string) =>
+  `${formatNumber(count)} ${count === 1 ? one : many}`;
+
+/** Moves focus to the import's next step when it appears: it covers the button that started it. */
+const focusOnMount = (element: HTMLElement | null) => element?.focus();
+
+/** The key the CSV parser gives a row with no title, author, ISBN or filename. */
+const UNIDENTIFIED_ROW = 'unknown_title_unknown_author';
+
+/**
+ * What went wrong with a restore, in the reader's terms. The checks that run
+ * before anything is replaced report file internals; the messages that say
+ * what became of the library are written to be read, and pass through.
+ */
+function describeRestoreFailure(error: unknown): string {
+  const message = error instanceof Error ? error.message : '';
+  if (/^Restore (failed|aborted)/.test(message)) return message;
+  if (message.startsWith('Unsupported file format')) return `Restore failed. ${message}`;
+  // BackupService says this of every file it turned down for a stated reason.
+  if (message.includes('Your library was left as it was.')) {
+    return `Restore failed. ${message.replace(/^Invalid backup manifest: it/, 'It')}`;
+  }
+  if (error instanceof SyntaxError || /yjsSnapshot|^Invalid backup|zip/i.test(message)) {
+    return 'Restore failed. This file is damaged or is not a Versicle backup. Your library was not changed.';
+  }
+  return `Restore failed: ${message || 'something unexpected went wrong. Try again.'}`;
+}
 
 const DataPanel: React.FC = () => {
   const navigate = useNavigate();
@@ -42,6 +74,7 @@ const DataPanel: React.FC = () => {
   const [isCsvImporting, setIsCsvImporting] = useState(false);
   const [csvImportMessage, setCsvImportMessage] = useState('');
   const [csvImportComplete, setCsvImportComplete] = useState(false);
+  const [csvImportFailed, setCsvImportFailed] = useState(false);
 
   const [orphanScanResult, setOrphanScanResult] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -49,10 +82,8 @@ const DataPanel: React.FC = () => {
   const [regenerationProgress, setRegenerationProgress] = useState<string | null>(null);
   const [regenerationPercent, setRegenerationPercent] = useState(0);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
-  // One backup or restore at a time: a second export only downloads the file
-  // twice, but a restore over a running restore (or a wipe under it) races
-  // two replacements of the same database.
   const [isBackupBusy, setIsBackupBusy] = useState(false);
+  const [backupFailed, setBackupFailed] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
   const [isRescanningCovers, setIsRescanningCovers] = useState(false);
   const [coverRescanResult, setCoverRescanResult] = useState<string | null>(null);
@@ -80,26 +111,38 @@ const DataPanel: React.FC = () => {
         mimeType: 'text/csv'
       });
     } catch (e) {
+      // Closing the share sheet is the reader's choice, not a failure.
+      if (isExportCancelled(e)) return;
       logger.error('Export reading list failed', e);
       showToast('data.exportReadingList.failed', 'error');
     }
   };
 
-  const handleReturnToLibrary = async () => {
+  const closeCsvImport = () => {
     setIsCsvImporting(false);
     setCsvImportComplete(false);
     setCsvImportMessage('');
+  };
+
+  const handleReturnToLibrary = () => {
+    closeCsvImport();
     navigate('/');
   };
 
-  /** Show a failure message on the import overlay, then dismiss it. */
-  const failCsvImport = (message = 'Failed to import CSV.') => {
-    setCsvImportMessage(message);
+  /**
+   * Show a failure message on the import overlay, then dismiss it. The toast
+   * outlives the overlay and says what to try next.
+   */
+  const failCsvImport = () => {
+    setCsvImportMessage('Failed to import CSV.');
+    setCsvImportFailed(true);
+    showToast('data.importReadingList.failed', 'error', 8000);
     setTimeout(() => setIsCsvImporting(false), CSV_FAILURE_DISMISS_MS);
   };
 
   const handleImportReadingListFile = async (file: File) => {
     setIsCsvImporting(true);
+    setCsvImportFailed(false);
     setCsvImportComplete(false);
     setCsvImportMessage('Reading file...');
 
@@ -120,13 +163,14 @@ const DataPanel: React.FC = () => {
         setCsvImportMessage('Parsing CSV...');
         await new Promise(r => setTimeout(r, 500));
         const entries = parseReadingListCSV(text);
-        if (entries.length === 0) {
-          failCsvImport('No reading list entries found in this file.');
+        // Some other spreadsheet: no row names a book. Importing it would
+        // add an "Unknown Title" and report success.
+        if (entries.every((entry) => entry.filename === UNIDENTIFIED_ROW)) {
+          failCsvImport();
           return;
         }
-        const entryCount = `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`;
 
-        setCsvImportMessage(`Importing ${entryCount} and syncing with library...`);
+        setCsvImportMessage(`Importing ${countOf(entries.length, 'entry', 'entries')} and matching them to your library...`);
         await new Promise(r => setTimeout(r, 500));
 
         const store = useReadingListStore.getState();
@@ -185,7 +229,7 @@ const DataPanel: React.FC = () => {
           });
         }
 
-        setCsvImportMessage(`Successfully imported ${entryCount}.`);
+        setCsvImportMessage(`Successfully imported ${countOf(entries.length, 'entry', 'entries')}.`);
         setCsvImportComplete(true);
       } catch (err) {
         logger.error('CSV import failed', err);
@@ -214,7 +258,7 @@ const DataPanel: React.FC = () => {
 
   const handleRepairDB = async () => {
     setIsScanning(true);
-    setOrphanScanResult('Scanning...');
+    setOrphanScanResult(null);
     try {
       const report = await maintenanceService.scanForOrphans();
       const total = report.files + report.locations + report.tts_prep;
@@ -222,28 +266,33 @@ const DataPanel: React.FC = () => {
         const proceed = await confirm({
           titleKey: 'data.orphans.title',
           bodyKey: 'data.orphans.body',
-          params: { files: report.files, locations: report.locations, ttsPrep: report.tts_prep },
+          params: { items: countOf(total, 'leftover item', 'leftover items') },
           danger: true,
         });
         if (proceed) {
           await maintenanceService.pruneOrphans();
           setOrphanScanResult('Repair complete. Orphans removed.');
         } else {
-          setOrphanScanResult('Repair cancelled.');
+          setOrphanScanResult('Repair cancelled. Nothing was deleted.');
         }
       } else {
         setOrphanScanResult('Database is healthy. No orphans found.');
       }
     } catch (e) {
       logger.error('Repair DB failed', e);
-      setOrphanScanResult('Error during repair check console.');
+      setOrphanScanResult('The check could not finish. Reload the app and try again.');
     } finally {
       setIsScanning(false);
     }
   };
 
   const handleRegenerateMetadata = async () => {
-    if (!(await confirm({ titleKey: 'data.regenerate.title', bodyKey: 'data.regenerate.body', confirmKey: 'common.continue' }))) {
+    const bookCount = Object.keys(useBookStore.getState().books).length;
+    if (bookCount === 0) {
+      setRegenerationProgress('There are no books to regenerate yet.');
+      return;
+    }
+    if (!(await confirm({ titleKey: 'data.regenerate.title', bodyKey: 'data.regenerate.body', params: { books: countOf(bookCount, 'book', 'books') }, confirmKey: 'common.continue' }))) {
       return;
     }
 
@@ -252,27 +301,19 @@ const DataPanel: React.FC = () => {
     setRegenerationPercent(0);
 
     try {
-      const { failed } = await maintenanceService.regenerateAllMetadata((current, total, message) => {
+      const { failed, missing } = await maintenanceService.regenerateAllMetadata((current, total, message) => {
         setRegenerationProgress(message);
         setRegenerationPercent(total > 0 ? Math.round((current / total) * 100) : 0);
       });
-      setRegenerationPercent(100);
-      if (failed > 0) {
-        // Stays up: a book that could not be regenerated needs attention.
-        setRegenerationProgress(
-          `Regeneration finished, but ${failed} book${failed === 1 ? '' : 's'} could not be regenerated.`,
-        );
-        setIsRegenerating(false);
-        return;
-      }
-      setRegenerationProgress('Regeneration complete.');
-      setTimeout(() => {
-        setIsRegenerating(false);
-        setRegenerationProgress(null);
-      }, 3000);
+      const skipped = [
+        failed > 0 ? `${countOf(failed, 'book', 'books')} could not be regenerated.` : '',
+        missing > 0 ? `${countOf(missing, 'book has', 'books have')} no file on this device.` : '',
+      ].filter(Boolean);
+      setRegenerationProgress(['Regeneration complete.', ...skipped].join(' '));
     } catch (e) {
       logger.error('Regenerate metadata failed', e);
-      setRegenerationProgress('Failed to regenerate metadata.');
+      setRegenerationProgress('Failed to regenerate metadata. Try again.');
+    } finally {
       setIsRegenerating(false);
     }
   };
@@ -288,48 +329,56 @@ const DataPanel: React.FC = () => {
           : failed > 0
             ? ''
             : 'Every book on this device already has a cover.';
-      const problem = failed > 0 ? `${failed} book${failed === 1 ? '' : 's'} could not be checked.` : '';
+      const problem = failed > 0 ? `${countOf(failed, 'book', 'books')} could not be checked.` : '';
       setCoverRescanResult([summary, problem].filter(Boolean).join(' '));
     } catch (e) {
       logger.error('Cover re-scan failed', e);
-      setCoverRescanResult('Cover re-scan failed.');
+      setCoverRescanResult('The cover scan could not finish. Try again.');
     } finally {
       setIsRescanningCovers(false);
     }
   };
 
-  const handleExportLight = async () => {
+  /** One export or restore at a time: each shows its progress in the same line. */
+  const startBackupJob = (status: string) => {
     setIsBackupBusy(true);
+    setBackupFailed(false);
+    setBackupStatus(status);
+  };
+
+  const endBackupJob = (outcome: string, failed = false) => {
+    setIsBackupBusy(false);
+    setBackupFailed(failed);
+    setBackupStatus(outcome);
+  };
+
+  const handleExportLight = async () => {
+    startBackupJob('Exporting metadata...');
     try {
-      setBackupStatus('Exporting metadata...');
       await backupService.createLightBackup();
-      setBackupStatus('Metadata export complete.');
+      endBackupJob('Metadata export complete.');
     } catch (error) {
+      if (isExportCancelled(error)) return endBackupJob(EXPORT_CANCELLED);
       logger.error('Export light failed', error);
-      setBackupStatus('Export failed.');
-    } finally {
-      setIsBackupBusy(false);
+      endBackupJob('Export failed. Nothing was saved. Try again.', true);
     }
   };
 
   const handleExportFull = async () => {
-    setIsBackupBusy(true);
+    startBackupJob('Starting full backup...');
     try {
-      setBackupStatus('Starting full backup...');
       const { omittedFiles } = await backupService.createFullBackup((percent, msg) => {
-        setBackupStatus(`Backup: ${percent}% - ${msg} `);
+        setBackupStatus(`Backup: ${Math.round(percent)}% - ${msg}`);
       });
       // A book whose file is offloaded or unreadable is in the backup as
       // metadata only. Saying "complete" hid that until a restore.
-      const outcome = omittedFiles > 0
+      endBackupJob(omittedFiles > 0
         ? `Full backup saved, but ${omittedFiles} book file${omittedFiles === 1 ? ' was' : 's were'} not included (offloaded or missing).`
-        : 'Full backup complete.';
-      setBackupStatus(outcome);
+        : 'Full backup complete.');
     } catch (error) {
+      if (isExportCancelled(error)) return endBackupJob(EXPORT_CANCELLED);
       logger.error('Export full failed', error);
-      setBackupStatus('Full backup failed. Check console.');
-    } finally {
-      setIsBackupBusy(false);
+      endBackupJob('Full backup failed. Check that this device has free space, then try again.', true);
     }
   };
 
@@ -343,18 +392,24 @@ const DataPanel: React.FC = () => {
       logger.warn('Could not read sync state before restore', error);
     }
     const bodyKey = synced ? 'data.restoreBackup.bodySynced' : 'data.restoreBackup.body';
-    if (!(await confirm({ titleKey: 'data.restoreBackup.title', bodyKey, confirmKey: 'common.continue' }))) {
+    if (!(await confirm({
+      titleKey: 'data.restoreBackup.title',
+      bodyKey,
+      params: { file: file.name },
+      confirmKey: 'data.restoreBackup.confirm',
+      danger: true,
+    }))) {
       return;
     }
 
-    setIsBackupBusy(true); // stays set after a success: the page is about to reload
+    startBackupJob('Starting restore...');
     try {
-      setBackupStatus('Starting restore...');
       const newCloudLibrary = await runWithRestoreFork(() =>
         backupService.restoreBackup(file, (percent, msg) => {
-          setBackupStatus(`Restore: ${percent}% - ${msg} `);
+          setBackupStatus(`Restore: ${Math.round(percent)}% - ${msg}`);
         }),
       );
+      // Still busy: the page reloads in a moment.
       setBackupStatus(
         newCloudLibrary
           ? `Restore complete! Now syncing to a new cloud library, "${newCloudLibrary}". Reloading...`
@@ -363,8 +418,7 @@ const DataPanel: React.FC = () => {
       setTimeout(() => window.location.reload(), newCloudLibrary ? 2500 : 500);
     } catch (error) {
       logger.error('Restore failed', error);
-      setBackupStatus(`Restore failed: ${error instanceof Error ? error.message : 'Unknown error'} `);
-      setIsBackupBusy(false);
+      endBackupJob(describeRestoreFailure(error), true);
     }
   };
 
@@ -372,14 +426,25 @@ const DataPanel: React.FC = () => {
     <>
       {isCsvImporting && (
         <div className="absolute inset-0 bg-background/95 backdrop-blur-sm z-50 flex flex-col items-center justify-center p-8 text-center">
-          <Loader2 className={`h-12 w-12 text-primary mb-4 ${!csvImportComplete ? 'animate-spin' : ''}`} aria-hidden="true" />
+          {csvImportComplete ? (
+            <CheckCircle2 className="h-12 w-12 text-success mb-4" aria-hidden="true" />
+          ) : csvImportFailed ? (
+            <AlertCircle className="h-12 w-12 text-destructive mb-4" aria-hidden="true" />
+          ) : (
+            <Loader2 className="h-12 w-12 text-primary mb-4 animate-spin" aria-hidden="true" />
+          )}
           <h3 className="text-xl font-semibold mb-2">{csvImportComplete ? 'Import Complete' : 'Importing Reading List'}</h3>
-          <p className="text-muted-foreground mb-6">{csvImportMessage}</p>
+          <p className="text-muted-foreground mb-6" role="status">{csvImportMessage}</p>
 
           {csvImportComplete && (
-            <Button size="lg" onClick={handleReturnToLibrary}>
-              Return to Library
-            </Button>
+            <div className="flex flex-col-reverse sm:flex-row gap-2">
+              <Button size="lg" variant="outline" onClick={closeCsvImport}>
+                Back to Settings
+              </Button>
+              <Button size="lg" onClick={handleReturnToLibrary} ref={focusOnMount}>
+                Return to Library
+              </Button>
+            </div>
           )}
         </div>
       )}
@@ -391,6 +456,7 @@ const DataPanel: React.FC = () => {
         onImportReadingList={handleImportReadingListFile}
         backupStatus={backupStatus}
         isBackupBusy={isBackupBusy}
+        backupFailed={backupFailed}
         onExportFull={handleExportFull}
         onExportLight={handleExportLight}
         onRestoreBackup={handleRestoreBackupFile}

@@ -60,7 +60,7 @@ test.describe('Reading list management', () => {
 
   test('edits are saved and survive a reload; cancel discards them', async ({ page }) => {
     let list = await openReadingList(page);
-    await expect(list.getByText('1 book in list.')).toBeVisible();
+    await expect(list.getByText('1 book in your list.')).toBeVisible();
 
     // Cancel throws the draft away, including for the next time the form opens.
     await rowFor(list, ALICE).getByRole('button', { name: 'Edit' }).click();
@@ -199,7 +199,7 @@ test.describe('Reading list management', () => {
     await expect(link).toBeHidden();
 
     // Both entries are still there: one linked, the other left as it was.
-    await expect(list.getByText('2 books in list.')).toBeVisible();
+    await expect(list.getByText('2 books in your list.')).toBeVisible();
     await expect(rowFor(list, 'Alice second copy')).toBeVisible();
     await expect(rowFor(list, 'Alice first copy')).toBeVisible();
     // The linked entry changed its key, so the old check must not linger.

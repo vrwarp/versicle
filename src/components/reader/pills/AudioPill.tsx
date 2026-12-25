@@ -5,7 +5,7 @@
  * focus). Chapter navigation goes through the ReaderCommands registry —
  * the pill stays TTS-agnostic.
  */
-import React from 'react';
+import React, { useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ChevronsLeft, ChevronsRight, Play, Pause, Loader2, LocateFixed } from 'lucide-react';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
@@ -128,10 +128,20 @@ export const AudioPill: React.FC<AudioPillProps> = ({
   const sectionTitle =
     (audioElsewhere && currentItem?.title) ||
     subtitle || currentItem?.title || readerSectionTitle || `Section ${currentIndex + 1}`;
+  // Before a chapter's sentences are loaded there is no time to report, so the
+  // pill shows how far into the book the reader is instead of "0:00".
+  const readLabel = `${Math.round(progress)}% read`;
+  const hasQueue = queue.length > 0;
   const displayTitle = title || book?.title || "Current Book";
+
+  const toggleRef = useRef<HTMLElement | null>(null);
+  const setToggleRef = (node: HTMLElement | null) => { toggleRef.current = node; };
 
   const handleRecenter = (e: React.MouseEvent) => {
     e.stopPropagation();
+    // The chip unmounts on activation; a keyboard click (detail 0) would
+    // otherwise drop focus on <body>.
+    if (e.detail === 0) toggleRef.current?.focus();
     // The flag flip is the whole action: ReaderTTSController re-runs its sync
     // effect and snaps the page to the current sentence (this pill stays
     // reader-agnostic, like the rest of its controls).
@@ -150,7 +160,7 @@ export const AudioPill: React.FC<AudioPillProps> = ({
       data-testid="audio-recenter-button"
       onClick={handleRecenter}
       aria-label="Re-center on the current sentence"
-      className="absolute left-1/2 -translate-x-1/2 -top-12 z-50 flex items-center gap-1.5 h-9 px-3 rounded-full border border-border bg-background/75 text-xs font-semibold text-primary shadow-lg backdrop-blur-md hover:bg-primary/10 touch-manipulation animate-in fade-in slide-in-from-bottom-1"
+      className="pointer-events-auto absolute left-1/2 -translate-x-1/2 -top-14 z-50 flex items-center gap-1.5 h-11 px-4 rounded-full border border-border bg-background/75 text-xs font-semibold text-primary shadow-lg backdrop-blur-md hover:bg-primary/10 touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring animate-in fade-in slide-in-from-bottom-1"
     >
       <LocateFixed size={16} aria-hidden="true" />
       <span>Re-center</span>
@@ -163,7 +173,7 @@ export const AudioPill: React.FC<AudioPillProps> = ({
         {recenterChip}
         <PillShell
         data-testid="compass-pill-compact"
-        className="z-40 flex items-center justify-center gap-1 w-fit h-14 px-2"
+        className="pointer-events-auto z-40 flex items-center justify-center gap-1 w-fit h-14 px-2"
       >
         {/* Prev Button */}
         <Button
@@ -179,6 +189,7 @@ export const AudioPill: React.FC<AudioPillProps> = ({
 
         {/* Play/Pause Button */}
         <Button
+          ref={setToggleRef}
           variant="ghost"
           size="icon"
           className={cn(
@@ -187,7 +198,6 @@ export const AudioPill: React.FC<AudioPillProps> = ({
           )}
           onClick={handleTogglePlay}
           aria-disabled={isLoading}
-          aria-pressed={showPause}
           aria-label={
             isLoading
               ? "Loading..."
@@ -241,6 +251,7 @@ export const AudioPill: React.FC<AudioPillProps> = ({
 
       {/* Center Info */}
       <div
+        ref={setToggleRef}
         className={cn(
           "flex flex-col items-center justify-center flex-1 px-2 overflow-hidden cursor-pointer active:scale-95 transition-transform group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded-lg",
           isLoading && "cursor-wait opacity-80 active:scale-100"
@@ -257,11 +268,10 @@ export const AudioPill: React.FC<AudioPillProps> = ({
         tabIndex={0}
         data-testid="compass-active-toggle"
         aria-disabled={isLoading}
-        aria-pressed={showPause}
         aria-label={
           isLoading
             ? "Loading..."
-            : `${showPause ? "Pause" : "Play"} ${sectionTitle}, ${formatTimeAccessible(timeRemaining)}`
+            : `${showPause ? "Pause" : "Play"} ${sectionTitle}, ${hasQueue ? formatTimeAccessible(timeRemaining) : readLabel}`
         }
       >
         <div className="text-sm font-bold tracking-wide uppercase truncate w-full text-center flex items-center justify-center gap-1.5">
@@ -272,10 +282,10 @@ export const AudioPill: React.FC<AudioPillProps> = ({
           ) : (
             <Play size={16} className="fill-current opacity-70 ml-0.5" data-testid="active-play-icon" />
           )}
-          <span className="truncate">{sectionTitle}</span>
+          <span className="truncate" title={sectionTitle}>{sectionTitle}</span>
         </div>
         <div className="text-xs font-mono text-muted-foreground">
-          {formatTime(timeRemaining)}
+          {hasQueue ? formatTime(timeRemaining) : readLabel}
         </div>
       </div>
 

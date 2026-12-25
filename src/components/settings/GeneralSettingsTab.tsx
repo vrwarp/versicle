@@ -12,8 +12,16 @@ export interface GeneralSettingsTabProps {
     // Import state
     isImporting: boolean;
     // Handlers
-    onBatchImport: (files: FileList) => void;
+    /** Receives an empty list when a picked folder holds no books. */
+    onBatchImport: (files: File[]) => void;
 }
+
+/**
+ * A folder pick returns everything in the folder. Covers, metadata files and
+ * the hidden files macOS adds are not books, and would each be reported as a
+ * failed import.
+ */
+const isImportable = (file: File) => /^[^.].*\.(epub|zip)$/i.test(file.name);
 
 export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
     currentTheme,
@@ -26,7 +34,14 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
 
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         if (e.target.files && e.target.files.length > 0) {
-            onBatchImport(e.target.files);
+            onBatchImport(Array.from(e.target.files));
+        }
+        e.target.value = '';
+    };
+
+    const handleFolderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        if (e.target.files && e.target.files.length > 0) {
+            onBatchImport(Array.from(e.target.files).filter(isImportable));
         }
         e.target.value = '';
     };
@@ -53,7 +68,7 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
             <div className="border-t pt-6">
                 <h3 className="text-lg font-medium mb-4">Advanced Import</h3>
                 <p className="text-sm text-muted-foreground mb-4">
-                    Tools for importing multiple books at once.
+                    Import many books at once, from a ZIP archive of EPUB files or from a folder.
                 </p>
                 <div className="flex flex-col gap-2">
                     <Button
@@ -86,7 +101,7 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
                     webkitdirectory=""
                     directory=""
                     className="hidden"
-                    onChange={handleFileChange}
+                    onChange={handleFolderChange}
                     data-testid="folder-import-input"
                 />
 

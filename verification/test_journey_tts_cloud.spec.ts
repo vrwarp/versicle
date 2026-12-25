@@ -198,8 +198,8 @@ test('an OpenAI voice reads the chapter, and a replayed sentence is not bought t
   await expectStatus(page, 'paused');
 
   // The step buttons move by one sentence for every provider, and say so.
-  await expect(page.getByTestId('tts-rewind-button')).toHaveAccessibleName('Previous Sentence');
-  await expect(page.getByTestId('tts-forward-button')).toHaveAccessibleName('Next Sentence');
+  await expect(page.getByTestId('tts-rewind-button')).toHaveAccessibleName('Previous sentence');
+  await expect(page.getByTestId('tts-forward-button')).toHaveAccessibleName('Next sentence');
 
   // Back to the first sentence: it plays again from the cache.
   await page.getByTestId(`tts-queue-item-${startIndex}`).click();
@@ -340,7 +340,7 @@ test('a refused key is reported by Test Key, and playback carries on with the de
   // from any other text.
   await chooseProvider(page, 'OpenAI', 'openai', 'not-a-key');
   await page.getByRole('button', { name: 'Test Key' }).click();
-  await expect(page.getByText('OpenAI: key test failed — TTS API Error: 401')).toBeVisible();
+  await expect(page.getByText(/^OpenAI: the key check failed\./)).toBeVisible();
   await expect(page.getByText(/key OK/)).toHaveCount(0);
   await captureScreenshot(page, 'tts_cloud_key_refused');
   await closeSettings(page);

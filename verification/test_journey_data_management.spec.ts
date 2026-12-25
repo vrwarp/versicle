@@ -64,7 +64,7 @@ test.describe('Data management and General settings', () => {
     await openDataTab(page);
 
     await expect(page.getByTestId('storage-usage-summary')).toHaveText(
-      /^Storage used: (?!0 )[\d.,]+ (byte|kB|MB|GB) of [\d.,]+ (byte|kB|MB|GB|TB) available \(\d+%\)$/,
+      /^Storage used: (?!0 )[\d.,]+ (byte|kB|MB|GB) of [\d.,]+ (byte|kB|MB|GB|TB) \((less than )?\d+%\)$/,
     );
 
     const repair = page.getByRole('button', { name: 'Check & Repair Database' });
@@ -94,8 +94,8 @@ test.describe('Data management and General settings', () => {
     await regenerate.click();
     await acceptConfirm(page);
     await expect(
-      page.getByRole('status').filter({ hasText: 'Regeneration finished' }),
-    ).toHaveText('Regeneration finished, but 1 book could not be regenerated.');
+      page.getByRole('status').filter({ hasText: 'Regeneration complete' }),
+    ).toHaveText('Regeneration complete. 1 book could not be regenerated.');
     await expect(regenerate).toBeEnabled();
     await captureScreenshot(page, 'data_management_failures');
   });
@@ -117,7 +117,7 @@ test.describe('Data management and General settings', () => {
       mimeType: 'text/csv',
       buffer: Buffer.from('date,amount\n2024-01-01,12\n'),
     });
-    await expect(page.getByText('No reading list entries found in this file.')).toBeVisible();
+    await expect(page.getByText('Failed to import CSV.')).toBeVisible();
     await expect(page.getByText('Importing Reading List')).toBeHidden();
 
     await input.setInputFiles({

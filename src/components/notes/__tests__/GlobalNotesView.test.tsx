@@ -3,6 +3,7 @@ import { render, screen, fireEvent, act } from '@testing-library/react';
 import { GlobalNotesView } from '../GlobalNotesView';
 import { useLibraryStore } from '@store/useLibraryStore';
 import { useAnnotationStore } from '@store/useAnnotationStore';
+import { useToastStore } from '@store/useToastStore';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 
 // Mock navigate
@@ -31,11 +32,8 @@ vi.mock('@store/useAnnotationStore', () => ({
         getState: vi.fn(),
     }),
     // The selector is exported from the annotation store module itself.
-    selectPendingAudioBookmarks: (state: { annotations?: Record<string, { type: string, pending?: boolean }> }) => {
-        return Object.values(state.annotations || {}).filter(
-            (a: { type: string, pending?: boolean }) => a.type === 'audio_bookmark' && a.pending
-        );
-    },
+    selectPendingAudioBookmarks: (state: { annotations?: Record<string, { type: string }> }) =>
+        Object.values(state.annotations || {}).filter((a) => a.type === 'audio-bookmark'),
 }));
 
 // Mock hooks
@@ -159,7 +157,7 @@ describe('GlobalNotesView', () => {
 
     it('renders pending audio bookmarks and allows interaction', () => {
         const mockBookmarks = {
-            'bookmark-1': { id: 'bookmark-1', bookId: 'book-1', type: 'audio_bookmark', pending: true, text: 'Test bookmark', created: 123456789 }
+            'bookmark-1': { id: 'bookmark-1', bookId: 'book-1', type: 'audio-bookmark', text: 'Test bookmark', created: 123456789 }
         };
 
         (useAnnotationStore as unknown as Mock).mockImplementation((selector) => {
@@ -198,7 +196,7 @@ describe('GlobalNotesView', () => {
         beforeEach(() => {
             (useAnnotationStore as unknown as Mock).mockImplementation((selector) => selector({
                 annotations: {
-                    'bookmark-1': { id: 'bookmark-1', bookId: 'book-1', type: 'audio_bookmark', pending: true, text: 'Test bookmark', cfiRange: 'epubcfi(/6/4!/2)', created: 1 },
+                    'bookmark-1': { id: 'bookmark-1', bookId: 'book-1', type: 'audio-bookmark', text: 'Test bookmark', cfiRange: 'epubcfi(/6/4!/2)', created: 1 },
                 },
             }));
         });
@@ -238,14 +236,14 @@ describe('GlobalNotesView', () => {
         };
 
         it('announces one result in the singular', () => {
-            expect(announce([{ bookId: 'book-1', annotations: [{ id: 'a' }] }])).toBe('1 annotation found across 1 book');
+            expect(announce([{ bookId: 'book-1', annotations: [{ id: 'a' }] }])).toBe('1 annotation found in 1 book');
         });
 
         it('announces several results in the plural', () => {
             expect(announce([
                 { bookId: 'book-1', annotations: [{ id: 'a' }, { id: 'b' }] },
                 { bookId: 'book-2', annotations: [{ id: 'c' }] },
-            ])).toBe('3 annotations found across 2 books');
+            ])).toBe('3 annotations found in 2 books');
         });
 
         it('does not treat a box of spaces as a search', () => {
@@ -255,6 +253,48 @@ describe('GlobalNotesView', () => {
             });
             expect(screen.getByText('No annotations yet')).toBeDefined();
             expect(screen.queryByText('No results found')).toBeNull();
+        });
+    });
+
+    describe('regression: audio bookmark inbox', () => {
+        const bookmark = { id: 'b1', bookId: 'book-1', type: 'audio-bookmark', text: 'Passage', cfiRange: 'epubcfi(/1)', created: 5 };
+
+        beforeEach(() => {
+            (useAnnotationStore as unknown as Mock).mockImplementation((selector) => selector({ annotations: { b1: bookmark } }));
+            (useGroupedAnnotations as Mock).mockReturnValue([{ bookId: 'book-1', annotations: [bookmark], latestActivity: 5 }]);
+            useToastStore.getState().hideToast();
+        });
+
+        it('lists a pending bookmark once, with no empty-state message', () => {
+            renderComponent();
+            expect(screen.queryByTestId('book-notes-block')).toBeNull();
+            expect(screen.queryByText('No annotations yet')).toBeNull();
+        });
+
+        it('offers undo after Discard', () => {
+            renderComponent();
+            fireEvent.click(screen.getByText('Discard'));
+            const [toast] = useToastStore.getState().toasts;
+            toast.action?.onAction();
+            expect(mockAdd).toHaveBeenCalledWith(bookmark);
+        });
+
+        it('moves focus to the next bookmark after Discard', () => {
+            const second = { ...bookmark, id: 'b2', text: 'Second' };
+            (useAnnotationStore as unknown as Mock).mockImplementation((selector) => selector({ annotations: { b1: bookmark, b2: second } }));
+            renderComponent();
+            fireEvent.click(screen.getAllByText('Discard')[0]);
+            expect(document.activeElement?.textContent).toContain('Second');
+        });
+
+        it('opens the passage from the quote', () => {
+            (useLibraryStore.getState as Mock).mockReturnValue({
+                staticMetadata: { 'book-1': { title: 'Book One' } },
+                offloadedBookIds: new Set()
+            });
+            renderComponent();
+            fireEvent.click(screen.getByText('"Passage"'));
+            expect(mockNavigate).toHaveBeenCalledWith('/read/book-1?cfi=epubcfi(%2F1)');
         });
     });
 

@@ -38,7 +38,6 @@ export function useReaderPageTurnShortcuts({ handlePrev, handleNext, direction =
     key: 'ArrowLeft',
     scope: 'reader',
     preventDefault: true,
-    // The help sheet must say what the key does in this book.
     descriptionKey: isRtl ? 'shortcuts.reader.nextPage' : 'shortcuts.reader.prevPage',
     handler: () => (isRtl ? handleNext() : handlePrev()),
   });

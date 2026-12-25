@@ -180,7 +180,8 @@ const app = initializeApp(firebaseConfig);
     expect((await storedFirebaseConfig(page))?.apiKey ?? '').toBe('');
 
     await paste.fill('{ apiKey: "AIzaHALF", projectId: "half-project" }');
-    await expect(feedback).toHaveText(/Still missing: Auth Domain, App ID\./);
+    await expect(feedback).toHaveCount(0);
+    await expect(page.getByTestId('firebase-config-missing')).toHaveText('Still needed: Auth Domain, App ID');
     await expect(page.locator('#firebase-project-id')).toHaveValue('half-project');
     await captureScreenshot(page, 'sync_status_partial_paste');
 
@@ -188,7 +189,7 @@ const app = initializeApp(firebaseConfig);
     // last missing value.
     await page.locator('#firebase-auth-domain').pressSequentially('half-project.firebaseapp.com');
     await expect(proceed).toBeDisabled();
-    await expect(page.getByTestId('firebase-config-missing')).toHaveText('Still needed: App ID.');
+    await expect(page.getByTestId('firebase-config-missing')).toHaveText('Still needed: App ID');
     await page.locator('#firebase-app-id').pressSequentially('1:42:web:beef');
     await expect(page.locator('#firebase-app-id')).toHaveValue('1:42:web:beef');
     await proceed.click();
@@ -216,7 +217,7 @@ test.describe('Sync state', () => {
     await setCloudFailing(page, true);
     await renameDevice(page, 'Kitchen Tablet');
     await expect(pulseOf(page)).toHaveAttribute('title', 'Sync Error');
-    await expect(card).toContainText('Sync Error');
+    await expect(card).toContainText('Sync error');
     await expect(card).not.toContainText('Connect');
     await expect(page.getByText('Sync save failed: Max retries exceeded. Check connection.').first()).toBeVisible();
     await captureScreenshot(page, 'sync_status_error');
@@ -282,10 +283,10 @@ test.describe('Workspaces', () => {
 
     await expect(page.getByTestId('sync-halt-warning')).toBeVisible();
     const card = page.getByTestId('sync-connection-card');
-    await expect(card).toContainText('Not Syncing');
+    await expect(card).toContainText('Not syncing yet');
     await expect(card).not.toContainText('Connecting');
-    await expect(page.getByTestId('sync-connection-detail')).toHaveText('Nothing is syncing until a library is selected.');
-    await expect(page.getByRole('button', { name: 'Switch to Family Library' })).toBeEnabled();
+    await expect(page.getByTestId('sync-connection-detail')).toHaveText('Choose a workspace below to start syncing.');
+    await expect(page.getByRole('button', { name: 'Switch to workspace Family Library' })).toBeEnabled();
   });
 
   test('a list that cannot be read is an error with a retry, not an empty account', async ({ page }) => {
@@ -302,11 +303,11 @@ test.describe('Workspaces', () => {
 
     await openSyncTab(page);
     const failure = page.getByTestId('workspace-list-error');
-    await expect(failure).toContainText("Couldn't load your workspaces");
-    await expect(page.getByText('No additional workspaces.')).toHaveCount(0);
+    await expect(failure).toContainText("Could not load your workspaces");
+    await expect(page.getByText('No workspaces yet')).toHaveCount(0);
 
     await page.evaluate(({ key, value }) => localStorage.setItem(key, value), { key: DIRECTORY_KEY, value: directory });
-    await failure.getByRole('button', { name: 'Retry' }).click();
+    await failure.getByRole('button', { name: 'Try again' }).click();
     await expect(failure).toHaveCount(0);
     await expect(page.getByText('Active: My Library')).toBeVisible();
   });
@@ -372,7 +373,7 @@ test.describe('Other devices in the reader', () => {
     // The panel still has it after the alert is dismissed.
     await page.getByTestId('reader-sync-status-button').click();
     const panel = page.getByRole('dialog', { name: 'Sync Status' });
-    await expect(panel.getByText('Currently Reading')).toHaveCount(1);
+    await expect(panel.getByText('This device', { exact: true })).toHaveCount(1);
     await expect(panel).toContainText('93%');
     await captureScreenshot(page, 'sync_status_reader_panel');
     await panel.getByRole('button', { name: /Jump/ }).click();

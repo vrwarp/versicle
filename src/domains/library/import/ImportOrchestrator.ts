@@ -27,6 +27,7 @@ import { AppError, StorageFullError } from '~types/errors';
 import { createLogger } from '@lib/logger';
 import { isGenericTitle, primaryAuthorKey, volumesConflict } from '@lib/entity-resolution';
 import { measureSince } from '@lib/perf';
+import { formatMessage } from '@kernel/locale/messages';
 import type { KeyedMutex } from '../mutex';
 import type {
   InventoryPort,
@@ -253,10 +254,8 @@ export class ImportOrchestrator {
           try {
             epub = await source.read();
           } catch (e) {
-            summary.failed.push({
-              filename: source.name,
-              reason: e instanceof Error ? e.message : 'Failed to read the file.',
-            });
+            logger.warn(`Failed to read ${source.name}:`, e);
+            summary.failed.push({ filename: source.name, reason: plainReason(e, 'This file could not be read.') });
             continue;
           }
 
@@ -272,7 +271,7 @@ export class ImportOrchestrator {
               summary.skipped.push(source.name);
               break;
             case 'failed':
-              summary.failed.push({ filename: source.name, reason: result.error.message });
+              summary.failed.push({ filename: source.name, reason: plainReason(result.error) });
               break;
           }
         }
@@ -338,7 +337,8 @@ export class ImportOrchestrator {
           if (manifest) this.deps.onContentReplaced?.(bookId);
         }
       } catch (error) {
-        projection.setError(error instanceof Error ? error.message : 'Failed to restore book.');
+        logger.error('Failed to restore book:', error);
+        projection.setError(plainReason(error, 'Failed to restore book.'));
         throw error;
       } finally {
         projection.importFinished();
@@ -745,10 +745,7 @@ export class ImportOrchestrator {
           }
         } catch (e) {
           logger.warn(`Failed to extract zip ${file.name}:`, e);
-          summary.failed.push({
-            filename: file.name,
-            reason: e instanceof Error ? e.message : 'Failed to extract ZIP archive.',
-          });
+          summary.failed.push({ filename: file.name, reason: plainReason(e, 'This ZIP file could not be opened.') });
         }
       } else if (name.endsWith('.epub')) {
         sources.push({ name: file.name, read: async () => file });
@@ -770,6 +767,16 @@ function toBookMetadata(manifest: StaticBookManifest, bookId: string, addedAt: n
     version: manifest.schemaVersion,
     addedAt,
   } as BookMetadata;
+}
+
+/**
+ * What the reader is told about a failure: the plain sentence for the error's
+ * code, or `fallback` when the error carries no specific code. Exception text
+ * belongs in the log, not on the screen.
+ */
+function plainReason(error: unknown, fallback = formatMessage('errors.INGEST_UNKNOWN')): string {
+  const { code } = toAppError(error);
+  return code === 'INGEST_UNKNOWN' || code === 'APP_UNKNOWN' ? fallback : formatMessage(`errors.${code}`);
 }
 
 function toAppError(error: unknown): AppError {

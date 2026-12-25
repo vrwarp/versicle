@@ -7,6 +7,7 @@ import { useLexiconStore } from '@store/useLexiconStore';
 import { useBookStore } from '@store/useBookStore';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { LexiconCSV } from '@lib/tts/CsvUtils';
+import { useToastStore } from '@store/useToastStore';
 import type { LexiconRule } from '~types/user-data';
 
 // Mock DB and other dependencies
@@ -18,8 +19,8 @@ vi.mock('@lib/tts/LexiconService', () => {
     deleteRule: vi.fn().mockResolvedValue(undefined),
     deleteRules: vi.fn().mockResolvedValue(undefined),
     reorderRules: vi.fn().mockResolvedValue(undefined),
-     
     applyLexicon: vi.fn((text, _rules) => text),
+    applyLexiconWithTrace: vi.fn((text, _rules) => ({ final: `spoken ${text}`, trace: [] })),
     setBibleLexiconPreference: vi.fn().mockResolvedValue(undefined),
     getScriptureProfile: vi.fn().mockResolvedValue(undefined),
   };
@@ -45,7 +46,7 @@ vi.mock('@lib/tts/AudioPlayerService', () => ({
 // Mock UI components
 vi.mock('../../ui/Dialog', () => ({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  Dialog: ({ isOpen, children }: any) => (isOpen ? <div data-testid="lexicon-dialog">{children}</div> : null),
+  Dialog: ({ isOpen, children, footer }: any) => (isOpen ? <div data-testid="lexicon-dialog">{children}{footer}</div> : null),
 }));
 
 vi.mock('../../store/useReadingStateStore', () => ({
@@ -65,7 +66,8 @@ const mockPreview = vi.hoisted(() => vi.fn());
 vi.mock('@app/tts/useAudioCommands', () => ({ useAudioCommands: () => ({ preview: mockPreview }) }));
 
 // Mock export
-vi.mock('@lib/export', () => ({
+vi.mock('@lib/export', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@lib/export')>(),
   exportFile: vi.fn(),
 }));
 
@@ -100,7 +102,7 @@ describe('LexiconManager', () => {
         expect.objectContaining({ original: 'newer', language: 'en' }),
       ]);
       expect(mockConfirm).toHaveBeenCalledWith(
-        expect.objectContaining({ params: { oldCount: 1, newCount: 2 } }),
+        expect.objectContaining({ params: { oldRules: '1 rule', newRules: '2 rules' } }),
       );
       expect(service.deleteRules).toHaveBeenCalledWith(['en-1']);
     });
@@ -139,7 +141,7 @@ describe('LexiconManager', () => {
 
       fireEvent.click(screen.getByTestId('lexicon-save-rule-btn'));
 
-      expect(await screen.findByRole('alert')).toHaveTextContent('Invalid regular expression');
+      expect(await screen.findByRole('alert')).toHaveTextContent('regular expression is not valid');
       expect(LexiconService.getInstance().saveRule).not.toHaveBeenCalled();
       expect(screen.getByTestId('lexicon-input-original')).toHaveValue('(unclosed');
     });
@@ -157,7 +159,7 @@ describe('LexiconManager', () => {
       render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
       fireEvent.click(screen.getByTestId('lexicon-add-rule-btn'));
 
-      fireEvent.click(screen.getByRole('button', { name: 'Edit rule' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit rule: foo' }));
 
       expect(screen.getAllByTestId('lexicon-input-original')).toHaveLength(1);
       expect(screen.getByTestId('lexicon-add-rule-btn')).toBeInTheDocument();
@@ -252,10 +254,149 @@ describe('LexiconManager', () => {
       render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
       expect(await screen.findByTestId('lexicon-rule-original')).toHaveClass('font-mono');
 
-      fireEvent.click(screen.getByRole('button', { name: 'Edit rule' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit rule: \\bfoo\\d+' }));
 
       expect(screen.getByTestId('lexicon-input-original')).toHaveClass('font-mono');
       expect(screen.getByTestId('lexicon-input-original')).toHaveValue('\\bfoo\\d+');
+    });
+  });
+
+  describe('regression: rule form feedback and focus', () => {
+    const service = LexiconService.getInstance();
+    const apple: LexiconRule = { id: 'r1', original: 'Apple', replacement: 'A', matchType: 'ignore_case', created: 0, order: 0 };
+    const pear: LexiconRule = { id: 'r2', original: 'Pear', replacement: 'P', matchType: 'ignore_case', created: 0, order: 1, language: 'zh' };
+    const type = (testId: string, value: string) =>
+      fireEvent.change(screen.getByTestId(testId), { target: { value } });
+    const importFile = (text: string) =>
+      fireEvent.change(screen.getByTestId('lexicon-import-input'), {
+        target: { files: [new File([text], 'rules.csv', { type: 'text/csv' })] },
+      });
+
+    beforeEach(() => {
+      useLexiconStore.setState({ rules: { r1: apple } });
+      useToastStore.setState({ toasts: [] });
+      mockConfirm.mockResolvedValue(true);
+    });
+    afterEach(() => {
+      useLexiconStore.setState({ rules: {} });
+      vi.mocked(service.saveRule).mockResolvedValue(undefined);
+    });
+
+    it('says what is missing instead of ignoring Save', () => {
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(screen.getByTestId('lexicon-add-rule-btn'));
+      type('lexicon-input-original', 'Word');
+      fireEvent.click(screen.getByTestId('lexicon-save-rule-btn'));
+      expect(screen.getByRole('alert')).toHaveTextContent('Enter what should be read instead.');
+      expect(service.saveRule).not.toHaveBeenCalled();
+    });
+
+    it('refuses an invalid regular expression', () => {
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(screen.getByTestId('lexicon-add-rule-btn'));
+      type('lexicon-input-original', '(foo');
+      type('lexicon-input-replacement', 'bar');
+      type('lexicon-match-type-select', 'regex');
+      fireEvent.click(screen.getByTestId('lexicon-save-rule-btn'));
+      expect(screen.getByRole('alert')).toHaveTextContent('not valid');
+      expect(service.saveRule).not.toHaveBeenCalled();
+    });
+
+    it('submits from the fields, drops the space a phone keyboard adds, and returns focus', async () => {
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(screen.getByTestId('lexicon-add-rule-btn'));
+      type('lexicon-input-original', 'Hello ');
+      type('lexicon-input-replacement', 'Hi ');
+      fireEvent.submit(screen.getByTestId('lexicon-input-replacement'));
+      await waitFor(() => expect(screen.getByTestId('lexicon-add-rule-btn')).toHaveFocus());
+      expect(service.saveRule).toHaveBeenCalledWith(expect.objectContaining({ original: 'Hello', replacement: 'Hi' }));
+    });
+
+    it('keeps the typed rule and says so when saving fails', async () => {
+      vi.mocked(service.saveRule).mockRejectedValueOnce(new Error('boom'));
+      vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(screen.getByTestId('lexicon-add-rule-btn'));
+      type('lexicon-input-original', 'Hello');
+      type('lexicon-input-replacement', 'Hi');
+      fireEvent.click(screen.getByTestId('lexicon-save-rule-btn'));
+      expect(await screen.findByRole('alert')).toHaveTextContent('could not be saved');
+      expect(screen.getByTestId('lexicon-input-replacement')).toHaveValue('Hi');
+    });
+
+    it('asks before closing over an unsaved rule', async () => {
+      mockConfirm.mockResolvedValue(false);
+      const onOpenChange = vi.fn();
+      render(<LexiconManager open={true} onOpenChange={onOpenChange} />);
+      fireEvent.click(screen.getByTestId('lexicon-add-rule-btn'));
+      type('lexicon-input-original', 'Hello');
+      fireEvent.click(screen.getByTestId('lexicon-close-btn'));
+      await waitFor(() => expect(mockConfirm).toHaveBeenCalledWith(expect.objectContaining({ titleKey: 'lexicon.discard.title' })));
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(screen.getByTestId('lexicon-input-original')).toHaveValue('Hello');
+    });
+
+    it('shows one form when a rule is edited while the empty add form is open', () => {
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(screen.getByTestId('lexicon-add-rule-btn'));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit rule: Apple' }));
+      expect(screen.getAllByTestId('lexicon-input-original')).toHaveLength(1);
+      expect(screen.getByTestId('lexicon-input-replacement')).toHaveFocus();
+    });
+
+    it('deletes only after a confirmation that names the rule', async () => {
+      mockConfirm.mockResolvedValueOnce(false);
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      const button = screen.getByRole('button', { name: 'Delete rule: Apple' });
+      fireEvent.click(button);
+      await waitFor(() => expect(mockConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({ params: { original: 'Apple', replacement: 'A' } }),
+      ));
+      expect(service.deleteRule).not.toHaveBeenCalled();
+      fireEvent.click(button);
+      await waitFor(() => expect(service.deleteRule).toHaveBeenCalledWith('r1'));
+    });
+
+    it('says so when deleting a rule fails', async () => {
+      mockConfirm.mockResolvedValueOnce(true);
+      vi.mocked(service.deleteRule).mockRejectedValueOnce(new Error('boom'));
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Delete rule: Apple' }));
+      await waitFor(() => expect(useToastStore.getState().toasts[0]?.key).toBe('lexicon.change.failed'));
+    });
+
+    it('says when the language filter is hiding every rule, and shows them on request', () => {
+      useLexiconStore.setState({ rules: { r2: pear } });
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      expect(screen.getByText(/1 rule hidden by the language filter/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Show all languages' }));
+      expect(screen.getByText('Pear')).toBeInTheDocument();
+    });
+
+    it('drops an old test result when the sentence changes', async () => {
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      expect(screen.getByTestId('lexicon-play-btn')).toBeDisabled();
+      type('lexicon-test-input', 'one');
+      fireEvent.keyDown(screen.getByTestId('lexicon-test-input'), { key: 'Enter' });
+      expect(await screen.findByText('spoken one')).toBeInTheDocument();
+      expect(screen.getByText('No rule matched this text.')).toBeInTheDocument();
+      type('lexicon-test-input', 'two');
+      expect(screen.queryByText('spoken one')).toBeNull();
+    });
+
+    it('keeps the current rules when the imported file holds none', async () => {
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      importFile('just a line');
+      await waitFor(() => expect(useToastStore.getState().toasts[0]?.key).toBe('lexicon.import.empty'));
+      expect(mockConfirm).not.toHaveBeenCalled();
+      expect(service.deleteRules).not.toHaveBeenCalled();
+    });
+
+    it('reports how many rules were imported and how many were skipped', async () => {
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      importFile('original,replacement,isRegex\ncat,feline,ignore_case\n(bad,x,regex');
+      await waitFor(() => expect(useToastStore.getState().toasts[0]?.message).toContain('Imported 1 rule. Skipped 1 rule'));
+      expect(service.addRules).toHaveBeenCalledWith([expect.objectContaining({ original: 'cat' })]);
     });
   });
 

@@ -10,7 +10,13 @@ import { useToastStore } from '@store/useToastStore';
 
 const logger = createLogger('DataRecoveryView');
 
-export const DataRecoveryView: React.FC = () => {
+interface DataRecoveryViewProps {
+    /** The surrounding dialog already shows the title. */
+    hideTitle?: boolean;
+}
+
+export const DataRecoveryView: React.FC<DataRecoveryViewProps> = ({ hideTitle = false }) => {
+    const [isDownloading, setIsDownloading] = useState(false);
     const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
     const [rawData, setRawData] = useState<Record<string, unknown> | null>(null);
@@ -28,7 +34,9 @@ export const DataRecoveryView: React.FC = () => {
             // y-idb fork).
             const update = await readSnapshot();
             if (!update) {
-                throw new Error("The local 'versicle-yjs' database holds no data.");
+                setErrorMsg('No saved data was found on this device.');
+                setStatus('error');
+                return;
             }
 
             Y.applyUpdate(tempDoc, update);
@@ -39,7 +47,7 @@ export const DataRecoveryView: React.FC = () => {
             setStatus('success');
         } catch (err: unknown) {
             logger.error('Failed to load raw Yjs data for recovery', err);
-            setErrorMsg(err instanceof Error ? err.message : 'Unknown error occurred.');
+            setErrorMsg('The saved data could not be read. Try Load Data again, or reload the app first.');
             setStatus('error');
         } finally {
             // Also reached when decoding/serialising throws mid-way.
@@ -49,6 +57,7 @@ export const DataRecoveryView: React.FC = () => {
 
     const handleDownload = async () => {
         if (!rawData) return;
+        setIsDownloading(true);
         try {
             const jsonString = JSON.stringify(rawData);
             const filename = `versicle_raw_yjs_recovery_${new Date().toISOString().split('T')[0]}.json`;
@@ -61,33 +70,35 @@ export const DataRecoveryView: React.FC = () => {
         } catch (e) {
             logger.error('Failed to download raw data', e);
             useToastStore.getState().showToast('data.downloadRecovery.failed', 'error');
+        } finally {
+            setIsDownloading(false);
         }
     };
 
     return (
         <div className="flex flex-col h-full bg-background rounded-md border p-4 space-y-4">
-            <div className="flex justify-between items-center">
+            <div className="flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center">
                 <div>
-                    <h2 className="text-xl font-semibold">Raw Data Recovery</h2>
+                    {!hideTitle && <h2 className="text-xl font-semibold">Raw Data Recovery</h2>}
                     <p className="text-sm text-muted-foreground">
                         Extract your raw synchronized data directly from the local database.
                         This can be used if the application state is corrupted.
                     </p>
                 </div>
-                <div className="flex space-x-2">
+                <div className="flex flex-wrap gap-2 shrink-0">
                     <Button onClick={loadData} disabled={status === 'loading'} size="sm" variant="outline">
                         <RefreshCw className={`h-4 w-4 mr-2 ${status === 'loading' ? 'animate-spin' : ''}`} />
                         {status === 'loading' ? 'Loading...' : status === 'success' ? 'Reload Data' : 'Load Data'}
                     </Button>
-                    <Button onClick={handleDownload} disabled={!rawData} size="sm">
+                    <Button onClick={handleDownload} disabled={!rawData || isDownloading} size="sm">
                         <Download className="h-4 w-4 mr-2" />
-                        Download JSON
+                        {isDownloading ? 'Downloading…' : 'Download JSON'}
                     </Button>
                 </div>
             </div>
 
             {status === 'error' && (
-                <div className="bg-destructive/10 text-destructive p-4 rounded-md flex items-center space-x-3">
+                <div role="alert" className="bg-destructive/10 text-destructive p-4 rounded-md flex items-center space-x-3">
                     <AlertCircle className="h-5 w-5" />
                     <div>
                         <h4 className="font-semibold">Failed to read database</h4>
@@ -96,7 +107,7 @@ export const DataRecoveryView: React.FC = () => {
                 </div>
             )}
 
-            <div className="flex-1 overflow-auto border rounded-md bg-muted/30 p-4">
+            <div className="flex-1 min-h-0 overflow-auto border rounded-md bg-muted/30 p-4">
                 {status === 'idle' ? (
                     <div className="h-full flex items-center justify-center text-muted-foreground flex-col space-y-2">
                         <p>Click "Load Data" to read the local IndexedDB database.</p>
@@ -107,7 +118,7 @@ export const DataRecoveryView: React.FC = () => {
                         Reading local database...
                     </div>
                 ) : rawData ? (
-                    <pre className="text-xs font-mono overflow-auto whitespace-pre-wrap">
+                    <pre className="text-xs font-mono overflow-auto whitespace-pre-wrap break-words">
                         {JSON.stringify(rawData, null, 2)}
                     </pre>
                 ) : null}

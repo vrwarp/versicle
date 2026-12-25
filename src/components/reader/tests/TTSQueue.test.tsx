@@ -51,7 +51,7 @@ describe('TTSQueue', () => {
     render(<TTSQueue />);
     const buttons = screen.getAllByRole('button');
     expect(buttons[1].className).toContain('bg-primary/20');
-    expect(buttons[0].className).toContain('opacity-60');
+    expect(buttons[0].className).not.toContain('bg-primary/20');
     expect(buttons[1]).toHaveAttribute('aria-current', 'true');
     expect(buttons[0]).not.toHaveAttribute('aria-current');
   });
@@ -202,6 +202,36 @@ describe('regression: TTSQueue auto-scroll follows playback (D13 absorption)', (
     });
 
     expect(scrollIntoViewMock).toHaveBeenCalled();
+  });
+
+  describe('regression: chapter changes and skip marks', () => {
+    const show = (items: { text: string; cfi: string }[], currentIndex: number) =>
+      setPlayback({ queue: items, currentIndex });
+
+    it('scrolls to the top when a new chapter starts at the same index', () => {
+      show(queue, 0);
+      render(<TTSQueue />);
+      scrollIntoViewMock.mockClear();
+
+      show(queue.map((q) => ({ ...q, text: `Next ${q.text}`, cfi: `next-${q.cfi}` })), 0);
+      expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves a scrolled-away reader alone when the same chapter is re-sent', () => {
+      show(queue, 4);
+      render(<TTSQueue />);
+      scrollIntoViewMock.mockClear();
+
+      show(queue.map((q) => ({ ...q })), 4);
+      show(queue.map((q) => ({ ...q })), 5);
+      expect(scrollIntoViewMock).not.toHaveBeenCalled();
+    });
+
+    it('opens on the current sentence without a long glide', () => {
+      show(queue, 8);
+      render(<TTSQueue />);
+      expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: 'auto', block: 'center' });
+    });
   });
 });
 

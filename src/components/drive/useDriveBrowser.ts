@@ -23,7 +23,7 @@ export const useDriveBrowser = (initialFolderId = 'root'): UseDriveBrowserReturn
     const [currentFolderId, setCurrentFolderId] = useState(initialFolderId);
     const [breadcrumbs, setBreadcrumbs] = useState<Breadcrumb[]>([{ id: 'root', name: 'My Drive' }]);
     const [items, setItems] = useState<DriveFile[]>([]);
-    const [isLoading, setIsLoading] = useState(false);
+    const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<Error | null>(null);
     const requestCounter = useRef(0);
 
@@ -75,6 +75,8 @@ export const useDriveBrowser = (initialFolderId = 'root'): UseDriveBrowserReturn
         if (index < 0 || index >= breadcrumbs.length - 1) return;
 
         const newBreadcrumbs = breadcrumbs.slice(0, index + 1);
+        setItems([]);
+        setIsLoading(true);
         setBreadcrumbs(newBreadcrumbs);
         goToFolder(newBreadcrumbs[index].id);
     };

@@ -894,7 +894,7 @@ describe('LibraryService.remove', () => {
       },
     });
 
-    await expect(f.service.remove('a')).resolves.toBeUndefined();
+    await expect(f.service.remove('a')).rejects.toThrow('idb locked');
 
     expect(f.errors).toEqual(['Failed to remove book.']);
     expect(f.hasHydratedFlags.at(-1)).toBe(true);

@@ -4,7 +4,6 @@ import 'react-lazy-load-image-component/src/effects/blur.css';
 import { cn } from '@lib/utils';
 import { getOptimizedTextColor, unpackColorToRGB } from '@lib/cover-palette';
 import { Cloud, CloudDownload, MoreVertical } from 'lucide-react';
-import { Button } from '../ui/Button';
 import { BookActionMenu } from './BookActionMenu';
 import { coverUrl } from '@data/covers';
 import { useCoverUrl } from '@hooks/useCoverUrl';
@@ -89,7 +88,8 @@ export const BookCover: React.FC<BookCoverProps & { showActions?: boolean }> = R
                     threshold={200}
                 />
             ) : gradientStyle ? (
-                <div className="w-full h-full flex flex-col justify-between p-2">
+                // Stand-in artwork: every surface that shows a cover also prints the title and author
+                <div lang={book.language} aria-hidden="true" className="w-full h-full flex flex-col justify-between p-2">
                     <span
                         className={cn(
                             "font-bold text-lg leading-tight text-center drop-shadow-md line-clamp-3 break-words",
@@ -108,7 +108,7 @@ export const BookCover: React.FC<BookCoverProps & { showActions?: boolean }> = R
                     </span>
                 </div>
             ) : (
-                <div className="w-full h-full flex items-center justify-center text-muted-foreground/50">
+                <div className="w-full h-full flex items-center justify-center text-muted-foreground/50" aria-hidden="true">
                     <span className="text-4xl font-light">Aa</span>
                 </div>
             )}
@@ -116,24 +116,20 @@ export const BookCover: React.FC<BookCoverProps & { showActions?: boolean }> = R
             {/* Ghost Book overlay - content not on this device */}
             {isGhostBook && !book.isOffloaded && (
                 <div
-                    className="absolute inset-0 flex items-center justify-center bg-black/10"
+                    className="absolute inset-0 flex items-center justify-center bg-black/40"
                     data-testid="ghost-book-overlay"
-                    title="Cloud only - Click to download"
                 >
                     <CloudDownload className="w-12 h-12 text-white drop-shadow-lg" aria-hidden="true" />
-                    <span className="sr-only">Available in cloud</span>
                 </div>
             )}
 
             {/* Offloaded overlay - file was removed to save space */}
             {book.isOffloaded && !isGhostBook && (
                 <div
-                    className="absolute inset-0 flex items-center justify-center bg-black/20"
+                    className="absolute inset-0 flex items-center justify-center bg-black/40"
                     data-testid="offloaded-overlay"
-                    title="Offloaded - Click to restore"
                 >
                     <Cloud className="w-12 h-12 text-white drop-shadow-md" aria-hidden="true" />
-                    <span className="sr-only">Offloaded</span>
                 </div>
             )}
 
@@ -150,25 +146,15 @@ export const BookCover: React.FC<BookCoverProps & { showActions?: boolean }> = R
                         onOffload={() => onOffload(book)}
                         onRestore={() => onRestore(book)}
                     >
-                        <div className="h-11 w-11">
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                asChild
-                                className={cn(
-                                    "rounded-full bg-black/50 text-white hover:bg-black/70 hover:text-white transition-opacity",
-                                    "h-11 w-11", // Minimum 44px touch target
-                                    "opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 focus-visible:opacity-100 md:focus-within:opacity-100", // Always visible on mobile
-                                    "touch-manipulation"
-                                )}
-                                data-testid="book-menu-trigger"
-                                aria-label="Book options"
-                            >
-                                <span>
-                                    <MoreVertical className="w-4 h-4" />
-                                </span>
-                            </Button>
-                        </div>
+                        <span
+                            className={cn(
+                                "flex h-11 w-11 items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/70 transition-opacity touch-manipulation",
+                                "md:pointer-fine:opacity-0 md:pointer-fine:group-hover:opacity-100 md:pointer-fine:group-focus-visible/trigger:opacity-100 md:pointer-fine:group-data-[state=open]/trigger:opacity-100"
+                            )}
+                            data-testid="book-menu-trigger"
+                        >
+                            <MoreVertical className="w-4 h-4" aria-hidden="true" />
+                        </span>
                     </BookActionMenu>
                 </div>
             )}

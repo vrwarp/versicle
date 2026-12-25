@@ -465,7 +465,7 @@ describe('GenAISettingsTab', () => {
             fireEvent.change(rpm, { target: { value: text } });
 
             expect(rpm).toHaveAttribute('aria-invalid', 'true');
-            expect(screen.getByRole('alert')).toHaveTextContent('Enter a whole number');
+            expect(rpm).toHaveAccessibleDescription(/Enter a whole number/);
             const save = screen.getByRole('button', { name: 'Save Changes' });
             expect(save).toBeDisabled();
             fireEvent.click(save);
@@ -483,22 +483,18 @@ describe('GenAISettingsTab', () => {
 
         it.each([
             ['Max GenAI debug logs', 'onMaxLogsChange', ['', '0', '-5', '1001'], '250', 250],
-            ['Background Throttle (%)', 'onBgThrottlePercentChange', ['', '-5', '101'], '75', 75],
-            ['Foreground RPD Headroom', 'onFgRpdHeadroomChange', ['', '-5'], '20', 20],
+            ['Background Indexing Speed (%)', 'onBgThrottlePercentChange', ['', '-5', '101'], '75', 75],
+            ['Daily Requests Kept for Search', 'onFgRpdHeadroomChange', ['', '-5'], '20', 20],
         ] as const)('%s applies only values in range', (label, callback, unusable, usable, applied) => {
             const onChange = vi.fn();
             render(<GenAISettingsTab {...defaultProps} isEnabled={true} {...{ [callback]: onChange }} />);
             const field = screen.getByLabelText(label);
-            const saved = (field as HTMLInputElement).value;
 
             for (const text of unusable) {
                 fireEvent.change(field, { target: { value: text } });
                 expect(field).toHaveValue(text === '' ? null : Number(text));
-                expect(field).toHaveAttribute('aria-invalid', 'true');
             }
             expect(onChange).not.toHaveBeenCalled();
-            fireEvent.blur(field);
-            expect(field).toHaveValue(Number(saved));
 
             fireEvent.change(field, { target: { value: usable } });
             expect(onChange).toHaveBeenCalledExactlyOnceWith(applied);
@@ -536,6 +532,137 @@ describe('GenAISettingsTab', () => {
         // ceiling the user cannot see, inspect or edit.
         const unlabelled = Object.keys(DEFAULT_QUOTA_LIMITS).filter((key) => !RATE_POOL_LABELS[key]);
         expect(unlabelled).toEqual([]);
+    });
+
+    describe('regression: number boxes keep what is typed', () => {
+        it('can be emptied and retyped without snapping to a default', () => {
+            const onMaxLogsChange = vi.fn();
+            render(<GenAISettingsTab {...defaultProps} isEnabled={true} onMaxLogsChange={onMaxLogsChange} />);
+            const box = screen.getByLabelText('Max GenAI debug logs');
+
+            fireEvent.change(box, { target: { value: '' } });
+            expect(box).toHaveValue(null);
+            expect(onMaxLogsChange).not.toHaveBeenCalled();
+
+            fireEvent.change(box, { target: { value: '250' } });
+            expect(onMaxLogsChange).toHaveBeenLastCalledWith(250);
+        });
+
+        it('settles an out-of-range value on the nearest allowed one, and an empty box on the current one', () => {
+            const onBgThrottlePercentChange = vi.fn();
+            render(
+                <GenAISettingsTab {...defaultProps} isEnabled={true} onBgThrottlePercentChange={onBgThrottlePercentChange} />
+            );
+            const box = screen.getByLabelText('Background Indexing Speed (%)');
+
+            fireEvent.change(box, { target: { value: '500' } });
+            expect(onBgThrottlePercentChange).not.toHaveBeenCalled();
+            fireEvent.blur(box);
+            expect(onBgThrottlePercentChange).toHaveBeenCalledWith(100);
+
+            onBgThrottlePercentChange.mockClear();
+            fireEvent.change(box, { target: { value: '' } });
+            fireEvent.blur(box);
+            expect(onBgThrottlePercentChange).not.toHaveBeenCalled();
+            expect(box).toHaveValue(50);
+        });
+
+        it('does not save a pool limit from an emptied box, and saves with Enter', () => {
+            const onQuotaLimitsForPoolChange = vi.fn();
+            render(
+                <GenAISettingsTab {...defaultProps} isEnabled={true} onQuotaLimitsForPoolChange={onQuotaLimitsForPoolChange} />
+            );
+            fireEvent.click(screen.getByText('Default / General'));
+            const box = screen.getByLabelText('Requests / min');
+            const form = box.closest('form')!;
+
+            fireEvent.change(box, { target: { value: '' } });
+            expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
+            expect(screen.getByText(/Enter a whole number/)).toBeInTheDocument();
+            fireEvent.submit(form);
+            expect(onQuotaLimitsForPoolChange).not.toHaveBeenCalled();
+
+            fireEvent.change(box, { target: { value: '7' } });
+            fireEvent.submit(form);
+            expect(onQuotaLimitsForPoolChange).toHaveBeenCalledWith('default', { rpm: 7, tpm: 30000, rpd: 1000 });
+        });
+    });
+
+    describe('regression: API key entry', () => {
+        it('drops the spaces a copied key often carries', () => {
+            const onApiKeyChange = vi.fn();
+            render(<GenAISettingsTab {...defaultProps} isEnabled={true} onApiKeyChange={onApiKeyChange} />);
+            fireEvent.change(screen.getByLabelText('Gemini API Key'), { target: { value: ' abc ' } });
+            expect(onApiKeyChange).toHaveBeenCalledWith('abc');
+        });
+
+        it('says where to get a key only while there is none', () => {
+            const { rerender } = render(<GenAISettingsTab {...defaultProps} isEnabled={true} />);
+            expect(screen.getByRole('link', { name: 'Get one from Google AI Studio' })).toBeInTheDocument();
+            rerender(<GenAISettingsTab {...defaultProps} isEnabled={true} apiKey="k" />);
+            expect(screen.queryByRole('link', { name: 'Get one from Google AI Studio' })).not.toBeInTheDocument();
+        });
+    });
+
+    describe('regression: rate pool rows', () => {
+        const lane = (rpm: number, rpd: number) => ({ rpm, tpm: 0, rpd, limits: { rpm: 100, tpm: 30000, rpd: 1000 } });
+
+        it('counts indexing of the open book, says when a limit is reached and names each edit button', () => {
+            render(
+                <GenAISettingsTab
+                    {...defaultProps}
+                    isEnabled={true}
+                    getQuotaSnapshot={(pool) =>
+                        pool === 'default'
+                            ? { fg: lane(1, 1000), fgd: lane(6, 1000), bg: lane(2, 1000) }
+                            : { fg: lane(0, 0), fgd: lane(0, 0), bg: lane(0, 0) }
+                    }
+                />
+            );
+            const row = screen.getByText('Default / General').closest('tr')!;
+            expect(row).toHaveTextContent('9/100');
+            expect(screen.getAllByText('Daily limit reached')).toHaveLength(1);
+            expect(screen.getAllByRole('button', { name: 'Edit limits for Default / General' }).length).toBeGreaterThan(0);
+        });
+
+        it('offers a way back from a search with no matches', () => {
+            render(<GenAISettingsTab {...defaultProps} isEnabled={true} />);
+            const box = screen.getByRole('searchbox', { name: 'Search rate limit pools' });
+            fireEvent.change(box, { target: { value: 'zzz' } });
+            fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+            expect(box).toHaveValue('');
+            expect(box).toHaveFocus();
+            expect(screen.getByText('Default / General')).toBeInTheDocument();
+        });
+    });
+
+    it('regression: a pause is announced at the top with a way to resume', () => {
+        const onPauseAllGenAIChange = vi.fn();
+        render(
+            <GenAISettingsTab {...defaultProps} isEnabled={true} pauseAllGenAI={true} onPauseAllGenAIChange={onPauseAllGenAIChange} />
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+        expect(onPauseAllGenAIChange).toHaveBeenCalledWith(false);
+    });
+
+    it('regression: the details toggles have their own names and report whether they are open', () => {
+        render(<GenAISettingsTab {...defaultProps} isEnabled={true} />);
+        const toggle = screen.getByRole('button', { name: /Learn more.*sharing AI caches/ });
+        expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    it('regression: the log download cannot be started twice', async () => {
+        let finish = () => {};
+        const onDownloadLogs = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+        const logs = [{ id: '1', timestamp: 0, type: 'request', method: 'test', payload: {} }];
+        render(<GenAISettingsTab {...defaultProps} isEnabled={true} logs={logs} onDownloadLogs={onDownloadLogs} />);
+        const button = screen.getByRole('button', { name: 'Download GenAI debug logs' });
+        fireEvent.click(button);
+        expect(button).toBeDisabled();
+        await act(async () => finish());
+        expect(button).toBeEnabled();
     });
 
     describe('regression: the quota poll commits only when a shown figure moves', () => {

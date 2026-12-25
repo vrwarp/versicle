@@ -6,8 +6,9 @@ import { useGroupedAnnotations } from '@hooks/useGroupedAnnotations';
 import { useDebounce } from '@hooks/useDebounce';
 import { BookOpen, Mic, Check, Trash2 } from 'lucide-react';
 import { useLibraryStore } from '@store/useLibraryStore';
-import { useBook } from '@store/libraryViewStore';
 import { useAnnotationStore, selectPendingAudioBookmarks } from '@store/useAnnotationStore';
+import { useToastStore } from '@store/useToastStore';
+import { useBook } from '@store/libraryViewStore';
 import type { UserAnnotation } from '~types/user-data';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '../ui/Button';
@@ -25,69 +26,51 @@ function isContentMissing(bookId: string): boolean {
     return !staticMetadata[bookId] || offloadedBookIds.has(bookId);
 }
 
-const countOf = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
-
-interface PendingBookmarkCardProps {
-    bookmark: UserAnnotation;
-    onNavigate: (bookId: string, cfiRange: string) => void;
+function discardBookmark(bookmark: UserAnnotation) {
+    useAnnotationStore.getState().remove(bookmark.id);
+    useToastStore.getState().showToast('notes.bookmark.discarded', 'info', 8000, {
+        label: 'notes.bookmark.undo',
+        onAction: () => { useAnnotationStore.getState().add(bookmark); },
+    });
 }
 
-/** One audio bookmark waiting in the inbox to be kept or discarded. */
-const PendingBookmarkCard: React.FC<PendingBookmarkCardProps> = ({ bookmark, onNavigate }) => {
-    // The library row, not the static metadata: that has no entry for a book
-    // synced from another device, and it misses the title the user gave.
-    const title = useBook(bookmark.bookId)?.title || 'Unknown Book';
+function keepBookmark(bookmark: UserAnnotation) {
+    const store = useAnnotationStore.getState();
+    store.remove(bookmark.id);
+    store.add({ ...bookmark, type: 'highlight' });
+    useToastStore.getState().showToast('notes.bookmark.kept', 'success');
+}
+
+/** Keep and Discard remove their own row; move keyboard focus to a neighbouring one first. */
+function focusNeighbourRow(button: HTMLElement) {
+    const row = button.closest('[data-bookmark-row]');
+    (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector('button')?.focus();
+}
+
+// useBook also knows synced books whose file is not on this device.
+const BookmarkBookTitle: React.FC<{ bookId: string }> = ({ bookId }) => {
+    const book = useBook(bookId);
     return (
-        <div className="rounded-xl border border-orange-500/30 bg-orange-500/5" data-testid={`pending-bookmark-${bookmark.id}`}>
-            <div className="p-4 flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
-                <button
-                    type="button"
-                    className="flex-1 min-w-0 text-left rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    onClick={() => onNavigate(bookmark.bookId, bookmark.cfiRange)}
-                    title="Open this passage"
-                >
-                    <span className="block text-sm italic text-muted-foreground mb-1 truncate">
-                        {title}
-                    </span>
-                    <span className="text-sm text-foreground line-clamp-3">
-                        "{bookmark.text}"
-                    </span>
-                </button>
-                <div className="flex gap-2 w-full sm:w-auto">
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        className="flex-1 sm:flex-none text-destructive hover:bg-destructive/10 border-destructive/20"
-                        onClick={() => useAnnotationStore.getState().remove(bookmark.id)}
-                    >
-                        <Trash2 size={16} className="mr-2" /> Discard
-                    </Button>
-                    <Button
-                        variant="default"
-                        size="sm"
-                        className="flex-1 sm:flex-none bg-orange-500 hover:bg-orange-600 text-white"
-                        onClick={() => {
-                            const store = useAnnotationStore.getState();
-                            store.remove(bookmark.id);
-                            store.add({
-                                ...bookmark,
-                                type: 'highlight',
-                            });
-                        }}
-                    >
-                        <Check size={16} className="mr-2" /> Keep
-                    </Button>
-                </div>
-            </div>
-        </div>
+        <span className="block text-sm italic text-muted-foreground mb-1 line-clamp-1 break-words">
+            {book?.title || 'Unknown Book'}
+        </span>
     );
 };
 
 export const GlobalNotesView: React.FC<GlobalNotesViewProps> = ({ onContentMissing }) => {
     const [rawQuery, setRawQuery] = useState('');
-    // Trimmed: a box holding only spaces is not a search.
     const debouncedQuery = useDebounce(rawQuery, 300).trim();
-    const groups = useGroupedAnnotations(debouncedQuery);
+    const matchedGroups = useGroupedAnnotations(debouncedQuery);
+    // Without a search, pending audio bookmarks are listed in the inbox only.
+    const groups = useMemo(() => {
+        if (debouncedQuery) return matchedGroups;
+        return matchedGroups.flatMap(group => {
+            const annotations = group.annotations.filter(a => a.type !== 'audio-bookmark');
+            if (annotations.length === group.annotations.length) return [group];
+            return annotations.length > 0 ? [{ ...group, annotations }] : [];
+        });
+    }, [matchedGroups, debouncedQuery]);
+    const matchCount = groups.reduce((total, g) => total + g.annotations.length, 0);
     const navigate = useNavigate();
 
     const pendingBookmarks = useAnnotationStore(useShallow(selectPendingAudioBookmarks));
@@ -130,7 +113,7 @@ export const GlobalNotesView: React.FC<GlobalNotesViewProps> = ({ onContentMissi
                 {/* Live region for accessibility */}
                 <div role="status" aria-live="polite" className="sr-only">
                     {debouncedQuery ? (
-                        groups.length === 0 ? 'No annotations found' : `${countOf(groups.reduce((acc, g) => acc + g.annotations.length, 0), 'annotation')} found across ${countOf(groups.length, 'book')}`
+                        groups.length === 0 ? 'No annotations found' : `${matchCount} ${matchCount === 1 ? 'annotation' : 'annotations'} found in ${groups.length} ${groups.length === 1 ? 'book' : 'books'}`
                     ) : ''}
                 </div>
             </div>
@@ -138,18 +121,51 @@ export const GlobalNotesView: React.FC<GlobalNotesViewProps> = ({ onContentMissi
             <div className="flex flex-col gap-2 pb-24">
                 {pendingBookmarks.length > 0 && !debouncedQuery && (
                     <div className="mb-6">
-                        <h2 className="text-sm font-semibold text-orange-500 mb-3 flex items-center gap-2">
-                            <Mic size={16} /> Audio Bookmarks Inbox ({pendingBookmarks.length})
+                        <h2 className="text-sm font-semibold text-foreground mb-3 flex items-center gap-2">
+                            <Mic size={16} aria-hidden="true" className="text-orange-500" /> Audio Bookmarks Inbox ({pendingBookmarks.length})
                         </h2>
                         <div className="flex flex-col gap-3">
-                            {pendingBookmarks.map(bookmark => (
-                                <PendingBookmarkCard key={bookmark.id} bookmark={bookmark} onNavigate={handleNavigate} />
-                            ))}
+                            {pendingBookmarks.map(bookmark => {
+                                return (
+                                    <div key={bookmark.id} data-bookmark-row className="rounded-xl border border-orange-500/30 bg-orange-500/5">
+                                        <div className="p-4 flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
+                                            <button
+                                                type="button"
+                                                className="flex-1 min-w-0 w-full text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                                onClick={() => handleNavigate(bookmark.bookId, bookmark.cfiRange)}
+                                            >
+                                                <BookmarkBookTitle bookId={bookmark.bookId} />
+                                                <span className="block text-sm text-foreground line-clamp-3 break-words">
+                                                    "{bookmark.text}"
+                                                </span>
+                                            </button>
+                                            <div className="flex gap-2 w-full sm:w-auto">
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    className="flex-1 sm:flex-none [@media(pointer:coarse)]:h-11 text-destructive hover:bg-destructive/10 border-destructive/20"
+                                                    onClick={(e) => { focusNeighbourRow(e.currentTarget); discardBookmark(bookmark); }}
+                                                >
+                                                    <Trash2 size={16} aria-hidden="true" className="mr-2" /> Discard
+                                                </Button>
+                                                <Button
+                                                    variant="default"
+                                                    size="sm"
+                                                    className="flex-1 sm:flex-none [@media(pointer:coarse)]:h-11 bg-orange-700 hover:bg-orange-800 text-white"
+                                                    onClick={(e) => { focusNeighbourRow(e.currentTarget); keepBookmark(bookmark); }}
+                                                >
+                                                    <Check size={16} aria-hidden="true" className="mr-2" /> Keep
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            })}
                         </div>
                     </div>
                 )}
 
-                {groups.length === 0 ? (
+                {groups.length === 0 && !debouncedQuery && pendingBookmarks.length > 0 ? null : groups.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-20 text-center px-4">
                         {debouncedQuery ? (
                             <>
@@ -157,19 +173,24 @@ export const GlobalNotesView: React.FC<GlobalNotesViewProps> = ({ onContentMissi
                                     <BookOpen className="w-8 h-8 text-muted-foreground" />
                                 </div>
                                 <h3 className="text-xl font-bold mb-2">No results found</h3>
-                                <p className="text-muted-foreground text-center max-w-md">
+                                <p className="text-muted-foreground text-center max-w-md [overflow-wrap:anywhere]">
                                     No annotations or notes matching "{debouncedQuery}" were found in your library.
                                 </p>
                                 <Button
                                     variant="secondary"
-                                    onClick={() => setRawQuery('')}
+                                    onClick={(e) => {
+                                        setRawQuery('');
+                                        // This button disappears with the empty result.
+                                        e.currentTarget.closest('[data-testid="global-notes-view"]')
+                                            ?.querySelector('input')?.focus();
+                                    }}
                                     className="mt-6"
                                     aria-label="Clear search query"
                                 >
                                     Clear search
                                 </Button>
                             </>
-                        ) : pendingBookmarks.length > 0 ? null : (
+                        ) : (
                             <>
                                 <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-4">
                                     <BookOpen className="w-8 h-8 text-muted-foreground" />

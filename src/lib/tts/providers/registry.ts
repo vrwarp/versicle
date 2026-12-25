@@ -151,6 +151,11 @@ type RegisteredProviderId = (typeof PROVIDERS)[number]['id'];
  */
 export type TTSProviderId = RegisteredProviderId;
 
+/** Whether a persisted id names a device (on-device synthesis) provider. */
+export function isDeviceProviderId(id: string): boolean {
+    return id === 'webspeech' || id === 'capacitor' || id === 'local';
+}
+
 /** Descriptor ids that require an API key (drives `apiKeys` map + settings fields). */
 export type TTSApiKeyProviderId = Extract<(typeof PROVIDERS)[number], { requiresApiKey: true }>['id'];
 

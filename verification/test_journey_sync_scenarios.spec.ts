@@ -290,7 +290,7 @@ test("seamless handoff", async ({ browser, baseURL }) => {
   await expect(cardB).toBeVisible({ timeout: 10000 });
 
   // Check for the ghost overlay: the file was never on this device
-  await expect(cardB.getByTestId("ghost-book-overlay")).toBeVisible();
+  await expect(cardB.getByTestId('ghost-book-overlay')).toBeVisible();
 
   // Click card to trigger Content Missing dialog. The settings/migration Radix
   // Dialog backdrop can linger for one animation frame after the workspace-switch

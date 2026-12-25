@@ -1,9 +1,10 @@
 import React, { forwardRef, useImperativeHandle } from 'react';
-import { Trash2, CloudOff, RefreshCw } from 'lucide-react';
+import { Trash2, CloudOff, RotateCcw } from 'lucide-react';
 import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '../ui/DropdownMenu';
 import { cn } from '@lib/utils';
@@ -16,6 +17,7 @@ import { cn } from '@lib/utils';
 export interface CoverBook {
     id: string;
     title: string;
+    language?: string;
     author?: string;
     coverUrl?: string;
     coverBlob?: Blob | null;
@@ -23,9 +25,20 @@ export interface CoverBook {
     isOffloaded?: boolean;
 }
 
+/**
+ * The full title at the top of a book's menu: rows and cards cut long titles
+ * short, and touch has no hover tooltip to reveal the rest. Hidden from screen
+ * readers because the menu is already named by its trigger.
+ */
+export const BookMenuTitle: React.FC<{ title: string; lang?: string }> = ({ title, lang }) => (
+    <div lang={lang} aria-hidden="true" className="px-2 py-1.5 text-xs font-medium text-muted-foreground break-words line-clamp-6">
+        {title}
+    </div>
+);
+
 interface BookActionMenuProps {
     book: CoverBook;
-    /** Synced metadata with no file on this device: there is nothing to offload, only to restore. */
+    /** Whether the book is known from sync but its file was never on this device. */
     isGhostBook?: boolean;
     /** The trigger element to be wrapped by the menu trigger (usually an icon button). */
     children: React.ReactNode;
@@ -78,7 +91,8 @@ export const BookActionMenu = forwardRef<BookActionMenuHandle, BookActionMenuPro
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
-                <div
+                <button
+                    type="button"
                     onClick={(e) => {
                         // Prevent click from bubbling to parent (e.g. opening the book)
                         e.stopPropagation();
@@ -89,32 +103,32 @@ export const BookActionMenu = forwardRef<BookActionMenuHandle, BookActionMenuPro
                         e.stopPropagation();
                     }}
                     onKeyDown={handleKeyDown}
-                    role="button"
-                    tabIndex={0}
                     aria-label={`Options for ${book.title}`}
                     className={cn(
-                        "inline-block rounded-md",
+                        "group/trigger inline-block rounded-md cursor-pointer",
                         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     )}
                 >
                     {children}
-                </div>
+                </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuContent align="end" className="w-56">
+                <BookMenuTitle title={book.title} lang={book.language} />
                 {!book.isOffloaded && !isGhostBook ? (
-                    <DropdownMenuItem onSelect={handleOffloadClick} data-testid="menu-offload" className="cursor-pointer gap-2 text-amber-600 focus:text-amber-700">
+                    <DropdownMenuItem onSelect={handleOffloadClick} data-testid="menu-offload" className="cursor-pointer gap-2">
                         <CloudOff className="w-4 h-4" />
-                        <span>Offload File</span>
+                        <span>Remove download</span>
                     </DropdownMenuItem>
                 ) : (
                     <DropdownMenuItem onSelect={handleRestoreClick} data-testid="menu-restore" className="cursor-pointer gap-2">
-                        <RefreshCw className="w-4 h-4" />
-                        <span>Restore File</span>
+                        <RotateCcw className="w-4 h-4" />
+                        <span>Restore download</span>
                     </DropdownMenuItem>
                 )}
+                <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={handleDeleteClick} className="text-destructive focus:text-destructive cursor-pointer gap-2" data-testid="menu-delete">
                     <Trash2 className="w-4 h-4" />
-                    <span>Delete</span>
+                    <span>Delete from library</span>
                 </DropdownMenuItem>
             </DropdownMenuContent>
         </DropdownMenu>

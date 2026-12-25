@@ -24,15 +24,6 @@ import { useDrivePreview, type UseDrivePreviewResult } from './useDrivePreview';
 
 type LibraryBooks = ReturnType<typeof useBookStore.getState>['books'];
 
-/** Why the sheet has only a filename to show, for the outcomes that carry no preview. */
-const PREVIEW_NOTES: Partial<Record<UseDrivePreviewResult['status'], string>> = {
-  auth: 'Reconnect Google Drive to load the preview.',
-  offline: 'You are offline, so the preview could not be loaded.',
-  gone: 'This file is no longer in Google Drive. Refresh the list to update it.',
-  unextractable: 'The details of this file could not be read. You can still try to import it.',
-  unsupported: 'The preview could not be loaded. You can still import this book.',
-  error: 'The preview could not be loaded. You can still import this book.',
-};
 
 interface DrivePreviewSheetProps {
   file: DriveFileIndex | null;
@@ -40,12 +31,8 @@ interface DrivePreviewSheetProps {
   onImport: (file: DriveFileIndex) => void;
   onOpenBook?: (bookId: string) => void;
   importing?: boolean;
-  /**
-   * An import is running somewhere on the shelf — possibly for another file.
-   * Imports run one at a time, so the action is unavailable rather than a
-   * button that silently ignores the click.
-   */
-  importDisabled?: boolean;
+  /** A different file is being imported; only one import runs at a time. */
+  busy?: boolean;
 }
 
 interface LibraryMatch {
@@ -103,13 +90,38 @@ function useLibraryMatch(
   }, [books, filename, title]);
 }
 
+/** "English" for "en"; the raw tag when the browser has no name for it. */
+function languageLabel(tag: string): string {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(tag) ?? tag;
+  } catch {
+    return tag;
+  }
+}
+
+/** Why the cover and details are missing, and whether importing still works. */
+const PREVIEW_PROBLEMS: Partial<Record<UseDrivePreviewResult['status'], string>> = {
+  auth: 'Reconnect Google Drive to load the preview.',
+  offline: 'You appear to be offline, so the cover and details could not load.',
+  gone: 'This file is no longer in Google Drive. Refresh to update the list.',
+  error: 'The cover and details could not load. You can still import this book.',
+  unextractable: 'This file has no preview. You can still try to import it.',
+  unsupported: 'This file has no preview. You can still try to import it.',
+};
+
+const RETRY_LABELS: Partial<Record<UseDrivePreviewResult['status'], string>> = {
+  auth: 'Reconnect',
+  offline: 'Try again',
+  error: 'Try again',
+};
+
 export const DrivePreviewSheet: React.FC<DrivePreviewSheetProps> = ({
   file,
   onClose,
   onImport,
   onOpenBook,
   importing = false,
-  importDisabled = false,
+  busy = false,
 }) => {
   const livePreview = useDrivePreview(file?.id, {
     md5Checksum: file?.md5Checksum,
@@ -135,13 +147,20 @@ export const DrivePreviewSheet: React.FC<DrivePreviewSheetProps> = ({
   const shownFile = file ?? opened.file;
 
   const match = useLibraryMatch(opened.books, shownFile?.name, preview.title);
-  const note = PREVIEW_NOTES[preview.status];
+
+  const problem = PREVIEW_PROBLEMS[preview.status];
+  const retryLabel = RETRY_LABELS[preview.status];
+  const cannotImport = importing || busy || !file || preview.status === 'gone';
 
   const displayTitle = preview.title || shownFile?.name || 'Untitled';
 
   return (
     <Modal open={!!file} onOpenChange={(open) => { if (!open && !importing) onClose(); }}>
-      <ModalContent className="sm:max-w-md">
+      <ModalContent
+        className="sm:max-w-md max-h-[90dvh] overflow-y-auto"
+        // Closing is refused mid-import, so do not offer an X that does nothing.
+        hideCloseButton={importing}
+      >
         <ModalHeader>
           <ModalTitle>Preview</ModalTitle>
           <ModalDescription>Review this book before importing it.</ModalDescription>
@@ -157,7 +176,7 @@ export const DrivePreviewSheet: React.FC<DrivePreviewSheetProps> = ({
             {preview.coverUrl ? (
               <img
                 src={preview.coverUrl}
-                alt={`Cover of ${displayTitle}`}
+                alt=""
                 className="w-full h-full object-cover"
               />
             ) : (
@@ -166,37 +185,59 @@ export const DrivePreviewSheet: React.FC<DrivePreviewSheetProps> = ({
           </div>
 
           <div className="flex-1 min-w-0 space-y-1">
-            <p className="font-semibold text-foreground leading-snug break-words">{displayTitle}</p>
-            {preview.author && (
-              <p className="text-sm text-muted-foreground break-words">{preview.author}</p>
-            )}
+            <p lang={preview.language} className="font-semibold text-foreground leading-snug break-words">{displayTitle}</p>
+            {preview.author ? (
+              <p lang={preview.language} className="text-sm text-muted-foreground break-words">{preview.author}</p>
+            ) : preview.loading ? (
+              <div className="h-5 w-2/3 rounded bg-muted animate-pulse" aria-hidden="true" />
+            ) : null}
             <p className="text-xs text-muted-foreground">
               {shownFile ? `${formatBytes(shownFile.size)} • ${formatDate(shownFile.modifiedTime)}` : ''}
             </p>
             {preview.language && (
-              <p className="text-xs text-muted-foreground">Language: {preview.language}</p>
-            )}
-            {note && (
-              <p className="text-xs text-amber-600" data-testid="drive-preview-note">{note}</p>
+              <p className="text-xs text-muted-foreground">Language: {languageLabel(preview.language)}</p>
             )}
           </div>
         </div>
 
+        {/* Mounted before there is anything to say, so the text is announced. */}
+        <div role="status" className={problem ? 'flex flex-wrap items-center gap-2 border-t pt-3' : 'sr-only'}>
+          {problem && (
+            <>
+              <p data-testid="drive-preview-note" className="flex-1 basis-48 text-sm text-foreground">{problem}</p>
+              {retryLabel && (
+                <Button variant="outline" size="sm" className="pointer-coarse:h-11" onClick={preview.retry}>
+                  {retryLabel}
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+
         {preview.description && (
-          <p className="text-sm text-muted-foreground max-h-28 overflow-y-auto border-t pt-3">
+          <p
+            lang={preview.language}
+            className="text-sm text-muted-foreground max-h-28 overflow-y-auto break-words border-t pt-3"
+          >
             {preview.description}
           </p>
         )}
 
         {match && (
-          <p className="text-xs text-amber-600 border-t pt-3" data-testid="drive-preview-dedup">
+          <p className="text-sm text-foreground break-words border-t pt-3" data-testid="drive-preview-dedup">
             {match.byFilename
               ? `“${match.label}” is already in your library — importing asks whether to replace it (your progress and notes are kept).`
               : `Looks like “${match.label}” is already in your library — import anyway?`}
           </p>
         )}
 
-        <div className="flex justify-end gap-2 pt-4">
+        {busy && !importing && (
+          <p className="text-sm text-muted-foreground">
+            Another book is being imported. You can import this one when it finishes.
+          </p>
+        )}
+
+        <div className="flex flex-wrap justify-end gap-2 pt-4">
           <Button variant="outline" onClick={onClose} disabled={importing}>
             Cancel
           </Button>
@@ -205,7 +246,7 @@ export const DrivePreviewSheet: React.FC<DrivePreviewSheetProps> = ({
               <Button
                 variant="outline"
                 onClick={() => file && onImport(file)}
-                disabled={importing || importDisabled || !file}
+                disabled={cannotImport}
                 data-testid="drive-preview-replace"
               >
                 {importing ? (
@@ -227,7 +268,7 @@ export const DrivePreviewSheet: React.FC<DrivePreviewSheetProps> = ({
           ) : (
             <Button
               onClick={() => file && onImport(file)}
-              disabled={importing || importDisabled || !file}
+              disabled={cannotImport}
               data-testid="drive-preview-import"
             >
               {importing ? (
@@ -241,7 +282,7 @@ export const DrivePreviewSheet: React.FC<DrivePreviewSheetProps> = ({
         </div>
 
         <p className="sr-only" aria-live="polite">
-          {preview.loading ? 'Loading preview' : preview.status === 'ok' ? 'Preview ready' : (note ?? '')}
+          {preview.loading ? 'Loading preview' : preview.status === 'ok' ? 'Preview ready' : ''}
         </p>
       </ModalContent>
     </Modal>

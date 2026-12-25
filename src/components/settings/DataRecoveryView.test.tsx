@@ -97,4 +97,16 @@ describe('DataRecoveryView', () => {
             });
         });
     });
+
+    describe('regression: read failures are explained in plain words', () => {
+        it('does not show the raw exception', async () => {
+            readSnapshotMock.mockRejectedValue(new Error('InvalidStateError: tx aborted'));
+            render(<DataRecoveryView />);
+
+            fireEvent.click(screen.getByText('Load Data'));
+
+            expect(await screen.findByRole('alert')).toHaveTextContent('The saved data could not be read');
+            expect(screen.queryByText(/InvalidStateError/)).toBeNull();
+        });
+    });
 });

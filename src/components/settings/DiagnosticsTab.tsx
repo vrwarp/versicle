@@ -9,6 +9,7 @@ import { isWebAudioKeepaliveEnabled, setWebAudioKeepaliveEnabled } from '@lib/tt
 import { formatBytes, formatDateTime, formatTime } from '@kernel/locale/format';
 import { useConfirm } from '../ui/ConfirmDialog';
 import { useToastStore } from '@store/useToastStore';
+import { createLogger } from '@lib/logger';
 import {
     Activity, 
     Download, 
@@ -23,6 +24,8 @@ import {
     AudioWaveform
 } from 'lucide-react';
 
+const logger = createLogger('DiagnosticsTab');
+
 export const DiagnosticsTab: React.FC = () => {
     // The LIVE ring buffer + stats come over the engine handle: the engine
     // runs in the worker, whose flight recorder is a DIFFERENT module
@@ -31,7 +34,8 @@ export const DiagnosticsTab: React.FC = () => {
     // listed through the same command facade.
     const audio = useAudioCommands();
     const confirm = useConfirm();
-    const showToast = useToastStore(state => state.showToast);
+    const showToast = useToastStore((state) => state.showToast);
+    const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
     const [snapshots, setSnapshots] = useState<Omit<FlightSnapshot, 'eventsJSON'>[]>([]);
     const [stats, setStats] = useState<{ eventCount: number; capacity: number; oldestWall: number | null }>(
         { eventCount: 0, capacity: 0, oldestWall: null });
@@ -53,10 +57,12 @@ export const DiagnosticsTab: React.FC = () => {
             ]);
             setSnapshots(list);
             setStats(exported.stats);
+            setLoadState('ready');
         } catch (error) {
             // Also runs from the mount effect: a failed engine read must not
             // leave the Refresh button disabled or escape as an unhandled rejection.
             console.error('Failed to load diagnostics:', error);
+            setLoadState('error');
         } finally {
             setIsRefreshing(false);
         }
@@ -72,23 +78,38 @@ export const DiagnosticsTab: React.FC = () => {
         setIsCapturing(true);
         try {
             await audio.triggerDiagnosticsSnapshot('manual', 'User triggered snapshot');
+            showToast('diagnostics.snapshot.captured', 'success');
             await loadSnapshots();
         } catch (error) {
             console.error('Failed to capture diagnostics snapshot:', error);
+            showToast('diagnostics.snapshot.captureFailed', 'error');
         } finally {
             setIsCapturing(false);
         }
     };
 
     const handleDeleteSnapshot = async (id: string) => {
-        await audio.deleteDiagnosticSnapshot(id);
-        await loadSnapshots();
+        if (!(await confirm({ titleKey: 'diagnostics.deleteSnapshot.title', bodyKey: 'diagnostics.deleteSnapshot.body', danger: true }))) {
+            return;
+        }
+        try {
+            await audio.deleteDiagnosticSnapshot(id);
+            await loadSnapshots();
+        } catch (error) {
+            logger.error('Failed to delete diagnostics snapshot', error);
+            showToast('diagnostics.snapshot.deleteFailed', 'error');
+        }
     };
 
     const handleClearAll = async () => {
         if (await confirm({ titleKey: 'diagnostics.deleteSnapshots.title', bodyKey: 'diagnostics.deleteSnapshots.body', danger: true })) {
-            await audio.clearDiagnosticSnapshots();
-            await loadSnapshots();
+            try {
+                await audio.clearDiagnosticSnapshots();
+                await loadSnapshots();
+            } catch (error) {
+                logger.error('Failed to clear diagnostics snapshots', error);
+                showToast('diagnostics.snapshot.deleteFailed', 'error');
+            }
         }
     };
 
@@ -96,9 +117,10 @@ export const DiagnosticsTab: React.FC = () => {
         try {
             await audio.shareDiagnosticSnapshot(id);
         } catch (error) {
-            // Native export rejects (failed write, dismissed share sheet).
-            console.error('Failed to export diagnostics snapshot:', error);
-            showToast('Could not export the recording.', 'error');
+            logger.error('Failed to export diagnostics snapshot', error);
+            // Dismissing the system share sheet rejects too; that is not a failure.
+            if (error instanceof Error && /cancell?ed|abort/i.test(`${error.name} ${error.message}`)) return;
+            showToast('diagnostics.snapshot.shareFailed', 'error');
         }
     };
 
@@ -138,8 +160,12 @@ export const DiagnosticsTab: React.FC = () => {
                     <div>
                         <h3 className="font-semibold text-foreground">Active Flight Buffer</h3>
                         <p className="text-sm text-muted-foreground">
-                            {stats.eventCount} / {stats.capacity} events tracked 
-                            {stats.oldestWall ? ` (since ${formatTime(stats.oldestWall)})` : ''}
+                            {loadState === 'ready' ? (
+                                <>
+                                    {stats.eventCount} / {stats.capacity} events tracked
+                                    {stats.oldestWall ? ` (since ${formatTime(stats.oldestWall)})` : ''}
+                                </>
+                            ) : loadState === 'loading' ? 'Reading buffer…' : 'Buffer unavailable'}
                         </p>
                     </div>
                 </div>
@@ -161,7 +187,9 @@ export const DiagnosticsTab: React.FC = () => {
                         disabled={isCapturing}
                         className="gap-2"
                     >
-                        <Camera className="w-4 h-4" />
+                        {isCapturing
+                            ? <RefreshCw className="w-4 h-4 animate-spin" aria-hidden="true" />
+                            : <Camera className="w-4 h-4" />}
                         Capture Snapshot
                     </Button>
                 </div>
@@ -187,7 +215,17 @@ export const DiagnosticsTab: React.FC = () => {
                     )}
                 </div>
 
-                {snapshots.length === 0 ? (
+                {loadState === 'error' && (
+                    <p role="alert" className="text-sm text-destructive px-1">
+                        Could not load diagnostics. Press Refresh to try again.
+                    </p>
+                )}
+
+                {loadState === 'loading' ? (
+                    <p role="status" className="text-sm text-muted-foreground text-center py-12">
+                        Loading recordings…
+                    </p>
+                ) : snapshots.length === 0 ? (loadState === 'error' ? null : (
                     <div className="flex flex-col items-center justify-center py-12 px-4 border-2 border-dashed border-border rounded-2xl text-center">
                         <div className="p-3 bg-muted rounded-full mb-4">
                             <Clock className="w-8 h-8 text-muted-foreground" />
@@ -197,7 +235,7 @@ export const DiagnosticsTab: React.FC = () => {
                             Snapshots are automatically created on anomalies or can be triggered manually.
                         </p>
                     </div>
-                ) : (
+                )) : (
                     <ScrollArea className="h-[400px] pr-4 -mr-4">
                         <div className="space-y-3">
                             {snapshots.map((snap) => (
@@ -224,18 +262,18 @@ export const DiagnosticsTab: React.FC = () => {
                                                 </span>
                                             </div>
                                             
-                                            <h4 className="font-medium text-foreground truncate">
+                                            <h4 id={`snapshot-${snap.id}`} className="font-medium text-foreground break-words">
                                                 {snap.note || 'Snapshot Recording'}
                                             </h4>
                                             
-                                            <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                                            <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground">
                                                 <div className="flex items-center gap-1.5">
                                                     <Clock className="w-3 h-3" />
                                                     {formatDateTime(snap.createdAt)}
                                                 </div>
                                                 <div className="flex items-center gap-1.5">
                                                     <FileJson className="w-3 h-3" />
-                                                    {snap.eventCount} events ({formatBytes(snap.sizeBytes)})
+                                                    {snap.eventCount} {snap.eventCount === 1 ? 'event' : 'events'} ({formatBytes(snap.sizeBytes)})
                                                 </div>
                                             </div>
                                             
@@ -255,7 +293,8 @@ export const DiagnosticsTab: React.FC = () => {
                                                 onClick={() => handleShare(snap.id)}
                                                 title="Share/Export JSON"
                                                 aria-label="Share or Export JSON"
-                                                className="w-9 h-9 border-border"
+                                                aria-describedby={`snapshot-${snap.id}`}
+                                                className="w-9 h-9 [@media(hover:none)]:w-11 [@media(hover:none)]:h-11 border-border"
                                             >
                                                 <Share2 className="w-4 h-4" />
                                             </Button>
@@ -265,7 +304,8 @@ export const DiagnosticsTab: React.FC = () => {
                                                 onClick={() => handleDeleteSnapshot(snap.id)}
                                                 title="Delete"
                                                 aria-label="Delete Snapshot"
-                                                className="w-9 h-9 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                                                aria-describedby={`snapshot-${snap.id}`}
+                                                className="w-9 h-9 [@media(hover:none)]:w-11 [@media(hover:none)]:h-11 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                                             >
                                                 <Trash2 className="w-4 h-4" />
                                             </Button>

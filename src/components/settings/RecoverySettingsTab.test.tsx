@@ -67,7 +67,7 @@ describe('RecoverySettingsTab', () => {
 
             fireEvent.click(screen.getAllByText('Inspect')[0]);
 
-            expect(await screen.findByText('Failed to inspect checkpoint.')).toBeInTheDocument();
+            expect(await screen.findByText(/^Failed to inspect checkpoint\./)).toBeInTheDocument();
         });
     });
 
@@ -114,7 +114,7 @@ describe('RecoverySettingsTab', () => {
         it('names the book a restore would bring back', async () => {
             await inspectSnapshot();
 
-            fireEvent.click(screen.getByRole('button', { name: 'Expand library changes' }));
+            fireEvent.click(screen.getByRole('button', { name: /^Library:/ }));
 
             expect(screen.getByText('Emma')).toBeInTheDocument();
         });
@@ -142,6 +142,25 @@ describe('RecoverySettingsTab', () => {
             fireEvent.click(screen.getByRole('button', { name: 'Backup Current State' }));
             expect(await screen.findByText('Backup created.')).toBeInTheDocument();
             expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        });
+    });
+
+    describe('regression: list states and double creation', () => {
+        it('does not report an empty list while loading or after a failure', () => {
+            const { rerender } = render(<RecoverySettingsTab {...defaultProps} listState="loading" />);
+            expect(screen.getByText('Loading checkpoints…')).toBeInTheDocument();
+            expect(screen.queryByText('No checkpoints available.')).toBeNull();
+
+            rerender(<RecoverySettingsTab {...defaultProps} listState="error" />);
+            expect(screen.getByRole('alert')).toHaveTextContent('Could not load checkpoints');
+            expect(screen.queryByText('No checkpoints available.')).toBeNull();
+        });
+
+        it('disables the create button while a snapshot is being made', () => {
+            const onCreateCheckpoint = vi.fn(() => new Promise<void>(() => {}));
+            render(<RecoverySettingsTab {...defaultProps} onCreateCheckpoint={onCreateCheckpoint} />);
+            fireEvent.click(screen.getByText('Create Snapshot'));
+            expect(screen.getByRole('button', { name: 'Creating…' })).toBeDisabled();
         });
     });
 });

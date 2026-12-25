@@ -115,4 +115,18 @@ describe('useToastStore (queue, Phase 8 §D)', () => {
       expect(messages.at(-1)).toBe('import error 7');
     });
   });
+
+  describe('regression: an offer to open a book ends when the book opens', () => {
+    it('drops that offer and keeps the other toasts', () => {
+      const { showToast, dismissOpenBookOffers } = useToastStore.getState();
+      const open = (opensBookId: string) => ({ label: 'common.open', onAction: () => {}, opensBookId });
+      showToast('Imported "Dune"', 'success', 5000, open('dune'));
+      showToast('Imported "Emma"', 'success', 5000, open('emma'));
+      showToast('Copied', 'success');
+
+      dismissOpenBookOffers('dune');
+
+      expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual(['Imported "Emma"', 'Copied']);
+    });
+  });
 });

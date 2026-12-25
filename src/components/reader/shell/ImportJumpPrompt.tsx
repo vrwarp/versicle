@@ -13,6 +13,8 @@ import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import type { BookMetadata } from '~types/book';
 import { useReadingStateStore } from '@store/useReadingStateStore';
 import { useToastStore } from '@store/useToastStore';
+import { BackButtonPriority } from '@store/useBackNavigationStore';
+import { useNavigationGuard } from '@hooks/useNavigationGuard';
 import { Dialog } from '../../ui/Dialog';
 import { Button } from '../../ui/Button';
 import { createLogger } from '@lib/logger';
@@ -68,28 +70,37 @@ export function useImportJumpPrompt(opts: {
     return false;
   }, [bookId]);
 
-  const handleJumpConfirm = async () => {
-    if (areLocationsReady) {
-      setShowImportJumpDialog(false);
-      if (engine) {
-        try {
-          const cfi = engine.locations.cfiFromPercentage(importJumpTarget);
-          if (cfi) {
-            await engine.display(cfi);
-            // Progress saving happens via the subsequent onLocationChange
-          }
-        } catch (e) {
-          logger.error('Jump failed', e);
-          useToastStore.getState().showToast('Failed to jump to location', 'error');
-        }
-      }
+  // Rounded for people: a book barely started is 1%, not 0%.
+  const targetPercent = Math.max(1, Math.round(importJumpTarget * 100));
+
+  /** Closes the dialog and lands on the target; a miss is always reported. */
+  const performJump = useCallback(async (activeEngine: ReaderEngine) => {
+    setIsWaitingForJump(false);
+    setShowImportJumpDialog(false);
+    try {
+      const cfi = activeEngine.locations.cfiFromPercentage(importJumpTarget);
+      if (!cfi) throw new Error('No location for the imported percentage');
+      // Progress saving happens via the subsequent onLocationChange
+      await activeEngine.display(cfi);
+    } catch (e) {
+      logger.error('Jump failed', e);
+      useToastStore.getState().showToast(
+        { key: 'reader.importJump.failed', params: { percent: targetPercent } },
+        'error',
+      );
+    }
+  }, [importJumpTarget, targetPercent]);
+
+  const handleJumpConfirm = () => {
+    if (areLocationsReady && engine) {
+      void performJump(engine);
     } else {
       // Keep dialog open but change UI to loading
       setIsWaitingForJump(true);
     }
   };
 
-  const handleJumpCancel = () => {
+  const handleJumpCancel = useCallback(() => {
     setShowImportJumpDialog(false);
     setIsWaitingForJump(false);
     // Explicitly save the position on screen (0) to mark as "started". The
@@ -101,7 +112,10 @@ export function useImportJumpPrompt(opts: {
       // updateLocation handles saving to Yjs
       useReadingStateStore.getState().updateLocation(bookId, location.startCfi, location.percentage);
     }
-  };
+  }, [bookId]);
+
+  // Back answers the open prompt instead of leaving the book.
+  useNavigationGuard(handleJumpCancel, BackButtonPriority.MODAL, showImportJumpDialog);
 
   // Watch for locations to become ready if waiting
   useEffect(() => {
@@ -111,25 +125,12 @@ export function useImportJumpPrompt(opts: {
     if (!(isWaitingForJump && areLocationsReady && engine)) return;
     let cancelled = false;
     queueMicrotask(() => {
-      if (cancelled) return;
-      try {
-        const cfi = engine.locations.cfiFromPercentage(importJumpTarget);
-        if (cfi) {
-          engine.display(cfi);
-          setIsWaitingForJump(false);
-          setShowImportJumpDialog(false);
-        }
-      } catch (e) {
-        logger.error('Deferred jump failed', e);
-        useToastStore.getState().showToast('Failed to jump to location', 'error');
-        setIsWaitingForJump(false);
-        setShowImportJumpDialog(false);
-      }
+      if (!cancelled) void performJump(engine);
     });
     return () => {
       cancelled = true;
     };
-  }, [isWaitingForJump, areLocationsReady, engine, importJumpTarget]);
+  }, [isWaitingForJump, areLocationsReady, engine, performJump]);
 
   // Timeout safety for jump wait
   useEffect(() => {
@@ -138,11 +139,14 @@ export function useImportJumpPrompt(opts: {
       timeout = setTimeout(() => {
         setIsWaitingForJump(false);
         setShowImportJumpDialog(false);
-        useToastStore.getState().showToast('Could not calculate location. Starting from beginning.', 'error');
+        useToastStore.getState().showToast(
+          { key: 'reader.importJump.timeout', params: { percent: targetPercent } },
+          'error',
+        );
       }, 120000); // 2 minutes timeout
     }
     return () => clearTimeout(timeout);
-  }, [isWaitingForJump]);
+  }, [isWaitingForJump, targetPercent]);
 
   const dialog = (
     <Dialog
@@ -152,7 +156,7 @@ export function useImportJumpPrompt(opts: {
       description={
         isWaitingForJump
           ? 'Please wait while we calculate the page position...'
-          : `This book has progress saved in your reading list (${Math.round(importJumpTarget * 100)}%). Would you like to jump to this location?`
+          : `This book has progress saved in your reading list (${targetPercent}%). Would you like to jump to this location?`
       }
       footer={
         <>

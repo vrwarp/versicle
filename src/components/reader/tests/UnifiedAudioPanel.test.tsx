@@ -1,12 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { UnifiedAudioPanel } from '../UnifiedAudioPanel';
 import { Sheet } from '../../ui/Sheet';
+import { useToastStore } from '@store/useToastStore';
 
 // Mock stores (one shared selector-fn backs both split stores)
 const mockUseTTSStore = vi.fn();
-const loadVoices = vi.fn();
 
 vi.mock('@store/useTTSSettingsStore', async (importOriginal) => ({
     ...(await importOriginal<object>()),
@@ -20,14 +20,16 @@ vi.mock('zustand/react/shallow', () => ({
   useShallow: (selector: any) => selector
 }));
 
+const commands = vi.hoisted(() => ({
+  play: vi.fn(),
+  pause: vi.fn(),
+  seek: vi.fn(),
+  loadVoices: vi.fn(),
+}));
+
 // Mock the command facade (engine commands come from useAudioCommands, not the store).
 vi.mock('@app/tts/useAudioCommands', () => ({
-  useAudioCommands: () => ({
-    play: vi.fn(),
-    pause: vi.fn(),
-    seek: vi.fn(),
-    loadVoices,
-  }),
+  useAudioCommands: () => commands,
 }));
 
 // Mock child components that are complex or not relevant
@@ -93,15 +95,60 @@ describe('UnifiedAudioPanel Accessibility', () => {
     expect(slider).toHaveAttribute('aria-labelledby', 'speed-label');
   });
 
-  describe('regression: voice refresh that fails', () => {
-    it('re-enables the Refresh button', async () => {
-      loadVoices.mockRejectedValue(new Error('provider unavailable'));
-      render(<Sheet open><UnifiedAudioPanel /></Sheet>);
+  describe('regression: panel controls say what they do', () => {
+    const open = () => render(<Sheet open={true}><UnifiedAudioPanel /></Sheet>);
+    const state = (over: object) => mockUseTTSStore.mockImplementation((selector: any) => selector({
+      status: 'stopped',
+      isPlaying: false,
+      engineReady: true,
+      activeLanguage: 'en',
+      profiles: {},
+      voice: null,
+      voices: [],
+      providerId: 'openai',
+      ...over,
+    }));
+
+    it('names the step buttons after the sentence step for cloud voices too', () => {
+      state({});
+      open();
+      fireEvent.click(screen.getByRole('button', { name: 'Next sentence' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Previous sentence' }));
+      expect(commands.seek.mock.calls).toEqual([[1], [-1]]);
+    });
+
+    it('exposes which view is showing', () => {
+      open();
+      expect(screen.getByTestId('tts-queue-tab-btn')).toHaveAttribute('aria-pressed', 'true');
+      fireEvent.click(screen.getByTestId('tts-settings-tab-btn'));
+      expect(screen.getByTestId('tts-queue-tab-btn')).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByTestId('tts-settings-tab-btn')).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('frees the refresh button and says so when voices cannot load', async () => {
+      commands.loadVoices.mockRejectedValue(new Error('offline'));
+      useToastStore.setState({ toasts: [] });
+      open();
       fireEvent.click(screen.getByTestId('tts-settings-tab-btn'));
       const refresh = screen.getByRole('button', { name: 'Refresh Voice List' });
       fireEvent.click(refresh);
       expect(refresh).toBeDisabled();
       await waitFor(() => expect(refresh).toBeEnabled());
+      expect(useToastStore.getState().toasts.map((t) => t.key)).toEqual(['tts.voices.loadFailed']);
+      expect(screen.getByText(/This device has no voices/)).toBeInTheDocument();
+    });
+
+    it('shows a wait for audio only once it is long enough to notice', () => {
+      vi.useFakeTimers();
+      try {
+        state({ status: 'loading', isPlaying: true });
+        open();
+        expect(screen.queryByTestId('tts-busy')).not.toBeInTheDocument();
+        act(() => { vi.advanceTimersByTime(700); });
+        expect(screen.getByTestId('tts-busy')).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

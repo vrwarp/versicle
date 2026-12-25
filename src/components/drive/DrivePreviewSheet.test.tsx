@@ -1,8 +1,8 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
 import { DrivePreviewSheet } from './DrivePreviewSheet';
 import { useBookStore } from '@store/useBookStore';
-import { useDrivePreview } from './useDrivePreview';
+import { useDrivePreview, type UseDrivePreviewResult } from './useDrivePreview';
 import type { DriveFileIndex } from '@store/useDriveStore';
 
 vi.mock('@store/useBookStore', () => ({ useBookStore: vi.fn() }));
@@ -29,9 +29,7 @@ function setLibraryBooks(books: Record<string, LibraryBook>): void {
   );
 }
 
-function setPreview(
-  overrides: Partial<{ title: string; author: string; loading: boolean; status: string }> = {},
-): void {
+function setPreview(overrides: Partial<UseDrivePreviewResult> = {}): void {
   (useDrivePreview as unknown as Mock).mockReturnValue({
     status: 'ok',
     loading: false,
@@ -111,8 +109,7 @@ describe('DrivePreviewSheet', () => {
   });
 
   describe('regression: Open Book primary + Replace secondary for filename match, and Importing... state', () => {
-    it('renders Open Book primary and Replace secondary when matched by filename', async () => {
-      const { fireEvent } = await import('@testing-library/react');
+    it('renders Open Book primary and Replace secondary when matched by filename', () => {
       setLibraryBooks({
         b1: {
           bookId: 'b1',
@@ -202,21 +199,47 @@ describe('DrivePreviewSheet', () => {
       expect(screen.getByTestId('drive-preview-dedup')).toBeInTheDocument();
       expect(screen.getByTestId('drive-preview-replace')).toBeEnabled();
     });
+  });
 
-    it.each([
-      ['unextractable', 'could not be read'],
-      ['unsupported', 'You can still import this book'],
-      ['offline', 'You are offline'],
-      ['gone', 'no longer in Google Drive'],
-      ['auth', 'Reconnect Google Drive'],
-    ])('says why there is no preview when the outcome is %s', (status, text) => {
-      setPreview({ status });
+  describe('regression: a preview that cannot load says so', () => {
+    it('explains a failure and retries on request', () => {
+      const retry = vi.fn();
+      setPreview({ status: 'error', retry });
       renderSheet();
-      expect(screen.getByTestId('drive-preview-note')).toHaveTextContent(text);
+      expect(
+        screen.getByText('The cover and details could not load. You can still import this book.'),
+      ).toBeInTheDocument();
       expect(screen.getByTestId('drive-preview-import')).toBeEnabled();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(retry).toHaveBeenCalledTimes(1);
+    });
+
+    it('offers to reconnect when sign-in is what is missing', () => {
+      setPreview({ status: 'auth', needsAuth: true });
+      renderSheet();
+      expect(screen.getByRole('button', { name: 'Reconnect' })).toBeInTheDocument();
+    });
+
+    it('does not offer to import a file that is gone from Drive', () => {
+      setPreview({ status: 'gone' });
+      renderSheet();
+      expect(screen.getByTestId('drive-preview-import')).toBeDisabled();
+      expect(screen.getByText(/no longer in Google Drive/)).toBeInTheDocument();
     });
   });
 
+  describe('regression: preview details', () => {
+    it('shows the language by name', () => {
+      setPreview({ language: 'fr' });
+      renderSheet();
+      expect(screen.getByText('Language: French')).toBeInTheDocument();
+    });
+
+    it('hides the close button while it would be refused', () => {
+      render(<DrivePreviewSheet file={FILE} importing onClose={vi.fn()} onImport={vi.fn()} />);
+      expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+    });
+  });
   describe('regression: a closed sheet ignores library writes', () => {
     it('selects nothing from the book store while no file is shown', () => {
       render(<DrivePreviewSheet file={null} onClose={vi.fn()} onImport={vi.fn()} />);

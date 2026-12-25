@@ -22,6 +22,15 @@ function keyLabel(key: string): string {
   }
 }
 
+/** What a screen reader says for a key shown as a symbol. */
+const SPOKEN_KEYS: Record<string, string> = {
+  ArrowLeft: 'Left arrow',
+  ArrowRight: 'Right arrow',
+  ArrowUp: 'Up arrow',
+  ArrowDown: 'Down arrow',
+  '?': 'Question mark',
+};
+
 interface ShortcutHelpSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -41,21 +50,32 @@ export const ShortcutHelpSheet: React.FC<ShortcutHelpSheetProps> = ({ open, onOp
 
   const documented = registrations.filter((r) => r.descriptionKey);
 
+  const inReader = documented.some((r) => r.scope !== 'global');
+
   return (
     <Modal open={open} onOpenChange={onOpenChange}>
-      <ModalContent data-testid="shortcut-help-sheet" className="max-w-md">
+      <ModalContent data-testid="shortcut-help-sheet" className="max-w-md"
+        {...(inReader ? { 'aria-describedby': undefined } : {})}
+      >
         <ModalHeader>
           <ModalTitle>{formatMessage('shortcuts.help.title')}</ModalTitle>
-          <ModalDescription className="sr-only">
-            {formatMessage('shortcuts.help.title')}
-          </ModalDescription>
+          {!inReader && (
+            <ModalDescription>{formatMessage('shortcuts.help.moreInReader')}</ModalDescription>
+          )}
         </ModalHeader>
         <ul className="space-y-2">
           {documented.map((registration) => (
             <li key={registration.id} className="flex items-center justify-between gap-4 text-sm">
               <span>{formatMessage(registration.descriptionKey!)}</span>
               <kbd className="shrink-0 rounded border border-border bg-muted px-2 py-0.5 font-mono text-xs">
-                {keyLabel(registration.key)}
+                {SPOKEN_KEYS[registration.key] ? (
+                  <>
+                    <span aria-hidden="true">{keyLabel(registration.key)}</span>
+                    <span className="sr-only">{SPOKEN_KEYS[registration.key]}</span>
+                  </>
+                ) : (
+                  keyLabel(registration.key)
+                )}
               </kbd>
             </li>
           ))}

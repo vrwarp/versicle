@@ -9,7 +9,7 @@
  * with no key={variant} remount).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { ReaderControlBar } from '../ReaderControlBar';
 
 // Hoisted mocks for selectors
@@ -283,7 +283,7 @@ describe('ReaderControlBar', () => {
     expect(pill).toHaveAttribute('role', 'button');
     expect(pill).toHaveAttribute(
       'aria-label',
-      'Continue reading Book 123, Continue Reading, 25% complete',
+      'Continue reading Book 123, 25% complete',
     );
     expect(screen.getByText('25% complete')).toBeInTheDocument();
   });
@@ -569,7 +569,9 @@ describe('ReaderControlBar', () => {
         const { rerender } = render(<ReaderControlBar />);
         fireEvent.click(screen.getByTestId('popover-copy-button'));
         after(() => rerender(<ReaderControlBar />), show);
-        await vi.advanceTimersByTimeAsync(1500);
+        // The copy settles first, then the timer it started runs out.
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        await act(() => vi.advanceTimersByTimeAsync(1500));
         return dispatchCompass;
       } finally {
         vi.useRealTimers();
@@ -689,6 +691,67 @@ describe('ReaderControlBar', () => {
 
       activeView.unmount();
       expect(setPillVisible).toHaveBeenLastCalledWith(false);
+    });
+  });
+
+  describe('regression: the page beside the compact bar takes taps', () => {
+    it('only the bar itself captures the pointer', () => {
+      mockUseReaderUIStore.mockImplementation((selector: any) => selector(readerUIState({
+        immersiveMode: true, currentBookId: '123',
+      })));
+      render(<ReaderControlBar />);
+      expect(screen.getByRole('region', { name: 'Quick actions' }).firstElementChild).not.toHaveClass('pointer-events-auto');
+      expect(screen.getByTestId('compass-pill-compact')).toHaveClass('pointer-events-auto');
+    });
+  });
+
+  describe('regression: failures and dismissals keep the reader informed', () => {
+    it('keeps the toolbar up when audio is not ready, so the tap can be repeated', () => {
+      const dispatchCompass = vi.fn();
+      const showToast = vi.fn();
+      mockUseToastStore.mockImplementation((selector: any) => selector({ showToast }));
+      mockUseReaderUIStore.mockImplementation((selector: any) => selector(readerUIState({
+        currentBookId: '123', compass: annotationMode(), dispatchCompass,
+      })));
+      render(<ReaderControlBar />);
+      fireEvent.click(screen.getByTestId('popover-play-button'));
+      expect(showToast).toHaveBeenCalledWith('reader.audioNotReady', 'error');
+      expect(dispatchCompass).not.toHaveBeenCalled();
+    });
+
+    it('reports a failed copy when the clipboard is unavailable', async () => {
+      const showToast = vi.fn();
+      mockUseToastStore.mockImplementation((selector: any) => selector({ showToast }));
+      mockUseReaderUIStore.mockImplementation((selector: any) => selector(readerUIState({
+        currentBookId: '123', compass: annotationMode(),
+      })));
+      vi.stubGlobal('navigator', { clipboard: undefined });
+      try {
+        render(<ReaderControlBar />);
+        fireEvent.click(screen.getByTestId('popover-copy-button'));
+        await vi.waitFor(() => expect(showToast).toHaveBeenCalledWith('Failed to copy', 'error'));
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('dismissing the sync offer in one book does not hide it in another', () => {
+      mockUseRemoteProgress.mockReturnValue({ deviceId: 'phone-1', deviceName: 'Phone', percentage: 0.45, cfi: 'cfi' });
+      mockUseReaderUIStore.mockImplementation((selector: any) => selector(readerUIState({ currentBookId: 'a' })));
+      const { rerender } = render(<ReaderControlBar />);
+      fireEvent.click(screen.getByLabelText('Dismiss update'));
+      expect(screen.queryByTestId('compass-pill-sync-alert')).not.toBeInTheDocument();
+
+      mockUseReaderUIStore.mockImplementation((selector: any) => selector(readerUIState({ currentBookId: 'b' })));
+      rerender(<ReaderControlBar />);
+      expect(screen.getByTestId('compass-pill-sync-alert')).toBeInTheDocument();
+    });
+
+    it('says a book must be restored instead of "Continue Reading" when it is not on the device', () => {
+      mockUseLastReadBook.mockReturnValue({ bookId: '1', id: '1', title: 'Away', isOffloaded: true });
+      render(<ReaderControlBar />);
+      expect(screen.getByText('Not on this device. Restore to continue')).toBeInTheDocument();
+      expect(screen.queryByText('Continue Reading')).not.toBeInTheDocument();
     });
   });
 });

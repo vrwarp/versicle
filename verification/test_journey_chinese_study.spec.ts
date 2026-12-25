@@ -175,7 +175,7 @@ test('The vocab card reads each character the way the page does and explains it'
     'hái', 'zài', 'bù', 'xíng', 'qù', 'yín', 'háng', 'shū', 'dōu', 'hǎo',
   ]);
 
-  await card.getByRole('button', { name: 'Show the meaning of 银' }).click();
+  await card.getByRole('button', { name: 'Show meaning of 银' }).click();
   const details = page.getByTestId('vocab-tile-details');
   await expect(details).toContainText('[yín]');
   await expect(details).toContainText('silver');
@@ -185,7 +185,7 @@ test('The vocab card reads each character the way the page does and explains it'
 
   await page.keyboard.press('Escape');
   await expect(details).toHaveCount(0);
-  await card.getByRole('button', { name: 'Show the meaning of 还' }).click();
+  await card.getByRole('button', { name: 'Show meaning of 还' }).click();
   await expect(details).toContainText('[Huán / hái / huán]');
 });
 
@@ -229,7 +229,7 @@ test('Traditional display keeps the readings, the meanings and the known charact
 
   const card = await openVocabCard(page, '還在步行去銀行');
   await expect(tiles(card).locator('.font-pinyin')).toHaveText(['hái', 'zài', 'bù', 'xíng', 'qù', 'yín', 'háng']);
-  await card.getByRole('button', { name: 'Show the meaning of 銀' }).click();
+  await card.getByRole('button', { name: 'Show meaning of 銀' }).click();
   await expect(page.getByTestId('vocab-tile-details')).toContainText('銀行 [yín háng]');
   await page.keyboard.press('Escape');
   await tiles(card, '銀').click();
@@ -251,20 +251,22 @@ test('A failed dictionary download says so, leaves the card usable and can be re
   await showPinyin(page);
 
   const card = await openVocabCard(page, '步行去银行');
-  const failure = card.getByText('Dictionary unavailable');
+  const failure = card.getByText('Couldn’t load meanings');
   await expect(failure).toBeVisible();
   // The readings do not come from the dictionary, and marking still works.
   await expect(tiles(card).locator('.font-pinyin')).toHaveText(['bù', 'xíng', 'qù', 'yín', 'háng']);
   await tiles(card, '去').click();
   await expect(overlay(page)).toHaveText(without('qù'));
-  // No button that would open an empty meaning.
-  await expect(card.getByRole('button', { name: /Show the meaning/ })).toHaveCount(0);
+  // The meaning says what is wrong instead of opening empty.
+  await card.getByRole('button', { name: 'Show meaning of 步' }).click();
+  await expect(page.getByRole('dialog', { name: 'Meaning of 步' })).toContainText('The dictionary could not be loaded.');
+  await page.keyboard.press('Escape');
   await captureScreenshot(page, 'chinese_study_02_dictionary_failed');
 
   online = true;
   await card.getByRole('button', { name: 'Try again' }).click();
   await expect(failure).toHaveCount(0);
-  await card.getByRole('button', { name: 'Show the meaning of 步' }).click();
+  await card.getByRole('button', { name: 'Show meaning of 步' }).click();
   await expect(page.getByTestId('vocab-tile-details')).toContainText('to go on foot');
 });
 
@@ -274,7 +276,7 @@ test('The vocab card works from the keyboard without losing the focused tile', a
 
   const card = await openVocabCard(page, '银行');
   const silver = tiles(card, '银');
-  const meaning = card.getByRole('button', { name: 'Show the meaning of 银' });
+  const meaning = card.getByRole('button', { name: 'Show meaning of 银' });
   await expect(meaning).toBeVisible();
 
   await silver.focus();

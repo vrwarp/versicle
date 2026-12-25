@@ -16,7 +16,7 @@
  * the index), and a Google sign-in completed after this preview was refused for
  * want of one.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getDriveMetadataService, getGoogleAuthClient } from '@domains/google';
 import type { DrivePreviewOutcome, DrivePreviewPriority } from '@domains/google';
 
@@ -32,6 +32,8 @@ export interface UseDrivePreviewResult {
   loading: boolean;
   /** True when the token was unavailable — the caller can offer a reconnect. */
   needsAuth: boolean;
+  /** Ask again after a failure. */
+  retry: () => void;
 }
 
 interface Options {
@@ -51,8 +53,6 @@ interface InternalState {
   outcome: DrivePreviewOutcome | null;
 }
 
-const IDLE: UseDrivePreviewResult = { status: 'idle', loading: false, needsAuth: false };
-
 export function useDrivePreview(
   fileId: string | undefined,
   { md5Checksum, enabled = true, priority = 'viewport', interactive = false }: Options = {},
@@ -61,6 +61,10 @@ export function useDrivePreview(
   const active = !!fileId && enabled;
   const target = active ? `${fileId}\u0000${md5Checksum ?? ''}` : undefined;
   const { attempt } = state;
+
+  const retry = useCallback(() => {
+    setState((s) => ({ ...s, attempt: s.attempt + 1, loading: true, outcome: null }));
+  }, []);
 
   // Derived reset DURING RENDER (React's "adjust state on prop change" pattern):
   // whenever the target changes we drop to loading with a cleared outcome,
@@ -131,7 +135,7 @@ export function useDrivePreview(
 
   // One object per state, so a consumer can hold on to (and compare) a result.
   return useMemo(() => {
-    if (!active) return IDLE;
+    if (!active) return { status: 'idle', loading: false, needsAuth: false, retry };
     const preview = state.outcome?.preview;
     return {
       status: state.loading ? 'loading' : (state.outcome?.status ?? 'idle'),
@@ -142,6 +146,7 @@ export function useDrivePreview(
       coverUrl,
       loading: state.loading,
       needsAuth,
+      retry,
     };
-  }, [active, state.loading, state.outcome, coverUrl, needsAuth]);
+  }, [active, state.loading, state.outcome, coverUrl, needsAuth, retry]);
 }

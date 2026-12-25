@@ -42,7 +42,8 @@ test('CSV import replaces the list, survives reload, exports it and resets', asy
   for await (const chunk of stream) chunks.push(chunk as Buffer);
   expect(Buffer.concat(chunks).toString('utf-8')).toBe('Abbreviation\nZzz.\nQqq.');
 
-  await page.getByRole('button', { name: 'Reset', exact: true }).first().click();
+  await page.getByRole('button', { name: /^Reset / }).first().click();
+  await acceptConfirm(page);
   await expect(chip(page, 'Qqq.')).toHaveCount(0);
   await expect(chip(page, 'e.g.')).toBeVisible();
 });
@@ -53,14 +54,14 @@ test('a rejected import keeps the list and the same file can be picked again', a
 
   // Every row is too long to be an abbreviation: nothing to offer.
   await uploadList(page, 'abbreviations', 'bad.csv', 'Abbreviation\nthis is not one\nnor is this one\n');
-  await expect(page.getByText(/Skipping 2 invalid items/)).toBeVisible();
+  await expect(page.getByText(/^No usable entries found in the file\. The Abbreviations list/)).toBeVisible();
   await expect(page.getByTestId('confirm-dialog')).toHaveCount(0);
   await expect(chip(page, 'e.g.')).toBeVisible();
 
   // Header-only file, then the same file name again with content.
   const input = page.getByTestId('csv-upload-sentence-starters');
   await uploadList(page, 'sentence-starters', 's.csv', 'SentenceStarter\n');
-  await expect(page.getByText('No items found in file.')).toBeVisible();
+  await expect(page.getByText(/^No usable entries found in the file\. The Sentence Starters list/)).toBeVisible();
   await expect(input).toHaveValue('');
 });
 

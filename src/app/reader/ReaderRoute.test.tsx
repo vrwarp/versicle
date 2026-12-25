@@ -9,6 +9,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useNavigate, useParams } from 'react-router-dom';
+import { useToastStore } from '@store/useToastStore';
 import { ReaderRoute } from './ReaderRoute';
 
 const h = vi.hoisted(() => ({
@@ -149,5 +150,27 @@ describe('ReaderRoute', () => {
       await first.promise;
     });
     expect(screen.queryByTestId('reader')).not.toBeInTheDocument();
+  });
+
+  describe('regression: the "Imported … Open" toast does not cover the open book', () => {
+    it('clears the offer for this book, also when it arrives after the reader', async () => {
+      h.hasFullMetadata.mockReturnValue(true);
+      const offer = (opensBookId: string) =>
+        useToastStore.getState().showToast(`Imported ${opensBookId}`, 'success', 5000, {
+          label: 'common.open',
+          onAction: () => {},
+          opensBookId,
+        });
+      const shown = () => useToastStore.getState().toasts.map((t) => t.message);
+      useToastStore.setState({ toasts: [] });
+      offer('b1');
+      offer('b2');
+
+      renderAt('/read/b1');
+      expect(shown()).toEqual(['Imported b2']);
+
+      act(() => offer('b1'));
+      expect(shown()).toEqual(['Imported b2']);
+    });
   });
 });

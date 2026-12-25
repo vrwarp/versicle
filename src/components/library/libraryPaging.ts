@@ -51,8 +51,20 @@ export function rememberLibraryScroll(key: string, top: number): void {
   lastScroll = { key, top };
 }
 
-/** Test seam: forget the remembered depth and offset between cases. */
+let lastQuery = '';
+
+/** The search the shelf was left with, so a return from the reader keeps it. */
+export function recallLibraryQuery(): string {
+  return lastQuery;
+}
+
+export function rememberLibraryQuery(query: string): void {
+  lastQuery = query;
+}
+
+/** Test seam: forget the remembered depth, offset and search between cases. */
 export function resetLibraryPagingForTests(): void {
   lastPager = null;
   lastScroll = null;
+  lastQuery = '';
 }

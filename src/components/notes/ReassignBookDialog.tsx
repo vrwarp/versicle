@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { Search, X } from 'lucide-react';
 import { Dialog } from '../ui/Dialog';
 import { Button } from '../ui/Button';
@@ -13,7 +13,7 @@ import { compareTitles } from '@kernel/locale/format';
 interface ReassignBookDialogProps {
     isOpen: boolean;
     onClose: () => void;
-    onConfirm: (newBookId: string) => void;
+    onConfirm: (newBookId: string, newTitle: string) => void;
 }
 
 const ReassignBookRow = React.memo(({ id, title, author, isSelected, onSelect }: {
@@ -25,11 +25,11 @@ const ReassignBookRow = React.memo(({ id, title, author, isSelected, onSelect }:
 }) => (
     <Button
         variant={isSelected ? "secondary" : "ghost"}
+        className="w-full h-auto min-h-11 whitespace-normal [overflow-wrap:anywhere] font-normal justify-start text-left flex-col items-start py-2 px-3"
         aria-pressed={isSelected}
-        className="w-full h-auto font-normal justify-start text-left flex-col items-start py-2 px-3"
         onClick={() => onSelect(id)}
     >
-        <span className="font-medium line-clamp-1">{title || 'Untitled'}</span>
+        <span className="font-medium line-clamp-2">{title || 'Untitled'}</span>
         {author && (
             <span className="text-xs text-muted-foreground line-clamp-1">{author}</span>
         )}
@@ -47,6 +47,7 @@ export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
     const [searchQuery, setSearchQuery] = useState('');
     const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
     const debouncedSearchQuery = useDebounce(searchQuery, 300);
+    const searchRef = useRef<HTMLInputElement>(null);
 
     if (isOpen !== prevIsOpen) {
         setPrevIsOpen(isOpen);
@@ -71,14 +72,13 @@ export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
         });
     }, [sortedBooks, debouncedSearchQuery]);
 
-    // A pick the search has since filtered out is no longer on screen, so it
-    // must not be what the button acts on.
-    const canConfirm = filteredBooks.some((book) => book.id === selectedBookId);
+    // A book the search has filtered out of sight must not stay confirmable.
+    const selectedBook = filteredBooks.find((book) => book.id === selectedBookId);
 
     const handleConfirm = (e: React.MouseEvent) => {
         e.stopPropagation();
-        if (canConfirm) {
-            onConfirm(selectedBookId);
+        if (selectedBook) {
+            onConfirm(selectedBook.id, selectedBook.title || 'Untitled');
             onClose();
         }
     };
@@ -113,7 +113,7 @@ export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
                     </Button>
                     <Button
                         onClick={handleConfirm}
-                        disabled={!canConfirm}
+                        disabled={!selectedBook}
                     >
                         Reassign
                     </Button>
@@ -124,10 +124,13 @@ export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
                 <div className="relative">
                     <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
+                        ref={searchRef}
                         type="search"
+                        enterKeyHint="search"
+                        autoComplete="off"
                         placeholder="Search books..."
                         aria-label="Search books"
-                        className={cn("pl-9", searchQuery && "pr-9")}
+                        className={cn("pl-9 text-base sm:text-sm [&::-webkit-search-cancel-button]:hidden", searchQuery && "pr-10")}
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                     />
@@ -135,8 +138,11 @@ export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
                         <Button
                             variant="ghost"
                             size="icon"
-                            className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 text-muted-foreground hover:text-foreground"
-                            onClick={() => setSearchQuery('')}
+                            className="absolute right-0 top-1/2 -translate-y-1/2 h-9 w-9 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 text-muted-foreground hover:text-foreground"
+                            onClick={() => {
+                                setSearchQuery('');
+                                searchRef.current?.focus();
+                            }}
                             aria-label="Clear search"
                         >
                             <X className="h-4 w-4" />
@@ -146,9 +152,9 @@ export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
                 <ScrollArea className="h-[200px] border rounded-md p-2">
                     <div className="flex flex-col gap-1">
                         {filteredBooks.length === 0 ? (
-                            <p className="text-sm text-muted-foreground text-center py-4">
+                            <p className="text-sm text-muted-foreground text-center py-4 [overflow-wrap:anywhere]">
                                 {books.length === 0
-                                    ? 'Your library is empty. Import a book first.'
+                                    ? 'Your library has no books yet. Import the book first, then reassign.'
                                     : `No books found matching "${debouncedSearchQuery}"`}
                             </p>
                         ) : (

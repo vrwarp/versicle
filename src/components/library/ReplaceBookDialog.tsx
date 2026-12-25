@@ -46,6 +46,7 @@ export const ReplaceBookDialog: React.FC<ReplaceBookDialogProps> = ({
             onClose={() => {
                 if (!isReplacing) onClose();
             }}
+            hideCloseButton={isReplacing}
             title="Replace Book?"
             description={`"${isOpen ? fileName : askedAbout}" already exists in your library. Do you want to replace it?`}
             footer={
@@ -74,6 +75,10 @@ export const ReplaceBookDialog: React.FC<ReplaceBookDialogProps> = ({
                     </Button>
                 </>
             }
-        />
+        >
+            <p className="text-sm text-muted-foreground">
+                The book's content is rebuilt from the new file. Your reading progress and notes are kept.
+            </p>
+        </Dialog>
     );
 };

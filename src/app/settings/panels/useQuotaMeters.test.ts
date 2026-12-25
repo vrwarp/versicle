@@ -94,21 +94,21 @@ describe('useQuotaMeters', () => {
               lastActive: now,
               created: now,
               profile: { theme: 'light', fontSize: 16, ttsVoiceURI: null, ttsRate: 1, ttsPitch: 1 },
-              embedSpend: { day: '2026-06-13', rpd: 15, tpm: 0 },
+              embedSpend: { day: '2026-06-13', rpd: 600, tpm: 0 },
             },
           },
         });
-        // Every other pool has a ceiling the sibling's 15 requests would be close to.
+        // Every other pool has a ceiling the sibling's 600 requests would be close to.
         useGenAIStore.setState({
           getQuotaSnapshot: (pool) =>
-            usage(0, pool === 'gemini-embedding-2' ? LIMITS : { rpm: 5, tpm: 250_000, rpd: 20 }),
+            usage(0, pool === 'gemini-embedding-2' ? LIMITS : { rpm: 5, tpm: 250_000, rpd: 700 }),
         });
       });
       const { result } = renderHook(() => useQuotaMeters());
 
-      expect(result.current.projectRpd).toBe(15);
+      expect(result.current.projectRpd).toBe(600);
       expect(result.current.etas.rpdPool).toBe('gemini-embedding-2');
-      expect(result.current.etas.rpdMs).toBe((985 * 12 * HOUR_MS) / 15);
+      expect(result.current.etas.rpdMs).toBe((400 * 12 * HOUR_MS) / 600);
     });
   });
 
@@ -123,6 +123,7 @@ describe('useQuotaMeters', () => {
   describe('regression: an unchanged meter does not re-render the panel', () => {
     it('keeps the same meters object across ticks while the snapshot is unchanged', () => {
       vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-06-15T19:10:00Z'));
       const { result } = renderHook(() => useQuotaMeters());
 
       const first = result.current;
@@ -151,6 +152,31 @@ describe('useQuotaMeters', () => {
 
       expect(result.current).not.toBe(before);
       expect(result.current.fg.rpm).toBe(57 * POOLS); // (55 fg + 2 fgd) per pool
+    });
+  });
+
+  describe('regression: the daily estimate uses the daily rate', () => {
+    const rpdEtaAt = (iso: string, used: number) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(iso));
+      act(() => {
+        useGenAIStore.setState({
+          getQuotaSnapshot: () => ({ ...snapshot(), bg: { rpm: 0, tpm: 0, rpd: used, limits: LIMITS } }),
+        });
+      });
+      return renderHook(() => useQuotaMeters()).result.current.etas.rpdMs;
+    };
+    const HOUR = 3_600_000;
+
+    it('estimates hours, not minutes, from what the day has used so far', () => {
+      // Noon Pacific with 800 of 1000 used: about 3 more hours at that rate.
+      const eta = rpdEtaAt('2026-06-15T19:00:00Z', 800);
+      expect(eta).toBeGreaterThan(2.5 * HOUR);
+      expect(eta).toBeLessThan(3.5 * HOUR);
+    });
+
+    it('gives no estimate when the counter resets before the limit is reached', () => {
+      expect(rpdEtaAt('2026-06-15T19:00:00Z', 120)).toBeNull();
     });
   });
 });

@@ -121,6 +121,26 @@ describe('DriveFolderPicker', () => {
 
         render(<DriveFolderPicker onSelect={mockOnSelect} onCancel={mockOnCancel} />);
         expect(screen.getByText('Could not load folder')).toBeInTheDocument();
-        expect(screen.getByText('Network Error')).toBeInTheDocument();
+        // The raw exception text never reaches the reader.
+        expect(screen.queryByText('Network Error')).not.toBeInTheDocument();
+        expect(screen.getByText('Something went wrong. Please try again.')).toBeInTheDocument();
+    });
+
+    describe('regression: focus follows folder navigation', () => {
+        it('moves focus to the new folder name once the folder changes', () => {
+            const { rerender } = render(<DriveFolderPicker onSelect={mockOnSelect} onCancel={mockOnCancel} />);
+            expect(screen.getByText('SubFolder')).not.toHaveFocus();
+
+            vi.mocked(useDriveBrowser).mockReturnValue({
+                ...defaultHookValues,
+                currentFolderId: 'f2',
+                breadcrumbs: [...defaultHookValues.breadcrumbs, { id: 'f2', name: 'Deeper' }],
+                items: []
+            });
+            rerender(<DriveFolderPicker onSelect={mockOnSelect} onCancel={mockOnCancel} />);
+
+            expect(screen.getByText('Deeper')).toHaveFocus();
+            expect(screen.getByText('Deeper')).toHaveAttribute('aria-current', 'page');
+        });
     });
 });

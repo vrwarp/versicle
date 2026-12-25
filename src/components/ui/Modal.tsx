@@ -23,41 +23,60 @@ const ModalOverlay = React.forwardRef<
 ModalOverlay.displayName = DialogPrimitive.Overlay.displayName
 
 /**
- * What each mounted dialog should hand focus back to, most specific first.
- *
- * Radix returns focus to the dialog's Trigger, but every dialog here is opened
- * by state and has none, so closing one dropped focus on <body> and sent
- * keyboard and screen-reader users back to the top of the page. A dialog opened
- * FROM another one (preview -> "Replace Book?") inherits the first one's list:
- * the button that opened it is gone by the time it closes.
+ * The control to go back to after closing. A dialog opened from a menu item
+ * outlives that item, so the item's menu trigger stands in for it.
  */
-const focusReturns = new WeakMap<Element, HTMLElement[]>();
-
-function rememberFocus(content: HTMLElement): void {
-  const active = document.activeElement;
-  const opener = active instanceof HTMLElement && active !== document.body ? active : null;
-  if (opener && content.contains(opener)) return;
-  // The dialog this one was opened from: around the opener, or on its way out
-  // (its button may already have lost focus by being disabled).
-  const parentDialog =
-    opener?.closest('[role="dialog"]') ?? document.querySelector('[role="dialog"][data-state="closed"]');
-  // A menu item is gone by then as well; its menu names the button that opened it.
-  const menuButton = document.getElementById(
-    opener?.closest('[role="menu"]')?.getAttribute('aria-labelledby') ?? '',
-  );
-  focusReturns.set(content, [
-    ...(opener ? [opener] : []),
-    ...(menuButton ? [menuButton] : []),
-    ...((parentDialog && focusReturns.get(parentDialog)) || []),
-  ]);
+function findFocusOrigin(): Element | null {
+  let origin = document.activeElement
+  let menu = origin?.closest('[role="menu"]')
+  while (menu) {
+    origin = document.getElementById(menu.getAttribute("aria-labelledby") ?? "")
+    menu = origin?.closest('[role="menu"]')
+  }
+  return origin
 }
 
-/** Give focus back, unless something (usually the next dialog) has already taken it. */
-function restoreFocus(content: HTMLElement): boolean {
-  if (document.activeElement && document.activeElement !== document.body) return false;
-  const returnTo = focusReturns.get(content)?.find((el) => el.isConnected);
-  returnTo?.focus();
-  return returnTo !== undefined;
+/** Where each dialog on the page goes back to, most specific first. */
+const focusOrigins = new WeakMap<Element, Element[]>()
+/** Those of a dialog closing right now, for one that opens in its place. */
+let closingOrigins: Element[] = []
+
+/**
+ * A dialog opened from another one ("Replace Book?" from the preview) also
+ * takes over that one's origins: the button that opened it closes with it.
+ */
+function findFocusOrigins(): Element[] {
+  const origin = findFocusOrigin()
+  if (!origin || origin === document.body) return closingOrigins
+  const parent = origin.closest('[role="dialog"]')
+  return [origin, ...((parent && focusOrigins.get(parent)) || [])]
+}
+
+/**
+ * Radix returns focus only to a Dialog.Trigger. Most dialogs here are opened
+ * through state and have none, which would drop focus on the page body.
+ */
+const RestoreFocusOnClose = () => {
+  const [origins] = React.useState(findFocusOrigins)
+  const markerRef = React.useRef<HTMLSpanElement>(null)
+  React.useEffect(() => {
+    const dialog = markerRef.current?.closest('[role="dialog"]')
+    if (dialog) focusOrigins.set(dialog, origins)
+  }, [origins])
+  React.useEffect(() => () => {
+    closingOrigins = origins
+    // Deferred so that anything else moving focus on close takes precedence:
+    // focus is claimed only while it still rests on an ancestor of the origin.
+    setTimeout(() => {
+      if (closingOrigins === origins) closingOrigins = []
+      const origin = origins.find((el) => el.isConnected)
+      if (!(origin instanceof HTMLElement)) return
+      const active = origin.ownerDocument.activeElement
+      if (active && !active.contains(origin)) return
+      origin.focus({ preventScroll: true })
+    }, 0)
+  }, [origins])
+  return <span ref={markerRef} hidden />
 }
 
 interface ModalContentProps
@@ -68,38 +87,22 @@ interface ModalContentProps
 const ModalContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   ModalContentProps
->(({ className, children, hideCloseButton, onOpenAutoFocus, onCloseAutoFocus, onEscapeKeyDown, ...props }, ref) => (
+>(({ className, children, hideCloseButton, ...props }, ref) => (
   <ModalPortal>
     <ModalOverlay />
     <DialogPrimitive.Content
       ref={ref}
-      onEscapeKeyDown={(event) => {
-        // A field that handles Escape itself (cancel an inline edit) marks
-        // itself `data-escape-local`; the dialog stays open for that press.
-        if (event.target instanceof Element && event.target.hasAttribute('data-escape-local')) {
-          event.preventDefault();
-        }
-        onEscapeKeyDown?.(event);
-      }}
-      onOpenAutoFocus={(event) => {
-        if (event.target instanceof HTMLElement) rememberFocus(event.target);
-        onOpenAutoFocus?.(event);
-      }}
-      onCloseAutoFocus={(event) => {
-        onCloseAutoFocus?.(event);
-        if (event.defaultPrevented || !(event.target instanceof HTMLElement)) return;
-        if (restoreFocus(event.target)) event.preventDefault();
-      }}
       className={cn(
-        "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg duration-200 max-h-[calc(100dvh-var(--safe-area-inset-top)-var(--safe-area-inset-bottom)-1rem)] overflow-y-auto data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:rounded-lg",
+        "fixed left-[50%] top-[50%] z-50 grid max-h-[calc(100dvh_-_2*max(0.5rem,var(--safe-area-inset-top),var(--safe-area-inset-bottom)))] w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:rounded-lg",
         className
       )}
       {...props}
     >
+      <RestoreFocusOnClose />
       {children}
       {!hideCloseButton && (
-        <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground">
-          <X className="h-4 w-4" />
+        <DialogPrimitive.Close className="absolute right-0.5 top-0.5 flex h-11 w-11 items-center justify-center rounded-md opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none">
+          <X className="h-4 w-4" aria-hidden="true" />
           <span className="sr-only">Close</span>
         </DialogPrimitive.Close>
       )}
@@ -129,7 +132,8 @@ const ModalTitle = React.forwardRef<
   <DialogPrimitive.Title
     ref={ref}
     className={cn(
-      "text-lg font-semibold leading-none tracking-tight",
+      // Side padding keeps a wrapped title clear of the corner close button.
+      "px-6 text-lg font-semibold leading-snug tracking-tight wrap-anywhere sm:pl-0",
       className
     )}
     {...props}
@@ -143,7 +147,7 @@ const ModalDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Description
     ref={ref}
-    className={cn("text-sm text-muted-foreground", className)}
+    className={cn("text-sm text-muted-foreground wrap-anywhere", className)}
     {...props}
   />
 ))

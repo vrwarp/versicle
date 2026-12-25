@@ -106,6 +106,12 @@ export const messages = {
   'settings.tab.diagnostics': 'Diagnostics',
   'settings.tab.data': 'Data Management',
 
+  // --- reader control bar ------------------------------------------------
+  'reader.audioNotReady': 'The book is still loading. Try playing again in a moment.',
+  'reader.bookStillOpening': 'The book is still opening. Try again in a moment.',
+  'reader.bookmark.saved': 'Bookmark saved as a highlight',
+  'reader.bookmark.discarded': 'Bookmark discarded',
+
   // --- toasts: sync domain (the wireSyncEvents choke point) ------------
   'sync.cleanSync.started': 'Syncing library from cloud...',
   'sync.cleanSync.applied': 'Sync complete!',
@@ -135,7 +141,7 @@ export const messages = {
   // --- confirms/alerts: app shell + data management --------------------
   'app.resetAll.title': 'Delete all data?',
   'app.resetAll.body':
-    'Are you sure you want to delete all data? This cannot be undone.',
+    'This deletes every book, note, reading position and setting stored on this device. It cannot be undone.',
   'app.resetAll.confirm': 'Delete everything',
   'app.resetAll.failed': 'Failed to reset database. You may need to clear browser data manually.',
 
@@ -156,24 +162,32 @@ export const messages = {
     'Lock-screen and notification playback controls are unavailable in this session. Reading aloud still works. Restart the app to retry.',
   'data.clearAll.title': 'Delete ALL data?',
   'data.clearAll.body':
-    'Are you sure you want to delete ALL data? This includes books, annotations, and settings.',
+    'This deletes every book, note and setting from this device. It cannot be undone. If you may want them again, cancel and export a backup first.',
   'data.clearAll.confirm': 'Delete everything',
-  'data.clearAll.failed': 'Failed to clear data. Please check console.',
+  'data.clearAll.failed': 'Your data could not be deleted. Close other Versicle tabs, then try again.',
   'data.clearAll.blocked':
     'Some data could not be deleted because Versicle is open in another tab or window. Close it, then clear all data again.',
   'data.exportReadingList.empty': 'Reading list is empty.',
   'data.exportReadingList.failed': 'Failed to export reading list.',
-  'data.orphans.title': 'Delete orphaned data?',
+  'readingList.deleted.one': 'Deleted “{title}” from your reading list.',
+  'readingList.deleted.many': 'Deleted {count} entries from your reading list.',
+  'readingList.linked.one': 'Linked 1 reading list entry to your library.',
+  'readingList.linked.many': 'Linked {count} reading list entries to your library.',
+  'import.batch.noBooks': 'No EPUB books were found there. Choose a folder or ZIP archive that contains .epub files.',
+  'data.importReadingList.failed':
+    'No books could be read from that file. Choose a CSV exported from Versicle or Goodreads.',
+  'data.orphans.title': 'Delete leftover data?',
   'data.orphans.body':
-    'Found orphans:\n - Files: {files}\n - Locations: {locations}\n - TTS Prep: {ttsPrep}\n\nDelete them?',
+    'Found {items} from books that are no longer in your library. Deleting this frees space and does not affect the books you have.',
   'data.regenerate.title': 'Regenerate metadata?',
   'data.regenerate.body':
-    'This will regenerate all book metadata and content structure from the stored files. This may take a while. Continue?',
+    'This reads {books} again from the stored files. It rebuilds their titles, authors and text. Your notes and reading progress stay. It may take a while.',
   'data.restoreBackup.title': 'Restore backup?',
   'data.restoreBackup.body':
-    'Restoring a backup replaces the library on this device with what is in the backup. Books, notes and progress that are not in the backup will be removed. A checkpoint of your current library is saved first; you can return to it from Settings, Recovery. Continue?',
+    'Restoring "{file}" replaces the library on this device with what is in the backup. Books, notes and progress that are not in the backup will be removed. A checkpoint of your current library is saved first; you can return to it from Settings, Recovery.',
   'data.restoreBackup.bodySynced':
-    'Restoring a backup replaces the library on this device with what is in the backup. Books, notes and progress that are not in the backup will be removed. Because cloud sync is on, the restored library goes into a NEW cloud library; your current one is left as it is, and your other devices keep using it until you switch them in Settings, Sync & Cloud. A checkpoint of your current library is saved first; you can return to it from Settings, Recovery. Continue?',
+    'Restoring "{file}" replaces the library on this device with what is in the backup. Books, notes and progress that are not in the backup will be removed. Because cloud sync is on, the restored library goes into a NEW cloud library; your current one is left as it is, and your other devices keep using it until you switch them in Settings, Sync & Cloud. A checkpoint of your current library is saved first; you can return to it from Settings, Recovery.',
+  'data.restoreBackup.confirm': 'Replace library',
   'data.downloadRecovery.failed': 'Failed to download data.',
 
   // --- confirms/alerts: settings panels --------------------------------
@@ -188,59 +202,126 @@ export const messages = {
   'genai.clearCache.title': 'Clear analysis cache?',
   'genai.clearCache.body':
     'Are you sure you want to clear the Content Analysis cache? This will force re-analysis of content.',
+  'genai.clearLogs.title': 'Clear AI debug logs?',
+  'genai.clearLogs.body': 'This deletes every AI log entry on this device. It cannot be undone.',
+  'genai.clearLogs.confirm': 'Clear logs',
+  'genai.clearLogs.done': 'AI debug logs cleared.',
+  'genai.exportLogs.done': 'AI debug logs exported.',
+  'genai.exportLogs.failed': 'The AI debug logs were not exported. Try again.',
+  'genai.clearCache.confirm': 'Clear cache',
+  'genai.resetAll.confirm': 'Reset limits',
   'genai.resetAll.title': 'Reset all rate pools?',
   'genai.resetAll.body':
     'Are you sure you want to reset all rate limit pools to their default values? This will overwrite your customized limits.',
   'syncSettings.clearConfig.title': 'Clear Firebase configuration?',
-  'syncSettings.clearConfig.body': 'Are you sure you want to clear the Firebase configuration?',
+  'syncSettings.clearConfig.body': 'Sync stops on this device until you enter the configuration again. Books, notes and progress on this device are kept.',
+  'syncSettings.clearConfig.confirm': 'Clear configuration',
   'syncSettings.clearPreviewCache.title': 'Clear cached book previews?',
   'syncSettings.clearPreviewCache.body':
     'Frees {size} by removing {count} cached covers and details. Nothing in your library is deleted — previews are re-fetched as you browse Drive, or in the background if that is turned on.',
+  'syncSettings.clearPreviewCache.confirm': 'Clear previews',
   'syncSettings.deleteWorkspace.title': 'Delete workspace "{name}"?',
   'syncSettings.deleteWorkspace.body':
-    'This will permanently reclaim cloud storage for this workspace. Your local data will be preserved but sync will be disabled for this workspace ID.',
+    'Its cloud copy is permanently deleted, and devices using this workspace stop syncing. Books, notes and progress already on your devices are kept.',
   'diagnostics.deleteSnapshots.title': 'Delete all snapshots?',
   'diagnostics.deleteSnapshots.body': 'Are you sure you want to delete all diagnostic snapshots?',
+  'diagnostics.deleteSnapshot.title': 'Delete this recording?',
+  'diagnostics.deleteSnapshot.body': 'It is removed from this device and cannot be recovered.',
+  'diagnostics.snapshot.captured': 'Snapshot captured.',
+  'diagnostics.snapshot.captureFailed': 'Could not capture a snapshot. Try again.',
+  'diagnostics.snapshot.shareFailed': 'Could not export the recording. Try again.',
+  'diagnostics.snapshot.deleteFailed': 'Could not delete. Refresh the list and try again.',
+  'reader.debug.copyFailed': 'Could not copy. Select the text and copy it by hand.',
   'diagnostics.syncRepair.title': 'Re-upload data the cloud is missing?',
   'diagnostics.syncRepair.body': "Downloads your cloud library, compares it with this device, and uploads only what the cloud is missing. Nothing is deleted or overwritten, and it is safe to run more than once. Run it on the device whose changes are not reaching your other devices.",
-  'devices.applySettings.title': 'Apply device settings?',
-  'devices.applySettings.body': 'This will overwrite your current Theme and TTS settings. Continue?',
-  'devices.remove.title': 'Remove this device?',
-  'devices.remove.body': 'Are you sure you want to remove this device? It will just stop appearing here.',
+  'devices.applySettings.title': 'Use settings from "{name}"?',
+  'devices.applySettings.body': 'This replaces the theme, font size, and read-aloud voice and speed on this device.',
+  'devices.remove.title': 'Remove "{name}"?',
+  'devices.remove.body': 'It will stop appearing in this list. Nothing on that device is deleted, and it comes back the next time Versicle opens there.',
+  'devices.remove.confirm': 'Remove',
 
   // --- confirms/alerts: reader feature ---------------------------------
   'reader.annotation.delete.title': 'Delete this annotation?',
   'reader.annotation.delete.body': 'The highlight and any note attached to it will be removed.',
+  'reader.annotation.delete.excerptBody': '“{excerpt}” will be removed from your annotations.',
+  'reader.annotation.delete.withNoteBody': '“{excerpt}” will be removed from your annotations, along with its note.',
+  'notes.bookmark.discarded': 'Audio bookmark discarded.',
+  'notes.bookmark.undo': 'Undo',
+  'notes.bookmark.kept': 'Saved as a highlight.',
+  'notes.export.failed': 'Could not export notes. Please try again.',
+  'notes.reassign.done': 'Annotations moved to "{title}".',
+  'search.history.clear.title': 'Clear recent searches?',
+  'search.history.clear.body':
+    'This removes {count} from this device and any devices you sync with. Saved searches are kept.',
+  'search.history.clear.confirm': 'Clear',
+  'reader.importJump.failed': 'Could not find your saved place ({percent}%). Use the table of contents to get there.',
+  'reader.importJump.timeout': 'Finding your saved place ({percent}%) took too long. Use the table of contents to get there.',
   'reader.reprocess.title': 'Reprocess this book?',
   'reader.reprocess.body':
     'This will re-extract all text and images. The page will reload.',
-  'lexicon.import.empty': 'No pronunciation rules found in that file. Your rules were not changed.',
-  'lexicon.import.replace.title': 'Replace lexicon entries?',
+  'lexicon.import.replace.title': 'Replace pronunciation rules?',
   'lexicon.import.replace.body':
-    '{oldCount} entries will be replaced with {newCount} new entries. Continue?',
-  'abbrev.import.empty': 'No items found in file.',
-  'abbrev.import.skippedInvalid': 'Skipping {count} invalid items (e.g. too long).',
-  'abbrev.import.replaceValid.title': 'Replace abbreviation list?',
+    'The {oldRules} shown now will be deleted and {newRules} from the file added.',
+  'lexicon.import.replace.confirm': 'Replace',
+  'lexicon.import.add.title': 'Import pronunciation rules?',
+  'lexicon.import.add.body': '{newRules} will be added from the file.',
+  'lexicon.import.add.confirm': 'Import',
+  'lexicon.import.empty':
+    'No usable rules found in the file. Your rules were not changed. Download the sample to see the format.',
+  'lexicon.import.done': 'Imported {newRules}.',
+  'lexicon.import.doneSkipped': 'Imported {newRules}. Skipped {skippedRules} with no original text or an invalid regular expression.',
+  'lexicon.import.failed': 'The file could not be imported. Your existing rules were kept. Try again.',
+  'lexicon.change.failed': 'The change was not saved. Try again.',
+  'lexicon.export.failed': 'The file was not saved. Try again.',
+  'lexicon.delete.title': 'Delete the rule for “{original}”?',
+  'lexicon.delete.bodyGlobal': 'It will no longer be read as “{replacement}” in any book.',
+  'lexicon.delete.bodyBook': 'It will no longer be read as “{replacement}” in this book.',
+  'lexicon.discard.title': 'Discard this rule?',
+  'lexicon.discard.body': 'Your changes to “{original}” have not been saved.',
+  'lexicon.discard.confirm': 'Discard',
+  'lexicon.discard.keep': 'Keep editing',
+  'abbrev.import.empty': 'No usable entries found in the file. The {list} list was not changed.',
+  'abbrev.import.failed': 'The file could not be read. Try again.',
+  'abbrev.import.done': 'The {list} list was replaced with {entries}.',
+  'abbrev.import.replaceValid.title': 'Replace the {list} list?',
   'abbrev.import.replaceValid.body':
-    'This will replace your current list with {validCount} valid entries from the file ({invalidCount} invalid skipped). Are you sure?',
-  'abbrev.import.replace.title': 'Replace abbreviation list?',
-  'abbrev.import.replace.body':
-    'This will replace your current list with {count} entries from the file. Are you sure?',
+    'This replaces your current list with {entries} from the file. {skipped} longer than 2 words will be skipped.',
+  'abbrev.import.replace.title': 'Replace the {list} list?',
+  'abbrev.import.replace.body': 'This replaces your current list with {entries} from the file.',
+  'abbrev.replace.confirm': 'Replace',
+  'abbrev.export.failed': 'The file was not saved. Try again.',
+  'abbrev.reset.title': 'Reset the {list} list?',
+  'abbrev.reset.body': 'Entries you added will be removed and the ones you removed will come back.',
+  'abbrev.reset.confirm': 'Reset',
 
   // --- live announcements (TTS adapter) ---------------------------------
   'announce.tts.playing': 'Playing — {section}',
   'announce.tts.paused': 'Paused',
   'announce.tts.stopped': 'Stopped',
+  'announce.tts.completed': 'Finished reading aloud',
+
+  // --- read-aloud voices and keys ---------------------------------------
+  'tts.voices.loadFailed': 'Could not load the voice list. Check your connection and try again.',
+  'tts.voices.refreshed': 'Voice list updated.',
+  'tts.voices.deleted': 'Voice data deleted.',
+  'tts.voices.deleteFailed': 'Could not delete the voice data. Please try again.',
+  'tts.key.missing': '{provider}: enter an API key first.',
+  'tts.key.offline': '{provider}: could not check the key because you appear to be offline. Try again when connected.',
+  'tts.key.failed': '{provider}: the key check failed. Check that you copied the whole key and that it is allowed to use this service.',
 
   // --- keyboard shortcuts (help sheet) ----------------------------------
   'shortcuts.help.title': 'Keyboard shortcuts',
+  'shortcuts.help.moreInReader':
+    'Open a book to see the shortcuts for turning pages and for listening.',
   'shortcuts.help.open': 'Show keyboard shortcuts',
   'shortcuts.reader.prevPage': 'Previous page',
   'shortcuts.reader.nextPage': 'Next page',
+  'shortcuts.reader.closePanel': 'Close the side panel or exit immersive mode',
+  'shortcuts.vocab.close': 'Close the Pinyin card',
   'shortcuts.tts.prevSentence': 'Previous sentence (while listening)',
   'shortcuts.tts.nextSentence': 'Next sentence (while listening)',
-  'shortcuts.tts.playPause': 'Play / pause audio',
-  'shortcuts.tts.stop': 'Stop audio',
+  'shortcuts.tts.playPause': 'Play / pause audio (while listening)',
+  'shortcuts.tts.stop': 'Stop audio (while listening)',
 } as const satisfies Record<string, string> & ErrorMessages;
 
 /** Typed key union — the contract every keyed choke point accepts. */
