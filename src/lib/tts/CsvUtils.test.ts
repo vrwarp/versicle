@@ -278,3 +278,11 @@ describe('regression: CSV files made by Chinese software', () => {
     expect(decodeCsvBytes(bytes('重庆,café'))).toBe('重庆,café');
   });
 });
+
+describe('regression: a Windows-1252 CSV is not decoded as Chinese', () => {
+    it('keeps the letter after an accented letter or curly apostrophe', () => {
+        // "don’t,été" as Windows-1252: every high byte stands alone.
+        const bytes = new Uint8Array([0x64, 0x6f, 0x6e, 0x92, 0x74, 0x2c, 0xe9, 0x74, 0xe9, 0x73]);
+        expect(decodeCsvBytes(bytes.buffer)).toBe('don\ufffdt,\ufffdt\ufffds');
+    });
+});

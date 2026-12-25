@@ -16,6 +16,11 @@ function looksLikeBig5(bytes: Uint8Array): boolean {
     return asciiTrails > 0;
 }
 
+/** Chinese code pages give two high bytes in a row; a lone `é` or `’` of Windows-1252 does not. */
+function hasHighBytePair(bytes: Uint8Array): boolean {
+    return bytes.some((byte, i) => byte >= 0x80 && bytes[i + 1] >= 0x80);
+}
+
 /**
  * Decodes an imported CSV file. Excel on Chinese Windows saves plain "CSV" in
  * the system code page (GBK, or Big5 in Taiwan and Hong Kong), so bytes that
@@ -23,7 +28,8 @@ function looksLikeBig5(bytes: Uint8Array): boolean {
  */
 export function decodeCsvBytes(data: ArrayBuffer): string {
     const bytes = new Uint8Array(data);
-    const candidates = looksLikeBig5(bytes) ? ['utf-8', 'big5', 'gb18030'] : ['utf-8', 'gb18030'];
+    const legacy = looksLikeBig5(bytes) ? ['big5', 'gb18030'] : ['gb18030'];
+    const candidates = ['utf-8', ...(hasHighBytePair(bytes) ? legacy : [])];
     for (const encoding of candidates) {
         try {
             return new TextDecoder(encoding, { fatal: true }).decode(bytes);
