@@ -7,6 +7,7 @@ import { useToastStore } from '@store/useToastStore';
 import { Button } from '../ui/Button';
 import { useConfirm } from '../ui/ConfirmDialog';
 import { formatDate } from '@kernel/locale/format';
+import { cn } from '@lib/utils';
 
 interface AnnotationCardProps {
     annotation: UserAnnotation;
@@ -54,13 +55,15 @@ export const AnnotationCard: React.FC<AnnotationCardProps> = ({ annotation, onNa
 
     const handleEditClick = (e: React.MouseEvent) => {
         e.stopPropagation();
+        // Already editing: starting over would discard what was typed.
+        if (isEditing) return;
         setIsEditing(true);
         setEditNoteText(annotation.note || '');
     };
 
     const handleSaveEdit = (e?: React.MouseEvent) => {
         e?.stopPropagation();
-        update(annotation.id, { note: editNoteText });
+        update(annotation.id, { note: editNoteText.trim() });
         setIsEditing(false);
     };
 
@@ -71,8 +74,13 @@ export const AnnotationCard: React.FC<AnnotationCardProps> = ({ annotation, onNa
 
     return (
         <div
-            className="p-4 hover:bg-accent/50 cursor-pointer group transition-colors flex justify-between items-start gap-4 border-b border-border last:border-0"
-            onClick={() => onNavigate(annotation.cfiRange)}
+            className={cn(
+                "p-4 hover:bg-accent/50 group transition-colors flex justify-between items-start gap-4 border-b border-border last:border-0",
+                !isEditing && "cursor-pointer",
+            )}
+            // A click that just misses the note editor must not leave the page
+            // and take the half-written note with it.
+            onClick={() => { if (!isEditing) onNavigate(annotation.cfiRange); }}
             role="button"
             tabIndex={0}
             data-testid={`annotation-card-${annotation.id}`}
@@ -88,17 +96,26 @@ export const AnnotationCard: React.FC<AnnotationCardProps> = ({ annotation, onNa
                 {isEditing ? (
                     <div className="mb-2" onClick={(e) => e.stopPropagation()}>
                         <label htmlFor={`edit-note-${annotation.id}`} className="sr-only">Edit note</label>
-                        <input
+                        {/* A textarea, like the reader's note editor: a single-line input strips
+                            the line breaks out of a note on the first keystroke. Enter saves,
+                            Shift+Enter starts a new line. */}
+                        <textarea
                             id={`edit-note-${annotation.id}`}
-                            type="text"
                             value={editNoteText}
                             onChange={(e) => setEditNoteText(e.target.value)}
-                            className="w-full text-sm p-2 border rounded bg-background text-foreground border-input mb-2"
+                            rows={Math.min(8, editNoteText.split('\n').length + 1)}
+                            className="w-full text-sm p-2 border rounded bg-background text-foreground border-input mb-2 resize-y"
                             autoFocus
+                            onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)}
                             placeholder="Add a note..."
                             aria-label="Edit note"
                             onKeyDown={(e) => {
-                                if (e.key === 'Enter') handleSaveEdit();
+                                // These keys belong to the input method while it is composing.
+                                if (e.nativeEvent.isComposing) return;
+                                if (e.key === 'Enter' && !e.shiftKey) {
+                                    e.preventDefault();
+                                    handleSaveEdit();
+                                }
                                 if (e.key === 'Escape') {
                                     e.stopPropagation();
                                     setIsEditing(false);
@@ -122,7 +139,7 @@ export const AnnotationCard: React.FC<AnnotationCardProps> = ({ annotation, onNa
                         {annotation.note && (
                             <div className="mt-2 text-sm text-foreground flex items-start gap-1.5">
                                 <StickyNote className="w-4 h-4 mt-0.5 shrink-0 text-muted-foreground" />
-                                <span>{annotation.note}</span>
+                                <span className="min-w-0 whitespace-pre-wrap break-words">{annotation.note}</span>
                             </div>
                         )}
                         <p className="text-xs text-muted-foreground mt-2">
