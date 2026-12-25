@@ -125,10 +125,12 @@ function isPart(section: Section): boolean {
   return section.ordinal !== null && isGroupOrdinal(section.ordinal);
 }
 
-const PART_RANK: readonly RegExp[] = [/^vol/, /^book/, /^(?:part|teil|partie|parte|deel|第)/, /./];
+/** Outermost first. In a Chinese book a 部 holds 卷, and a 卷 holds 篇. */
+const PART_RANK: readonly RegExp[] = [/^vol|[册冊]$/, /^book/, /^(?:part|teil|partie|parte|deel)|(?:部|集|部分)$/, /^卷|卷$/, /[編编輯辑]$/, /./];
 
 function partRank(section: Section): number {
-  return PART_RANK.findIndex((pattern) => pattern.test(section.ordinal?.keyword ?? ''));
+  const { keyword = '', text = '' } = section.ordinal ?? {};
+  return PART_RANK.findIndex((pattern) => pattern.test(keyword === '第' ? text : keyword));
 }
 
 /** Rows among which the copyright page and the contents are looked for. */

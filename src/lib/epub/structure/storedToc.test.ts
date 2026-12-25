@@ -270,3 +270,25 @@ describe('regression: back matter of a Chinese book', () => {
     expect(outline(toc)).toEqual([['第一部 春', ['雨夜']], ['第二部 秋', ['歸途']], '後記', '附錄一 年表']);
   });
 });
+
+describe('regression: Chinese parts inside parts', () => {
+  it('nests 卷 under 部 and 篇 under 卷', () => {
+    const toc = buildStoredToc(
+      [],
+      spine(
+        ['b1.xhtml', '第一部 春', 30],
+        ['v1.xhtml', '卷一', 30],
+        ['s1.xhtml', '上篇', 30],
+        ['c1.xhtml', '第一章 雨夜', 9000],
+        ['v2.xhtml', '卷二', 30],
+        ['c2.xhtml', '第二章 歸途', 9000],
+        ['b2.xhtml', '第二部 秋', 30],
+        ['c3.xhtml', '第三章 遠行', 9000],
+      ),
+    );
+    expect(outline(toc)).toEqual([
+      ['第一部 春', [['卷一', [['上篇', ['第一章 雨夜']]]], ['卷二', ['第二章 歸途']]]],
+      ['第二部 秋', ['第三章 遠行']],
+    ]);
+  });
+});
