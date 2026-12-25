@@ -984,6 +984,9 @@ export class PlaybackController implements TtsEngine {
         if (this.speed === speed) return;
         this.speed = speed;
         return this.enqueue('setSpeed', async () => {
+            // Superseded while queued (a slider drag sends one command per
+            // step): the task of the newest value restarts the sentence once.
+            if (this.speed !== speed) return;
             if (this.status === 'playing' || this.status === 'loading') {
                 this.providerManager.stop();
                 await this.playInternal();
@@ -1078,6 +1081,7 @@ export class PlaybackController implements TtsEngine {
         if (this.voiceId === voiceId) return;
         this.voiceId = voiceId;
         return this.enqueue('setVoice', async () => {
+            if (this.voiceId !== voiceId) return; // superseded, as in setSpeed
             if (this.status === 'playing' || this.status === 'loading') {
                 this.providerManager.stop();
                 await this.playInternal();

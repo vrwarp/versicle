@@ -636,6 +636,36 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: a burst of speed or voice changes synthesizes once', () => {
+        async function playing() {
+            const eng = makeEngine();
+            await eng.svc.setQueue([{ text: 'One.', cfi: '1' }, { text: 'Two.', cfi: '2' }]);
+            await eng.svc.play();
+            eng.backend.fireStart();
+            await sequenced(eng.svc, () => {});
+            expect(eng.backend.played).toHaveLength(1);
+            return eng;
+        }
+
+        it('restarts the sentence only at the speed a slider drag ends on', async () => {
+            const { svc, backend } = await playing();
+            await Promise.all([1.1, 1.2, 1.3, 1.4].map((speed) => svc.setSpeed(speed)));
+            expect(backend.played.slice(1)).toEqual([{ text: 'One.', voiceId: '', speed: 1.4 }]);
+        });
+
+        it('restarts the sentence only with the voice picked last', async () => {
+            const { svc, backend } = await playing();
+            await Promise.all(['a', 'b', 'c'].map((voiceId) => svc.setVoice(voiceId)));
+            expect(backend.played.slice(1)).toEqual([{ text: 'One.', voiceId: 'c', speed: 1 }]);
+        });
+
+        it('still restarts when a drag returns to the speed it started from', async () => {
+            const { svc, backend } = await playing();
+            await Promise.all([svc.setSpeed(1.5), svc.setSpeed(1)]);
+            expect(backend.played.slice(1)).toEqual([{ text: 'One.', voiceId: '', speed: 1 }]);
+        });
+    });
+
     describe('regression: each sentence takes one lexicon pass', () => {
         it('reuses the pass made for the preload when that sentence plays', async () => {
             const applyLexicon = vi.spyOn(lexiconApplier, 'applyLexicon');
