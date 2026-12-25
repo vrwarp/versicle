@@ -216,6 +216,56 @@ test.describe('Finishing a book', () => {
     await expect(row.getByRole('cell').nth(4)).not.toHaveText('100%');
     await expect(row.getByRole('cell').nth(7)).not.toHaveText('-');
   });
+
+  test('in the scrolled layout the last chapter counts as finished only once its end is reached', async ({ page }) => {
+    await resetApp(page);
+    // Small print, so that a screen holds more than the 1000 characters the
+    // position is counted in, on a phone as well.
+    const fine = Array.from({ length: 200 }, (_, i) => `<p id="c2-${i + 1}" style="font-size: 0.35em">${sentence.repeat(4)}</p>`).join('');
+    await importBook(page, TIDES, [
+      { title: 'Ebb', body: `<h1>Ebb</h1>${lines('c1', 5)}` },
+      { title: 'Flood', body: `<h1>Flood</h1>${fine}` },
+    ]);
+    await openBook(page, TIDES);
+    await switchToScrolled(page);
+    await navigateToChapter(page, 'toc-item-1');
+    await expect.poll(() => onScreen(page)).toContain('c2-1');
+
+    /** Scroll until `screens` screens of text are left below the one showing; 0 is all the way down. */
+    const leaveBelow = async (screens: number) => {
+      const before = await currentCfi(page);
+      // epub.js ignores the first scroll event after a jump, so this takes two
+      // steps, as a wheel or a finger would. Repeated for the same reason as in
+      // scrollToParagraph.
+      await expect(async () => {
+        await page.evaluate(async (left) => {
+          const view = document.querySelector('[data-testid="reader-iframe-container"]')!.firstElementChild!;
+          const spacer = view.querySelector('iframe')!.contentDocument!.getElementById('reader-bottom-spacer')!;
+          view.scrollTop -= view.clientHeight / 2;
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          view.scrollTop = left ? view.scrollHeight - spacer.clientHeight - (1 + left) * view.clientHeight : view.scrollHeight;
+        }, screens);
+        expect(await waitForCfiChange(page, before, 1000)).toBe(true);
+      }).toPass({ timeout: 15000 });
+    };
+    const progress = async () => {
+      await waitForPersistedWrites(page);
+      return page.evaluate(() => {
+        const store = window.useReadingStateStore as unknown as {
+          getState(): { progress: Record<string, Record<string, { percentage: number }>> };
+        };
+        return Object.values(Object.values(store.getState().progress)[0])[0].percentage;
+      });
+    };
+
+    await leaveBelow(0.6);
+    expect(await onScreen(page)).not.toContain('c2-200');
+    expect(await progress()).toBeLessThan(1);
+
+    await leaveBelow(0);
+    await expect.poll(() => onScreen(page)).toContain('c2-200');
+    await expect.poll(progress).toBe(1);
+  });
 });
 
 const LINES = 'Numbered Lines';

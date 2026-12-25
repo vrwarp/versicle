@@ -1,5 +1,5 @@
 import { test, expect } from "./utils";
-import { captureScreenshot, resetApp, ensureLibraryWithBook, navigateToChapter, waitForTtsState } from "./utils";
+import { captureScreenshot, resetApp, ensureLibraryWithBook, navigateToChapter, waitForTtsState, ttsState } from "./utils";
 
 test("tts rapid play pause", async ({ page }) => {
   await resetApp(page);
@@ -179,32 +179,25 @@ test("tts panel close during playback", async ({ page }) => {
   await page.getByTestId("tts-play-pause-button").click();
   await waitForTtsState(page, (s) => s.status === "playing");
 
-  // Close panel while playing
-  console.log("Closing panel during playback...");
-  await page.keyboard.press("Escape");
+  // Close the panel with its Close button (Escape stops playback instead).
+  await page.getByTestId("tts-panel").getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.getByTestId("tts-panel")).not.toBeVisible();
 
-  // Wait a moment
-  await page.waitForTimeout(2000);
+  // Playback carries on without the panel, and the pill says so.
+  // The mock voice takes 400ms a word, so one long sentence can outlast the
+  // default wait.
+  const readOn = async () => {
+    const currentIndex = (await ttsState(page))?.currentIndex ?? -1;
+    expect(await waitForTtsState(page, (s, from) => s.status === "playing" && s.currentIndex > from, currentIndex, 30000)).toBe(true);
+  };
+  await readOn();
+  await expect(page.getByTestId("compass-active-toggle")).toHaveAccessibleName(/^Pause/);
 
-  // Verify the Compass Pill shows playing state
-  const pill = page.getByTestId("compass-pill-active");
-  if (await pill.isVisible()) {
-    const pauseBtn = pill.getByLabel("Pause");
-    if (await pauseBtn.isVisible()) {
-      console.log("Playback continuing (Pause button visible in pill)");
-    }
-  }
-
-  // Re-open panel
-  console.log("Re-opening panel...");
+  // Re-opening finds it still playing.
   await page.getByTestId("reader-audio-button").click();
   await expect(page.getByTestId("tts-panel")).toBeVisible();
-
-  // Verify we're still playing and have progressed
-  const playPauseBtn = page.getByTestId("tts-play-pause-button");
-  const ariaLabel = await playPauseBtn.getAttribute("aria-label");
-  console.log(`Play/Pause button label after reopen: ${ariaLabel}`);
+  await expect(page.getByTestId("tts-play-pause-button")).toHaveAccessibleName("Pause");
+  await readOn();
 
   await captureScreenshot(page, "panel_close_playback_success");
   console.log("Panel Close During Playback Test Passed!");

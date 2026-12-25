@@ -69,15 +69,22 @@ test.describe('Toasts and confirm dialog', () => {
     await expect(toast).toHaveCount(0);
   });
 
-  test('Cancel and Escape both decline, and focus returns', async ({ page }) => {
+  test('Cancel, Escape and pressing outside all decline, and focus returns', async ({ page }) => {
     await openSettings(page);
     await gotoSettingsTab(page, 'data');
     const regenerate = page.getByRole('button', { name: /Regenerate/ });
     const dialog = page.getByTestId('confirm-dialog');
 
+    // The dialog starts listening for outside presses a task after it appears;
+    // only a script can press sooner than that.
+    const pressOutside = async () => {
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))));
+      await page.mouse.click(5, 5);
+    };
     const dismissals: Array<[string, () => Promise<void>]> = [
       ['Cancel', () => page.getByTestId('confirm-dialog-cancel').click()],
       ['Escape', () => page.keyboard.press('Escape')],
+      ['outside', () => pressOutside()],
     ];
     for (const [how, dismiss] of dismissals) {
       await regenerate.click();
