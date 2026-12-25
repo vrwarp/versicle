@@ -33,6 +33,21 @@ export function formatPinyin(numbered: string): string {
   });
 }
 
+/** Stable partition: items matching `minor` move behind the rest. */
+function demote(joined: string, separator: string, minor: RegExp): string {
+  const parts = joined.split(separator);
+  return [...parts.filter((p) => !minor.test(p)), ...parts.filter((p) => minor.test(p))].join(
+    separator,
+  );
+}
+
+/**
+ * The source sorts capitalised (surname / proper-name) readings first, but the
+ * card leads with the first one: 都 must read dōu, not the surname Dū.
+ */
 export function formatEntry([pinyin, definitions]: DictEntryTuple): DictEntryTuple {
-  return [formatPinyin(pinyin), definitions];
+  return [
+    formatPinyin(demote(pinyin, ' / ', /^\p{Lu}/u)),
+    demote(definitions, ' | ', /^surname /),
+  ];
 }

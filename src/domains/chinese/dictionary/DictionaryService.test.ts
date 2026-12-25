@@ -464,3 +464,26 @@ describe('regression: CC-CEDICT numbered pinyin is shown with tone marks', () =>
     expect((await service.getCompound('去银行', 1))?.pinyin).toBe('yín háng');
   });
 });
+
+describe('regression: surname readings do not displace the common reading', () => {
+  beforeEach(async () => {
+    await closeDictionaryConnection();
+    await deleteDb();
+  });
+
+  it('lists 都 as dōu before the surname Dū, definitions in step', async () => {
+    const service = new DictionaryService({
+      runImport: createInProcessDictionaryImport(async (url: string) =>
+        url === '/dict/cedict.json'
+          ? jsonResponse({ 都: ['Du1 / dou1 / du1', 'surname Du | all; both | capital city'] })
+          : jsonResponse(null, false, 404),
+      ),
+    });
+    await service.ensureReady();
+
+    expect(await service.getEntry('都')).toEqual([
+      'dōu / dū / Dū',
+      'all; both | capital city | surname Du',
+    ]);
+  });
+});
