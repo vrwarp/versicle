@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Dialog } from './ui/Dialog';
 import { Button } from './ui/Button';
 import { Checkbox } from './ui/Checkbox';
@@ -23,6 +23,9 @@ export const SmartLinkDialog: React.FC<SmartLinkDialogProps> = ({ open, onOpenCh
     const [mappings, setMappings] = useState<MappingResult[]>([]);
     const [selectedMappings, setSelectedMappings] = useState<Set<string>>(new Set());
     const [error, setError] = useState<string | null>(null);
+
+    // Bumped on close, so a response that lands afterwards is dropped.
+    const runRef = useRef(0);
 
     const readingListEntries = useReadingListStore(state => state.entries);
     const libraryBooks = useBookStore(state => state.books);
@@ -56,6 +59,7 @@ export const SmartLinkDialog: React.FC<SmartLinkDialogProps> = ({ open, onOpenCh
     useEffect(() => {
         if (!open) {
             // Reset state when closed
+            runRef.current += 1;
             setMappings([]);
             setSelectedMappings(new Set());
             setError(null);
@@ -71,6 +75,7 @@ export const SmartLinkDialog: React.FC<SmartLinkDialogProps> = ({ open, onOpenCh
 
             setIsLoading(true);
             setError(null);
+            const run = runRef.current;
 
             try {
                 // Deep feature import: loaded on first use.
@@ -83,20 +88,31 @@ export const SmartLinkDialog: React.FC<SmartLinkDialogProps> = ({ open, onOpenCh
                     unmappedBooks
                 );
 
-                // Filter mappings to ensure they are valid
+                if (run !== runRef.current) return;
+
+                // Filter mappings to ensure they are valid, and one-to-one: two
+                // entries linked to one book would share its filename (the
+                // store's key), so applying both would overwrite one of them.
+                const usedEntries = new Set<string>();
+                const usedBooks = new Set<string>();
                 const validMappings = generatedMappings.filter(m => {
                     const entryExists = unmappedEntriesMap.has(m.readingListFilename);
                     const bookExists = unmappedBooksMap.has(m.libraryBookId);
-                    return entryExists && bookExists;
+                    if (!entryExists || !bookExists) return false;
+                    if (usedEntries.has(m.readingListFilename) || usedBooks.has(m.libraryBookId)) return false;
+                    usedEntries.add(m.readingListFilename);
+                    usedBooks.add(m.libraryBookId);
+                    return true;
                 });
 
                 setMappings(validMappings);
                 setSelectedMappings(new Set(validMappings.map(m => m.readingListFilename)));
             } catch (err) {
                 console.error("Failed to generate mappings:", err);
+                if (run !== runRef.current) return;
                 setError(err instanceof Error && err.message ? err.message : "An error occurred while matching books.");
             } finally {
-                setIsLoading(false);
+                if (run === runRef.current) setIsLoading(false);
             }
         };
 
@@ -129,7 +145,8 @@ export const SmartLinkDialog: React.FC<SmartLinkDialogProps> = ({ open, onOpenCh
                     // Add new entry with updated filename
                     store.addEntry({
                         ...oldEntry,
-                        filename: libraryBook.sourceFilename
+                        filename: libraryBook.sourceFilename,
+                        bookId: mapping.libraryBookId
                     });
                     // Remove old entry
                     store.removeEntry(oldEntry.filename);

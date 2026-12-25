@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { SmartLinkDialog } from './SmartLinkDialog';
 import { vi, describe, it, expect, beforeEach, type Mock } from 'vitest';
 import { useReadingListStore } from '@store/useReadingListStore';
@@ -136,5 +136,31 @@ describe('SmartLinkDialog', () => {
             author: 'Author A'
         }));
         expect(mockRemoveEntry).toHaveBeenCalledWith('unmapped_entry_1');
+    });
+});
+
+describe('regression: a response that lands after the dialog closed', () => {
+    it('does not show its error on the next open', async () => {
+        vi.clearAllMocks();
+        const state = {
+            entries: { a: { filename: 'a', title: 'A', author: 'A', percentage: 0 } },
+            books: { b: { bookId: 'b', title: 'B', author: 'B', sourceFilename: 'b.epub' } },
+        };
+        (useReadingListStore as unknown as Mock).mockImplementation((selector) => selector(state));
+        (useBookStore as unknown as Mock).mockImplementation((selector) => selector(state));
+        (useGenAIStore as unknown as Mock).mockImplementation((selector) => selector({ isEnabled: true }));
+        let fail: (err: Error) => void = () => {};
+        (mapReadingListToLibrary as Mock)
+            .mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }))
+            .mockResolvedValue([]);
+
+        const { rerender } = render(<SmartLinkDialog open={true} onOpenChange={vi.fn()} />);
+        await waitFor(() => expect(mapReadingListToLibrary).toHaveBeenCalledTimes(1));
+        rerender(<SmartLinkDialog open={false} onOpenChange={vi.fn()} />);
+        await act(async () => fail(new Error('stale failure')));
+        rerender(<SmartLinkDialog open={true} onOpenChange={vi.fn()} />);
+
+        await waitFor(() => expect(mapReadingListToLibrary).toHaveBeenCalledTimes(2));
+        expect(screen.queryByText('stale failure')).not.toBeInTheDocument();
     });
 });
