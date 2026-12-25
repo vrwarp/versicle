@@ -42,6 +42,15 @@ export function estTtsTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
+/**
+ * Cache rows hold bytes without a media type. Piper synthesizes WAV and the
+ * cloud APIs MP3, so the RIFF header tells which one a row holds.
+ */
+function cachedAudioType(audio: ArrayBuffer): string {
+  const header = String.fromCharCode(...new Uint8Array(audio, 0, Math.min(4, audio.byteLength)));
+  return header === 'RIFF' ? 'audio/wav' : 'audio/mp3';
+}
+
 export abstract class BaseCloudProvider implements ITTSProvider {
   abstract id: string;
   protected voices: TTSVoice[] = [];
@@ -169,7 +178,7 @@ export abstract class BaseCloudProvider implements ITTSProvider {
     const cached = await this.cache.get(cacheKey);
     if (cached) {
       return {
-        audio: new Blob([cached.audio], { type: 'audio/mp3' }),
+        audio: new Blob([cached.audio], { type: cachedAudioType(cached.audio) }),
         alignment: cached.alignment
       };
     }

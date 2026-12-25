@@ -411,3 +411,27 @@ describe('regression: a response without audio is not cached as audio', () => {
     expect(sink.playedBlobs).toHaveLength(0);
   });
 });
+
+describe('regression: cached WAV audio keeps a WAV type', () => {
+  let sink: FakeAudioSink;
+  let provider: TestProvider;
+  const options: TTSOptions = { voiceId: 'v1', speed: 1 };
+  const segment = (text = 'audio'): SpeechSegment => ({ audio: new Blob([text], { type: 'audio/mp3' }) });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mockGenerateKey.mockImplementation((text) => Promise.resolve(`key-${text}`));
+    mockGet.mockResolvedValue(undefined);
+    sink = new FakeAudioSink();
+    provider = new TestProvider(sink, spyCache);
+  });
+
+  it.each([
+    ['RIFF....WAVE', 'audio/wav'],
+    ['ID3 mp3 data', 'audio/mp3'],
+  ])('types a cached %s row as %s', async (bytes, type) => {
+    mockGet.mockResolvedValue({ audio: new TextEncoder().encode(bytes).buffer });
+    await provider.play('cached', options);
+    expect(sink.playedBlobs[0].type).toBe(type);
+  });
+});
