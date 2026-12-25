@@ -57,7 +57,7 @@ export class CapacitorTTSProvider implements ITTSProvider {
   private currentUtterance: NativeUtterance | null = null;
   private audioContext: AudioContext | null = null;
   private disposed = false;
-  /** Set by stop()/pause(), cleared by play(): nothing may be queued natively meanwhile. */
+  /** Set by stop(), pause() or a failure, cleared by play(): nothing may be queued natively meanwhile. */
   private halted = false;
 
   async init(): Promise<void> {
@@ -196,9 +196,7 @@ export class CapacitorTTSProvider implements ITTSProvider {
                 }
             })
             .catch((e) => {
-                if (this.activeUtteranceId === myId) {
-                    this.emit({ type: 'error', error: toTTSErrorPayload(e) });
-                }
+                if (this.activeUtteranceId === myId) this.fail(e);
             });
 
         return;
@@ -235,10 +233,20 @@ export class CapacitorTTSProvider implements ITTSProvider {
             this.emit({ type: 'end' });
         }
     }).catch((e) => {
-        if (this.activeUtteranceId === myId) {
-            this.emit({ type: 'error', error: toTTSErrorPayload(e) });
-        }
+        if (this.activeUtteranceId === myId) this.fail(e);
     });
+  }
+
+  /**
+   * Report that the current utterance failed. The native queue carries on after an
+   * error, so whatever is queued behind it must be dropped or it is spoken anyway.
+   */
+  private fail(e: unknown): void {
+    this.halted = true;
+    this.nextText = null;
+    this.nextUtterance = null;
+    TextToSpeech.stop().catch(err => console.warn('Failed to stop TTS', err));
+    this.emit({ type: 'error', error: toTTSErrorPayload(e) });
   }
 
   async preload(text: string, options: TTSOptions): Promise<void> {
