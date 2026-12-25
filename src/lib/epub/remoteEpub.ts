@@ -271,6 +271,39 @@ export async function readZipEntry(port: RangeReader, entry: ZipEntry): Promise<
   return inflate(compressed, entry.method);
 }
 
+/**
+ * `port`, answering from the archive's tail whatever lies within it. The
+ * directory read fetches up to 64 KiB, which holds all of a small book and
+ * often the OPF of a large one; asking for those bytes again costs a request.
+ */
+function reusingTail(port: RangeReader): RangeReader {
+  let tail: { start: number; bytes: ArrayBuffer } | undefined;
+  return {
+    size: port.size,
+    async readRange(start, end) {
+      if (tail && start >= tail.start && end < port.size) return tail.bytes.slice(start - tail.start, end - tail.start + 1);
+      const bytes = await port.readRange(start, end);
+      // A reader that answers with more or less than asked is not to be indexed into.
+      if (!tail && end === port.size - 1 && bytes.byteLength === end - start + 1) tail = { start, bytes };
+      return bytes;
+    },
+  };
+}
+
+/** `read`, fetching each path once. A failed read is forgotten, so the next caller tries again. */
+function remembered<T>(read: (zipPath: string) => Promise<T>): (zipPath: string) => Promise<T> {
+  const reads = new Map<string, Promise<T>>();
+  return (zipPath) => {
+    let content = reads.get(zipPath);
+    if (!content) {
+      content = read(zipPath);
+      reads.set(zipPath, content);
+      content.catch(() => reads.delete(zipPath));
+    }
+    return content;
+  };
+}
+
 // ── The package ─────────────────────────────────────────────────────────────
 
 /** An EPUB opened through a range port: its OPF located, its files readable by zip path. */
@@ -285,7 +318,8 @@ interface RemoteEpub {
  * missing, sits one folder down, or misspells the OPF's path are read as
  * they are — see `locatePackage`.
  */
-async function openRemoteEpub(port: RangeReader): Promise<RemoteEpub> {
+async function openRemoteEpub(archive: RangeReader): Promise<RemoteEpub> {
+  const port = reusingTail(archive);
   const { entries } = await readZipDirectory(port);
   const byName = new Map(entries.map((entry) => [entry.name, entry]));
   const { CONTAINER_PATH, locatePackage } = await import('./structure/packageModel');
@@ -350,7 +384,9 @@ export async function readRemoteEpubPreview(
   // 1. Title and author. Nearly every package states them; the exceptions
   //    may cost a few small reads of the book's own front matter.
   const { resolveTitleAndAuthor } = await import('./structure/copyrightPage');
-  const readFrontMatter = budgeted(MAX_IDENTITY_READS, epub.readText);
+  //    The cover search below opens the same first pages.
+  const readPackageText = remembered(epub.readText);
+  const readFrontMatter = budgeted(MAX_IDENTITY_READS, readPackageText);
   const { title, author } = await resolveTitleAndAuthor({
     index,
     readText: (path) => readFrontMatter(index.toZipPath(path)).catch(() => undefined),
@@ -372,7 +408,7 @@ export async function readRemoteEpubPreview(
   //    fetched, so a pathological book costs a bounded number of ranges.
   try {
     const { readBookStructure, resolveStructureCover } = await import('./structure/bookStructure');
-    const readText = budgeted(MAX_TEXT_READS, epub.readText);
+    const readText = budgeted(MAX_TEXT_READS, readPackageText);
     const readImage = budgeted(MAX_IMAGE_READS, epub.readBytes);
     const archive: ArchivePort = {
       readText: async (zipPath) => (zipPath === opfPath ? opfText : readText(zipPath)),

@@ -387,3 +387,35 @@ describe('regression: archives and metadata that are not laid out by the book', 
     });
   });
 });
+
+describe('regression: bytes already fetched are not requested again', () => {
+  const page = (body: string) => `<html xmlns="http://www.w3.org/1999/xhtml"><body>${body}</body></html>`;
+  const opf = `<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The Tide</dc:title></metadata>
+    <manifest>${[0, 1, 2].map((i) => `<item id="p${i}" href="p${i}.xhtml" media-type="application/xhtml+xml"/>`).join('')}</manifest>
+    <spine>${[0, 1, 2].map((i) => `<itemref idref="p${i}"/>`).join('')}</spine></package>`;
+  const archive = (paddingAtEnd: number): Promise<ArrayBuffer> => {
+    const zip = new JSZip();
+    zip.file('META-INF/container.xml', CONTAINER_XML);
+    zip.file('OEBPS/content.opf', opf);
+    // Longer than what is read of the next file along with one.
+    for (const i of [0, 1, 2]) zip.file(`OEBPS/p${i}.xhtml`, page(`<p>Nothing to see.</p>${' '.repeat(2000)}`));
+    if (paddingAtEnd) zip.file('OEBPS/padding.bin', new Uint8Array(paddingAtEnd));
+    return zip.generateAsync({ type: 'arraybuffer', compression: 'STORE' });
+  };
+  const rangesOf = async (buf: ArrayBuffer): Promise<number[]> => {
+    const starts: number[] = [];
+    const reader = bufferReader(buf);
+    await readRemoteEpubPreview({ size: reader.size, readRange: (a, b) => (starts.push(a), reader.readRange(a, b)) });
+    return starts;
+  };
+
+  it('reads an archive that fits the tail in one request', async () => {
+    expect(await rangesOf(await archive(0))).toEqual([0]);
+  });
+
+  it('reads a page once for the author and the cover', async () => {
+    const starts = await rangesOf(await archive(200_000));
+    expect(starts.length).toBeGreaterThan(3);
+    expect(new Set(starts).size).toBe(starts.length);
+  });
+});
