@@ -1,11 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { UnifiedAudioPanel } from '../UnifiedAudioPanel';
 import { Sheet } from '../../ui/Sheet';
 
 // Mock stores (one shared selector-fn backs both split stores)
 const mockUseTTSStore = vi.fn();
+const loadVoices = vi.fn();
 
 vi.mock('@store/useTTSSettingsStore', async (importOriginal) => ({
     ...(await importOriginal<object>()),
@@ -25,7 +26,7 @@ vi.mock('@app/tts/useAudioCommands', () => ({
     play: vi.fn(),
     pause: vi.fn(),
     seek: vi.fn(),
-    loadVoices: vi.fn(),
+    loadVoices,
   }),
 }));
 
@@ -90,5 +91,17 @@ describe('UnifiedAudioPanel Accessibility', () => {
     expect(slider).toBeInTheDocument();
     expect(slider).toHaveAttribute('aria-valuetext', '1.5x speed');
     expect(slider).toHaveAttribute('aria-labelledby', 'speed-label');
+  });
+
+  describe('regression: voice refresh that fails', () => {
+    it('re-enables the Refresh button', async () => {
+      loadVoices.mockRejectedValue(new Error('provider unavailable'));
+      render(<Sheet open><UnifiedAudioPanel /></Sheet>);
+      fireEvent.click(screen.getByTestId('tts-settings-tab-btn'));
+      const refresh = screen.getByRole('button', { name: 'Refresh Voice List' });
+      fireEvent.click(refresh);
+      expect(refresh).toBeDisabled();
+      await waitFor(() => expect(refresh).toBeEnabled());
+    });
   });
 });
