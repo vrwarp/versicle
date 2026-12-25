@@ -27,6 +27,7 @@ export class WebSpeechProvider implements ITTSProvider {
     return new Promise((resolve) => {
       let resolved = false;
       let timeoutId: ReturnType<typeof setTimeout> | null = null;
+      let detach = () => {};
 
       const finish = () => {
         if (resolved) return;
@@ -35,6 +36,9 @@ export class WebSpeechProvider implements ITTSProvider {
           clearTimeout(timeoutId);
           timeoutId = null;
         }
+        // Every settle path detaches, the timeout included: a device with no voices
+        // re-runs init() on each play().
+        detach();
         this.voices = this.synth.getVoices();
         if (this.voices.length > 0) this.voicesLoaded = true;
         resolve();
@@ -46,15 +50,19 @@ export class WebSpeechProvider implements ITTSProvider {
       }
       const onVoicesChanged = () => {
         finish();
-        this.synth.removeEventListener('voiceschanged', onVoicesChanged);
       };
       if (this.synth.addEventListener) {
           this.synth.addEventListener('voiceschanged', onVoicesChanged);
+          detach = () => this.synth.removeEventListener('voiceschanged', onVoicesChanged);
       } else {
           const original = this.synth.onvoiceschanged;
-          this.synth.onvoiceschanged = (e) => {
+          const wrapper = (e: Event) => {
               if (original) original.call(this.synth, e);
               onVoicesChanged();
+          };
+          this.synth.onvoiceschanged = wrapper;
+          detach = () => {
+              if (this.synth.onvoiceschanged === wrapper) this.synth.onvoiceschanged = original;
           };
       }
       timeoutId = setTimeout(() => {

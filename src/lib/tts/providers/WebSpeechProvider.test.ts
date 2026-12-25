@@ -95,6 +95,34 @@ describe('WebSpeechProvider', () => {
     });
   });
 
+  describe('regression: a device with no voices does not collect listeners', () => {
+    it('detaches the voiceschanged listener when the wait times out', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      for (let i = 0; i < 3; i++) {
+        const init = provider.init();
+        await vi.runAllTimersAsync();
+        await init;
+      }
+      vi.useRealTimers();
+      expect(mockSynth.addEventListener).toHaveBeenCalledTimes(3);
+      expect(mockSynth.removeEventListener).toHaveBeenCalledTimes(3);
+    });
+
+    it('restores onvoiceschanged where addEventListener is missing', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const original = vi.fn();
+      mockSynth.addEventListener = undefined;
+      mockSynth.onvoiceschanged = original;
+      const init = provider.init();
+      await vi.runAllTimersAsync();
+      await init;
+      vi.useRealTimers();
+      expect(mockSynth.onvoiceschanged).toBe(original);
+    });
+  });
+
   describe('getVoices', () => {
       it('should return formatted voices', async () => {
           const rawVoices = [{ name: 'Voice 1', lang: 'en-US' }];
