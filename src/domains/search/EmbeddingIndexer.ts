@@ -128,6 +128,26 @@ function materializeRowSection(entry: PendingRowSection): CacheEmbeddingsRow['se
   return entry.row;
 }
 
+/** Index of the FIRST entry per href. */
+function indexByHref(entries: readonly { href: string }[]): Map<string, number> {
+  const index = new Map<string, number>();
+  entries.forEach((entry, i) => {
+    if (!index.has(entry.href)) index.set(entry.href, i);
+  });
+  return index;
+}
+
+/** Replace the entry with the same href, or append it, keeping `index` in step. */
+function upsertByHref<T extends { href: string }>(entries: T[], index: Map<string, number>, entry: T): void {
+  const at = index.get(entry.href);
+  if (at !== undefined) {
+    entries[at] = entry;
+  } else {
+    index.set(entry.href, entries.length);
+    entries.push(entry);
+  }
+}
+
 /** The slice of the embeddings repo the indexer consumes (injected port). */
 interface EmbeddingsRepoPort {
   get(bookId: string): Promise<EmbeddedRowStamp | undefined>;
@@ -488,6 +508,12 @@ export class EmbeddingIndexer {
       });
     };
 
+    // Position by href, first entry winning, so each section resolves its
+    // journal, row and job entries without scanning the lists.
+    const jobByHref = indexByHref(job?.sections ?? []);
+    const rowIndexByHref = indexByHref(rowSections);
+    const jobIndexByHref = indexByHref(jobSections);
+
     let failed = false;
     try {
       for (const idx of order) {
@@ -505,7 +531,8 @@ export class EmbeddingIndexer {
         // guard above). A re-extracted section (text-hash mismatch), an older
         // journal row without a hash, OR a section the journal marks complete but
         // whose vectors are missing all fall through and re-embed.
-        const prior = job?.sections.find((s) => s.href === section.href);
+        const priorIdx = jobByHref.get(section.href);
+        const prior = priorIdx === undefined ? undefined : job?.sections[priorIdx];
         if (
           prior &&
           sectionTextHash !== '' &&
@@ -568,17 +595,13 @@ export class EmbeddingIndexer {
         // Push-or-REPLACE by href (mirrors the jobSections merge below) so a
         // re-embedded section updates its carried-forward entry instead of
         // duplicating it.
-        const existingIdx = rowSections.findIndex((s) => s.href === section.href);
-        if (existingIdx >= 0) rowSections[existingIdx] = { href: section.href, row: embeddedSection };
-        else rowSections.push({ href: section.href, row: embeddedSection });
+        upsertByHref(rowSections, rowIndexByHref, { href: section.href, row: embeddedSection });
 
         // Mark this section fully embedded for resumability ({href, sectionTextHash}
         // via the embeddedThroughChunk count, stamped with the section hash so a
         // re-extracted section is re-embedded).
         const jobEntry = { href: section.href, embeddedThroughChunk: chunks.length, sectionTextHash };
-        const existingJobIdx = jobSections.findIndex((s) => s.href === section.href);
-        if (existingJobIdx >= 0) jobSections[existingJobIdx] = jobEntry;
-        else jobSections.push(jobEntry);
+        upsertByHref(jobSections, jobIndexByHref, jobEntry);
 
         // Persist in BATCHES so a mid-pass abort leaves resumable progress
         // without re-serializing the whole row after every single section.
