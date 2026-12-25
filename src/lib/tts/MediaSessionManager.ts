@@ -131,14 +131,19 @@ export class MediaSessionManager {
       // keeps this call alive to deliver every tap (same keep-alive contract as
       // the standard handlers above).
       if (this.callbacks.onBookmark) {
-        await MediaSession.setActionHandler(
-          { action: 'bookmark', label: 'Bookmark', icon: 'bookmark' },
-          (details) => {
-            logger.warn('OS->JS custom action', details.action);
-            this.callbacks.onBookmark!();
-          }
-        );
-        logger.info('native: registered custom action', 'bookmark');
+        try {
+          await MediaSession.setActionHandler(
+            { action: 'bookmark', label: 'Bookmark', icon: 'bookmark' },
+            (details) => {
+              logger.warn('OS->JS custom action', details.action);
+              this.callbacks.onBookmark!();
+            }
+          );
+          logger.info('native: registered custom action', 'bookmark');
+        } catch (e) {
+          // The listeners below must still be registered.
+          logger.warn("native: failed to register custom action 'bookmark'", e);
+        }
       }
 
       // Artwork load outcome (plugin v4.1.0): a breadcrumb proving whether the

@@ -355,6 +355,19 @@ describe('MediaSessionManager', () => {
       });
     });
 
+    describe('regression: a failed bookmark action registration', () => {
+      it('still subscribes to the sessionunavailable notice', async () => {
+        (MediaSession.setActionHandler as Mock).mockImplementation(async ({ action }: { action: string }) => {
+          if (action === 'bookmark') throw new Error('unsupported');
+        });
+
+        new MediaSessionManager({ ...callbacks, onBookmark: vi.fn(), onSessionUnavailable: vi.fn() });
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(MediaSession.addListener).toHaveBeenCalledWith('sessionunavailable', expect.any(Function));
+      });
+    });
+
     it('subscribes to the artworkload outcome event', async () => {
       new MediaSessionManager(callbacks);
       await new Promise(resolve => setTimeout(resolve, 0));
