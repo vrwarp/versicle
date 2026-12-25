@@ -147,6 +147,12 @@ export function parseReadingListCSV(csv: string): ReadingListEntry[] {
 
     const getIdx = (key: string) => indices[key.toLowerCase()];
 
+    // Without a column that identifies a book this is some other CSV: every
+    // row would become one "Unknown Title" entry in the reading list.
+    if ([HEADERS.TITLE, HEADERS.FILENAME, HEADERS.ISBN].every(key => getIdx(key) === undefined)) {
+        return [];
+    }
+
     const entries: ReadingListEntry[] = [];
 
     for (let i = 1; i < lines.length; i++) {

@@ -102,7 +102,7 @@ describe('DataPanel', () => {
         </MemoryRouter>,
       );
       fireEvent.click(screen.getByText('import-fixture-csv'));
-      await waitFor(() => expect(screen.getByText('Successfully imported 1 entries.')).toBeTruthy(), {
+      await waitFor(() => expect(screen.getByText('Successfully imported 1 entry.')).toBeTruthy(), {
         timeout: 4000,
       });
 
@@ -136,7 +136,7 @@ describe('DataPanel', () => {
         </MemoryRouter>,
       );
       fireEvent.click(screen.getByText('import-fixture-csv'));
-      await waitFor(() => expect(screen.getByText('Successfully imported 1 entries.')).toBeTruthy(), {
+      await waitFor(() => expect(screen.getByText('Successfully imported 1 entry.')).toBeTruthy(), {
         timeout: 4000,
       });
 
@@ -166,6 +166,25 @@ describe('DataPanel', () => {
         await new Promise((r) => setTimeout(r, 2100));
       });
       expect(screen.queryByText('Importing Reading List')).toBeNull();
+    });
+  });
+
+  describe('regression: a CSV that is not a reading list', () => {
+    it('reports it and adds nothing to the list', async () => {
+      useReadingListStore.setState({ entries: {} });
+      csvFixture.text = 'date,amount\n2024-01-01,12\n';
+
+      render(
+        <MemoryRouter>
+          <DataPanel />
+        </MemoryRouter>,
+      );
+      fireEvent.click(screen.getByText('import-fixture-csv'));
+
+      await waitFor(() => expect(screen.getByText('No reading list entries found in this file.')).toBeTruthy(), {
+        timeout: 4000,
+      });
+      expect(useReadingListStore.getState().entries).toEqual({});
     });
   });
 });
