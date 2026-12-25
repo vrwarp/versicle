@@ -115,4 +115,22 @@ describe('TTSPanel', () => {
             expect(useTTSSettingsStore.getState().apiKeys.google).toBe('abc123');
         });
     });
+
+    describe('regression: Test Key on a provider that cannot check keys', () => {
+        it('does not claim the key is OK', async () => {
+            const toasts = captureToasts();
+            seedStore(useTTSSettingsStore, {
+                providerId: 'openai',
+                apiKeys: { google: '', openai: 'not-a-real-key', lemonfox: '' },
+            });
+            render(<TTSPanel />);
+
+            await act(async () => {
+                fireEvent.click(screen.getByTestId('tts-openai-test-key'));
+            });
+
+            expect(toasts.messages()).toContainEqual(expect.stringContaining('cannot be checked'));
+            expect(toasts.messages()).not.toContainEqual(expect.stringContaining('key OK'));
+        });
+    });
 });

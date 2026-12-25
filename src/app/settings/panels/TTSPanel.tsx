@@ -17,6 +17,9 @@ import { createLogger } from '@lib/logger';
 
 const logger = createLogger('TTSPanel');
 
+/** These ship a hardcoded voice list, so listing voices proves nothing about the key. */
+const UNVERIFIABLE_KEY_PROVIDERS: ReadonlySet<TTSApiKeyProviderId> = new Set(['openai', 'lemonfox']);
+
 const TTSPanel: React.FC = () => {
   const showToast = useToastStore((state) => state.showToast);
 
@@ -80,7 +83,9 @@ const TTSPanel: React.FC = () => {
       }
       await probe.init();
       const probeVoices = await probe.getVoices();
-      if (probeVoices.length > 0) {
+      if (UNVERIFIABLE_KEY_PROVIDERS.has(provider)) {
+        showToast(`${descriptor.displayName}: the key cannot be checked here; it is verified on first playback.`, 'info');
+      } else if (probeVoices.length > 0) {
         showToast(`${descriptor.displayName}: key OK (${probeVoices.length} voices available).`, 'success');
       } else {
         showToast(`${descriptor.displayName}: key accepted, but no voices were returned.`, 'info');
