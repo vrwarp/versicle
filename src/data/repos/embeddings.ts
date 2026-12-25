@@ -53,11 +53,14 @@
  * Every gated write that carries a total subtracts EXACTLY the snapshot it
  * folded in — never a blind reset — so bytes another write added meanwhile stay
  * pending instead of being erased. The ways the hint can still be wrong are
- * mostly the safe way (reading high ⇒ one extra scan, which corrects it): a put
- * that REPLACES a book's row over-counts by the old row's size, and the indexer
- * re-puts the whole growing row once per flush batch, so embedding one book
- * counts its bytes several times over; {@link EmbeddingsRepo.delete} (plus the
- * book-deletion path, which clears both rows inline) does not subtract at all.
+ * mostly the safe way (reading high ⇒ one extra scan, which corrects it): the
+ * first put in a session that REPLACES a book's row over-counts by the old row's
+ * size; {@link EmbeddingsRepo.delete} (plus the book-deletion path, which clears
+ * both rows inline) does not subtract at all.
+ * The indexer re-puts a book's whole growing row once per flush batch, so a
+ * later put of the same row folds only its growth ({@link
+ * EmbeddingsRepo.countedBytes}) — counting it whole each time would push the
+ * hint over budget and buy a full scan at the next boot.
  * The one way it can read low is last-write-wins: two writes that overlap read
  * the same base, so the later commit can drop the earlier's bytes (a sweep's
  * scan-derived total can likewise clobber a fold that landed while it ran) —
@@ -105,10 +108,13 @@ interface EmbeddingEvictionResult {
  * One write's planned fold into the running byte total: the value its own gated
  * transaction should carry (`null` while the hint has never been established —
  * there is nothing to fold into), the {@link EmbeddingsRepo.deltaBytes}
- * snapshot that value already covers, and the row's own bytes (which stay
- * pending when the fold cannot happen).
+ * snapshot that value already covers, the row's own bytes (which stay pending
+ * when the fold cannot happen), and the {@link EmbeddingsRepo.foldEpoch} it was
+ * planned in.
  */
 interface FoldPlan {
+  bookId: string;
+  epoch: number;
   folded: number | null;
   accounted: number;
   bytes: number;
@@ -151,6 +157,19 @@ class EmbeddingsRepo {
    * corrects.
    */
   private deltaBytes = 0;
+
+  /**
+   * Bytes of each row that {@link lastFoldedTotal} already includes, so a put
+   * that replaces one of them folds only the difference. Trusted ONLY while the
+   * persisted total is still exactly the value this context last folded: any
+   * other writer (a sweep, another tab) may have dropped those rows from the
+   * total, and then every row counts whole again — the safe direction.
+   */
+  private countedBytes = new Map<string, number>();
+  /** The total this context's most recent fold committed; null when untrusted. */
+  private lastFoldedTotal: number | null = null;
+  /** Bumped per committed fold; two overlapping folds are detected by it. */
+  private foldEpoch = 0;
 
   /**
    * The persisted embedding row for a book, or undefined when never embedded.
@@ -198,10 +217,11 @@ class EmbeddingsRepo {
       // Running total (hint): read the base OUTSIDE the gate, then fold this
       // row's bytes (plus whatever an earlier write could not fold) into the
       // SAME gated transaction as the row, so the hint survives a page close
-      // even though the sweep only ever runs at boot. A put that REPLACES this
-      // book's row over-counts by the old row's size — which only ever buys an
-      // earlier full scan, and that scan re-establishes the truth.
-      const plan = await this.planFold(db, rowBytes(row));
+      // even though the sweep only ever runs at boot. Replacing a row this
+      // session has not written yet over-counts by the old row's size — which
+      // only ever buys an earlier full scan, and that scan re-establishes the
+      // truth.
+      const plan = await this.planFold(db, row);
       await write(['cache_embeddings', 'app_metadata'], (tx) => {
         tx.objectStore('cache_embeddings').put(row);
         if (plan.folded !== null) {
@@ -249,7 +269,7 @@ class EmbeddingsRepo {
       // Same durable fold as put(): base read outside the gate, the new value
       // written by the row's own transaction (app_metadata simply joins the
       // atomic pair's scope).
-      const plan = await this.planFold(db, rowBytes(row));
+      const plan = await this.planFold(db, row);
       await write(['cache_embeddings', 'cache_embed_jobs', 'app_metadata'], (tx) => {
         tx.objectStore('cache_embeddings').put(row);
         tx.objectStore('cache_embed_jobs').put(jobRow);
@@ -307,12 +327,17 @@ class EmbeddingsRepo {
    */
   private async planFold(
     db: Awaited<ReturnType<typeof getConnection>>,
-    bytes: number,
+    row: CacheEmbeddingsRow,
   ): Promise<FoldPlan> {
+    const { bookId } = row;
+    const bytes = rowBytes(row);
     const stored = await this.readStoredTotal(db);
-    if (stored === null) return { folded: null, accounted: 0, bytes };
+    const epoch = this.foldEpoch;
+    if (stored === null) return { bookId, epoch, folded: null, accounted: 0, bytes };
+    if (stored !== this.lastFoldedTotal) this.countedBytes.clear();
     const accounted = this.deltaBytes;
-    return { folded: Math.max(0, stored + accounted + bytes), accounted, bytes };
+    const growth = bytes - (this.countedBytes.get(bookId) ?? 0);
+    return { bookId, epoch, folded: Math.max(0, stored + accounted + growth), accounted, bytes };
   }
 
   /** Retire a fold once ITS gated write has committed. */
@@ -323,6 +348,16 @@ class EmbeddingsRepo {
       this.deltaBytes += plan.bytes;
       return;
     }
+    if (plan.epoch === this.foldEpoch) {
+      this.countedBytes.set(plan.bookId, plan.bytes);
+      this.lastFoldedTotal = plan.folded;
+    } else {
+      // Another fold committed since this one read its base, so the written
+      // total dropped that fold's bytes: no per-row count can be trusted.
+      this.countedBytes.clear();
+      this.lastFoldedTotal = null;
+    }
+    this.foldEpoch += 1;
     // Subtract exactly what the written value accounted for (this row's own
     // bytes are in it), leaving anything a concurrent write added meanwhile.
     this.settleDelta(plan.accounted);
@@ -347,6 +382,7 @@ class EmbeddingsRepo {
     await write(['app_metadata'], (tx) => {
       tx.objectStore('app_metadata').put(total, APP_METADATA_KEYS.embeddingCacheTotalBytes);
     });
+    this.lastFoldedTotal = null;
     this.settleDelta(accounted);
   }
 
@@ -472,6 +508,7 @@ class EmbeddingsRepo {
             APP_METADATA_KEYS.embeddingCacheTotalBytes,
           );
         });
+        this.lastFoldedTotal = null;
         this.settleDelta(spend);
       };
 
