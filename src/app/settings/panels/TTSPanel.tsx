@@ -93,6 +93,26 @@ const TTSPanel: React.FC = () => {
     }
   };
 
+  // downloadVoice never rejects: it records the failure in the playback store,
+  // which this panel only renders while a download is running.
+  const handleDownloadVoice = async (voiceId: string) => {
+    await downloadVoice(voiceId);
+    const { downloadStatus: status, lastError } = useTTSPlaybackStore.getState();
+    if (status === 'Failed') {
+      showToast(`Voice download failed${lastError ? `: ${lastError}` : '.'}`, 'error');
+    }
+  };
+
+  const handleDeleteVoice = async (voiceId: string) => {
+    try {
+      await deleteVoice(voiceId);
+      setReadyVoiceId((id) => (id === voiceId ? null : id));
+    } catch (e) {
+      logger.warn('Voice deletion failed', e);
+      showToast(`Could not delete the voice data: ${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  };
+
   useEffect(() => {
     let ignore = false;
     if (providerId === 'piper' && shownVoiceId) {
@@ -128,10 +148,8 @@ const TTSPanel: React.FC = () => {
       isDownloading={isDownloading}
       downloadProgress={downloadProgress}
       downloadStatus={downloadStatus}
-      onDownloadVoice={downloadVoice}
-      onDeleteVoice={(voiceId) => {
-        deleteVoice(voiceId).then(() => setReadyVoiceId((id) => (id === voiceId ? null : id)));
-      }}
+      onDownloadVoice={handleDownloadVoice}
+      onDeleteVoice={handleDeleteVoice}
       onMinSentenceLengthChange={setMinSentenceLength}
     />
   );

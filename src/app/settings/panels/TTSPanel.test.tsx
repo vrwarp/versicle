@@ -4,7 +4,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import TTSPanel from './TTSPanel';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
-import { resetStore, seedStore } from '@test/harness';
+import { useToastStore } from '@store/useToastStore';
+import { captureToasts, resetStore, seedStore } from '@test/harness';
 import type { TTSVoice } from '@lib/tts/providers/types';
 
 const commands = vi.hoisted(() => ({
@@ -41,6 +42,7 @@ describe('TTSPanel', () => {
         vi.clearAllMocks();
         resetStore(useTTSSettingsStore);
         resetStore(useTTSPlaybackStore);
+        resetStore(useToastStore);
         seedStore(useTTSSettingsStore, {
             providerId: 'piper',
             activeLanguage: 'en',
@@ -66,6 +68,38 @@ describe('TTSPanel', () => {
 
             expect(screen.getByRole('button', { name: 'Download Voice Data' })).toBeEnabled();
             expect(screen.queryByLabelText('Delete Voice Data')).not.toBeInTheDocument();
+        });
+    });
+
+    describe('regression: a failed voice deletion is reported', () => {
+        it('tells the listener instead of leaving an unhandled rejection', async () => {
+            const toasts = captureToasts();
+            commands.deleteVoice.mockRejectedValue(new Error('storage busy'));
+            render(<TTSPanel />);
+
+            fireEvent.click(await screen.findByLabelText('Delete Voice Data'));
+            await act(async () => {
+                fireEvent.click(screen.getByTestId('confirm-delete-voice'));
+            });
+
+            expect(toasts.messages()).toContainEqual(expect.stringContaining('storage busy'));
+        });
+    });
+
+    describe('regression: a failed voice download is reported', () => {
+        it('tells the listener why the download button came back', async () => {
+            const toasts = captureToasts();
+            commands.checkVoiceDownloaded.mockResolvedValue(false);
+            commands.downloadVoice.mockImplementation(async () => {
+                useTTSPlaybackStore.setState({ downloadStatus: 'Failed', lastError: 'network down' });
+            });
+            render(<TTSPanel />);
+
+            await act(async () => {
+                fireEvent.click(await screen.findByRole('button', { name: 'Download Voice Data' }));
+            });
+
+            expect(toasts.messages()).toContainEqual(expect.stringContaining('network down'));
         });
     });
 });
