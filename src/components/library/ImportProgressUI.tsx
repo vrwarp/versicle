@@ -75,18 +75,24 @@ export const ImportProgressUI: React.FC = () => {
     );
   }
 
+  // Only a batch has files to take apart first. A single book never reports
+  // any, and a bar for it would sit at 0% until the book is in the library.
+  const hasUploadPhase = Boolean(uploadStatus);
+
   return (
     <div className="flex flex-col items-center justify-center space-y-3 mt-4 w-full p-4">
       {/* Upload/Processing Progress */}
-      <div className="w-full flex flex-col items-center space-y-1">
-        <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
-          {uploadStatus || 'Processing files...'}
-        </p>
-        <Progress value={uploadProgress} className="w-full max-w-xs" aria-label="Upload progress" />
-      </div>
+      {hasUploadPhase && (
+        <div className="w-full flex flex-col items-center space-y-1">
+          <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
+            {uploadStatus}
+          </p>
+          <Progress value={uploadProgress} className="w-full max-w-xs" aria-label="Upload progress" />
+        </div>
+      )}
 
-      {/* Import Progress (only show if upload is done or if import started) */}
-      {(importProgress > 0 || uploadProgress >= 100) && (
+      {/* Import Progress (once there is nothing left to take apart, or an import started) */}
+      {(!hasUploadPhase || importProgress > 0 || uploadProgress >= 100) && (
         <div className="w-full flex flex-col items-center space-y-1 mt-2">
           <p className="text-muted-foreground font-medium" role="status" aria-live="polite">
             {importStatus || 'Importing books...'}

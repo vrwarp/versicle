@@ -51,6 +51,25 @@ describe('ImportProgressUI', () => {
     expect(container.querySelectorAll('.animate-spin')).toHaveLength(0);
   });
 
+  describe('regression: a single import has one progress bar', () => {
+    it('shows no upload bar, which would stay at 0% for the whole import', () => {
+      mockState({ isImporting: true, importProgress: 0, importStatus: 'Checking for existing library entries...' });
+      render(<ImportProgressUI />);
+
+      expect(screen.getAllByRole('progressbar')).toHaveLength(1);
+      expect(screen.getByRole('progressbar', { name: 'Import progress' })).toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent('Checking for existing library entries...');
+    });
+
+    it('still shows an archive being read before any of its books', () => {
+      mockState({ isImporting: true, uploadProgress: 40, uploadStatus: 'Processing books.zip...' });
+      render(<ImportProgressUI />);
+
+      expect(screen.getAllByRole('progressbar')).toHaveLength(1);
+      expect(screen.getByRole('progressbar', { name: 'Upload progress' })).toHaveAttribute('aria-valuenow', '40');
+    });
+  });
+
   describe('regression: batch import per-file outcome summary (D1)', () => {
     const summary = {
       imported: 2,
