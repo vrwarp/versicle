@@ -1,6 +1,18 @@
 import type { SearchSection, DetailedSearchResult, SearchBatchResult } from '~types/search';
 
 /**
+ * `text.substring(start, end)` with no half of a surrogate pair at either
+ * edge. A half at the start becomes a space, not nothing: callers compute the
+ * match position inside the excerpt from `start`.
+ */
+function dropCutPairs(text: string, start: number, end: number): string {
+    const cut = (at: number): boolean =>
+        at > 0 && at < text.length && /^[\ud800-\udbff][\udc00-\udfff]$/.test(text.substring(at - 1, at + 1));
+    const cutStart = cut(start);
+    return (cutStart ? ' ' : '') + text.substring(cutStart ? start + 1 : start, cut(end) ? end - 1 : end);
+}
+
+/**
  * Build a context excerpt around a match, sliced from the ORIGINAL string with
  * the ORIGINAL match offsets (so excerpts stay aligned even when lowercasing
  * would change length — the Turkish-İ hazard). Shared by
@@ -15,7 +27,7 @@ import type { SearchSection, DetailedSearchResult, SearchBatchResult } from '~ty
 export function getExcerpt(text: string, index: number, length: number, context = 40): string {
     const start = Math.max(0, index - context);
     const end = Math.min(text.length, index + length + context);
-    return (start > 0 ? '...' : '') + text.substring(start, end) + (end < text.length ? '...' : '');
+    return (start > 0 ? '...' : '') + dropCutPairs(text, start, end) + (end < text.length ? '...' : '');
 }
 
 /**

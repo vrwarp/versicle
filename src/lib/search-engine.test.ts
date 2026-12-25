@@ -284,6 +284,14 @@ describe('SearchEngine', () => {
             expect(hit('音樂', '音\uf914')).toEqual(['音樂']);
         });
 
+        it('cuts the excerpt between characters, never through a rare one', () => {
+            const text = '𠮷'.repeat(30) + '一目标二' + '𠮷'.repeat(30);
+            engine.indexBook('cut', [{ id: '1', href: 'c.html', text }]);
+            const [r] = engine.searchDetailed('cut', '目标').results;
+            expect(r.excerpt).not.toMatch(/[\ud800-\udfff]/u); // lone halves only, under /u
+            expect(r.excerpt.substr(r.matchStartInExcerpt!, r.matchLengthInExcerpt)).toBe('目标');
+        });
+
         it('matches the name separator, dashes and ellipsis in any code point', () => {
             expect(hit('列夫‧托尔斯泰、列夫・托尔斯泰、列夫•托尔斯泰', '列夫·托尔斯泰')).toHaveLength(3);
             expect(hit('他说──算了⋯⋯', '——算了……')).toEqual(['──算了⋯⋯']);
