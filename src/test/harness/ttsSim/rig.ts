@@ -26,12 +26,14 @@ import { SimHost, makeSimBook, makeSimStore, type SimBook, type SimStore } from 
 import { SimMediaPlatform } from './media';
 import { RuleKeeper } from './rules';
 import { SimTimeline } from './timeline';
-import { SPEECH_ENGINES, SimSpeechSynthesis, installSpeech, type SpeechEngineName, type SpeechEngineProfile } from './webSpeech';
+import { SPEECH_ENGINES, SimSpeechSynthesis, installSpeech, type SpeechEngineName, type SpeechEngineProfile, type SpokenRecord } from './webSpeech';
 
 /** One thing that can make noise. The rig listens to all of them at once. */
 export interface SimSpeaker {
     /** The text it is saying right now, or null for silence. */
     readonly audible: string | null;
+    /** What it has said, stamped with the rig's clock. Counts towards what was heard. */
+    readonly records?: readonly SpokenRecord[];
 }
 
 export interface TtsRigOptions {
@@ -128,12 +130,19 @@ export class TtsRig {
 
     /** Sentences that were read to the end, in order. */
     get heard(): string[] {
-        return this.speech.records.filter((record) => record.outcome === 'finished' && record.startedAt !== null).map((record) => record.text);
+        return this.spoken.filter((record) => record.outcome === 'finished').map((record) => record.text);
     }
 
     /** Sentences that were begun, in order, including those cut off. */
     get begun(): string[] {
-        return this.speech.records.filter((record) => record.startedAt !== null).map((record) => record.text);
+        return this.spoken.map((record) => record.text);
+    }
+
+    /** What every speaker began to say, oldest first. */
+    private get spoken(): SpokenRecord[] {
+        return this.speakers.flatMap((speaker) => speaker.records ?? [])
+            .filter((record) => record.startedAt !== null)
+            .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
     }
 
     get status(): PlaybackSnapshot['status'] {
