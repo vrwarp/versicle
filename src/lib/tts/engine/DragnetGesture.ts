@@ -102,9 +102,11 @@ export class DragnetGesture {
 
         logger.debug(`executeDragnetCapture. currentIndex: ${currentIndex}, queueLength: ${queue.length}, currentBookId: ${bookId}`);
 
-        // Boundary protection: don't cross chapter boundaries backwards
-        const startIndex = Math.max(0, currentIndex - 1);
-        const targetItems = queue.slice(startIndex, currentIndex + 1);
+        // The queue holds one section, so this never crosses a chapter. The
+        // companion is the sentence HEARD before this one: skipped rows were
+        // never spoken, and announcements have no location in the book.
+        const previous = queue.slice(0, currentIndex).reverse().find((item) => item.cfi && !item.isSkipped);
+        const targetItems = [previous, queue[currentIndex]].filter((item): item is TTSQueueItem => !!item?.cfi);
 
         logger.debug(`targetItems count: ${targetItems.length}`);
 
