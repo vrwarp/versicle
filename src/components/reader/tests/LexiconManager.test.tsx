@@ -95,6 +95,29 @@ describe('LexiconManager', () => {
     });
   });
 
+  describe('regression: a test result must not outlive what it was computed from', () => {
+    afterEach(() => {
+      useLexiconStore.setState({ rules: {} });
+    });
+
+    it('drops the processed text once the test sentence changes, so Play cannot read the old one', async () => {
+      Object.assign(LexiconService.getInstance(), {
+        applyLexiconWithTrace: vi.fn((text: string) => ({ final: `spoken ${text}`, trace: [] })),
+      });
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      const input = screen.getByTestId('lexicon-test-input');
+      fireEvent.change(input, { target: { value: 'first' } });
+      fireEvent.click(screen.getByTestId('lexicon-test-all-btn'));
+      expect(await screen.findByText('spoken first')).toBeInTheDocument();
+
+      fireEvent.change(input, { target: { value: 'second' } });
+
+      expect(screen.queryByText('spoken first')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('lexicon-play-btn'));
+      expect(await screen.findByText('spoken second')).toBeInTheDocument();
+    });
+  });
+
   describe('rule editing forms', () => {
     afterEach(() => {
       useLexiconStore.setState({ rules: {} });

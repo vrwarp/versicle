@@ -95,8 +95,12 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
     const [languageFilter, setLanguageFilter] = useState<string>(bookLanguage);
 
     const [testInput, setTestInput] = useState('');
-    const [testOutput, setTestOutput] = useState('');
-    const [testTrace, setTestTrace] = useState<{ rule: LexiconRule, before: string, after: string }[]>([]);
+    const [testRun, setTestRun] = useState<{
+        /** What the result was computed from. */
+        sources: readonly unknown[];
+        output: string;
+        trace: { rule: LexiconRule, before: string, after: string }[];
+    } | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const confirm = useConfirm();
 
@@ -124,6 +128,12 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
         }
         return filtered;
     }, [rulesMap, scope, currentBookId, languageFilter]);
+
+    // A result is shown (and played) only while everything it came from is unchanged.
+    const testSources = [testInput, editingRule, rulesMap, settings, scope];
+    const freshRun = testRun?.sources.every((source, i) => source === testSources[i]) ? testRun : null;
+    const testOutput = freshRun?.output ?? '';
+    const testTrace = freshRun?.trace ?? [];
 
     const biblePreference = currentBookId ? (settings[currentBookId]?.bibleLexiconEnabled || 'default') : 'default';
     const isBibleLexiconEnabled = useTTSSettingsStore(state => state.isBibleLexiconEnabled);
@@ -259,8 +269,7 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
         }
 
         const { final, trace } = lexiconService.applyLexiconWithTrace(testInput, rulesToApply);
-        setTestOutput(final);
-        setTestTrace(trace);
+        setTestRun({ sources: testSources, output: final, trace });
         return final;
     };
 
