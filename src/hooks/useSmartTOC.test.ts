@@ -148,4 +148,13 @@ describe('useSmartTOC', () => {
     expect(model.batches).toEqual([]);
     expect(toasts.map(([, type]) => type)).toEqual(['error', 'error']);
   });
+
+  describe('regression: a rare Han character at the end of the excerpt', () => {
+    it('is left out whole instead of being cut in half', async () => {
+      metadata = { title: '方言', language: 'zh' };
+      const model = new FakeModel((s) => s.label);
+      await enhance([row('a', '第一章')], model, { 'a.xhtml': `海${'𠮷'.repeat(400)}` });
+      expect(model.batches[0][0].text).toBe(`海${'𠮷'.repeat(249)}`);
+    });
+  });
 });
