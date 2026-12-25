@@ -10,6 +10,26 @@ export class Sanitizer {
     private static readonly RE_CITATION_AUTHOR_YEAR_GLOBAL = new RegExp(RegexPatterns.CITATION_AUTHOR_YEAR, 'g');
     private static readonly RE_MULTIPLE_SPACES_GLOBAL = new RegExp(RegexPatterns.MULTIPLE_SPACES, 'g');
     private static readonly RE_SPACE_BEFORE_PUNCTUATION = /\s+([.,!?;:])/g;
+    private static readonly RE_CITATION_NUMERIC_CHINESE_GLOBAL = new RegExp(RegexPatterns.CITATION_NUMERIC_CHINESE, 'g');
+
+    /**
+     * Stands where a Chinese citation was cut out until {@link closeRemovals} has
+     * repaired the punctuation on both sides. A noncharacter, so no book contains it.
+     */
+    private static readonly REMOVED = '\uFFFF';
+
+    /**
+     * Joins the text around removed citations: `他说。[1]。` must not leave `。。`, and
+     * a sentence that was nothing but a citation must not leave a bare `。` to speak.
+     */
+    private static closeRemovals(text: string): string {
+        const joined = text
+            .replace(/([。！？])\s*\uFFFF[\s\uFFFF]*[。．，；、]/g, '$1')
+            .replace(/[，；、：]\s*\uFFFF[\s\uFFFF]*([。！？，；])/g, '$1')
+            .replace(/\s*\uFFFF[\s\uFFFF]*([。！？，；：、）」』”])/g, '$1')
+            .replace(/\uFFFF+/g, '');
+        return /^[\s。．，；、：！？]*$/.test(joined) ? '' : joined;
+    }
 
     /**
      * Sanitizes the input text.
@@ -50,15 +70,28 @@ export class Sanitizer {
         }
 
         // 3. Remove Citations
+        const isChineseText = RegexPatterns.CHINESE_TEXT.test(processed);
 
         // OPTIMIZATION: Only check for numeric citations if bracket is present.
         if (processed.includes('[')) {
-            processed = processed.replace(Sanitizer.RE_CITATION_NUMERIC_GLOBAL, '');
+            processed = processed.replace(Sanitizer.RE_CITATION_NUMERIC_GLOBAL, (match, offset: number, whole: string) =>
+                /^\[\s*\d{4}\s*\]$/.test(match)
+                    && RegexPatterns.DOCUMENT_NUMBER_AFTER_YEAR.test(whole.slice(offset + match.length))
+                    ? match
+                    : isChineseText ? Sanitizer.REMOVED : '');
+        }
+
+        if (isChineseText) {
+            processed = processed.replace(Sanitizer.RE_CITATION_NUMERIC_CHINESE_GLOBAL, Sanitizer.REMOVED);
         }
 
         // OPTIMIZATION: Only check for author-year citations if parenthesis is present.
         if (processed.includes('(')) {
             processed = processed.replace(Sanitizer.RE_CITATION_AUTHOR_YEAR_GLOBAL, '');
+        }
+
+        if (processed.includes(Sanitizer.REMOVED)) {
+            processed = Sanitizer.closeRemovals(processed);
         }
 
         // 4. Handle Visual Separators

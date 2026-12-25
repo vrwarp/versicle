@@ -16,6 +16,17 @@ export const RegexPatterns = {
     // Simple numeric citations: \[ \d+ \]
     CITATION_NUMERIC: /\[\s*\d+(?:\s*,\s*\d+)*\s*\]/,
 
+    // Any Chinese character or CJK punctuation: gates the patterns below, which are only
+    // safe in Chinese text (an English "[1-3]" may be an interval).
+    CHINESE_TEXT: /[\u3001-\u303f\u3400-\u9fff\uf900-\ufaff\uff01-\uff5e]|[\ud840-\ud88f][\udc00-\udfff]/,
+
+    // The bracket shapes Chinese books print note numbers in: ［1］ 【1】 〔1〕 [1-3] [1、2] [注1].
+    // At most three digits, so the year in 〔2023〕 is never taken for a note number.
+    CITATION_NUMERIC_CHINESE: /[[［【〔](?:\s*[注註][释釋]?\s*[\d０-９一二三四五六七八九十]{0,3}|\s*[\d０-９]{1,3}(?:\s*[,，、;；\-－–—~～]\s*[\d０-９]{1,3})*)\s*[\]］】〕]/,
+
+    // The bracketed year of a Chinese official document number: 国发[2023]12号.
+    DOCUMENT_NUMBER_AFTER_YEAR: /^\s*第?\s*[\d０-９]+\s*[号號]/,
+
     // Parenthetical citations are harder to distinguish from normal text.
     // We'll target specific common patterns like (Name, Year) or (Name Year)
     // careful not to match "(He said hello)"

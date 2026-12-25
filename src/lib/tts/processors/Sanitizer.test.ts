@@ -85,3 +85,36 @@ describe('regression: a URL followed by Chinese text with no space', () => {
     expect(Sanitizer.sanitize('见https://example.com/a𠮷野家')).toBe('见example.com𠮷野家');
   });
 });
+
+describe('regression: note numbers in Chinese brackets', () => {
+  it.each([
+    ['他来了［1］。', '他来了。'],
+    ['他来了【12】，然后走了。', '他来了，然后走了。'],
+    ['魯迅説〔３〕：好。', '魯迅説：好。'],
+    ['研究表明[1-3]，结果如此。', '研究表明，结果如此。'],
+    ['研究表明[1，2]和[3、4]都对。', '研究表明和都对。'],
+    ['见正文〔注1〕。', '见正文。'],
+    ['見正文［註二］。', '見正文。'],
+  ])('%s', (input, expected) => {
+    expect(Sanitizer.sanitize(input)).toBe(expected);
+  });
+
+  it('does not leave doubled or orphaned punctuation', () => {
+    expect(Sanitizer.sanitize('他来了。[1]。')).toBe('他来了。');
+    expect(Sanitizer.sanitize('他来了 [1]，走了。')).toBe('他来了，走了。');
+    expect(Sanitizer.sanitize('［1］。')).toBe('');
+  });
+
+  it('keeps bracketed content that is not a note number', () => {
+    for (const text of [
+      '国发〔2023〕12号文件', '国发[2023]12号文件', '國發［2023］第１２號', '（1）首先', '【人名】张三', '[美]海明威著',
+      '【注意】小心', '〔注音〕如下', '《1984》很好看', '2023年',
+    ]) {
+      expect(Sanitizer.sanitize(text)).toBe(text);
+    }
+  });
+
+  it('leaves the same shapes alone in English text', () => {
+    expect(Sanitizer.sanitize('Values in [1-3] are valid.')).toBe('Values in [1-3] are valid.');
+  });
+});
