@@ -755,3 +755,24 @@ describe('regression: fullwidth punctuation in Chinese sentences', () => {
     expect(chineseTexts('<p>Wait… ﬁne，ok</p>', 'en')).toEqual(['Wait... fine,ok']);
   });
 });
+
+describe('regression: Chinese page furniture', () => {
+  it('joins a short title set wide with spaces', () => {
+    expect(chineseTexts('<h1>目\u3000录</h1><h1>後 \u3000 記</h1>')).toEqual(['目录', '後記']);
+    expect(chineseTexts('<h1>第一章\u3000开端</h1>')).toEqual(['第一章 开端']);
+  });
+
+  it('does not queue lines that hold only marks', () => {
+    expect(chineseTexts('<p>他走了。</p><p>＊\u3000＊\u3000＊</p><p>※</p><p>……</p><p>◆◆◆</p><p>天亮了。<br>。</p>')).toEqual(['他走了。', '天亮了。']);
+    expect(chineseTexts('<p>第二天</p><p>1</p>', 'zh')).toContain('第二天');
+  });
+
+  it('skips a ruby text container', () => {
+    expect(chineseTexts('<p><ruby>漢<rt>ㄏㄢˋ</rt><rtc>hàn</rtc></ruby>字很美。</p>', 'zh-TW')).toEqual(['漢字很美。']);
+  });
+
+  it('says a negative power in the script of the book', () => {
+    expect(chineseTexts('<p>約10<sup>-6</sup>米。</p>', 'zh-Hant')).toEqual(['約10的負6次方米。']);
+    expect(chineseTexts('<p>约10<sup>-6</sup>米。</p>', 'zh-CN')).toEqual(['约10的负6次方米。']);
+  });
+});

@@ -370,7 +370,7 @@ function spokenExponent(exponent: string, locale: string | undefined): string {
         case 'zh':
             if (!negative && n === '2') return '的平方';
             if (!negative && n === '3') return '的立方';
-            return `的${negative ? '负' : ''}${n}次方`;
+            return `的${negative ? (/hant|tw|hk|mo/i.test(locale ?? '') ? '負' : '负') : ''}${n}次方`;
         case 'ja':
             return `の${negative ? 'マイナス' : ''}${n}乗`;
         case 'es':
@@ -528,7 +528,7 @@ const IGNORED_TAGS = new Set([
     // Ruby annotations: the reading printed OVER the characters (pinyin,
     // furigana) and its fallback parentheses. Spoken, "漢字" came out as
     // "漢hàn字zì" — every word read twice.
-    'RT', 'RP',
+    'RT', 'RP', 'RTC',
 ]);
 
 const HAN_RE = /\p{Script=Han}/u;
@@ -550,6 +550,16 @@ const NOT_KEPT_IN_CHINESE_RE = /[^，：；！？（）～…⋯¹²³⁰⁴-⁹
 /** "（Smith，2020）": a reference in Latin script, which the sanitizer recognises by its ASCII brackets. */
 const LATIN_IN_FULLWIDTH_PARENS_RE = /（([A-Za-z][A-Za-z\s,]*\d{4})）/g;
 
+/** A title of two to four ideographs set wide with spaces: "目　录", "后　　记". */
+const SPACED_TITLE_RE = /^\s*\p{Script=Han}(?:\s+\p{Script=Han}){1,3}\s*$/u;
+
+/**
+ * Text with nothing to say that holds a mark of Chinese typesetting: a scene
+ * break ("＊＊＊", "※", "◆◆◆") or a line of dots or dashes left alone by a
+ * line break ("……", "——"). As a sentence of its own it is a silent stop.
+ */
+const SILENT_CJK_RE = /^(?=.*[\u3001-\u3011\u3014-\u301f\u30fb，．：；！？（）＊＃～—…※●○◎■□◆◇▲△▼▽★☆])[\p{P}\s＃～●○◎■□◆◇▲△▼▽★☆]+$/su;
+
 /**
  * The outbound text of a sentence, from its text as printed: compatibility
  * characters (ligatures, no-break spaces, fullwidth letters) become plain ones.
@@ -562,6 +572,7 @@ const LATIN_IN_FULLWIDTH_PARENS_RE = /（([A-Za-z][A-Za-z\s,]*\d{4})）/g;
 function normalizeSentence(raw: string, isPre: boolean): string {
     if (!HAN_RE.test(raw)) return (isPre ? raw : raw.replace(/[\n\r]/g, ' ')).normalize('NFKD');
     let text = raw.replace(INVISIBLE_RE, '');
+    if (SPACED_TITLE_RE.test(text)) return text.replace(/\s+/g, '').normalize('NFKD');
     if (!isPre) text = text.replace(CJK_LINE_BREAK_RE, '$1').replace(/[\n\r]/g, ' ');
     // The sanitizer finds the end of a web address by ASCII punctuation.
     if (/https?:|www\./i.test(text)) return text.normalize('NFKD');
@@ -606,6 +617,7 @@ function createExtractionRun(
 
     // Initialize segmenter
     const segmenter = new TextSegmenter(options.locale || 'en');
+    const isChinese = /^zh(?:$|[-_])/i.test(options.locale ?? '');
 
     let textBuffer = '';
     let textNodes: { node: Node, length: number }[] = [];
@@ -670,6 +682,7 @@ function createExtractionRun(
                     processedText.slice(0, from - segment.index) + spoken + processedText.slice(to - segment.index);
             }
 
+            if (isChinese && SILENT_CJK_RE.test(processedText)) continue;
             processedText = normalizeSentence(processedText, isPre);
 
             if (sanitizationEnabled) {
