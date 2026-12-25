@@ -726,3 +726,20 @@ describe('regression: note references as Chinese books set them', () => {
     expect(chineseTexts('<p>前文<sup>一</sup>后文</p>')).toEqual(['前文一后文']);
   });
 });
+
+describe('regression: linked numbers a Chinese sentence needs', () => {
+  it.each([
+    ['如图<a href="#t3">3</a>所示。', '如图3所示。'],
+    ['數據見表<a href="#b2">2</a>。', '數據見表2。'],
+    ['见图1、<a href="#t2">2</a>。', '见图1、2。'],
+    ['参见第3、<a href="#c4">4</a>章。', '参见第3、4章。'],
+    ['见注<a href="#z5">5</a>。', '见注5。'],
+  ])('reads %s', (html, text) => {
+    expect(chineseTexts(`<p>${html}</p>`).map((s) => s.normalize('NFKC'))).toEqual([text.normalize('NFKC')]);
+  });
+
+  it('still drops a reference to a note', () => {
+    expect(chineseTexts('<p>他展开地图<a href="#fn3">3</a>。</p>')).toEqual(['他展开地图。']);
+    expect(chineseTexts('<p>他去了北京<a href="#x3">3</a>。</p>')).toEqual(['他去了北京。']);
+  });
+});

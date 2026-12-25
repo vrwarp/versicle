@@ -90,13 +90,17 @@ const PLACE_ABBREVIATIONS = [
     'chaps?|chs?|secs?|sect|figs?|pp?|vv?|eqs?|vols?|nos?|pss?|paras?|pars?|arts?|kap|abb|cap|p[aá]gs?|гл|стр|рис|табл',
 ].join('|');
 
+/** The same in Chinese, written with no space before the number: "如图3所示", "见表2、3". */
+const CJK_NOTE_WORDS = '[注註]释?|[注註]釋';
+const CJK_PLACE_WORDS = `第|[图圖表见見章节節页頁卷条條式例题題]|附录|附錄|${CJK_NOTE_WORDS}`;
+
 /** One of these words right before the number, or before a list the number continues: "chapters 3 and", "vv. 7,". */
-function pointerPattern(words: string, abbreviations: string): RegExp {
+function pointerPattern(words: string, abbreviations: string, cjkWords: string): RegExp {
     const listed = String.raw`\d{1,4}(?:\s?[–—-]\s?|[,;]\s+(?:and |or )?|\s+(?:and|or|to|through|und|bis|et|ou|y|o|e|и|&)\s+)`;
-    return new RegExp(String.raw`(?:(?:(?:^|[^\p{L}\p{N}])(?:(?:${words})|(?:${abbreviations})\.?)\s+|[§¶]\s*)(?:${listed}){0,40}|第\s*)[(\[]?$`, 'iu');
+    return new RegExp(String.raw`(?:(?:(?:^|[^\p{L}\p{N}])(?:(?:${words})|(?:${abbreviations})\.?)\s+|[§¶]\s*)(?:${listed}){0,40}|(?:${cjkWords})\s*(?:\d{1,4}\s?[、，和及至与與到–—-]\s?){0,40})[(\[（]?$`, 'iu');
 }
-const PLACE_POINTER_RE = pointerPattern(PLACE_WORDS, PLACE_ABBREVIATIONS);
-const NOTE_POINTER_RE = pointerPattern(NOTE_WORDS, NOTE_ABBREVIATIONS);
+const PLACE_POINTER_RE = pointerPattern(PLACE_WORDS, PLACE_ABBREVIATIONS, CJK_PLACE_WORDS);
+const NOTE_POINTER_RE = pointerPattern(NOTE_WORDS, NOTE_ABBREVIATIONS, `第|${CJK_NOTE_WORDS}`);
 
 /** Nothing but the word itself, as where the number names the paragraph: "Exercise 4." */
 const ONE_WORD_RE = /^\P{L}*\p{L}+\P{L}*$/u;
