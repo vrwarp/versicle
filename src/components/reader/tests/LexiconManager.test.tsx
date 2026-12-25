@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { useLexiconStore } from '@store/useLexiconStore';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { LexiconCSV } from '@lib/tts/CsvUtils';
+import { exportFile } from '@lib/export';
 import type { LexiconRule } from '~types/user-data';
 
 // Mock DB and other dependencies
@@ -107,6 +108,22 @@ describe('LexiconManager', () => {
       });
       await waitFor(() => expect(vi.mocked(LexiconService.getInstance().saveRule))
         .toHaveBeenCalledWith(expect.objectContaining({ original: '重庆', replacement: 'x' })));
+    });
+  });
+
+  describe('regression: exported Chinese rules open in Excel', () => {
+    it.each([
+      ['重庆', true],
+      ['Tozer', false],
+    ])('%s: byte-order mark %s', async (original, marked) => {
+      useLexiconStore.setState({ rules: { r: { id: 'r', original, replacement: 'x', created: 0, order: 0 } } });
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(screen.getByTestId('lexicon-export'));
+      await waitFor(() => expect(exportFile).toHaveBeenCalled());
+      const csv = vi.mocked(exportFile).mock.calls[0][0].data as string;
+      expect(csv.startsWith('\uFEFF')).toBe(marked);
+      expect(LexiconCSV.parse(csv)[0].original).toBe(original);
+      useLexiconStore.setState({ rules: {} });
     });
   });
 

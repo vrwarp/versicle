@@ -293,7 +293,9 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
         const filename = `lexicon_${scope}${scope === 'book' ? '_' + currentBookId : ''}.csv`;
         await exportFile({
             filename,
-            data: csv,
+            // Without a byte-order mark Excel on Chinese Windows opens UTF-8 as
+            // GBK and shows mojibake. The importer ignores the mark.
+            data: /\p{Script=Han}/u.test(csv) ? `\uFEFF${csv}` : csv,
             mimeType: 'text/csv'
         });
     };
