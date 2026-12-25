@@ -447,7 +447,8 @@ export const GlobalSemanticSearchView: React.FC = () => {
   const isStarred = savedQueries.some((q) => q.query.toLowerCase() === inputVal.trim().toLowerCase());
 
   return (
-    <div className="flex-1 flex flex-col gap-6" data-testid="global-semantic-search-view">
+    // The bottom padding lets the last result scroll clear of the resume pill.
+    <div className="flex-1 flex flex-col gap-6 pb-24" data-testid="global-semantic-search-view">
       <div className="w-full max-w-2xl mx-auto text-center">
         <p className="text-sm text-muted-foreground leading-relaxed">
           Search across all books in your library semantically. Enter concepts, questions, or themes, and we'll find matching passages regardless of the exact words used.
