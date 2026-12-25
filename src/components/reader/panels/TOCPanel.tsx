@@ -8,6 +8,7 @@ import { Wand2 } from 'lucide-react';
 import { cn } from '@lib/utils';
 import { ReadingHistoryPanel } from '../ReadingHistoryPanel';
 import { DeviceIcon } from '../DeviceIcon';
+import { useTraditionalDisplay } from '../useTraditionalDisplay';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import { useToastStore } from '@store/useToastStore';
 
@@ -73,6 +74,12 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
     contentLang
 }) => {
     const showToast = useToastStore(state => state.showToast);
+    // Labels follow the page into Traditional under "Force Traditional";
+    // converted text needs a Traditional `lang` for matching glyph forms.
+    const toDisplay = useTraditionalDisplay(contentLang);
+    const displayLang = toDisplay && !/^zh[-_](tw|hk|mo|hant)/i.test(contentLang ?? '')
+        ? 'zh-Hant'
+        : contentLang;
 
     const renderTOCItem = (item: NavigationItem, index: number, level: number = 0, parentId: string = 'toc-item') => {
         // Every level renders: a five-level book (part › chapter › section ›
@@ -110,9 +117,9 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
                 >
                     <span
                         className={HAN_TEXT.test(item.label) ? 'line-clamp-2 whitespace-normal break-words' : 'truncate'}
-                        lang={contentLang}
+                        lang={displayLang}
                     >
-                        {item.label.trim()}
+                        {toDisplay ? toDisplay(item.label.trim()) : item.label.trim()}
                     </span>
                     {markers && markers.length > 0 && (
                         <div className="flex -space-x-1 ml-2 flex-shrink-0" title={`Read by: ${markers.map(m => m.name).join(', ')}`}>

@@ -1,8 +1,9 @@
 import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { TOCPanel, BROKEN_TOC_LINK_MESSAGE, type TOCPanelProps } from './TOCPanel';
 import type { NavigationItem } from '~types/book';
 import { captureToasts } from '@test/harness';
+import { usePreferencesStore } from '@store/usePreferencesStore';
 
 // Mock the ReadingHistoryPanel since it has complex dependencies
 vi.mock('../ReadingHistoryPanel', () => ({
@@ -206,6 +207,26 @@ describe('TOCPanel', () => {
         it('keeps a Latin title on one line', () => {
             render(<TOCPanel {...defaultProps} />);
             expect(screen.getByText('Chapter 1')).toHaveClass('truncate');
+        });
+    });
+
+    describe('regression: Force Traditional in the contents list', () => {
+        const toc: NavigationItem[] = [
+            { id: 'a', href: 'a.xhtml', label: '第一章 汉语学习', subitems: [{ id: 'b', href: 'b.xhtml', label: '说话' }] },
+        ];
+
+        afterEach(() => usePreferencesStore.setState({ forceTraditionalChinese: false }));
+
+        it('shows every level in Traditional, marked as such', async () => {
+            usePreferencesStore.setState({ forceTraditionalChinese: true });
+            render(<TOCPanel {...defaultProps} toc={toc} contentLang="zh-CN" />);
+            expect(await screen.findByText('第一章 漢語學習')).toHaveAttribute('lang', 'zh-Hant');
+            expect(screen.getByText('說話')).toBeInTheDocument();
+        });
+
+        it('shows the stored labels while the preference is off', () => {
+            render(<TOCPanel {...defaultProps} toc={toc} contentLang="zh-CN" />);
+            expect(screen.getByText('第一章 汉语学习')).toHaveAttribute('lang', 'zh-CN');
         });
     });
 });
