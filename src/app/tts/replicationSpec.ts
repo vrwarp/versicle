@@ -76,6 +76,20 @@ function toProgressEngineView(progress: Progress): ProgressEngineView {
     };
 }
 
+/** Whether two settings payloads hold the same references field by field. */
+function sameFields(a: TTSSettingsData, b: TTSSettingsData): boolean {
+    return (Object.keys(b) as (keyof TTSSettingsData)[]).every((key) => a[key] === b[key]);
+}
+
+/**
+ * The genAI payload without its activity log. `logs` holds up to `maxLogs` entries with full
+ * prompts and base64 table images; the engine only appends to it (addGenAILog), so it must not
+ * be serialized into the worker and retained there.
+ */
+function genAIPayload(state: ReturnType<typeof useGenAIStore.getState>) {
+    return plain({ ...state, logs: [] });
+}
+
 /** The genAI fields the ENGINE actually reads — the echo guard's comparison set. */
 function genAIEngineView(s: ReturnType<typeof useGenAIStore.getState>) {
     return {
@@ -129,14 +143,30 @@ const SLICE_BUILDERS: Record<
     // useTTSPlaybackStore, which is never replicated — an engine broadcast
     // cannot re-enter this slice, so the per-sentence echo loop is impossible
     // by construction (pinned in replication.test.ts).
-    settings: () => ({
-        kind: 'settings',
-        replication: 'boot',
-        snapshot: () => [{ kind: 'settings', settings: plain(toTTSSettingsData(useTTSSettingsStore.getState())) }],
-        subscribe: (push) =>
-            useTTSSettingsStore.subscribe((state) =>
-                push({ kind: 'settings', settings: plain(toTTSSettingsData(state)) })),
-    }),
+    settings: () => {
+        // Identity guard on the engine-read fields. The settings store also holds fields the
+        // engine never reads (white-noise volume, api keys, the provider id): a volume-slider
+        // drag writes it per pointer event, and each push deep-clones every profile and
+        // abbreviation list. The store replaces a field's value on write, so comparing
+        // references detects every real change. `snapshot()` seeds the baseline, not
+        // `subscribe()`: a write landing between the two is caught up by the next store event.
+        let last: TTSSettingsData | null = null;
+        return {
+            kind: 'settings',
+            replication: 'boot',
+            snapshot: () => {
+                last = toTTSSettingsData(useTTSSettingsStore.getState());
+                return [{ kind: 'settings', settings: plain(last) }];
+            },
+            subscribe: (push) =>
+                useTTSSettingsStore.subscribe((state) => {
+                    const next = toTTSSettingsData(state);
+                    if (last && sameFields(last, next)) return;
+                    last = next;
+                    push({ kind: 'settings', settings: plain(next) });
+                }),
+        };
+    },
 
     activeLanguage: () => ({
         kind: 'activeLanguage',
@@ -156,7 +186,7 @@ const SLICE_BUILDERS: Record<
     genAI: () => ({
         kind: 'genAI',
         replication: 'boot',
-        snapshot: () => [{ kind: 'genAI', settings: plain(useGenAIStore.getState()) }],
+        snapshot: () => [{ kind: 'genAI', settings: genAIPayload(useGenAIStore.getState()) }],
         // Equality guard on the fields the ENGINE reads: the addGenAILog host
         // command writes log entries back into this store, which would otherwise
         // round-trip every log line as a fresh genAI push (the second echo path).
@@ -168,7 +198,7 @@ const SLICE_BUILDERS: Record<
                 const view = JSON.stringify(genAIEngineView(state));
                 if (view !== last) {
                     last = view;
-                    push({ kind: 'genAI', settings: plain(state) });
+                    push({ kind: 'genAI', settings: genAIPayload(state) });
                 }
             });
         },
