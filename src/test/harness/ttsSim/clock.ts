@@ -14,18 +14,25 @@ const realSetImmediate = globalThis.setImmediate;
 
 const START = Date.UTC(2026, 0, 1);
 
+/** Far more turns than any burst of messages needs: reaching it means one was lost. */
+const MAX_TURNS = 20_000;
+
 /**
  * A macrotask turn runs the whole microtask queue first, so one is enough for
- * promise chains. The second covers a chain that itself waited a turn.
+ * promise chains. The second covers a chain that itself waited a turn. Turns
+ * during which something is still on its way (`busy`) do not count.
  */
-async function drain(): Promise<void> {
-    for (let turn = 0; turn < 2; turn++) {
+async function drain(busy: () => boolean): Promise<void> {
+    let turns = 0;
+    for (let calm = 0; calm < 2; calm = busy() ? 0 : calm + 1) {
+        if (++turns > MAX_TURNS) throw new Error('[ttsSim] a message was sent but never delivered');
         await new Promise<void>((resolve) => { realSetImmediate(resolve); });
     }
 }
 
 export class SimClock {
     private readonly observers: Array<() => void> = [];
+    private busy: () => boolean = () => false;
 
     constructor() {
         vi.useFakeTimers({ now: START });
@@ -41,14 +48,19 @@ export class SimClock {
         this.observers.push(observer);
     }
 
+    /** Hold time still while `busy()`: for work that travels outside timers and promises. */
+    holdWhile(busy: () => boolean): void {
+        this.busy = busy;
+    }
+
     /** Move time forward by `ms`, firing every timer on the way in order. */
     async advance(ms: number): Promise<void> {
-        await drain();
+        await drain(this.busy);
         let arrived = false;
         setTimeout(() => { arrived = true; }, ms);
         while (!arrived) {
             vi.advanceTimersToNextTimer();
-            await drain();
+            await drain(this.busy);
             this.observers.forEach((observer) => observer());
         }
     }

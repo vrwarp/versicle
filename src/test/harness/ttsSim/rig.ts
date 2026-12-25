@@ -17,7 +17,7 @@
  */
 import { PlaybackController } from '@lib/tts/engine/PlaybackController';
 import type { PlaybackBackendFactory } from '@lib/tts/engine/PlaybackBackend';
-import type { PlaybackSnapshot } from '@lib/tts/engine/TtsEngine';
+import type { PlaybackSnapshot, TtsEngine } from '@lib/tts/engine/TtsEngine';
 import type { TTSSettingsData } from '@lib/tts/engine/EngineContext';
 import { TTSProviderManager } from '@lib/tts/TTSProviderManager';
 import type { MediaPlatformFactory } from '@lib/tts/PlatformIntegration';
@@ -36,6 +36,14 @@ export interface SimSpeaker {
     readonly records?: readonly SpokenRecord[];
 }
 
+/** What a rig hands to {@link TtsRigOptions.transport} to build its engine from. */
+export interface RigParts {
+    readonly clock: SimClock;
+    readonly host: SimHost;
+    readonly backend: PlaybackBackendFactory;
+    readonly media: MediaPlatformFactory;
+}
+
 export interface TtsRigOptions {
     /** Default: books A and B, three chapters of four sentences each. */
     readonly books?: readonly SimBook[];
@@ -50,6 +58,8 @@ export interface TtsRigOptions {
     readonly speakers?: readonly SimSpeaker[];
     /** Replace the lock-screen side. `rig.media` then hears nothing and presses nothing. */
     readonly platform?: MediaPlatformFactory;
+    /** Where the engine lives. Default: in this thread. See workerRig.ts for the other place. */
+    readonly transport?: (parts: RigParts) => TtsEngine;
 }
 
 export class TtsRig {
@@ -96,14 +106,20 @@ export class TtsRig {
         );
 
         let media: SimMediaPlatform | null = null;
-        this.engine = PlaybackController.createWithContext(
-            this.host.ctx,
-            options.backend ?? ((events) => new TTSProviderManager(events)),
-            (events) => {
+        const parts: RigParts = {
+            clock: this.clock,
+            host: this.host,
+            backend: options.backend ?? ((events) => new TTSProviderManager(events)),
+            media: (events) => {
                 media = new SimMediaPlatform(events, this.timeline);
                 return options.platform?.(events) ?? media;
             },
-        );
+        };
+        // Scenarios use the engine interface; the few that reach for controller-only
+        // members (next, prev, setQueue) are in-thread scenarios, hence the concrete type.
+        this.engine = options.transport
+            ? options.transport(parts) as PlaybackController
+            : PlaybackController.createWithContext(parts.host.ctx, parts.backend, parts.media);
         if (!media) throw new Error('[ttsSim] the engine never built its media platform');
         this.media = media;
 
