@@ -109,6 +109,27 @@ describe('WebSpeechProvider', () => {
       expect(mockSynth.removeEventListener).toHaveBeenCalledTimes(3);
     });
 
+    it('waits for voices once, not before every sentence, and still finds late ones', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      mockSynth.speak.mockImplementation(() => mockUtterance.onstart());
+
+      const first = provider.play('one', { voiceId: 'Late', speed: 1 });
+      await vi.runAllTimersAsync();
+      await first;
+
+      // No timer is advanced here: a second wait would never settle.
+      await provider.play('two', { voiceId: 'Late', speed: 1 });
+      expect(vi.getTimerCount()).toBe(0);
+      expect(mockUtterance.voice).toBeNull();
+
+      const late = { name: 'Late', lang: 'en-US' };
+      mockSynth.getVoices.mockReturnValue([late]);
+      await provider.play('three', { voiceId: 'Late', speed: 1 });
+      expect(mockUtterance.voice).toBe(late);
+      vi.useRealTimers();
+    });
+
     it('restores onvoiceschanged where addEventListener is missing', async () => {
       vi.useFakeTimers();
       vi.spyOn(console, 'warn').mockImplementation(() => {});

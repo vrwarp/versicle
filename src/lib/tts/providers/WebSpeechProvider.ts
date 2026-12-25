@@ -10,6 +10,8 @@ export class WebSpeechProvider implements ITTSProvider {
   private voices: SpeechSynthesisVoice[] = [];
   private eventListeners: ((event: TTSEvent) => void)[] = [];
   private voicesLoaded = false;
+  /** A full wait for voices ended empty; play() must not repeat it per sentence. */
+  private voiceWaitTimedOut = false;
   private audioContext: AudioContext | null = null;
   private disposed = false;
 
@@ -68,6 +70,7 @@ export class WebSpeechProvider implements ITTSProvider {
       timeoutId = setTimeout(() => {
           if (!resolved) {
               console.warn('WebSpeechProvider: Voice loading timed out or no voices available.');
+              this.voiceWaitTimedOut = true;
               finish();
           }
       }, 1000);
@@ -104,7 +107,15 @@ export class WebSpeechProvider implements ITTSProvider {
 
     this.cancel();
 
-    if (this.voices.length === 0) await this.init();
+    if (this.voices.length === 0) {
+      if (this.voiceWaitTimedOut) {
+        // Late voices are still picked up; the device default speaks until then.
+        this.voices = this.synth.getVoices();
+        this.voicesLoaded = this.voices.length > 0;
+      } else {
+        await this.init();
+      }
+    }
 
     return new Promise((resolve, reject) => {
         const utterance = new SpeechSynthesisUtterance(text);
