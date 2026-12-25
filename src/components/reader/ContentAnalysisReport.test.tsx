@@ -18,14 +18,14 @@ describe('regression: the report of a Chinese book', () => {
                     subitems: [
                         chapter('第一章.xhtml', '第一章 海岸'),
                         chapter('第二章.xhtml', '第二章 磨坊'),
-                        chapter('第十章.xhtml', '第十章 歸途'),
+                        chapter('第三章.xhtml', '第三章 歸途'),
                     ],
                 },
             ],
         });
         useContentAnalysisStore.setState({
             sections: Object.fromEntries(
-                ['第十章', '第二章', '第一章'].map((name) => [
+                ['第三章', '第二章', '第一章'].map((name) => [
                     `book/${name}.xhtml`,
                     { referenceStartCfi: 'epubcfi(/6/2!/4/2)', generatedAt: 0 },
                 ]),
@@ -40,7 +40,7 @@ describe('regression: the report of a Chinese book', () => {
 
     it('lists the chapters inside a part in the order of the contents', () => {
         render(<ContentAnalysisReport isOpen onClose={() => {}} />);
-        expect(titles().map((title) => title.textContent)).toEqual(['第一章 海岸', '第二章 磨坊', '第十章 歸途']);
+        expect(titles().map((title) => title.textContent)).toEqual(['第一章 海岸', '第二章 磨坊', '第三章 歸途']);
     });
 
     it('marks the titles with the language of the book', () => {

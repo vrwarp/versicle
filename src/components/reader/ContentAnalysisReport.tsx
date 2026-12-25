@@ -49,7 +49,7 @@ export const ContentAnalysisReport: React.FC<ContentAnalysisReportProps> = ({ is
     // Resolve titles and sort
     const sortedSections = useMemo(() => {
         // The position counts nested entries too: the chapters of one part share
-        // their parent's index, and sorting them by file name puts 第十章 before
+        // their parent's index, and sorting them by file name puts 第三章 before
         // 第二章.
         const flatten = (items: NavigationItem[]): NavigationItem[] =>
             items.flatMap(item => [item, ...flatten(item.subitems ?? [])]);
