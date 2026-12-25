@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useContentAnalysisStore } from '@store/useContentAnalysisStore';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useBook } from '@store/libraryViewStore';
+import { useTraditionalDisplay } from './useTraditionalDisplay';
 import { Dialog } from '../ui/Dialog';
 import { Button } from '../ui/Button';
 import { TYPE_COLORS, type ContentType } from '~types/content-analysis';
@@ -24,6 +25,11 @@ export const ContentAnalysisReport: React.FC<ContentAnalysisReportProps> = ({ is
     const toc = useReaderUIStore(state => state.toc);
     // Section titles are book text, so they carry the content language.
     const contentLang = useBook(currentBookId)?.language;
+    // Under "Force Traditional" they follow the page, with a Traditional `lang`.
+    const toDisplay = useTraditionalDisplay(contentLang);
+    const displayLang = toDisplay && !/^zh[-_](tw|hk|mo|hant)/i.test(contentLang ?? '')
+        ? 'zh-Hant'
+        : contentLang;
 
     const [filterType, setFilterType] = useState<ContentType | 'all'>('all');
     const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set());
@@ -63,9 +69,10 @@ export const ContentAnalysisReport: React.FC<ContentAnalysisReportProps> = ({ is
 
         const enriched = analysisData.map(section => {
              const found = findTitleAndOrder(section.sectionId);
+             const title = section.title || found?.title;
              return {
                  ...section,
-                 displayTitle: section.title || found?.title || section.sectionId,
+                 displayTitle: title ? (toDisplay?.(title) ?? title) : section.sectionId,
                  order: found?.order ?? Infinity
              };
         });
@@ -75,7 +82,7 @@ export const ContentAnalysisReport: React.FC<ContentAnalysisReportProps> = ({ is
             if (a.order !== b.order) return a.order - b.order;
             return a.sectionId.localeCompare(b.sectionId);
         });
-    }, [analysisData, toc]);
+    }, [analysisData, toc, toDisplay]);
 
     const filteredSections = useMemo(() => {
         return sortedSections.map(section => {
@@ -165,7 +172,7 @@ export const ContentAnalysisReport: React.FC<ContentAnalysisReportProps> = ({ is
                                 >
                                     <div className="flex items-center gap-2 font-medium">
                                         {expandedSections.has(section.sectionId) ? <ChevronDown className="w-4 h-4" aria-hidden="true" /> : <ChevronRight className="w-4 h-4" aria-hidden="true" />}
-                                        <span className="truncate" lang={contentLang}>{section.displayTitle}</span>
+                                        <span className="truncate" lang={displayLang}>{section.displayTitle}</span>
                                     </div>
                                     <span className="text-xs bg-muted px-2 py-1 rounded-full text-muted-foreground shrink-0" aria-label="1 item in section">
                                         1 item
