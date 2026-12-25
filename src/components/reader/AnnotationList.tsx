@@ -92,6 +92,11 @@ export const AnnotationList: React.FC<Props> = ({ onNavigate, bookId }) => {
                       placeholder="Add a note..."
                       aria-label="Edit annotation note"
                       onKeyDown={(e) => {
+                        // An IME uses Enter/Escape to commit or cancel its candidates
+                        // (pinyin, zhuyin); those presses belong to the composition.
+                        // Safari ends composition before the keydown, which then
+                        // only carries keyCode 229.
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                         if (e.key === 'Enter') saveEdit(annotation.id);
                         if (e.key === 'Escape') setEditingId(null);
                       }}

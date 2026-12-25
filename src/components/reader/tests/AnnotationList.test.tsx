@@ -90,4 +90,32 @@ describe('AnnotationList', () => {
 
     expect(updateAnnotationMock).toHaveBeenCalledWith('1', { note: 'New Note' });
   });
+
+  describe('regression: IME composition keys stay inside the note editor', () => {
+    it.each([
+      ['isComposing', { isComposing: true }],
+      ['keyCode 229', { keyCode: 229 }],
+    ])('ignores Enter and Escape while composing (%s)', (_label, init) => {
+      const update = vi.fn();
+      useAnnotationStore.setState({
+        annotations: {
+          '1': { id: '1', bookId: 'b1', cfiRange: 'cfi1', text: '紅樓夢', type: 'highlight', color: 'yellow', created: 0 },
+        },
+        update,
+      });
+      render(<AnnotationList onNavigate={vi.fn()} />);
+      fireEvent.click(screen.getByTitle('Edit Note'));
+      const input = screen.getByRole('textbox');
+      fireEvent.change(input, { target: { value: 'hao' } });
+
+      fireEvent.keyDown(input, { key: 'Enter', ...init });
+      fireEvent.keyDown(input, { key: 'Escape', ...init });
+      expect(update).not.toHaveBeenCalled();
+      expect(screen.getByRole('textbox')).toHaveValue('hao');
+
+      fireEvent.change(input, { target: { value: '好' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(update).toHaveBeenCalledWith('1', { note: '好' });
+    });
+  });
 });
