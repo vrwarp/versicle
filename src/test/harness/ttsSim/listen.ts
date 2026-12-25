@@ -13,7 +13,7 @@ import type { TTSSettingsData } from '@lib/tts/engine/EngineContext';
 import type { LexiconRule } from '~types/user-data';
 import { TtsRig } from './rig';
 
-export interface ListenOptions {
+interface ListenOptions {
     /** Book language. Default 'en'. */
     readonly language?: string;
     /** Shorter sentences are joined to the next one. Default 0: one utterance per sentence. */
