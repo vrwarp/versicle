@@ -379,6 +379,19 @@ describe('PlaybackController', () => {
     });
 
     describe('regression: an error of replaced audio does not disturb the next sentence', () => {
+        it('stays on the cloud voice when the error lands just behind a next()', async () => {
+            const { svc, backend } = makeEngine();
+            await svc.setProviderById('openai');
+            await svc.setQueue([{ text: 'One', cfi: '1' }, { text: 'Two', cfi: '2' }]);
+            await svc.play();
+            backend.fireStart();
+            void svc.next();
+            backend.fireError({ message: 'Media error 2' });
+            await sequenced(svc, () => {});
+            expect(backend.currentProviderId).toBe('openai');
+            expect(backend.played.map((p) => p.text)).toEqual(['One', 'Two']);
+        });
+
         it('stays on the cloud voice when the old audio fails while the next one is synthesised', async () => {
             const { svc, backend } = makeEngine();
             await svc.setProviderById('openai');
