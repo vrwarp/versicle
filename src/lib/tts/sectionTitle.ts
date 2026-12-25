@@ -16,9 +16,12 @@ export interface SectionTitlePorts {
     content: Pick<BookContentPort, 'getBookStructure'>;
 }
 
+const inTocOrder = (items: NavigationItem[]): NavigationItem[] =>
+    items.flatMap((item) => [item, ...inTocOrder(item.subitems ?? [])]);
+
 /**
- * The entry in force at a file the TOC does not list: the one of the nearest
- * file before it that has one. A long chapter is often cut into several files,
+ * The entry in force at a file the TOC does not list: the last one of the
+ * nearest file before it that has any. A long chapter is often cut into several files,
  * and a TOC names only the first. `spineItems` may leave out files that are
  * not in the TOC, but not `sectionId`.
  */
@@ -28,9 +31,11 @@ export function enclosingTocItem(
     sectionId: string,
 ): NavigationItem | null {
     const order = [...spineItems].sort((a, b) => a.index - b.index).map((item) => item.id);
+    const lastFirst = inTocOrder(toc).reverse();
     for (let i = order.indexOf(sectionId) - 1; i >= 0; i--) {
-        const entry = findTocItem(toc, order[i]);
-        if (entry) return entry;
+        const last = lastFirst.find((item) => findTocItem([{ ...item, subitems: [] }], order[i]));
+        // Rows sharing one target (a part and its first chapter) go to the outer one.
+        if (last) return findTocItem(toc, last.href);
     }
     return null;
 }
