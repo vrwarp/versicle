@@ -1,7 +1,14 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { TTSAbbreviationSettings } from '../TTSAbbreviationSettings';
 import { ConfirmHost } from '@components/ui/ConfirmDialog';
+import { useToastStore } from '@store/useToastStore';
+import { exportFile } from '@lib/export';
 import { vi } from 'vitest';
+
+vi.mock('@lib/export', async (importOriginal) => ({
+    ...await importOriginal<typeof import('@lib/export')>(),
+    exportFile: vi.fn().mockResolvedValue(undefined),
+}));
 
 // Mock Lucide icons
 vi.mock('lucide-react', () => ({
@@ -32,10 +39,7 @@ vi.mock('@store/useTTSSettingsStore', () => ({
 describe('TTSAbbreviationSettings', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-
-        // Mock URL.createObjectURL
-        global.URL.createObjectURL = vi.fn(() => 'blob:url');
-        global.URL.revokeObjectURL = vi.fn();
+        useToastStore.setState({ toasts: [] });
     });
 
     it('renders export and import buttons for all sections', () => {
@@ -47,26 +51,12 @@ describe('TTSAbbreviationSettings', () => {
     it('handles download for abbreviations', () => {
         render(<TTSAbbreviationSettings />);
 
-        const clickMock = vi.fn();
-        const originalCreateElement = document.createElement.bind(document);
+        fireEvent.click(screen.getAllByTitle('Download CSV')[0]); // Abbreviations
 
-        const createElementSpy = vi.spyOn(document, 'createElement').mockImplementation((tagName: string, options?: ElementCreationOptions) => {
-             if (tagName === 'a') {
-                 const anchor = originalCreateElement('a');
-                 anchor.click = clickMock;
-                 return anchor;
-             }
-             return originalCreateElement(tagName, options);
-        });
-
-        const downloadButtons = screen.getAllByTitle('Download CSV');
-        fireEvent.click(downloadButtons[0]); // Abbreviations
-
-        expect(createElementSpy).toHaveBeenCalledWith('a');
-        expect(clickMock).toHaveBeenCalled();
-        expect(global.URL.createObjectURL).toHaveBeenCalled();
-
-        createElementSpy.mockRestore();
+        expect(exportFile).toHaveBeenCalledWith(expect.objectContaining({
+            filename: 'abbreviations.csv',
+            data: 'Abbreviation\nMr.\nDr.',
+        }));
     });
 
     it('handles upload for abbreviations', async () => {
@@ -146,5 +136,61 @@ describe('TTSAbbreviationSettings', () => {
         });
 
         vi.unstubAllGlobals();
+    });
+
+    describe('regression: list edits report their result', () => {
+        const upload = (text: string) => fireEvent.change(screen.getByTestId('csv-upload-abbreviations'), {
+            target: { files: [new File([text], 'list.csv', { type: 'text/csv' })] },
+        });
+
+        it('says that an entry is already in the list and keeps the typed text', () => {
+            render(<TTSAbbreviationSettings />);
+            const input = screen.getByLabelText('New abbreviations');
+            fireEvent.change(input, { target: { value: 'Dr.' } });
+            fireEvent.keyDown(input, { key: 'Enter' });
+            expect(screen.getByRole('alert')).toHaveTextContent('“Dr.” is already in the list.');
+            expect(input).toHaveValue('Dr.');
+        });
+
+        it('asks before resetting a customised list', async () => {
+            render(<><ConfirmHost /><TTSAbbreviationSettings /></>);
+            fireEvent.click(screen.getByRole('button', { name: 'Reset Sentence Starters' }));
+            expect(await screen.findByText('Reset the Sentence Starters list?')).toBeInTheDocument();
+            expect(mockSetSentenceStarters).not.toHaveBeenCalled();
+            fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+            await waitFor(() => expect(mockSetSentenceStarters).toHaveBeenCalledTimes(1));
+        });
+
+        it('does not offer to replace the list with nothing', async () => {
+            render(<><ConfirmHost /><TTSAbbreviationSettings /></>);
+            upload('far too many words here');
+            await waitFor(() => expect(useToastStore.getState().toasts[0]?.key).toBe('abbrev.import.empty'));
+            expect(screen.queryByTestId('confirm-dialog')).toBeNull();
+        });
+
+        it('imports repeated lines once and confirms the result', async () => {
+            render(<><ConfirmHost /><TTSAbbreviationSettings /></>);
+            upload('Abbreviation\nCol.\nCol.\none two three');
+            fireEvent.click(await screen.findByTestId('confirm-dialog-confirm'));
+            await waitFor(() => expect(mockSetCustomAbbreviations).toHaveBeenCalledWith(['Col.']));
+            expect(useToastStore.getState().toasts[0]?.message).toBe('The Abbreviations list was replaced with 1 entry.');
+        });
+
+        it('stays quiet when the share sheet is closed without choosing', async () => {
+            const cancelled = new Error('Share canceled');
+            cancelled.name = 'AbortError';
+            vi.mocked(exportFile).mockRejectedValueOnce(cancelled);
+            render(<TTSAbbreviationSettings />);
+            fireEvent.click(screen.getAllByTitle('Download CSV')[0]);
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(useToastStore.getState().toasts).toHaveLength(0);
+        });
+
+        it('moves focus to the next entry when one is removed', () => {
+            render(<TTSAbbreviationSettings />);
+            fireEvent.click(screen.getAllByRole('button', { name: 'Remove Mr.' })[0]);
+            expect(screen.getByRole('button', { name: 'Remove Dr.' })).toHaveFocus();
+        });
     });
 });

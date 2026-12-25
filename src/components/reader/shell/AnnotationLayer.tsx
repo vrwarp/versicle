@@ -218,16 +218,23 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
 
   // Merge coordinates with annotation metadata
   const markers = useMemo(() => {
-    return markerCoords.map(coord => {
-      const annotation = noteAnnotations.find(a => a.cfiRange === coord.cfi);
-      return {
-        id: annotation?.id || '',
+    // Several notes can sit on one passage. Each is measured separately but at
+    // the same point, so hand them out in turn and fan the markers out —
+    // otherwise only the first note could ever be opened from the page.
+    const seen = new Map<string, number>();
+    return markerCoords.flatMap(coord => {
+      const nth = seen.get(coord.cfi) ?? 0;
+      seen.set(coord.cfi, nth + 1);
+      const annotation = noteAnnotations.filter(a => a.cfiRange === coord.cfi)[nth];
+      if (!annotation) return []; // deleted since the last measurement
+      return [{
+        id: annotation.id,
         cfi: coord.cfi,
-        top: coord.top,
+        top: coord.top + nth * 20,
         left: coord.left,
-        note: annotation?.note || '',
-        text: annotation?.text || ''
-      };
+        note: annotation.note || '',
+        text: annotation.text
+      }];
     });
   }, [markerCoords, noteAnnotations]);
 

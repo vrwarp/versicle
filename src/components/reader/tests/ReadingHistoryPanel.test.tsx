@@ -299,4 +299,30 @@ describe('ReadingHistoryPanel', () => {
       // Should fallback cleanly, not show 'Invalid Date'
       expect(screen.queryByText(/Invalid Date/)).toBeNull();
   });
+
+  describe('regression: percentages wait for book positions', () => {
+    const session = {
+      cfiRange: 'epubcfi(/6/14!/4/2,/1:0,/3:50)', startTime: Date.now(), endTime: Date.now(), type: 'tts', label: 'Chapter One'
+    } as ReadingSession;
+
+    it('shows no 0% before positions exist, and the real figure once they do', () => {
+      vi.mocked(useBookProgress).mockReturnValue({ readingSessions: [session] } as any);
+      const length = vi.spyOn(mockBook.locations, 'length').mockReturnValue(0);
+      const props = { bookId: 'b', engine: mockEngine, onNavigate: vi.fn() };
+      const { rerender } = render(<ReadingHistoryPanel {...props} trigger={0} />);
+      expect(screen.getByTestId('history-sublabel')).not.toHaveTextContent('%');
+
+      length.mockRestore();
+      rerender(<ReadingHistoryPanel {...props} trigger={1} />);
+      expect(screen.getByTestId('history-sublabel')).toHaveTextContent('50%');
+    });
+
+    it('is a list whose entries say how and when, with a correct plural', () => {
+      vi.mocked(useBookProgress).mockReturnValue({ readingSessions: [session] } as any);
+      render(<ReadingHistoryPanel bookId="b" engine={mockEngine} onNavigate={vi.fn()} />);
+      expect(screen.getAllByRole('listitem')).toHaveLength(1);
+      expect(screen.getByRole('button', { name: /^Jump to Chapter One, Listened, .*50%$/ })).toBeInTheDocument();
+      expect(screen.getByText('1 entry, newest first')).toBeInTheDocument();
+    });
+  });
 });

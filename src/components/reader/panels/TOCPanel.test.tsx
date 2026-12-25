@@ -192,4 +192,44 @@ describe('TOCPanel', () => {
             expect(deepest).toHaveStyle({ paddingLeft: '4.5rem' });
         });
     });
+
+    describe('regression: finding your place in the list', () => {
+        it('marks the current chapter for screen readers', () => {
+            render(<TOCPanel {...defaultProps} activeTocId="ch2" />);
+            expect(screen.getByTestId('toc-item-1')).toHaveAttribute('aria-current', 'location');
+            expect(screen.getByTestId('toc-item-0')).not.toHaveAttribute('aria-current');
+        });
+
+        it('opens scrolled to a current chapter that is below the first screen', () => {
+            const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+                return this.hasAttribute('aria-current') ? new DOMRect(0, 2000, 200, 40) : new DOMRect(0, 0, 200, 600);
+            });
+            try {
+                render(<TOCPanel {...defaultProps} activeTocId="ch2" />);
+                expect(screen.getByRole('tabpanel').scrollTop).toBe(2000);
+            } finally {
+                rect.mockRestore();
+            }
+        });
+
+        it('names the devices behind a marker', () => {
+            render(<TOCPanel {...defaultProps} deviceMarkers={{ 'chapter1.xhtml': [{ id: 'd', name: 'Pixel', platform: 'android' }] }} />);
+            expect(screen.getByRole('button', { name: /Chapter 1 .*Read by: Pixel/ })).toBeInTheDocument();
+        });
+    });
+
+    describe('regression: a book without a table of contents', () => {
+        it('explains the empty list', () => {
+            const engine = {} as NonNullable<TOCPanelProps['engine']>;
+            const { rerender } = render(<TOCPanel {...defaultProps} toc={[]} />);
+            expect(screen.getByText('Loading chapters...')).toBeInTheDocument();
+            rerender(<TOCPanel {...defaultProps} toc={[]} engine={engine} />);
+            expect(screen.getByText(/This book has no table of contents/)).toBeInTheDocument();
+        });
+    });
+
+    it('regression: keeps enhancement progress visible with Generated Titles off', () => {
+        render(<TOCPanel {...defaultProps} isEnhancing tocProgress={{ current: 1, total: 4 }} />);
+        expect(screen.getByText('Enhancing... (1/4)')).toBeInTheDocument();
+    });
 });

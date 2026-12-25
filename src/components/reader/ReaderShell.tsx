@@ -14,8 +14,8 @@
  *  - TTS highlight/keyboard        → ReaderTTSController (rides the
  *      ReaderCommands context)
  */
-import React, { useEffect, useRef, useState } from 'react';
-import { Outlet, useParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Outlet, useNavigate, useParams } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useReaderUIStore } from '@store/useReaderUIStore';
@@ -23,9 +23,12 @@ import { usePreferencesStore } from '@store/usePreferencesStore';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useTTS } from '@hooks/useTTS';
 import { useSidebarState } from '@hooks/useSidebarState';
+import { useNavigationGuard } from '@hooks/useNavigationGuard';
+import { BackButtonPriority } from '@store/useBackNavigationStore';
 import { useReaderController } from '@app/reader/useReaderController';
 import { ReaderCommandsProvider } from '@domains/reader/ui/ReaderCommands';
 import { isRtlLanguage } from '@lib/utils';
+import { Button } from '../ui/Button';
 import { useImportJumpPrompt } from './shell/ImportJumpPrompt';
 import { AnnotationLayer } from './shell/AnnotationLayer';
 import { DebugHighlightLayer } from './shell/DebugHighlightLayer';
@@ -39,7 +42,30 @@ import { SyncStatusPanel } from './SyncStatusPanel';
 import { ContentAnalysisLegend } from './ContentAnalysisLegend';
 import { ReaderHighlightsStyles } from './ReaderHighlightsStyles';
 
+/** Lets a loader that is only changing hands start again before it counts as failed. */
+const OPEN_FAILED_AFTER_MS = 300;
+
+/** True once opening the book has ended without a page to show. */
+function useOpenFailed(isLoading: boolean, isReady: boolean): boolean {
+    const hasStarted = useRef(false);
+    const [settled, setSettled] = useState(false);
+    useEffect(() => {
+        if (isLoading) hasStarted.current = true;
+        if (isLoading || isReady || !hasStarted.current) return;
+        const timer = setTimeout(() => setSettled(true), OPEN_FAILED_AFTER_MS);
+        return () => clearTimeout(timer);
+    }, [isLoading, isReady]);
+    return settled && !isLoading && !isReady;
+}
+
 export const ReaderShell: React.FC = () => {
+    // A new key mounts a fresh reader, which opens the book from scratch.
+    const [attempt, setAttempt] = useState(0);
+    return <ReaderFrame key={attempt} onRetry={() => setAttempt((n) => n + 1)} />;
+};
+
+const ReaderFrame: React.FC<{ onRetry: () => void }> = ({ onRetry }) => {
+    const navigate = useNavigate();
     const { id: bookId } = useParams<{ id: string }>();
     const { activeSidebar } = useSidebarState();
 
@@ -75,6 +101,15 @@ export const ReaderShell: React.FC = () => {
     }, [importJump.checkImportJump]);
 
     const [syncPanelOpen, setSyncPanelOpen] = useState(false);
+    const closeSyncPanel = useCallback(() => setSyncPanelOpen(false), []);
+    useNavigationGuard(closeSyncPanel, BackButtonPriority.MODAL, syncPanelOpen);
+
+    const openFailed = useOpenFailed(isLoading, controller.isReady);
+
+    // The loader's stand-ins for a section without a label say less than the
+    // book's own title.
+    const sectionTitle =
+        currentSectionTitle === 'Unknown' || currentSectionTitle === 'Chapter' ? null : currentSectionTitle;
 
     // Any compass interaction collapses whenever a sidebar/immersive mode opens.
     useEffect(() => {
@@ -90,7 +125,7 @@ export const ReaderShell: React.FC = () => {
         <ReaderCommandsProvider commands={controller.commands} engine={controller.engine}>
             <div
                 data-testid="reader-view"
-                className="flex flex-col h-[calc(100vh-var(--safe-area-inset-top)-var(--safe-area-inset-bottom))] bg-background text-foreground relative"
+                className="flex flex-col h-[calc(100svh-var(--safe-area-inset-top)-var(--safe-area-inset-bottom))] bg-background text-foreground relative"
                 onClick={() => {
                     useReaderUIStore.getState().dispatchCompass({ type: 'OUTSIDE_TAP' });
                 }}
@@ -100,7 +135,8 @@ export const ReaderShell: React.FC = () => {
                 <ReaderTTSController viewMode={controller.readerViewMode} />
 
                 <ReaderChrome
-                    title={currentSectionTitle || controller.bookMetadata?.title || 'Reading'}
+                    title={sectionTitle || controller.bookMetadata?.title || 'Reading'}
+                    bookTitle={controller.bookMetadata?.title}
                     onOpenSyncPanel={() => setSyncPanelOpen(true)}
                 />
 
@@ -153,11 +189,30 @@ export const ReaderShell: React.FC = () => {
                             className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-background/80 backdrop-blur-[1px] pointer-events-none"
                         >
                             <Loader2 className="h-8 w-8 animate-spin text-primary" aria-hidden="true" />
-                            <p className="text-sm font-medium text-muted-foreground px-6 text-center max-w-sm truncate">
+                            <p className="text-sm font-medium text-muted-foreground px-6 text-center max-w-sm line-clamp-3 break-words">
                                 {controller.bookMetadata?.title
                                     ? `Opening “${controller.bookMetadata.title}”…`
                                     : 'Opening book…'}
                             </p>
+                        </div>
+                    )}
+
+                    {openFailed && (
+                        <div
+                            data-testid="reader-open-failed"
+                            role="alert"
+                            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 bg-background px-6 text-center"
+                        >
+                            <h2 className="text-lg font-semibold">This book could not be opened</h2>
+                            <p className="text-sm text-muted-foreground max-w-sm">
+                                The file may be damaged or incomplete. Try again, or go back to your library and import the book again.
+                            </p>
+                            <div className="flex flex-wrap justify-center gap-2">
+                                <Button variant="outline" onClick={() => navigate('/', { flushSync: true })}>
+                                    Go to library
+                                </Button>
+                                <Button onClick={onRetry}>Try again</Button>
+                            </div>
                         </div>
                     )}
                 </main>

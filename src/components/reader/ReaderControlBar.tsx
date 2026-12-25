@@ -28,6 +28,7 @@ import { LexiconManager } from './LexiconManager';
 import { useRemoteProgress } from '@hooks/useRemoteProgress';
 import { findTocItem, resolveSyntheticPreference } from '@lib/reader/titleResolver';
 import { CURRENT_BOOK_VERSION } from '@lib/constants';
+import { cn } from '@lib/utils';
 import { readerCommandsRegistry } from '@domains/reader/ui/ReaderCommands';
 import { compassOwnsSelection, resolvePillVariant, type PillVariant } from '@store/compassMachine';
 
@@ -91,8 +92,11 @@ export const ReaderControlBar: React.FC = () => {
 
     // Determining if we should show the sync alert
     // 1. Must have remote progress
-    // 2. Must not have been dismissed for this specific device/timestamp combo (simplified to deviceId for now)
-    const showSyncAlert = remoteProgress && !dismissedSyncAlerts.has(remoteProgress.deviceId);
+    // 2. Must not have been dismissed for this device in this book (another
+    //    book read further on the same device still gets its own offer)
+    const syncAlertKey = `${currentBookId}:${remoteProgress?.deviceId}`;
+    const showSyncAlert = remoteProgress && !dismissedSyncAlerts.has(syncAlertKey);
+    const dismissSyncAlert = () => setDismissedSyncAlerts(prev => new Set(prev).add(syncAlertKey));
 
     // perf: this component is mounted app-wide (RootLayout), so it must never
     // subscribe to anything that churns on a page turn beyond what it draws.
@@ -184,7 +188,7 @@ export const ReaderControlBar: React.FC = () => {
     // Handle Annotation Actions. Every completed action dispatches
     // ACTION_COMMITTED — the machine returns the pill to idle regardless of
     // how annotation mode was entered (fresh selection or highlight tap).
-    const handleAnnotationAction = (action: ActionType, payload?: string) => {
+    const handleAnnotationAction = (action: ActionType, payload?: string): void | Promise<boolean> => {
         switch (action) {
             case 'color':
                 if (payload && currentBookId) {
@@ -229,13 +233,20 @@ export const ReaderControlBar: React.FC = () => {
                 break;
             case 'copy':
                 if (selection?.text) {
-                    navigator.clipboard.writeText(selection.text).then(() => {
+                    // The pill shows the check and closes itself on success. The
+                    // async wrapper also turns a missing clipboard API (plain
+                    // http) into a rejection the reader is told about.
+                    const text = selection.text;
+                    return (async () => {
+                        try {
+                            await navigator.clipboard.writeText(text);
+                        } catch {
+                            showToast("Failed to copy", "error");
+                            return false;
+                        }
                         showToast("Copied to clipboard", "success");
-                        // Keep the toolbar up briefly so the "copied" check is seen.
-                        setTimeout(() => dispatchCompass({ type: 'ACTION_COMMITTED' }), 1000);
-                    }).catch(() => {
-                        showToast("Failed to copy", "error");
-                    });
+                        return true;
+                    })();
                 }
                 break;
             case 'play':
@@ -244,10 +255,11 @@ export const ReaderControlBar: React.FC = () => {
                     const commands = readerCommandsRegistry.get();
                     if (commands) {
                         commands.playFromSelection(selection.cfiRange);
+                        dispatchCompass({ type: 'ACTION_COMMITTED' });
                     } else {
-                        showToast("Audio not ready yet", "error");
+                        // Keep the toolbar so the reader can simply tap again.
+                        showToast('reader.audioNotReady', "error");
                     }
-                    dispatchCompass({ type: 'ACTION_COMMITTED' });
                 }
                 break;
             case 'pronounce':
@@ -287,7 +299,7 @@ export const ReaderControlBar: React.FC = () => {
                 break;
             case 'dismiss':
                 if (variant === 'sync-alert' && remoteProgress) {
-                    setDismissedSyncAlerts(prev => new Set(prev).add(remoteProgress.deviceId));
+                    dismissSyncAlert();
                 } else {
                     dispatchCompass({ type: 'DISMISSED' });
                 }
@@ -308,7 +320,9 @@ export const ReaderControlBar: React.FC = () => {
         subtitle = `Jump to ${percent}%`;
     } else if (variant === 'summary' && lastReadBook) {
         title = lastReadBook.title;
-        subtitle = "Continue Reading";
+        subtitle = lastReadBook.isOffloaded || lastReadBook.isGhost
+            ? "Not on this device. Restore to continue"
+            : "Continue Reading";
         // Get progress from reading state (local device)
         progress = lastReadBookPercentage * 100;
     } else if ((variant === 'active' || variant === 'compact') && isReaderActive && currentBook) {
@@ -342,7 +356,9 @@ export const ReaderControlBar: React.FC = () => {
                             const commands = readerCommandsRegistry.get();
                             if (remoteProgress && commands) {
                                 commands.jumpTo(remoteProgress.cfi);
-                                setDismissedSyncAlerts(prev => new Set(prev).add(remoteProgress.deviceId));
+                                dismissSyncAlert();
+                            } else {
+                                showToast('reader.bookStillOpening', 'info');
                             }
                         }}
                         onDismiss={() => handleAnnotationAction('dismiss')}
@@ -407,7 +423,9 @@ export const ReaderControlBar: React.FC = () => {
                 className="fixed bottom-[calc(2rem+var(--safe-area-inset-bottom))] left-[var(--safe-area-inset-left)] right-[var(--safe-area-inset-right)] z-40 px-4 pointer-events-none flex justify-center"
             >
                 <div
-                    className="pointer-events-auto w-full max-w-md"
+                    // The compact bar is far narrower than this wrapper; it takes
+                    // taps itself so the page beside it stays reachable.
+                    className={cn("w-full max-w-md", variant !== 'compact' && "pointer-events-auto")}
                     ref={pillRegionRef}
                     onFocus={() => { pillHadFocusRef.current = true; }}
                     onBlur={(e) => {

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useTTSSettingsStore, selectActiveRate } from '@store/useTTSSettingsStore';
 import { isDeviceProviderId } from '@lib/tts/providers/registry';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
+import { useToastStore } from '@store/useToastStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
 import { useShallow } from 'zustand/react/shallow';
 import { SheetContent, SheetHeader, SheetTitle, SheetDescription } from '../ui/Sheet';
@@ -11,8 +12,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Switch } from '../ui/Switch';
 import { Label } from '../ui/Label';
 import { TTSQueue } from './TTSQueue';
-import { Play, Pause, RotateCcw, RotateCw, Mic, RefreshCw } from 'lucide-react';
+import { Play, Pause, SkipBack, SkipForward, Mic, RefreshCw } from 'lucide-react';
 import { LexiconManager } from './LexiconManager';
+
+/** How long a wait for audio lasts before it shows: most sentences start sooner. */
+const BUSY_DELAY_MS = 600;
 
 /**
  * A comprehensive panel for controlling Text-to-Speech playback and settings.
@@ -44,7 +48,8 @@ export const UnifiedAudioPanel = () => {
     activeLanguage: state.activeLanguage
   })));
 
-  const { isPlaying, engineReady, voice, voices } = useTTSPlaybackStore(useShallow(state => ({
+  const { status, isPlaying, engineReady, voice, voices } = useTTSPlaybackStore(useShallow(state => ({
+    status: state.status,
     isPlaying: state.isPlaying,
     engineReady: state.engineReady,
     voice: state.voice,
@@ -58,10 +63,28 @@ export const UnifiedAudioPanel = () => {
   const [isLexiconOpen, setIsLexiconOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Load voices when switching to settings view if empty
+  const [showBusy, setShowBusy] = useState(false);
+  const showToast = useToastStore(state => state.showToast);
+
+  const languageVoices = voices.filter(v => v.lang.startsWith(activeLanguage));
+
+  // Every sentence passes briefly through 'loading', so only a wait the
+  // listener would notice is shown.
+  const isWaiting = !engineReady || status === 'loading';
+  useEffect(() => {
+     if (!isWaiting) return;
+     const timer = setTimeout(() => setShowBusy(true), BUSY_DELAY_MS);
+     return () => {
+         clearTimeout(timer);
+         setShowBusy(false);
+     };
+  }, [isWaiting]);
+
+  // Load voices when switching to settings view if empty. A failure shows as
+  // the empty-list hint under the voice menu.
   useEffect(() => {
      if (view === 'settings' && voices.length === 0) {
-         loadVoices();
+         Promise.resolve(loadVoices()).catch(() => {});
      }
   }, [view, voices.length, loadVoices]);
 
@@ -78,8 +101,16 @@ export const UnifiedAudioPanel = () => {
 
   const handleRefreshVoices = async () => {
       setIsRefreshing(true);
-      await loadVoices();
-      setIsRefreshing(false);
+      try {
+          await loadVoices();
+          if (useTTSPlaybackStore.getState().voices.length > 0) {
+              showToast('tts.voices.refreshed', 'success');
+          }
+      } catch {
+          showToast('tts.voices.loadFailed', 'error');
+      } finally {
+          setIsRefreshing(false);
+      }
   };
 
   return (
@@ -95,14 +126,17 @@ export const UnifiedAudioPanel = () => {
        <div className="player-stage bg-muted/30 p-4 border-b">
           {/* Main Controls */}
           <div className="flex justify-center items-center gap-6 mb-4">
-             <Button data-testid="tts-rewind-button" variant="ghost" size="icon" onClick={() => seek(-15)} aria-label={isDeviceProviderId(providerId) ? "Previous Sentence" : "Rewind 15s"}>
-                <RotateCcw className="h-6 w-6" />
+             <Button data-testid="tts-rewind-button" variant="ghost" size="icon" className="h-11 w-11" onClick={() => seek(-1)} aria-label="Previous sentence" title="Previous sentence">
+                <SkipBack className="h-6 w-6" aria-hidden="true" />
              </Button>
-             <Button data-testid="tts-play-pause-button" size="icon" className="h-12 w-12 rounded-full" disabled={!engineReady} onClick={isPlaying ? pause : play} aria-label={isPlaying ? "Pause" : "Play"}>
+             <Button data-testid="tts-play-pause-button" size="icon" className="relative h-12 w-12 rounded-full" disabled={!engineReady} aria-busy={showBusy} onClick={isPlaying ? pause : play} aria-label={isPlaying ? "Pause" : "Play"}>
                 {isPlaying ? <Pause className="h-6 w-6" /> : <Play className="h-6 w-6" />}
+                {showBusy && (
+                   <span data-testid="tts-busy" aria-hidden="true" className="absolute -inset-1.5 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+                )}
              </Button>
-             <Button data-testid="tts-forward-button" variant="ghost" size="icon" onClick={() => seek(15)} aria-label={isDeviceProviderId(providerId) ? "Next Sentence" : "Forward 15s"}>
-                <RotateCw className="h-6 w-6" />
+             <Button data-testid="tts-forward-button" variant="ghost" size="icon" className="h-11 w-11" onClick={() => seek(1)} aria-label="Next sentence" title="Next sentence">
+                <SkipForward className="h-6 w-6" aria-hidden="true" />
              </Button>
           </div>
 
@@ -111,7 +145,7 @@ export const UnifiedAudioPanel = () => {
              <Button
                 variant="outline"
                 size="sm"
-                className="h-auto py-0.5 px-2.5 rounded-full text-xs font-semibold"
+                className="h-11 sm:h-8 px-3 rounded-full text-xs font-semibold"
                 onClick={() => setView('settings')}
                 aria-label={`Current speed: ${rate}x. Click to change.`}
              >
@@ -120,11 +154,12 @@ export const UnifiedAudioPanel = () => {
              <Button
                 variant="outline"
                 size="sm"
-                className="h-auto py-0.5 px-2.5 rounded-full text-xs font-semibold truncate max-w-[150px]"
+                className="h-11 sm:h-8 px-3 rounded-full text-xs font-semibold max-w-[200px]"
+                title={voice?.name}
                 onClick={() => setView('settings')}
                 aria-label={`Current voice: ${voice?.name || 'Default Voice'}. Click to change.`}
              >
-                {voice?.name || 'Default Voice'}
+                <span className="truncate">{voice?.name || 'Default Voice'}</span>
              </Button>
           </div>
        </div>
@@ -159,7 +194,7 @@ export const UnifiedAudioPanel = () => {
                         <Button
                              variant="ghost"
                              size="sm"
-                             className="h-6 px-2 text-xs"
+                             className="h-11 sm:h-8 px-2 text-xs"
                              onClick={handleRefreshVoices}
                              disabled={isRefreshing}
                              title="Refresh Voice List"
@@ -173,11 +208,18 @@ export const UnifiedAudioPanel = () => {
                        <SelectTrigger id="voice-select" aria-label="Select voice"><SelectValue placeholder="Select Voice" /></SelectTrigger>
                        <SelectContent>
                           <SelectItem value="default">Default</SelectItem>
-                          {voices.filter(v => v.lang.startsWith(activeLanguage)).map(v => (
+                          {languageVoices.map(v => (
                               <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>
                           ))}
                        </SelectContent>
                     </Select>
+                    {languageVoices.length === 0 && !isRefreshing && (
+                       <p className="text-xs text-muted-foreground">
+                          {isDeviceProviderId(providerId)
+                             ? "This device has no voices for this book's language. Add one in your device's speech settings, then refresh."
+                             : "No voices to choose from yet. Check your connection and voice settings, then refresh."}
+                       </p>
+                    )}
                  </div>
               </section>
 
@@ -208,6 +250,8 @@ export const UnifiedAudioPanel = () => {
           <Button
              data-testid="tts-queue-tab-btn"
              variant={view === 'queue' ? 'default' : 'ghost'}
+             aria-pressed={view === 'queue'}
+             className="h-11 sm:h-9"
              onClick={() => setView('queue')}
              size="sm"
           >
@@ -216,6 +260,8 @@ export const UnifiedAudioPanel = () => {
           <Button
              data-testid="tts-settings-tab-btn"
              variant={view === 'settings' ? 'default' : 'ghost'}
+             aria-pressed={view === 'settings'}
+             className="h-11 sm:h-9"
              onClick={() => setView('settings')}
              size="sm"
           >

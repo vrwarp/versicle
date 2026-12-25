@@ -6,7 +6,7 @@ import { render, screen, act } from '@testing-library/react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { LiveAnnouncer } from './ui/LiveAnnouncer';
 import { TtsAnnouncements } from './TtsAnnouncements';
-import { announce } from '@kernel/locale/announcer';
+import { announce, subscribeAnnouncements } from '@kernel/locale/announcer';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { makeTTSQueue } from '@test/harness';
@@ -128,5 +128,58 @@ describe('TtsAnnouncements (adapter: playback transitions → announcements)', (
     act(() => { vi.advanceTimersByTime(2000); });
     flushAnnouncementFrame();
     expect(screen.getByTestId('live-announcer-polite')).toHaveTextContent('');
+  });
+
+  describe('regression: announcements follow what the listener hears', () => {
+    const polite = () => screen.getByTestId('live-announcer-polite');
+    const setStatus = (status: 'playing' | 'paused' | 'stopped' | 'loading' | 'completed') => {
+      act(() => { useTTSPlaybackStore.setState({ status }); });
+      flushAnnouncementFrame();
+    };
+
+    it('does not repeat "Playing" when each sentence passes through loading', () => {
+      const heard: string[] = [];
+      const unsubscribe = subscribeAnnouncements((a) => heard.push(a.text));
+      renderAdapter();
+      setStatus('loading');
+      setStatus('playing');
+      setStatus('loading');
+      setStatus('playing');
+      unsubscribe();
+      expect(heard).toEqual(['Playing — Chapter 1']);
+    });
+
+    it('announces a chapter that changes while its first sentence loads', () => {
+      renderAdapter();
+      setStatus('playing');
+      setStatus('loading');
+      act(() => { useReaderUIStore.setState({ currentSectionTitle: 'Chapter 2' }); });
+      setStatus('playing');
+      act(() => { vi.advanceTimersByTime(1001); });
+      flushAnnouncementFrame();
+      expect(polite()).toHaveTextContent('Playing — Chapter 2');
+    });
+
+    it('does not say "Playing" after a pause that follows a chapter change', () => {
+      renderAdapter();
+      setStatus('playing');
+      act(() => { useReaderUIStore.setState({ currentSectionTitle: 'Chapter 2' }); });
+      setStatus('paused');
+      act(() => { vi.advanceTimersByTime(2000); });
+      flushAnnouncementFrame();
+      expect(polite()).toHaveTextContent('Paused');
+    });
+
+    it('announces stopping while loading, and the end of the book', () => {
+      renderAdapter();
+      setStatus('playing');
+      setStatus('loading');
+      setStatus('stopped');
+      expect(polite()).toHaveTextContent('Stopped');
+
+      setStatus('playing');
+      setStatus('completed');
+      expect(polite()).toHaveTextContent('Finished reading aloud');
+    });
   });
 });

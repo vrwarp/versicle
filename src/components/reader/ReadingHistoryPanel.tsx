@@ -4,7 +4,7 @@ import { parseCfiRange } from '@kernel/cfi';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import { BookOpen, Headphones, ScrollText } from 'lucide-react';
 import type { ReadingEventType, ReadingSession } from '~types/user-data';
-import { formatDate, formatTime } from '@kernel/locale/format';
+import { formatDate, formatPercent, formatTime } from '@kernel/locale/format';
 
 interface Props {
     bookId: string;
@@ -17,7 +17,6 @@ interface Props {
 interface HistoryItem {
     range: string;
     label: string;
-    percentage: number;
     subLabel: string;
     timestamp: number;
     targetCfi: string;
@@ -25,6 +24,13 @@ interface HistoryItem {
     type: ReadingEventType;
     sessionCount: number;
 }
+
+/** What each icon stands for: the tooltip, and part of the spoken name. */
+const TYPE_NAMES: Record<ReadingEventType, string> = {
+    tts: 'Listened',
+    page: 'Read',
+    scroll: 'Read by scrolling',
+};
 
 /**
  * Pick the dominant type from a list of session types.
@@ -42,19 +48,26 @@ export const ReadingHistoryPanel: React.FC<Props> = ({ bookId, engine, onNavigat
     const readingSessions = useMemo(() => progress?.readingSessions || [], [progress]);
     const completedRanges = useMemo(() => progress?.completedRanges || [], [progress]);
 
+    // Positions are computed in the background after a book opens. Until then
+    // there is no percentage to show; the count is a dependency so the list
+    // picks the percentages up once they exist.
+    const locationCount = engine?.locations.length() ?? 0;
+
     const items = useMemo(() => {
         const processSession = (session: ReadingSession): HistoryItem => {
             const cfi = session.cfiRange;
-            let label = session.label || 'Reading Segment';
-            let percentage = 0;
+            let label = session.label || 'Reading segment';
+            let percentage: number | null = null;
             const targetCfi = cfi;
 
             const parsed = parseCfiRange(cfi);
             const endCfi = parsed?.fullEnd ?? cfi;
 
             if (engine) {
-                if (parsed && engine.locations.length() > 0) {
-                    percentage = engine.locations.percentageFromCfi(parsed.fullStart);
+                // An entry saved as a single position has no range to parse.
+                const start = parsed?.fullStart ?? (cfi.startsWith('epubcfi(') ? cfi : null);
+                if (start && locationCount > 0) {
+                    percentage = engine.locations.percentageFromCfi(start);
                 }
 
                 // Always prefer resolved label if available to ensure consistency for merging
@@ -65,22 +78,23 @@ export const ReadingHistoryPanel: React.FC<Props> = ({ bookId, engine, onNavigat
                 } else if (session.label && session.label.trim() !== 'Chapter' && session.label.trim() !== '') {
                     label = session.label.trim();
                 } else {
-                    label = `Segment at ${(percentage * 100).toFixed(1)}%`;
+                    label = percentage === null ? 'Reading segment' : `Segment at ${formatPercent(percentage)}`;
                 }
             }
 
-            let subLabel = `${(percentage * 100).toFixed(0)}%`;
+            const details: string[] = [];
             if (session.startTime) {
                 const date = new Date(session.startTime);
                 if (!isNaN(date.getTime())) {
-                    subLabel = `${formatDate(date)} ${formatTime(date)} • ${subLabel}`;
+                    details.push(formatDate(date), formatTime(date));
                 }
             }
+            if (percentage !== null) details.push(formatPercent(percentage));
+            const subLabel = details.join(' • ');
 
             return {
                 range: cfi,
                 label,
-                percentage,
                 subLabel,
                 timestamp: session.startTime,
                 targetCfi,
@@ -92,15 +106,15 @@ export const ReadingHistoryPanel: React.FC<Props> = ({ bookId, engine, onNavigat
 
         // Legacy fallback: if no sessions recorded yet, use completedRanges
         const processLegacyRange = (range: string): HistoryItem => {
-            let label = 'Reading Segment';
-            let percentage = 0;
+            let label = 'Reading segment';
+            let percentage: number | null = null;
             const targetCfi = range;
 
             const parsed = parseCfiRange(range);
             const endCfi = parsed?.fullEnd ?? range;
 
             if (engine) {
-                if (parsed && engine.locations.length() > 0) {
+                if (parsed && locationCount > 0) {
                     percentage = engine.locations.percentageFromCfi(parsed.fullStart);
                 }
 
@@ -108,16 +122,15 @@ export const ReadingHistoryPanel: React.FC<Props> = ({ bookId, engine, onNavigat
                 if (resolved) {
                     label = resolved;
                 } else {
-                    label = `Segment at ${(percentage * 100).toFixed(1)}%`;
+                    label = percentage === null ? 'Reading segment' : `Segment at ${formatPercent(percentage)}`;
                 }
             }
 
-            const subLabel = `${(percentage * 100).toFixed(0)}%`;
+            const subLabel = percentage === null ? '' : formatPercent(percentage);
 
             return {
                 range,
                 label,
-                percentage,
                 subLabel,
                 timestamp: 0,
                 targetCfi,
@@ -157,11 +170,16 @@ export const ReadingHistoryPanel: React.FC<Props> = ({ bookId, engine, onNavigat
         }
 
         return grouped;
-    }, [readingSessions, completedRanges, engine]);
+    }, [readingSessions, completedRanges, engine, locationCount]);
 
 
     if (items.length === 0) {
-        return <div className="p-4 text-sm text-muted-foreground text-center">No reading history recorded yet.</div>;
+        return (
+            <div className="p-4 text-sm text-muted-foreground text-center">
+                <p>No reading history recorded yet.</p>
+                <p className="mt-1 text-xs">Places where you read or listen for a few seconds appear here, so you can return to them.</p>
+            </div>
+        );
     }
 
     return (
@@ -169,38 +187,39 @@ export const ReadingHistoryPanel: React.FC<Props> = ({ bookId, engine, onNavigat
             <div className="p-4 border-b border-border">
                 <h2 className="text-lg font-bold text-foreground">Reading History</h2>
                 <p className="text-xs text-muted-foreground mt-1">
-                    Showing {items.length} read segments.
+                    {items.length} {items.length === 1 ? 'entry' : 'entries'}, newest first
                 </p>
             </div>
             <ul className="divide-y divide-border" data-testid="history-list">
                 {items.map((item, idx) => (
-                    <li
-                        key={idx}
-                        className="p-3 hover:bg-muted cursor-pointer transition-colors"
-                        onClick={() => onNavigate(item.targetCfi, item.endCfi)}
-                        onKeyDown={(e) => {
-                            // role="button" promises keyboard activation (Enter / Space).
-                            if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                onNavigate(item.targetCfi, item.endCfi);
-                            }
-                        }}
-                        tabIndex={0}
-                        role="button"
-                        aria-label={`Jump to ${item.label}`}
-                        data-testid={`history-item-${idx}`}
-                    >
-                        <div className="flex items-start gap-3">
-                            <div className="mt-0.5 shrink-0" data-testid={`history-icon-${item.type}`}>
-                                {item.type === 'tts' && <Headphones className="w-4 h-4 text-blue-500" />}
-                                {item.type === 'page' && <BookOpen className="w-4 h-4 text-green-500" />}
-                                {item.type === 'scroll' && <ScrollText className="w-4 h-4 text-orange-500" />}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                                <span className="text-sm font-medium text-foreground block truncate" data-testid="history-label">{item.label}</span>
-                                <p className="text-xs text-muted-foreground truncate mt-0.5 opacity-70" data-testid="history-sublabel">
-                                    {item.subLabel}
-                                </p>
+                    <li key={idx}>
+                        <div
+                            className="p-3 hover:bg-muted cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                            onClick={() => onNavigate(item.targetCfi, item.endCfi)}
+                            onKeyDown={(e) => {
+                                // role="button" promises keyboard activation (Enter / Space).
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    onNavigate(item.targetCfi, item.endCfi);
+                                }
+                            }}
+                            tabIndex={0}
+                            role="button"
+                            aria-label={[`Jump to ${item.label}`, TYPE_NAMES[item.type], item.subLabel].filter(Boolean).join(', ')}
+                            data-testid={`history-item-${idx}`}
+                        >
+                            <div className="flex items-start gap-3">
+                                <div className="mt-0.5 shrink-0" title={TYPE_NAMES[item.type]} data-testid={`history-icon-${item.type}`}>
+                                    {item.type === 'tts' && <Headphones className="w-4 h-4 text-blue-500" />}
+                                    {item.type === 'page' && <BookOpen className="w-4 h-4 text-green-500" />}
+                                    {item.type === 'scroll' && <ScrollText className="w-4 h-4 text-orange-500" />}
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                    <span className="text-sm font-medium text-foreground line-clamp-2 break-words" title={item.label} data-testid="history-label">{item.label}</span>
+                                    <p className="text-xs text-muted-foreground mt-0.5" data-testid="history-sublabel">
+                                        {item.subLabel}
+                                    </p>
+                                </div>
                             </div>
                         </div>
                     </li>
