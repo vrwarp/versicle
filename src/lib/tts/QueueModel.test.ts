@@ -215,6 +215,30 @@ describe('QueueModel', () => {
             expect(manager.currentIndex).toBe(1);
         });
 
+        it('regression: a seek to or past the end lands on the last visible item, not the first', () => {
+            manager.setQueue([
+                { text: 'abcde', cfi: '1' },
+                { text: 'fghij', cfi: '2' },
+                { text: 'klmno', cfi: '3', isSkipped: true },
+            ], 0, 0);
+
+            expect(manager.seekToTime(manager.getTotalDuration())).toBe(true);
+            expect(manager.currentIndex).toBe(1);
+            expect(manager.seekToTime(9999)).toBe(false);
+            expect(manager.currentIndex).toBe(1);
+        });
+
+        it('regression: a negative seek does not land on a skipped first item', () => {
+            manager.setQueue([
+                { text: 'abcde', cfi: '1', isSkipped: true },
+                { text: 'fghij', cfi: '2' },
+                { text: 'klmno', cfi: '3' },
+            ], 2, 0);
+
+            manager.seekToTime(-5);
+            expect(manager.currentIndex).toBe(1);
+        });
+
         it('should calculate current position', () => {
             const items = [
                 { text: 'abcde', cfi: '1' }, // 5 chars

@@ -364,7 +364,8 @@ export class QueueModel {
 
     /**
      * Seeks to a specific time in the current section.
-     * Updates the current index and notifies listeners.
+     * Updates the current index and notifies listeners. Times outside the
+     * section clamp to its first or last visible item.
      *
      * @param {number} time The elapsed time in seconds.
      * @returns {boolean} True if the index changed.
@@ -374,15 +375,16 @@ export class QueueModel {
         if (!this._queue.length || !this.prefixSums.length) return false;
 
         const charsPerSecond = this.calculateCharsPerSecond();
-        const targetChars = time * (charsPerSecond > 0 ? charsPerSecond : 0);
-        let newIndex = 0;
+        const targetChars = Math.max(0, time) * charsPerSecond;
+        // The scrubber can be dropped exactly on the total duration (or past it),
+        // which no item contains: that is the last sentence, not the first.
+        let newIndex = this.getPrevVisibleIndex(this._queue.length);
+        if (newIndex === -1) return false;
 
-        if (charsPerSecond > 0) {
-            for (let i = 0; i < this._queue.length; i++) {
-                if (targetChars < this.prefixSums[i + 1]) {
-                    newIndex = i;
-                    break;
-                }
+        for (let i = 0; i < this._queue.length; i++) {
+            if (targetChars < this.prefixSums[i + 1]) {
+                newIndex = i;
+                break;
             }
         }
 
