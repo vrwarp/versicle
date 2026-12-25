@@ -622,3 +622,13 @@ describe('regression: whom a Chinese copyright notice names', () => {
     expect(await holder(notice, '© 2012 余华')).toBe('余华');
   });
 });
+
+describe('regression: the alt text of a Chinese cover credits the author', () => {
+  const cover = (alt: string) => authorOf('<dc:title>活着</dc:title>', { 'cover.xhtml': `<img src="c.jpg" alt="${alt}"/>` });
+
+  it.each(['《活着》 余华 著', '活着 余华著', '活着（余华 著）封面', '活着 作者：余华'])('%s', async (alt) => expect(await cover(alt)).toBe('余华'));
+
+  it('an English byline still counts', async () => expect(await cover('活着 by Yu Hua')).toBe('Yu Hua'));
+
+  it.each(['活着 封面', '活着', '兄弟 余华 著', '活着 王小明 译', '活着 王小明 绘'])('but not %s', async (alt) => expect(await cover(alt)).toBeUndefined());
+});

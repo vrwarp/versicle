@@ -392,6 +392,13 @@ function parseCoverAlt(alt: string, title: string | undefined): string[] | undef
     const end = fields.findIndex((field, i) => i >= start && isLabel(field));
     return start > 0 ? peopleIn(fields.slice(start, end < 0 ? undefined : end).join(', ')) : undefined;
   }
+  if (title && /\p{Script=Han}/u.test(title) && text.includes(title)) {
+    // Without spaces between words, only the title itself tells where the name begins.
+    const rest = text.slice(text.indexOf(title) + title.length).replace(/^[\s》」』】,，:：]+/u, '').replace(/\s?封面[图圖]?$/u, '');
+    const credit = /^[(（]([^()（）]+)[)）]$/u.exec(rest)?.[1] ?? rest;
+    const credited = chineseByline(credit.replace(/\s?著$/u, ' 著'));
+    if (credited) return credited;
+  }
   const byline = /,?\s(?:written\s)?by\s(.+)$/i.exec(text);
   const titleWords = new Set(foldedWords(title ?? ''));
   const before = foldedWords(text.slice(0, byline?.index));
