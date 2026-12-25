@@ -38,6 +38,7 @@ import { PinyinOverlayHost } from './PinyinOverlay';
 import { SyncStatusPanel } from './SyncStatusPanel';
 import { ContentAnalysisLegend } from './ContentAnalysisLegend';
 import { ReaderHighlightsStyles } from './ReaderHighlightsStyles';
+import { useTraditionalDisplay } from './useTraditionalDisplay';
 
 export const ReaderShell: React.FC = () => {
     const { id: bookId } = useParams<{ id: string }>();
@@ -74,6 +75,11 @@ export const ReaderShell: React.FC = () => {
         checkImportJumpRef.current = importJump.checkImportJump;
     }, [importJump.checkImportJump]);
 
+    // Titles follow the page's script under "Force Traditional" (display only).
+    const toDisplay = useTraditionalDisplay(controller.bookMetadata?.language);
+    const inDisplayScript = (text: string) => (toDisplay ? toDisplay(text) : text);
+    const bookTitle = controller.bookMetadata?.title;
+
     const [syncPanelOpen, setSyncPanelOpen] = useState(false);
 
     // Any compass interaction collapses whenever a sidebar/immersive mode opens.
@@ -100,7 +106,7 @@ export const ReaderShell: React.FC = () => {
                 <ReaderTTSController viewMode={controller.readerViewMode} />
 
                 <ReaderChrome
-                    title={currentSectionTitle || controller.bookMetadata?.title || 'Reading'}
+                    title={inDisplayScript(currentSectionTitle || bookTitle || 'Reading')}
                     onOpenSyncPanel={() => setSyncPanelOpen(true)}
                 />
 
@@ -154,8 +160,8 @@ export const ReaderShell: React.FC = () => {
                         >
                             <Loader2 className="h-8 w-8 animate-spin text-primary" aria-hidden="true" />
                             <p className="text-sm font-medium text-muted-foreground px-6 text-center max-w-sm truncate">
-                                {controller.bookMetadata?.title
-                                    ? `Opening “${controller.bookMetadata.title}”…`
+                                {bookTitle
+                                    ? `Opening “${inDisplayScript(bookTitle)}”…`
                                     : 'Opening book…'}
                             </p>
                         </div>
