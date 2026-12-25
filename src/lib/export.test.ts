@@ -28,7 +28,7 @@ vi.mock('@capacitor/filesystem', () => ({
 vi.mock('@capacitor/share', () => ({ Share: { share: mocks.share } }));
 vi.mock('file-saver', () => ({ saveAs: mocks.saveAs }));
 
-import { exportFile, NATIVE_WRITE_CHUNK_BYTES } from './export';
+import { exportFile, isExportCancelled, NATIVE_WRITE_CHUNK_BYTES } from './export';
 
 function decodeWrittenBytes(): Uint8Array {
   const parts = mocks.writes.map((w) => Uint8Array.from(atob(w.data), (c) => c.charCodeAt(0)));
@@ -70,6 +70,19 @@ describe('exportFile', () => {
 
     expect(mocks.writes).toHaveLength(0);
     expect(mocks.saveAs).toHaveBeenCalledOnce();
+  });
+
+  describe('regression: closing the share sheet was reported as a failed export', () => {
+    it('tells a cancelled share apart from a real failure', async () => {
+      mocks.share.mockRejectedValueOnce(new Error('Share canceled'));
+      const cancelled = await exportFile({ filename: 'a.txt', data: 'hi' }).catch((e: unknown) => e);
+      expect(isExportCancelled(cancelled)).toBe(true);
+
+      mocks.share.mockRejectedValueOnce(new Error('No activity found'));
+      const failed = await exportFile({ filename: 'a.txt', data: 'hi' }).catch((e: unknown) => e);
+      expect(failed).toBeInstanceOf(Error);
+      expect(isExportCancelled(failed)).toBe(false);
+    });
   });
 
   describe('regression: Android OOM on large exports (single bridge message)', () => {

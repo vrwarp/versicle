@@ -9,6 +9,7 @@ import { GoogleAuthRequiredError } from '@domains/google/auth/errors';
 import { AppError, DuplicateBookError } from '~types/errors';
 import { useBackNavigationStore, BackButtonPriority } from '@store/useBackNavigationStore';
 import type { DriveFileIndex } from '@store/useDriveStore';
+import { setGoogleAuthClient, type GoogleAuthClient } from '@domains/google';
 
 const { driveSync, metadataService } = vi.hoisted(() => ({
   driveSync: { scanAndIndex: vi.fn(), importFile: vi.fn() },
@@ -212,6 +213,7 @@ describe('DriveLibraryView', () => {
     });
 
     it('points at the refresh control when the index is empty', () => {
+      setDriveState({ lastScanTime: null });
       renderShelf();
       expect(screen.getByText('No indexed files yet')).toBeInTheDocument();
     });
@@ -343,7 +345,7 @@ describe('DriveLibraryView', () => {
           'Imported "Book 000"',
           'success',
           5000,
-          { label: 'common.open', onAction: expect.any(Function) },
+          { label: 'common.open', onAction: expect.any(Function), opensBookId: expect.any(String) },
         );
       });
     });
@@ -449,7 +451,7 @@ describe('DriveLibraryView', () => {
             'Replaced "Canonical Book"',
             'success',
             5000,
-            { label: 'common.open', onAction: expect.any(Function) },
+            { label: 'common.open', onAction: expect.any(Function), opensBookId: expect.any(String) },
           );
         });
       });
@@ -505,7 +507,7 @@ describe('DriveLibraryView', () => {
         setDriveState({ index: makeFiles(1) });
         renderShelf('grid');
 
-        fireEvent.click(screen.getByTestId('drive-card-file-0'));
+        fireEvent.click(screen.getByRole('button', { name: 'Book 000.epub' }));
         await screen.findByText('Review this book before importing it.');
 
         await act(async () => {
@@ -529,7 +531,7 @@ describe('DriveLibraryView', () => {
         );
         renderShelf('grid');
 
-        fireEvent.click(screen.getByTestId('drive-card-file-0'));
+        fireEvent.click(screen.getByRole('button', { name: 'Book 000.epub' }));
         await screen.findByText('Review this book before importing it.');
 
         fireEvent.click(screen.getByTestId('drive-preview-import'));
@@ -649,8 +651,118 @@ describe('DriveLibraryView', () => {
       expect(importBtn.parentElement).toHaveClass('opacity-100');
     });
   });
-});
 
+  describe('regression: empty shelf says why it is empty', () => {
+    it('names the folder when a finished scan found nothing', () => {
+      renderShelf();
+      expect(screen.getByText('No EPUB files found in "Books"')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Choose another folder' })).toBeInTheDocument();
+    });
+
+    it('says it is still looking while the first scan runs', () => {
+      setDriveState({ isScanning: true, lastScanTime: null });
+      renderShelf();
+      expect(screen.getByText('Looking for EPUB files...')).toBeInTheDocument();
+    });
+
+    it('offers both ways out when a search only matches imported files', async () => {
+      setDriveState({ index: makeFiles(2) });
+      setLibraryBooks({ b1: { sourceFilename: 'Book 001.epub' } });
+      renderShelf('list');
+      fireEvent.click(screen.getByTestId('drive-filter-new'));
+      fireEvent.change(screen.getByTestId('drive-search-input'), { target: { value: '001' } });
+      await screen.findByText('No files left to import match "001"');
+      fireEvent.click(screen.getByRole('button', { name: 'Show all files' }));
+      expect(screen.getByTestId('drive-list-item-file-1')).toBeInTheDocument();
+    });
+  });
+
+  describe('regression: every shelf action reports its outcome', () => {
+    it('confirms a refresh that found nothing new', async () => {
+      renderShelf();
+      fireEvent.click(screen.getByTestId('drive-refresh-button'));
+      await waitFor(() => {
+        expect(mockShowToast).toHaveBeenCalledWith('No new files in Google Drive', 'success');
+      });
+    });
+
+    it('says why a refresh failed', async () => {
+      driveSync.scanAndIndex.mockRejectedValue(
+        new AppError('HTTP 404', { code: 'DRIVE_API_ERROR', context: { status: 404 } }),
+      );
+      renderShelf();
+      fireEvent.click(screen.getByTestId('drive-refresh-button'));
+      await waitFor(() => {
+        expect(mockShowToast).toHaveBeenCalledWith(
+          'Could not refresh the list. That folder is no longer in Google Drive. Choose another one.',
+          'error',
+        );
+      });
+    });
+
+    it('reports a reconnect that did not go through', async () => {
+      setGoogleAuthClient({
+        connect: vi.fn().mockRejectedValue(new Error('popup closed')),
+      } as unknown as GoogleAuthClient);
+      driveSync.scanAndIndex.mockRejectedValue(new GoogleAuthRequiredError('drive', 'expired'));
+      renderShelf();
+      fireEvent.click(screen.getByTestId('drive-refresh-button'));
+      await waitFor(() => expect(mockShowToast).toHaveBeenCalled());
+      mockShowToast.mock.calls[0][3].onAction();
+      await waitFor(() => {
+        expect(mockShowToast).toHaveBeenCalledWith(
+          'Google Drive was not reconnected. Try again.',
+          'error',
+        );
+      });
+    });
+  });
+
+  describe('regression: previewing one book while another imports', () => {
+    it('disables Import with a reason and still lets back close the sheet', async () => {
+      setDriveState({ index: makeFiles(2) });
+      driveSync.importFile.mockReturnValue(new Promise(() => {}));
+      renderShelf('grid');
+      fireEvent.click(screen.getByTestId('drive-import-file-0'));
+      expect(screen.getByRole('button', { name: 'Importing Book 000.epub' })).toBeDisabled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Book 001.epub' }));
+      expect(await screen.findByTestId('drive-preview-import')).toBeDisabled();
+      expect(screen.getByText(/Another book is being imported/)).toBeInTheDocument();
+
+      await act(async () => {
+        await topBackHandler()!();
+      });
+      await waitFor(() => {
+        expect(screen.queryByTestId('drive-preview-import')).not.toBeInTheDocument();
+      });
+    });
+  });
+
+  describe('regression: shelf semantics', () => {
+    it.each(['grid', 'list'] as const)('nests no button inside another in the %s', (mode) => {
+      setDriveState({ index: makeFiles(1) });
+      const { container } = renderShelf(mode);
+      expect(
+        container.querySelectorAll('button button, [role="button"] button'),
+      ).toHaveLength(0);
+    });
+
+    it('exposes which filter is on', () => {
+      setDriveState({ index: makeFiles(1) });
+      renderShelf();
+      fireEvent.click(screen.getByTestId('drive-filter-new'));
+      expect(screen.getByTestId('drive-filter-new')).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByTestId('drive-filter-all')).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    it('does not call the author unknown before a preview has loaded', () => {
+      setDriveState({ index: makeFiles(1) });
+      renderShelf('grid');
+      expect(screen.queryByText('Unknown Author')).not.toBeInTheDocument();
+    });
+  });
+});
 
 describe('regression: typing in the shelf search does not re-sort the index', () => {
   it('reads no modification times when only the query changes', async () => {

@@ -87,4 +87,24 @@ describe('GeneralSettingsTab', () => {
         fireEvent.change(zipInput);
         expect(onBatchImport).toHaveBeenCalled();
     });
+
+    describe('regression: a folder pick imports only the books in it', () => {
+        const pickFolder = (names: string[]) => {
+            const onBatchImport = vi.fn();
+            render(<GeneralSettingsTab {...defaultProps} onBatchImport={onBatchImport} />);
+            const input = screen.getByTestId('folder-import-input');
+            Object.defineProperty(input, 'files', { value: names.map((name) => new File(['x'], name)) });
+            fireEvent.change(input);
+            return (onBatchImport.mock.calls[0][0] as File[]).map((file) => file.name);
+        };
+
+        it('leaves out covers, metadata and hidden files', () => {
+            expect(pickFolder(['a.epub', 'cover.jpg', 'metadata.opf', '._a.epub', '.DS_Store', 'B.EPUB', 'c.zip']))
+                .toEqual(['a.epub', 'B.EPUB', 'c.zip']);
+        });
+
+        it('reports a folder without books as an empty pick', () => {
+            expect(pickFolder(['notes.txt'])).toEqual([]);
+        });
+    });
 });

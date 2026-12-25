@@ -213,7 +213,7 @@ describe('ContentAnalysisLegend', () => {
       fireEvent.click(screen.getByLabelText('View Content Analysis Report'));
 
       expect(tocReads).toBeGreaterThan(0);
-      expect(screen.getByText('No content detected matching current filter.')).toBeInTheDocument();
+      expect(screen.getByText(/^This book has not been analyzed yet\./)).toBeInTheDocument();
     });
   });
 });

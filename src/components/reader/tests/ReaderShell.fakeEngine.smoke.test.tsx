@@ -5,7 +5,7 @@
  * to foliate-js) is a one-module change: every component consumes the
  * ReaderEngine port, never the renderer.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useNavigate } from 'react-router-dom';
 import { ReaderShell } from '../ReaderShell';
@@ -17,6 +17,9 @@ import { usePreferencesStore } from '@store/usePreferencesStore';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useAnnotationStore } from '@store/useAnnotationStore';
 import { CURRENT_BOOK_VERSION } from '@lib/constants';
+import { useSidebarStore } from '@store/useSidebarStore';
+import { useBackNavigationStore } from '@store/useBackNavigationStore';
+import { keyboardShortcutService } from '@app/shortcuts/KeyboardShortcutService';
 
 const fakeEngine = new FakeReaderEngine();
 const displaySpy = vi.spyOn(fakeEngine, 'display');
@@ -191,6 +194,89 @@ describe('renderer-swap smoke: ReaderView boots on FakeReaderEngine', () => {
       } finally {
         bookState.current = undefined;
       }
+    });
+  });
+
+  describe('regression: a book that fails to open explains itself', () => {
+    it('replaces the blank page with a message, a retry and a way out', () => {
+      vi.useFakeTimers();
+      onTestFinished(() => void vi.useRealTimers());
+      epubReaderState.isReady = false;
+      epubReaderState.isLoading = true;
+      renderShell();
+      expect(screen.queryByTestId('reader-open-failed')).not.toBeInTheDocument();
+
+      epubReaderState.isLoading = false;
+      act(() => useReaderUIStore.setState({ isLoading: false }));
+      act(() => void vi.advanceTimersByTime(300));
+
+      expect(screen.getByTestId('reader-open-failed')).toHaveTextContent('could not be opened');
+      expect(screen.getByRole('button', { name: 'Go to library' })).toBeInTheDocument();
+
+      epubReaderState.isReady = true;
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(screen.queryByTestId('reader-open-failed')).not.toBeInTheDocument();
+      expect(screen.getByTestId('reader-iframe-container')).toBeInTheDocument();
+    });
+  });
+
+  describe('regression: side panels expose their state and close where the reader expects', () => {
+    it('marks the open panel on its header button', () => {
+      renderShell();
+      const button = screen.getByTestId('reader-search-button');
+      expect(button).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(button);
+      expect(button).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByTestId('search-input')).toHaveFocus();
+    });
+
+    it('closes on a tap beside the panel', () => {
+      renderShell();
+      fireEvent.click(screen.getByTestId('reader-toc-button'));
+      fireEvent.click(screen.getByTestId('reader-sidebar-backdrop'));
+      expect(useSidebarStore.getState().active).toBe('none');
+    });
+
+    it('Escape in an empty search closes it and returns focus', () => {
+      renderShell();
+      fireEvent.click(screen.getByTestId('reader-search-button'));
+      const input = screen.getByTestId('search-input');
+
+      fireEvent.change(input, { target: { value: 'whale' } });
+      fireEvent.keyDown(input, { key: 'Escape' });
+      expect(useSidebarStore.getState().active).toBe('search');
+
+      fireEvent.change(input, { target: { value: '' } });
+      fireEvent.keyDown(input, { key: 'Escape' });
+      expect(useSidebarStore.getState().active).toBe('none');
+      expect(screen.getByTestId('reader-search-button')).toHaveFocus();
+    });
+  });
+
+  describe('regression: immersive mode can be left without hunting for its button', () => {
+    it('closes an open panel on entry and exits on Escape or Back', () => {
+      renderShell();
+      fireEvent.click(screen.getByTestId('reader-toc-button'));
+      fireEvent.click(screen.getByTestId('reader-immersive-enter-button'));
+      expect(useSidebarStore.getState().active).toBe('none');
+      expect(screen.getByTestId('reader-immersive-exit-button')).toHaveFocus();
+
+      act(() => keyboardShortcutService.handleKeyEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+      expect(screen.getByTestId('reader-immersive-enter-button')).toHaveFocus();
+
+      fireEvent.click(screen.getByTestId('reader-immersive-enter-button'), { detail: 1 });
+      expect(document.body).toHaveFocus();
+      act(() => void useBackNavigationStore.getState().handlers[0].handler());
+      expect(screen.getByTestId('reader-header')).toBeInTheDocument();
+      expect(useBackNavigationStore.getState().handlers).toHaveLength(0);
+    });
+  });
+
+  describe('regression: a section without a label shows the book title', () => {
+    it('never titles the page "Unknown"', () => {
+      renderShell();
+      act(() => useReaderUIStore.setState({ currentSectionTitle: 'Unknown' }));
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Reading');
     });
   });
 });

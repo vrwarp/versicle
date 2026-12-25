@@ -129,14 +129,14 @@ const ReportBody: React.FC<ReportBodyProps> = ({ onClose, engine, filterType, se
             {/* Header Stats & Filters */}
             <div className="flex flex-col gap-2 shrink-0">
                 <div className="text-sm text-muted-foreground">
-                    Found <span className="font-bold text-foreground">{totalCount}</span> items in <span className="font-bold text-foreground">{filteredSections.length}</span> sections.
+                    Found <span className="font-bold text-foreground">{totalCount}</span> {totalCount === 1 ? 'item' : 'items'} in <span className="font-bold text-foreground">{filteredSections.length}</span> {filteredSections.length === 1 ? 'section' : 'sections'}.
                 </div>
-
                 <div className="flex flex-wrap gap-2">
                     <Button
                         variant={filterType === 'all' ? "default" : "outline"}
                         size="sm"
                         onClick={() => setFilterType('all')}
+                        aria-pressed={filterType === 'all'}
                     >
                         All
                     </Button>
@@ -146,6 +146,7 @@ const ReportBody: React.FC<ReportBodyProps> = ({ onClose, engine, filterType, se
                             variant={filterType === type ? "default" : "outline"}
                             size="sm"
                             onClick={() => setFilterType(type)}
+                            aria-pressed={filterType === type}
                             className="capitalize"
                             style={filterType === type ? { backgroundColor: TYPE_COLORS[type], color: '#000' } : { borderColor: TYPE_COLORS[type] }}
                         >
@@ -154,12 +155,13 @@ const ReportBody: React.FC<ReportBodyProps> = ({ onClose, engine, filterType, se
                     ))}
                 </div>
             </div>
-
             {/* Content List */}
             <div className="flex-1 overflow-y-auto border rounded-md bg-muted/20 p-2 space-y-2">
                 {filteredSections.length === 0 ? (
-                    <div className="flex items-center justify-center h-full text-muted-foreground">
-                        No content detected matching current filter.
+                    <div className="flex items-center justify-center h-full text-center p-4 text-muted-foreground">
+                        {analysisData.length === 0
+                            ? 'This book has not been analyzed yet. Analysis runs as you listen with AI features on.'
+                            : 'No reference sections were detected in this book.'}
                     </div>
                 ) : (
                     filteredSections.map(section => (
@@ -170,15 +172,14 @@ const ReportBody: React.FC<ReportBodyProps> = ({ onClose, engine, filterType, se
                                 aria-expanded={expandedSections.has(section.sectionId)}
                                 aria-label={`Section ${section.displayTitle}`}
                             >
-                                <div className="flex items-center gap-2 font-medium">
-                                    {expandedSections.has(section.sectionId) ? <ChevronDown className="w-4 h-4" aria-hidden="true" /> : <ChevronRight className="w-4 h-4" aria-hidden="true" />}
-                                    <span className="truncate" lang={displayLang}>{section.displayTitle}</span>
+                                <div className="flex items-center gap-2 font-medium min-w-0">
+                                    {expandedSections.has(section.sectionId) ? <ChevronDown className="w-4 h-4 shrink-0" aria-hidden="true" /> : <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                                    <span className="truncate" lang={displayLang} title={section.displayTitle}>{section.displayTitle}</span>
                                 </div>
-                                <span className="text-xs bg-muted px-2 py-1 rounded-full text-muted-foreground shrink-0" aria-label="1 item in section">
+                                <span className="text-xs bg-muted px-2 py-1 rounded-full text-muted-foreground shrink-0">
                                     1 item
                                 </span>
                             </button>
-
                             {expandedSections.has(section.sectionId) && section.referenceStartCfi && (
                                 <div className="border-t divide-y bg-background/50">
                                     <button
@@ -186,14 +187,14 @@ const ReportBody: React.FC<ReportBodyProps> = ({ onClose, engine, filterType, se
                                         className="w-full flex items-center justify-between p-2 pl-8 hover:bg-accent transition-colors text-xs group"
                                         aria-label={`Jump to reference start for ${section.displayTitle}`}
                                     >
-                                        <div className="flex items-center gap-2">
+                                        <div className="flex items-center gap-2 shrink-0">
                                             <div
                                                 className="w-2 h-2 rounded-full shrink-0"
                                                 style={{ backgroundColor: TYPE_COLORS['reference'] }}
                                             />
                                             <span className="capitalize font-mono text-muted-foreground">reference start</span>
                                         </div>
-                                        <span className="font-mono text-[10px] text-muted-foreground/50 truncate max-w-[200px] group-hover:text-foreground">
+                                        <span className="font-mono text-[10px] text-muted-foreground/50 truncate min-w-0 max-w-[200px] group-hover:text-foreground">
                                             {section.referenceStartCfi}
                                         </span>
                                     </button>

@@ -25,11 +25,12 @@
  *                      ReaderShell (the book stays live behind the overlay and
  *                      the "This Book" lexicon scope stays reachable).
  */
-import { Suspense, lazy } from 'react';
-import { createBrowserRouter } from 'react-router-dom';
+import { Suspense, lazy, type ReactNode } from 'react';
+import { Link, createBrowserRouter, useLocation } from 'react-router-dom';
 import { RootLayout } from '../layouts/RootLayout';
 import { LibraryView } from '@components/library/LibraryView';
 import { ErrorBoundary } from '@components/ErrorBoundary';
+import { Button } from '@components/ui/Button';
 import { importWithChunkReload } from '@lib/chunkReload';
 import { ReaderRoute } from './reader/ReaderRoute';
 
@@ -83,6 +84,31 @@ function RouteFallback() {
   );
 }
 
+/**
+ * Error boundary for one route. The router keeps the same boundary mounted when
+ * moving between routes, so without the reset key a page that crashed would
+ * still show its error after the reader pressed Back.
+ */
+function RouteBoundary({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
+  return <ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary>;
+}
+
+/** Shown for an address that matches no route (a mistyped or outdated link). */
+function NotFound() {
+  return (
+    <div className="flex flex-col items-center justify-center min-h-screen p-6 text-center">
+      <h1 className="text-2xl font-bold mb-4">Page not found</h1>
+      <p className="mb-6 text-muted-foreground max-w-md">
+        There is nothing at this address. The link may be mistyped or out of date.
+      </p>
+      <Button asChild size="lg">
+        <Link to="/" replace>Go to library</Link>
+      </Button>
+    </div>
+  );
+}
+
 // Note: We use ErrorBoundary components within routes to isolate failures.
 export const router = createBrowserRouter([
   {
@@ -90,13 +116,14 @@ export const router = createBrowserRouter([
     element: <RootLayout />,
     errorElement: (
       <ErrorBoundary>
-        <div className="flex items-center justify-center h-screen bg-background text-foreground">
-          <div className="p-8 border border-destructive/50 rounded-lg bg-destructive/10">
-            <h2 className="text-xl font-bold mb-2">Application Error</h2>
-            <p>A critical error occurred in the application shell.</p>
-            <button onClick={() => window.location.reload()} className="mt-4 px-4 py-2 bg-primary text-primary-foreground rounded">
-              Reload Application
-            </button>
+        <div className="flex items-center justify-center min-h-screen p-4 bg-background text-foreground">
+          <div role="alert" className="p-8 max-w-md border border-destructive/50 rounded-lg bg-destructive/10">
+            <h1 className="text-xl font-bold mb-2">Versicle ran into a problem</h1>
+            <p>Something went wrong while showing this page. Your books and notes are still on this device.</p>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Button size="lg" onClick={() => window.location.reload()}>Reload page</Button>
+              <Button size="lg" variant="outline" asChild><a href="/">Go to library</a></Button>
+            </div>
           </div>
         </div>
       </ErrorBoundary>
@@ -105,39 +132,39 @@ export const router = createBrowserRouter([
       {
         index: true,
         element: (
-          <ErrorBoundary>
+          <RouteBoundary>
             <LibraryView />
-          </ErrorBoundary>
+          </RouteBoundary>
         ),
       },
       {
         path: "notes",
         element: (
-          <ErrorBoundary>
+          <RouteBoundary>
             <LibraryView context="notes" />
-          </ErrorBoundary>
+          </RouteBoundary>
         ),
       },
       {
         path: "search",
         element: (
-          <ErrorBoundary>
+          <RouteBoundary>
             <LibraryView context="search" />
-          </ErrorBoundary>
+          </RouteBoundary>
         ),
       },
       {
         path: "drive",
         element: (
-          <ErrorBoundary>
+          <RouteBoundary>
             <LibraryView context="drive" />
-          </ErrorBoundary>
+          </RouteBoundary>
         ),
       },
       {
         path: "read/:id",
         element: (
-          <ErrorBoundary>
+          <RouteBoundary>
             <Suspense fallback={<RouteFallback />}>
               {/* The gate loads THIS book's full metadata (stored TOC)
                   before the reader mounts — boot no longer reads it for the
@@ -146,7 +173,7 @@ export const router = createBrowserRouter([
                 <ReaderShellLazy />
               </ReaderRoute>
             </Suspense>
-          </ErrorBoundary>
+          </RouteBoundary>
         ),
         children: [
           {
@@ -159,11 +186,11 @@ export const router = createBrowserRouter([
             // hops stay under /read/:id/settings instead of bouncing away.
             path: "settings/:tab?",
             element: (
-              <ErrorBoundary>
+              <RouteBoundary>
                 <Suspense fallback={null}>
                   <SettingsShellLazy />
                 </Suspense>
-              </ErrorBoundary>
+              </RouteBoundary>
             ),
           },
         ],
@@ -175,14 +202,15 @@ export const router = createBrowserRouter([
         // close = navigate back (or '/' on cold load).
         path: "settings/:tab?",
         element: (
-          <ErrorBoundary>
+          <RouteBoundary>
             <LibraryView />
             <Suspense fallback={null}>
               <SettingsShellLazy />
             </Suspense>
-          </ErrorBoundary>
+          </RouteBoundary>
         ),
       },
+      { path: "*", element: <NotFound /> },
     ],
   },
 ]);

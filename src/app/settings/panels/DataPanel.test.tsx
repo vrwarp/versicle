@@ -7,6 +7,10 @@ import { exportReadingListToCSV } from '@lib/csv';
 import { useBookStore } from '@store/useBookStore';
 import { useReadingListStore } from '@store/useReadingListStore';
 import { useReadingStateStore } from '@store/useReadingStateStore';
+import { useToastStore } from '@store/useToastStore';
+import { backupService } from '@lib/BackupService';
+import { maintenanceService } from '@lib/MaintenanceService';
+import type { DataManagementTabProps } from '@components/settings/DataManagementTab';
 import type { ReadingListEntry } from '~types/user-data';
 
 const csvFixture = vi.hoisted(() => ({ text: '' as BlobPart }));
@@ -18,7 +22,7 @@ vi.mock('@components/ui/ConfirmDialog', () => ({
 // The presentational tab is exercised in its own suite; here it only exposes
 // the import handler.
 vi.mock('@components/settings', () => ({
-  DataManagementTab: ({ onImportReadingList }: { onImportReadingList: (file: File) => void }) => (
+  DataManagementTab: ({ onExportLight, onImportReadingList, onRestoreBackup, onRegenerateMetadata, backupStatus, isBackupBusy, regenerationProgress }: DataManagementTabProps) => (
     <>
       <button onClick={() => onImportReadingList(new File([''], 'reading-list.csv', { type: 'text/csv' }))}>
         import-empty-csv
@@ -26,6 +30,12 @@ vi.mock('@components/settings', () => ({
       <button onClick={() => onImportReadingList(new File([csvFixture.text], 'reading-list.csv', { type: 'text/csv' }))}>
         import-fixture-csv
       </button>
+      <button onClick={() => onRestoreBackup(new File(['x'], 'notes.zip'))}>restore</button>
+      <button onClick={onRegenerateMetadata}>regenerate</button>
+      <button onClick={onExportLight}>export light</button>
+      <p data-testid="backup-status">{backupStatus}</p>
+      <p data-testid="backup-busy">{String(isBackupBusy)}</p>
+      <p data-testid="regeneration">{regenerationProgress}</p>
     </>
   ),
 }));
@@ -54,7 +64,7 @@ describe('DataPanel', () => {
       </MemoryRouter>,
     );
     fireEvent.click(screen.getByText('import-fixture-csv'));
-    await waitFor(() => expect(screen.getByText('Successfully imported 1 entries.')).toBeTruthy(), {
+    await waitFor(() => expect(screen.getByText('Successfully imported 1 entry.')).toBeTruthy(), {
       timeout: 4000,
     });
     expect(Object.values(useReadingListStore.getState().entries)).toMatchObject([{ title: '活着', author: '余华' }]);
@@ -124,7 +134,7 @@ describe('DataPanel', () => {
         </MemoryRouter>,
       );
       fireEvent.click(screen.getByText('import-fixture-csv'));
-      await waitFor(() => expect(screen.getByText('Successfully imported 1 entries.')).toBeTruthy(), {
+      await waitFor(() => expect(screen.getByText('Successfully imported 1 entry.')).toBeTruthy(), {
         timeout: 4000,
       });
 
@@ -158,7 +168,7 @@ describe('DataPanel', () => {
         </MemoryRouter>,
       );
       fireEvent.click(screen.getByText('import-fixture-csv'));
-      await waitFor(() => expect(screen.getByText('Successfully imported 1 entries.')).toBeTruthy(), {
+      await waitFor(() => expect(screen.getByText('Successfully imported 1 entry.')).toBeTruthy(), {
         timeout: 4000,
       });
 
@@ -188,6 +198,84 @@ describe('DataPanel', () => {
         await new Promise((r) => setTimeout(r, 2100));
       });
       expect(screen.queryByText('Importing Reading List')).toBeNull();
+    });
+  });
+
+  const renderPanel = () =>
+    render(
+      <MemoryRouter>
+        <DataPanel />
+      </MemoryRouter>,
+    );
+
+  describe('regression: a CSV that is not a reading list is refused', () => {
+    it('adds nothing and says which file to choose', async () => {
+      useReadingListStore.setState({ entries: {} });
+      useToastStore.setState({ toasts: [] });
+      csvFixture.text = 'Date,Amount\n2024-01-01,12.50\n2024-01-02,3.10\n';
+      renderPanel();
+      fireEvent.click(screen.getByText('import-fixture-csv'));
+      await waitFor(() => expect(screen.getByText('Failed to import CSV.')).toBeTruthy(), { timeout: 4000 });
+
+      expect(useReadingListStore.getState().entries).toEqual({});
+      expect(useToastStore.getState().toasts.map((t) => t.key)).toContain('data.importReadingList.failed');
+    });
+  });
+
+  describe('regression: a failed restore is explained without file internals', () => {
+    it('says the file is not usable and frees the buttons again', async () => {
+      const restore = vi
+        .spyOn(backupService, 'restoreBackup')
+        .mockRejectedValue(new Error('Fatal: yjsSnapshot is missing. Legacy V1 restoration is not supported.'));
+      renderPanel();
+      fireEvent.click(screen.getByText('restore'));
+      await waitFor(() =>
+        expect(screen.getByTestId('backup-status').textContent).toMatch(/not a Versicle backup.*was not changed/),
+      );
+      expect(screen.getByTestId('backup-status').textContent).not.toContain('yjsSnapshot');
+      expect(screen.getByTestId('backup-busy').textContent).toBe('false');
+      restore.mockRestore();
+    });
+  });
+
+  describe('regression: regenerating an empty library', () => {
+    it('says there is nothing to do instead of reporting success', () => {
+      useBookStore.setState({ books: {} });
+      renderPanel();
+      fireEvent.click(screen.getByText('regenerate'));
+      expect(screen.getByTestId('regeneration').textContent).toBe('There are no books to regenerate yet.');
+    });
+  });
+
+  describe('regression: a regeneration that skipped books says so', () => {
+    it('counts the failed books and the ones with no file', async () => {
+      useBookStore.setState({ books: { a: {} } } as never);
+      const regenerate = vi
+        .spyOn(maintenanceService, 'regenerateAllMetadata')
+        .mockResolvedValue({ failed: 1, missing: 2 });
+      renderPanel();
+      fireEvent.click(screen.getByText('regenerate'));
+      await waitFor(() =>
+        expect(screen.getByTestId('regeneration').textContent).toBe(
+          'Regeneration complete. 1 book could not be regenerated. 2 books have no file on this device.',
+        ),
+      );
+      regenerate.mockRestore();
+      useBookStore.setState({ books: {} });
+    });
+  });
+
+  describe('regression: a cancelled export is not a failure', () => {
+    it('says nothing was saved', async () => {
+      const backup = vi
+        .spyOn(backupService, 'createLightBackup')
+        .mockRejectedValue(Object.assign(new Error('Share canceled'), { name: 'AbortError' }));
+      renderPanel();
+      fireEvent.click(screen.getByText('export light'));
+      await waitFor(() =>
+        expect(screen.getByTestId('backup-status').textContent).toBe('Export cancelled. Nothing was saved.'),
+      );
+      backup.mockRestore();
     });
   });
 

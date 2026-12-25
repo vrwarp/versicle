@@ -17,6 +17,7 @@ import { useReadingListStore } from '@store/useReadingListStore';
 import { useGenAIStore } from '@store/useGenAIStore';
 import { useSearchHistoryStore } from '@store/useSearchHistoryStore';
 import { makeInventoryItem } from '@test/harness';
+import { AppError } from '~types/errors';
 import type { UserInventoryItem } from '~types/user-data';
 import type { CacheEmbedJobsRow, CacheSearchTextRow } from '@data/rows/cache';
 import type { EmbeddedRowView } from '@domains/search/embeddingPort';
@@ -590,6 +591,85 @@ describe('useGlobalSearch', () => {
         expect(result.current.indexingStatuses).toHaveLength(1);
       });
       expect(result.current.indexingStatuses[0]).toMatchObject({ status: 'unindexed' });
+    });
+  });
+
+  describe('regression: failures are told apart', () => {
+    const oneBook = () => ({
+      corpora: new Map([['bk-1', corpusRow('bk-1', 1)]]),
+      embeddings: new Map([['bk-1', embeddedRow('bk-1', 1)]]),
+      jobs: new Map([['bk-1', jobRow('bk-1', 1, 1)]]),
+    });
+
+    it.each([
+      ['offline', new AppError('x', { code: 'NET_OFFLINE' })],
+      ['timeout', new AppError('x', { code: 'NET_TIMEOUT' })],
+      ['quota', new AppError('x', { code: 'NET_RATE_LIMITED' })],
+      ['rejected-key', new AppError('x', { code: 'GENAI_UNKNOWN', context: { status: 403 } })],
+      ['general', new Error('x')],
+    ])('reports %s', async (expected, error) => {
+      seedBooks('bk-1');
+      const { deps, spies } = makeDeps(oneBook());
+      spies.embed.mockRejectedValueOnce(error);
+      const { result } = renderHook(() => useGlobalSearch(deps));
+      await act(async () => {
+        await result.current.executeSearch('whale');
+      });
+      expect(result.current.status).toBe('error');
+      expect(result.current.errorType).toBe(expected);
+    });
+
+    it('says AI features are off rather than asking for a key that is there', async () => {
+      act(() => {
+        useGenAIStore.setState({ isEnabled: false });
+      });
+      const { result } = renderHook(() => useGlobalSearch(makeDeps().deps));
+      await act(async () => {
+        await result.current.executeSearch('whale');
+      });
+      expect(result.current.errorType).toBe('disabled');
+    });
+
+    it('still searches when the query cache cannot be read', async () => {
+      seedBooks('bk-1');
+      const { deps } = makeDeps(oneBook());
+      deps.queryEmbeddingsRepo.get.mockRejectedValueOnce(new Error('storage'));
+      const { result } = renderHook(() => useGlobalSearch(deps));
+      await act(async () => {
+        await result.current.executeSearch('whale');
+      });
+      expect(result.current.status).toBe('success');
+      expect(result.current.searchedBookCount).toBe(1);
+    });
+  });
+
+  describe('regression: a library change keeps the results on screen', () => {
+    it('stays on the old page while re-running, and when the re-run fails', async () => {
+      seedBooks('bk-1');
+      const embeddings = new Map([['bk-1', embeddedRow('bk-1', 1)]]);
+      const { deps, spies } = makeDeps({ corpora: new Map([['bk-1', corpusRow('bk-1', 1)]]), embeddings });
+      const seen: string[] = [];
+      const { result } = renderHook(() => {
+        const search = useGlobalSearch(deps);
+        seen.push(search.status);
+        return search;
+      });
+      await act(async () => {
+        await result.current.executeSearch('whale');
+      });
+      const before = result.current.results;
+      seen.length = 0;
+
+      spies.embeddingsGet.mockRejectedValue(new Error('storage'));
+      await act(async () => {
+        seedBooks('bk-1', 'bk-2');
+      });
+      await waitFor(() => expect(spies.embeddingsGet).toHaveBeenCalledWith('bk-2'));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(new Set(seen)).toEqual(new Set(['success']));
+      expect(result.current.results).toBe(before);
     });
   });
 

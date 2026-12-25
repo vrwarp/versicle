@@ -42,4 +42,13 @@ describe('StorageUsageSummary', () => {
     const { container } = render(<StorageUsageSummary />);
     await waitFor(() => expect(container).toBeEmptyDOMElement());
   });
+
+  describe('regression: a small library does not read as 0%', () => {
+    it('says "less than 1%"', async () => {
+      stubEstimate({ usage: 5 * 1024 * 1024, quota: 100 * 1024 * 1024 * 1024 });
+      render(<StorageUsageSummary />);
+      const summary = await screen.findByTestId('storage-usage-summary');
+      expect(summary.textContent).toContain('less than 1%');
+    });
+  });
 });

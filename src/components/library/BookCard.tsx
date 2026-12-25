@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useId } from 'react';
 import { MoreVertical, Play, Trash2, CloudOff, RotateCcw } from 'lucide-react';
 import type { BookMetadata } from '~types/book';
 import type { LibraryBook } from '@store/libraryViewStore';
@@ -6,8 +6,10 @@ import { BookCover } from './BookCover';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/DropdownMenu';
 import { Button } from '../ui/Button';
 import { ResumeBadge } from './ResumeBadge';
+import { BookMenuTitle } from './BookActionMenu';
 import { RemoteSessionsSubMenu } from './RemoteSessionsSubMenu';
 import { formatReadingTime } from './readingTime';
+import { formatPercent } from '@kernel/locale/format';
 
 /**
  * Props for the BookCard component.
@@ -46,20 +48,15 @@ export const BookCard: React.FC<BookCardProps> = React.memo(({
   // instead of subscribing individually to useBookProgress.
   // This prevents ~1000 selectors running on every store update.
   const progressPercent = book.progress || 0;
+  const statusId = useId();
+
+  const isFileMissing = book.isOffloaded || isGhostBook;
 
   const handleCardClick = () => {
-    if (book.isOffloaded || isGhostBook) {
+    if (isFileMissing) {
       onRestore(book);
     } else {
       onOpen(book);
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      if (e.target !== e.currentTarget) return;
-      e.preventDefault();
-      handleCardClick();
     }
   };
 
@@ -73,12 +70,8 @@ export const BookCard: React.FC<BookCardProps> = React.memo(({
 
   return (
     <div
-      onClick={handleCardClick}
-      onKeyDown={handleKeyDown}
-      role="button"
-      tabIndex={0}
       data-testid={`book-card-${book.id}`}
-      className="group flex flex-col bg-card text-card-foreground rounded-lg shadow-sm hover:shadow-md transition-shadow overflow-hidden border border-border h-full cursor-pointer relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring w-full max-w-[240px]"
+      className="group flex flex-col bg-card text-card-foreground rounded-lg shadow-sm hover:shadow-md transition-shadow overflow-hidden border border-border h-full relative isolate has-[h3_button:focus-visible]:ring-2 has-[h3_button:focus-visible]:ring-ring w-full max-w-[240px]"
     >
       <div className="relative">
         <BookCover
@@ -90,89 +83,105 @@ export const BookCard: React.FC<BookCardProps> = React.memo(({
           showActions={false}
         />
 
-        {/* Dropdown Menu Trigger - Always visible on touch, visible on hover/focus on desktop */}
-        <div className="absolute top-2 right-2 z-20 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity focus-within:opacity-100">
+        {/* Resume Badge - shows when remote device has further progress */}
+        {/* Separated to prevent re-renders of the main card on device updates */}
+        {onResume && (
+          <ResumeBadge
+            bookId={book.id}
+            allProgress={book.allProgress}
+            onResumeClick={handleResumeClick}
+          />
+        )}
+
+        {/* Always visible on touch screens of any size; with a mouse it appears on hover, focus, or while the menu is open */}
+        <div className="absolute top-2 right-2 z-20 transition-opacity md:pointer-fine:opacity-0 md:pointer-fine:group-hover:opacity-100 md:pointer-fine:focus-within:opacity-100 md:pointer-fine:has-data-[state=open]:opacity-100">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
                 variant="secondary"
                 size="icon"
-                className="h-8 w-8 rounded-full shadow-md bg-background/80 backdrop-blur-sm"
-                onClick={(e) => e.stopPropagation()}
+                className="h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 rounded-full shadow-md bg-background/80 backdrop-blur-sm"
                 data-testid="book-context-menu-trigger"
-                aria-label="Book options"
+                aria-label={`Options for ${book.title}`}
               >
-                <MoreVertical className="h-4 w-4" />
-                <span className="sr-only">Book options</span>
+                <MoreVertical className="h-4 w-4" aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56" onClick={(e) => e.stopPropagation()}>
-              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onOpen(book); }}>
-                <Play className="mr-2 h-4 w-4" />
-                <span>Open</span>
-              </DropdownMenuItem>
+            <DropdownMenuContent align="end" className="w-56">
+              <BookMenuTitle title={book.title} lang={book.language} />
+              {!isFileMissing && (
+                <DropdownMenuItem onClick={() => onOpen(book)}>
+                  <Play className="mr-2 h-4 w-4" />
+                  <span>Open</span>
+                </DropdownMenuItem>
+              )}
 
               {/* Submenu separated to prevent re-renders of the main card on device updates */}
               {onResume && (
                 <RemoteSessionsSubMenu
                   bookId={book.id}
-
-
-          allProgress={book.allProgress}
+                  allProgress={book.allProgress}
                   onResumeClick={handleResumeClick}
                 />
               )}
 
               <DropdownMenuSeparator />
 
-              {book.isOffloaded ? (
-                <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onRestore(book); }} data-testid="menu-restore">
+              {isFileMissing ? (
+                <DropdownMenuItem onClick={() => onRestore(book)} data-testid="menu-restore">
                   <RotateCcw className="mr-2 h-4 w-4" />
-                  <span>Restore Download</span>
+                  <span>Restore download</span>
                 </DropdownMenuItem>
               ) : (
-                <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onOffload(book); }} data-testid="menu-offload">
+                <DropdownMenuItem onClick={() => onOffload(book)} data-testid="menu-offload">
                   <CloudOff className="mr-2 h-4 w-4" />
-                  <span>Remove Download</span>
+                  <span>Remove download</span>
                 </DropdownMenuItem>
               )}
 
+              <DropdownMenuSeparator />
               <DropdownMenuItem
-                onClick={(e) => { e.stopPropagation(); onDelete(book); }}
+                onClick={() => onDelete(book)}
                 className="text-destructive focus:text-destructive"
                 data-testid="menu-delete"
               >
                 <Trash2 className="mr-2 h-4 w-4" />
-                <span>Delete from Library</span>
+                <span>Delete from library</span>
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
       </div>
 
-      {/* Resume Badge - shows when remote device has further progress */}
-      {/* Separated to prevent re-renders of the main card on device updates */}
-      {onResume && (
-        <ResumeBadge
-          bookId={book.id}
-          allProgress={book.allProgress}
-          onResumeClick={handleResumeClick}
-        />
-      )}
-
       <div className="p-3 flex flex-col flex-1">
         {/* lang: book-sourced text carries the CONTENT language (i18n ADR §3
             — Han-unification glyph selection + screen-reader voice choice) */}
-        <h3 data-testid="book-title" lang={book.language} className="font-semibold text-foreground line-clamp-2 mb-1" title={book.title}>
-          {book.title}
+        <h3 data-testid="book-title" lang={book.language} className="font-semibold text-foreground mb-1" title={book.title}>
+          {/* The button's ::after covers the whole card, so a click anywhere opens
+              the book while the menu and resume buttons stay separate controls. */}
+          <button
+            type="button"
+            onClick={handleCardClick}
+            aria-describedby={isFileMissing ? statusId : undefined}
+            className="block w-full text-left cursor-pointer focus-visible:outline-none after:absolute after:inset-0 after:z-10"
+          >
+            <span className="line-clamp-2 break-words">{book.title}</span>
+          </button>
         </h3>
         <p lang={book.author ? book.language : undefined} className="text-sm text-muted-foreground line-clamp-1" title={book.author}>
           {book.author || 'Unknown Author'}
         </p>
 
-        {durationString && (
-          <p className="text-xs text-muted-foreground mt-1">
-            {durationString}
+        {isFileMissing && (
+          <p id={statusId} className="text-xs font-medium text-muted-foreground mt-1">
+            Not on this device
+          </p>
+        )}
+
+        {(durationString || progressPercent > 0) && (
+          <p className="flex justify-between gap-2 text-xs text-muted-foreground mt-1">
+            <span>{durationString && `${durationString} read`}</span>
+            {progressPercent > 0 && <span aria-hidden="true">{formatPercent(Math.min(1, progressPercent))}</span>}
           </p>
         )}
 

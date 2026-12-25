@@ -65,7 +65,8 @@ export type Unregister = () => void;
  * Focused interactive controls own Space themselves; hijacking it (and
  * calling preventDefault) would swallow e.g. a header button's activation.
  */
-const INTERACTIVE_TARGET_SELECTOR = 'button, a[href], select, summary, [role="button"]';
+const INTERACTIVE_TARGET_SELECTOR =
+  'button, a[href], select, summary, [role="button"], [role^="menuitem"], [role="option"]';
 
 /** Focused widgets whose own keyboard model uses the arrow keys. */
 const ARROW_TARGET_SELECTOR =

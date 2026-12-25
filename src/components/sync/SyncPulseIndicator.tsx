@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { cn } from '@lib/utils';
 import { useSyncStore } from '@store/useSyncStore';
 import type { FirestoreSyncStatus } from '~types/sync';
-import { formatTime } from '@kernel/locale/format';
+import { formatDateTime } from '@kernel/locale/format';
 
 /**
  * Sync Pulse Indicator
@@ -61,8 +61,8 @@ export const SyncPulseIndicator: React.FC<SyncPulseIndicatorProps> = ({
     const titleText = useMemo(() => {
         if (isError) return `Sync Error`; // Detailed error not in store currently
         if (status === 'connected') {
-            const timeStr = syncedMinute !== null ? formatTime(syncedMinute * 60_000) : 'Just now';
-            return `Synced (Last: ${timeStr})`;
+            if (syncedMinute === null) return 'Synced';
+            return `Synced (Last: ${formatDateTime(syncedMinute * 60_000)})`;
         }
         if (status === 'connecting') return 'Syncing...';
         return 'Not Synced';
@@ -76,7 +76,9 @@ export const SyncPulseIndicator: React.FC<SyncPulseIndicatorProps> = ({
             role="status"
         >
             <SyncIcon status={status} />
-            <span className="sr-only">{titleText}</span>
+            {/* The time changes with every save; leaving it out of the live
+                region keeps screen readers from announcing each one. */}
+            <span className="sr-only">{status === 'connected' ? 'Synced' : titleText}</span>
             {isError && (
                 <span className="text-xs text-destructive hidden sm:inline-block" aria-hidden="true">Sync Error</span>
             )}

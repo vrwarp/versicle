@@ -8,6 +8,7 @@ import React from 'react';
 import { X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useReaderUIStore } from '@store/useReaderUIStore';
+import { useToastStore } from '@store/useToastStore';
 import { useAnnotationStore } from '@store/useAnnotationStore';
 import { readerCommandsRegistry } from '@domains/reader/ui/ReaderCommands';
 import { withBookText } from '../bookTextOf';
@@ -21,6 +22,8 @@ export const AudioTriagePill: React.FC = () => {
     addAnnotation: state.add,
     removeAnnotation: state.remove
   })));
+
+  const showToast = useToastStore(state => state.showToast);
 
   // The machine guarantees audio-triage mode carries its annotation; this
   // guard only covers morph frames where the mode has already moved on.
@@ -41,6 +44,7 @@ export const AudioTriagePill: React.FC = () => {
         text,
         type: 'highlight' // Elevate status
       });
+      showToast('reader.bookmark.saved', 'success');
     };
     if (refined) withBookText(refined.cfiRange, refined.text, (text) => replace(refined.cfiRange, text));
     else replace(target.cfiRange, target.text);
@@ -50,6 +54,10 @@ export const AudioTriagePill: React.FC = () => {
 
   const onDiscardTriage = () => {
     removeAnnotation(target.id);
+    showToast('reader.bookmark.discarded', 'success', 5000, {
+      label: 'common.undo',
+      onAction: () => { addAnnotation(target); },
+    });
     dispatchCompass({ type: 'ACTION_COMMITTED' });
   };
 
@@ -57,19 +65,19 @@ export const AudioTriagePill: React.FC = () => {
     <PillShell
       emphasis="strong"
       data-testid="compass-pill-triage"
-      className="z-50 flex items-center justify-between w-full max-w-sm h-14 px-4 border-orange-500/50 animate-in fade-in slide-in-from-bottom-2"
+      className="z-50 flex items-center justify-between w-full max-w-sm h-14 pl-4 pr-2 sm:pr-4 border-orange-500/50 animate-in fade-in slide-in-from-bottom-2"
     >
-      <span className="text-sm font-bold text-orange-500">Review Bookmark</span>
-      <div className="flex items-center gap-2">
+      <span className="min-w-0 text-sm leading-tight font-bold text-foreground">Review Bookmark</span>
+      <div className="flex items-center shrink-0 sm:gap-2">
         <div className="flex gap-1">
-          <Button variant="ghost" size="sm" onClick={onDiscardTriage}>Discard</Button>
-          <Button variant="default" size="sm" onClick={onConfirmTriage}>Confirm</Button>
+          <Button variant="ghost" size="sm" className="h-11 sm:h-9" onClick={onDiscardTriage}>Discard</Button>
+          <Button variant="default" size="sm" className="h-11 sm:h-9" onClick={onConfirmTriage}>Confirm</Button>
         </div>
-        <div className="w-px h-6 bg-border mx-1" />
+        <div className="hidden sm:block w-px h-6 bg-border mx-1" />
         <Button
           variant="ghost"
           size="icon"
-          className="rounded-full w-8 h-8 text-muted-foreground mr-[-4px]"
+          className="rounded-full w-11 h-11 sm:w-8 sm:h-8 text-muted-foreground sm:-mr-1"
           onClick={() => dispatchCompass({ type: 'DISMISSED' })}
           aria-label="Dismiss review"
         >

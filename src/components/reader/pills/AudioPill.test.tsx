@@ -32,7 +32,7 @@ vi.mock('@app/tts/useAudioCommands', () => ({
 // Mock useReaderUIStore with selector support
 const { mockSetFollowingAudio, readerUIState } = vi.hoisted(() => ({
     mockSetFollowingAudio: vi.fn(),
-    readerUIState: { followingAudio: true, currentBookId: null as string | null },
+    readerUIState: { followingAudio: true, currentBookId: 'book-1' as string | null },
 }));
 vi.mock('@store/useReaderUIStore', () => ({
     useReaderUIStore: (selector: any) => {
@@ -92,6 +92,7 @@ describe('AudioPill', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         readerUIState.followingAudio = true;
+        readerUIState.currentBookId = 'book-1';
         vi.mocked(useTTSPlaybackStore).mockImplementation(((selector: any) =>
             selector ? selector(playbackState()) : playbackState()) as any);
     });
@@ -285,7 +286,37 @@ describe('AudioPill', () => {
         render(<AudioPill title="红楼梦" subtitle="贾宝玉初试云雨情" />);
         expect(await screen.findByText('賈寶玉初試雲雨情')).toBeInTheDocument();
         expect(screen.getByText('賈寶玉初試雲雨情')).toHaveAttribute('lang', 'zh-Hant');
-        readerUIState.currentBookId = null;
+        readerUIState.currentBookId = 'book-1';
         usePreferencesStore.setState({ forceTraditionalChinese: false });
+    });
+
+    describe('regression: the pill only offers what it can do', () => {
+        const mockPlayback = (overrides: Record<string, unknown>) =>
+            vi.mocked(useTTSPlaybackStore).mockImplementation(((selector: any) =>
+                selector(playbackState(overrides))) as any);
+
+        it('disables chapter skipping when audio plays with no book open', () => {
+            readerUIState.currentBookId = null;
+            mockPlayback({ isPlaying: true, status: 'playing' });
+            render(<AudioPill />);
+            expect(screen.getByRole('button', { name: 'Previous chapter' })).toBeDisabled();
+            expect(screen.getByRole('button', { name: 'Next chapter' })).toBeDisabled();
+        });
+
+        it('shows book progress instead of "0:00 remaining" before sentences load', () => {
+            mockPlayback({ queue: [] });
+            render(<AudioPill subtitle="Chapter 1" progress={42} />);
+            expect(screen.getByText('42% read')).toBeInTheDocument();
+            expect(screen.queryByText(/remaining/)).not.toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'Play Chapter 1, 42% read' })).toBeInTheDocument();
+        });
+
+        it('moves keyboard focus to the play toggle when the re-center chip goes away', () => {
+            readerUIState.followingAudio = false;
+            mockPlayback({ isPlaying: true, status: 'playing' });
+            render(<AudioPill />);
+            fireEvent.click(screen.getByTestId('audio-recenter-button'), { detail: 0 });
+            expect(screen.getByTestId('compass-active-toggle')).toHaveFocus();
+        });
     });
 });

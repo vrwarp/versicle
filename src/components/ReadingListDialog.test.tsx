@@ -1,8 +1,10 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, within } from '@testing-library/react';
 import { ReadingListDialog } from './ReadingListDialog';
 import { parseReadingListCSV } from '@lib/csv';
+import { useToastStore } from '@store/useToastStore';
+import { useBackNavigationStore } from '@store/useBackNavigationStore';
 
 // Mock Radix UI Modal
 vi.mock('./ui/Modal', () => {
@@ -16,7 +18,10 @@ vi.mock('./ui/Modal', () => {
 });
 
 const mockExportFile = vi.hoisted(() => vi.fn());
-vi.mock('@lib/export', () => ({ exportFile: mockExportFile }));
+vi.mock('@lib/export', async (importOriginal) => ({
+    ...await importOriginal<typeof import('@lib/export')>(),
+    exportFile: mockExportFile,
+}));
 
 // Mock dependencies
 vi.mock('./EditReadingListEntryDialog', () => ({
@@ -307,7 +312,69 @@ describe('ReadingListDialog', () => {
         const confirmButton = within(confirmationDialog as HTMLElement).getByRole('button', { name: 'Delete' });
         fireEvent.click(confirmButton);
 
-        expect(mockRemoveEntry).toHaveBeenCalledWith('book1.epub');
+        expect(mockRemoveEntries).toHaveBeenCalledWith(new Set(['book1.epub']));
+    });
+
+    describe('regression: deleting and exporting show their result', () => {
+        beforeEach(() => useToastStore.getState().hideToast());
+
+        it('names the deleted book', () => {
+            render(<ReadingListDialog open={true} onOpenChange={vi.fn()} />);
+            fireEvent.click(screen.getByRole('button', { name: 'Delete Book A' }));
+            fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+            expect(useToastStore.getState().toasts.map(t => t.message)).toEqual(['Deleted “Book A” from your reading list.']);
+        });
+
+        it('names the book when a batch holds only one', () => {
+            render(<ReadingListDialog open={true} onOpenChange={vi.fn()} />);
+            fireEvent.click(screen.getByRole('checkbox', { name: 'Select Book B' }));
+            fireEvent.click(screen.getByRole('button', { name: 'Delete (1)' }));
+
+            expect(screen.getByText(/Are you sure you want to delete "Book B"/)).toBeInTheDocument();
+        });
+
+        it('reports a failed export and allows another try', async () => {
+            mockExportFile.mockRejectedValueOnce(new Error('no space'));
+            render(<ReadingListDialog open={true} onOpenChange={vi.fn()} />);
+            fireEvent.click(screen.getByRole('checkbox', { name: 'Select Book B' }));
+            fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+
+            expect(screen.getByRole('button', { name: 'Exporting...' })).toBeDisabled();
+            expect(await screen.findByRole('button', { name: 'Export CSV' })).toBeEnabled();
+            expect(useToastStore.getState().toasts.map(t => t.message)).toEqual(['Failed to export reading list.']);
+        });
+
+        it('stays silent when the share sheet is dismissed', async () => {
+            useToastStore.setState({ toasts: [] });
+            mockExportFile.mockRejectedValueOnce(Object.assign(new Error('Share canceled'), { name: 'AbortError' }));
+            render(<ReadingListDialog open={true} onOpenChange={vi.fn()} />);
+            fireEvent.click(screen.getByRole('checkbox', { name: 'Select Book B' }));
+            fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+
+            expect(await screen.findByRole('button', { name: 'Export CSV' })).toBeEnabled();
+            expect(useToastStore.getState().toasts).toEqual([]);
+        });
+    });
+
+    describe('regression: hardware back closes only the dialog on top', () => {
+        it('dismisses the delete question and leaves the list open', () => {
+            const onOpenChange = vi.fn();
+            render(<ReadingListDialog open={true} onOpenChange={onOpenChange} />);
+            expect(useBackNavigationStore.getState().handlers).toHaveLength(0);
+            fireEvent.click(screen.getByRole('button', { name: 'Delete Book A' }));
+
+            act(() => { void useBackNavigationStore.getState().handlers[0].handler(); });
+
+            expect(screen.queryByText('Delete Entry')).not.toBeInTheDocument();
+            expect(onOpenChange).not.toHaveBeenCalled();
+            expect(useBackNavigationStore.getState().handlers).toHaveLength(0);
+        });
+    });
+
+    it('describes ratings in words', () => {
+        render(<ReadingListDialog open={true} onOpenChange={vi.fn()} />);
+        expect(screen.getByRole('img', { name: '5 out of 5 stars' })).toBeInTheDocument();
     });
 });
 

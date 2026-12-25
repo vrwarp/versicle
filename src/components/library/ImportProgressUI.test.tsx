@@ -51,6 +51,15 @@ describe('ImportProgressUI', () => {
     expect(container.querySelectorAll('.animate-spin')).toHaveLength(0);
   });
 
+  describe('regression: single EPUB import shows only its own progress', () => {
+    it('shows the first step at zero percent and no ZIP bar', () => {
+      mockState({ isImporting: true, importStatus: 'Checking for existing library entries...' });
+      render(<ImportProgressUI />);
+      expect(screen.getByText('Checking for existing library entries...')).toBeInTheDocument();
+      expect(screen.getAllByRole('progressbar')).toHaveLength(1);
+    });
+  });
+
   describe('regression: batch import per-file outcome summary (D1)', () => {
     const summary = {
       imported: 2,
@@ -64,11 +73,17 @@ describe('ImportProgressUI', () => {
 
       expect(screen.getByTestId('batch-import-summary')).toBeInTheDocument();
       expect(
-        screen.getByText('Import complete: 2 imported, 1 duplicates skipped, 1 failed')
+        screen.getByText('Import complete: 2 imported, 1 duplicate skipped, 1 failed')
       ).toBeInTheDocument();
       expect(screen.getByText('dup.epub')).toBeInTheDocument();
       expect(screen.getByText('bad.epub')).toBeInTheDocument();
       expect(screen.getByText(/Corrupt EPUB structure/)).toBeInTheDocument();
+    });
+
+    it('says so when nothing was imported', () => {
+      mockState({ batchImportSummary: { ...summary, imported: 0 } });
+      render(<ImportProgressUI />);
+      expect(screen.getByText('No books imported, 1 duplicate skipped, 1 failed')).toBeInTheDocument();
     });
 
     it('dismisses the summary via the store action', () => {

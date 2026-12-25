@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { TTSSettingsTab, type TTSSettingsTabProps } from './TTSSettingsTab';
 
@@ -255,6 +255,60 @@ describe('TTSSettingsTab', () => {
         expect(screen.getByTestId('select-item-google')).toHaveTextContent('Google Cloud TTS');
         expect(screen.getByTestId('select-item-openai')).toHaveTextContent('OpenAI');
         expect(screen.getByTestId('select-item-lemonfox')).toHaveTextContent('LemonFox.ai');
+    });
+
+    describe('regression: API key entry', () => {
+        it('keeps a typed key when settings close before the field blurs', () => {
+            const onApiKeyChange = vi.fn();
+            const { unmount } = render(<TTSSettingsTab {...defaultProps} providerId="openai" onApiKeyChange={onApiKeyChange} />);
+            fireEvent.change(screen.getByLabelText('OpenAI API Key'), { target: { value: 'typed' } });
+            unmount();
+            expect(onApiKeyChange).toHaveBeenCalledTimes(1);
+            expect(onApiKeyChange).toHaveBeenCalledWith('openai', 'typed');
+        });
+
+        it('trims a pasted key and tests it on Enter, once at a time', async () => {
+            let finish = () => {};
+            const onTestApiKey = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+            render(<TTSSettingsTab {...defaultProps} providerId="google" onTestApiKey={onTestApiKey} />);
+            const input = screen.getByLabelText('Google API Key');
+            fireEvent.change(input, { target: { value: ' pasted ' } });
+            fireEvent.keyDown(input, { key: 'Enter' });
+
+            expect(screen.getByTestId('tts-google-test-key')).toHaveTextContent('Testing…');
+            fireEvent.click(screen.getByTestId('tts-google-test-key'));
+            expect(onTestApiKey).toHaveBeenCalledTimes(1);
+            expect(onTestApiKey).toHaveBeenCalledWith('google', 'pasted');
+
+            await act(async () => finish());
+            expect(screen.getByTestId('tts-google-test-key')).toHaveTextContent('Test Key');
+        });
+    });
+
+    describe('regression: voice data states', () => {
+        const voice = { id: 'voice1', name: 'Voice 1', lang: 'en-US', provider: 'piper' as const };
+
+        it('says a download failed, only for the voice that failed', () => {
+            const props = { ...defaultProps, providerId: 'piper' as const, voices: [voice], voice, downloadStatus: 'Failed' };
+            const { rerender } = render(<TTSSettingsTab {...props} downloadingVoiceId="voice1" />);
+            expect(screen.getByRole('alert')).toHaveTextContent('The download did not finish');
+            rerender(<TTSSettingsTab {...props} downloadingVoiceId="other" />);
+            expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        });
+
+        it('offers a retry when the voice list cannot load, without blaming a missing Mandarin voice', () => {
+            const onReloadVoices = vi.fn();
+            render(<TTSSettingsTab {...defaultProps} activeLanguage="zh" providerId="piper" voiceListState="failed" onReloadVoices={onReloadVoices} />);
+            fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+            expect(onReloadVoices).toHaveBeenCalled();
+            expect(screen.queryByTestId('mandarin-voice-warning')).not.toBeInTheDocument();
+        });
+
+        it('reports which voice it is showing', () => {
+            const onViewedVoiceChange = vi.fn();
+            render(<TTSSettingsTab {...defaultProps} providerId="piper" voices={[voice]} onViewedVoiceChange={onViewedVoiceChange} />);
+            expect(onViewedVoiceChange).toHaveBeenLastCalledWith('voice1');
+        });
     });
 });
 

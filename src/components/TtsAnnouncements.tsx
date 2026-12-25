@@ -22,35 +22,32 @@ const SECTION_ANNOUNCE_DEBOUNCE_MS = 1000;
  */
 export const TtsAnnouncements: React.FC = () => {
   useEffect(() => {
-    let lastStatus = useTTSPlaybackStore.getState().status;
+    // What the listener was last told. The engine passes through 'loading'
+    // before every sentence, so raw status changes would repeat "Playing" on
+    // each one; 'loading' is therefore not a state of its own here.
+    type Spoken = 'playing' | 'paused' | 'stopped' | 'completed';
+    const initial = useTTSPlaybackStore.getState().status;
+    let spoken: Spoken = initial === 'loading' ? 'stopped' : initial;
     let lastSection = useReaderUIStore.getState().currentSectionTitle;
     let sectionTimer: ReturnType<typeof setTimeout> | null = null;
-    // Whether a session has been announced, so its end is too. The status just
-    // before 'stopped' can be 'loading' or 'completed', which cannot tell.
-    let sessionHeard = lastStatus === 'playing' || lastStatus === 'paused';
 
     const sectionLabel = () =>
       useReaderUIStore.getState().currentSectionTitle || 'current section';
 
-    const unsubscribeStatus = useTTSPlaybackStore.subscribe((state) => {
-      if (state.status === lastStatus) return;
-      lastStatus = state.status;
+    const unsubscribeStatus = useTTSPlaybackStore.subscribe(({ status }) => {
+      if (status === 'loading' || status === spoken) return;
+      const previous = spoken;
+      spoken = status;
+      // Any pending section announcement is now out of date or a repeat.
+      if (sectionTimer) clearTimeout(sectionTimer);
 
-      // A pending section announcement says "Playing", which would be false
-      // (and would talk over "Paused"/"Stopped") once playback has halted.
-      if (sectionTimer && state.status !== 'playing' && state.status !== 'loading') {
-        clearTimeout(sectionTimer);
-        sectionTimer = null;
-      }
-
-      if (state.status === 'playing') {
-        sessionHeard = true;
+      if (status === 'playing') {
         announce({ key: 'announce.tts.playing', params: { section: sectionLabel() } });
-      } else if (state.status === 'paused') {
-        sessionHeard = true;
+      } else if (status === 'paused') {
         announce('announce.tts.paused');
-      } else if (state.status === 'stopped' && sessionHeard) {
-        sessionHeard = false;
+      } else if (status === 'completed') {
+        announce('announce.tts.completed');
+      } else if (previous !== 'completed') {
         announce('announce.tts.stopped');
       }
     });
@@ -62,7 +59,7 @@ export const TtsAnnouncements: React.FC = () => {
       const title = state.currentSectionTitle;
       if (title === lastSection) return;
       lastSection = title;
-      if (useTTSPlaybackStore.getState().status !== 'playing' || !title) return;
+      if (spoken !== 'playing' || !title) return;
       if (sectionTimer) clearTimeout(sectionTimer);
       sectionTimer = setTimeout(() => {
         announce({ key: 'announce.tts.playing', params: { section: title } });

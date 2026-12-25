@@ -191,6 +191,31 @@ describe('SettingsShell', () => {
   });
 });
 
+describe('regression: opening settings starts on the current section', () => {
+  it('focuses the active tab, not the close button', async () => {
+    renderShellAt('/settings/diagnostics');
+    const tab = await screen.findByRole('tab', { name: 'Diagnostics' });
+    await waitFor(() => expect(tab).toHaveFocus());
+  });
+});
+
+describe('regression: Escape in a field being edited closed the whole of Settings', () => {
+  it('stays open for that field and still closes on Escape anywhere else', async () => {
+    renderShellAt('/settings/general');
+    const dialog = await screen.findByRole('dialog');
+    const field = document.createElement('input');
+    field.setAttribute('data-escape-cancels-edit', '');
+    dialog.append(field);
+
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    field.remove();
+
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+});
+
 describe('TTSPanel (absorbed: GlobalSettingsDialog Piper wiring)', () => {
   const piperSeeds = () => [
     storeSeed(useTTSSettingsStore, { providerId: 'piper' as const }),

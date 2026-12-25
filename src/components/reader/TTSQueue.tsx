@@ -82,6 +82,11 @@ export const TTSQueue: React.FC = () => {
     const containerRef = useRef<HTMLDivElement>(null);
     const prevIndexRef = useRef<number | null>(null);
 
+    // Identifies the chapter behind the queue. Marking sentences as skipped
+    // replaces the queue array without changing what is being read, so the array
+    // itself would count as a new chapter and pull a scrolled-away reader back.
+    const queueKey = useMemo(() => (queue.length > 0 ? `${queue[0].cfi}|${queue[0].text}` : ''), [queue]);
+
     const chunks = useMemo(() => {
         const result: (readonly TTSQueueItemType[])[] = [];
         for (let start = 0; start < queue.length; start += CHUNK_SIZE) {
@@ -93,7 +98,7 @@ export const TTSQueue: React.FC = () => {
     // Reset previous index when queue changes (e.g. new chapter)
     useEffect(() => {
         prevIndexRef.current = null;
-    }, [queue]);
+    }, [queueKey]);
 
     useEffect(() => {
         const container = containerRef.current;
@@ -148,7 +153,9 @@ export const TTSQueue: React.FC = () => {
 
         if (shouldScroll) {
             currentEl.scrollIntoView({
-                behavior: reducedMotion ? 'auto' : 'smooth',
+                // Opening the list or changing chapter lands on the sentence at
+                // once; only following along sentence by sentence glides.
+                behavior: reducedMotion || lastIndex === null ? 'auto' : 'smooth',
                 block: 'center',
             });
         }
@@ -156,10 +163,15 @@ export const TTSQueue: React.FC = () => {
         prevIndexRef.current = currentIndex;
 
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [currentIndex]); // Scroll when index changes (reducedMotion read live)
+    }, [currentIndex, queueKey]); // Scroll when the sentence or chapter changes (reducedMotion read live)
 
     if (queue.length === 0) {
-        return <div data-testid="tts-queue" className="p-4 text-center text-muted-foreground text-sm">No text available.</div>;
+        return (
+            <div data-testid="tts-queue" className="p-6 text-center text-muted-foreground text-sm space-y-1">
+                <p className="font-medium text-foreground">No text available.</p>
+                <p>This page may be a cover or a picture. Turn to a page with text to listen.</p>
+            </div>
+        );
     }
 
     return (

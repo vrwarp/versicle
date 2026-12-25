@@ -21,8 +21,7 @@ describe('ImportSourceDialog', () => {
 
     it('counts the Drive files that are not in the library', () => {
         render(dialog(true));
-        expect(screen.getByLabelText('1 new on Drive')).toBeInTheDocument();
-        expect(screen.getByText('1 new')).toBeInTheDocument();
+        expect(screen.getByText('1 new on Drive')).toBeInTheDocument();
     });
 
     describe('regression: a closed dialog does not scan the library', () => {
@@ -40,7 +39,7 @@ describe('ImportSourceDialog', () => {
 
             rerender(dialog(true));
             expect(readFilename).toHaveBeenCalled();
-            expect(screen.queryByLabelText(/new on Drive/)).not.toBeInTheDocument();
+            expect(screen.queryByText(/new on Drive/)).not.toBeInTheDocument();
         });
     });
 });

@@ -44,8 +44,14 @@ function fitFileName(name: string): string {
   return stem + extension;
 }
 
+/** True when the reader closed the share sheet without choosing where to send the file. */
+export function isExportCancelled(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError';
+}
+
 /**
  * Unified export function that handles both Web (download) and Native (share) workflows.
+ * Rejects when nothing left the app; see {@link isExportCancelled} for a deliberate cancel.
  */
 export async function exportFile({ filename, data, mimeType = 'text/plain' }: ExportOptions): Promise<void> {
   const blob = data instanceof Blob ? data : new Blob([data], { type: mimeType });
@@ -81,6 +87,9 @@ export async function exportFile({ filename, data, mimeType = 'text/plain' }: Ex
       });
 
     } catch (e) {
+      if (e instanceof Error && /cancell?ed|abort/i.test(e.message)) {
+        throw Object.assign(new Error('Export cancelled'), { name: 'AbortError' });
+      }
       console.error('Native export failed', e);
       throw new Error('Failed to export file on device');
     }

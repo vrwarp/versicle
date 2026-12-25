@@ -13,7 +13,7 @@ import { BookListItem } from './BookListItem';
 import { EmptyLibrary } from './EmptyLibrary';
 import { ImportProgressUI } from './ImportProgressUI';
 import { SyncPulseIndicator } from '../sync/SyncPulseIndicator';
-import { Upload, Settings, LayoutGrid, List as ListIcon, FilePlus, Loader2 } from 'lucide-react';
+import { Upload, Settings, LayoutGrid, List as ListIcon, FilePlus, Loader2, X } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { ImportSourceDialog } from './ImportSourceDialog';
 import { ContentMissingDialog } from './ContentMissingDialog';
@@ -36,7 +36,13 @@ import { presentError } from '@app/errors/presentError';
 import { LibrarySearchBar, type LibrarySearchBarRef } from './LibrarySearchBar';
 import { collationRanks } from './libraryOrder';
 import { foldForSearch } from './librarySearch';
-import { LIBRARY_PAGE_SIZE, recallLibraryPager, rememberLibraryPager } from './libraryPaging';
+import {
+  LIBRARY_PAGE_SIZE,
+  recallLibraryPager,
+  recallLibraryQuery,
+  rememberLibraryPager,
+  rememberLibraryQuery,
+} from './libraryPaging';
 
 const logger = createLogger('LibraryView');
 
@@ -46,6 +52,14 @@ const CONTEXT_ROUTES: Record<string, string> = {
   notes: '/notes',
   search: '/search',
   drive: '/drive',
+};
+
+/** Names the page for heading navigation; the visible title is a select. */
+const CONTEXT_HEADINGS: Record<string, string> = {
+  library: 'Library',
+  notes: 'Notes',
+  search: 'Search',
+  drive: 'Google Drive',
 };
 
 let libraryMountedMeasured = false;
@@ -103,11 +117,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
   const {
     isLoading,
     error,
-    isImporting
+    isImporting,
+    setError
   } = useLibraryStore(useShallow(state => ({
     isLoading: state.isLoading,
     error: state.error,
-    isImporting: state.isImporting
+    isImporting: state.isImporting,
+    setError: state.setError
   })));
   const controller = useImportController();
 
@@ -128,7 +144,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
   const searchBarRef = useRef<LibrarySearchBarRef>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragActive, setDragActive] = useState(false);
-  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState(recallLibraryQuery);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -184,7 +200,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
       navigate('/drive');
     } catch (error) {
       logger.error("Failed to access Drive", error);
-      showToast("Please connect Google Drive in Settings first.", 'error');
+      showToast("Couldn't open Google Drive. Check the connection in Settings.", 'error', undefined, {
+        label: 'Open settings',
+        onAction: () => navigate('/settings/sync'),
+      });
     }
   };
 
@@ -261,12 +280,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
         `Restored "${restoredTitle}"`,
         'success',
         5000,
-        { label: 'common.open', onAction: () => navigate(`/read/${restoredId}`) },
+        { label: 'common.open', onAction: () => navigate(`/read/${restoredId}`), opensBookId: restoredId },
       );
       setRestoreMismatchFile(null);
       setIsContentMissingOpen(false);
       setBookToRestore(null);
     } catch (err) {
+      // The toast or the warning below reports it; the page banner would repeat
+      // it and stay behind after the reader has moved on.
+      setError(null);
       // A content-hash mismatch is recoverable: the user may have deliberately
       // updated the EPUB. Offer a "proceed anyway" warning instead of failing.
       if (!allowContentMismatch && err instanceof AppError && err.code === 'INGEST_FILE_MISMATCH') {
@@ -274,7 +296,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
         return;
       }
       logger.error("Restore failed", err);
-      showToast("Failed to restore book", "error");
+      showToast(`Couldn't restore "${restoredTitle}": ${presentError(err)}`, "error");
     } finally {
       setIsRestoring(false);
     }
@@ -308,27 +330,47 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
     handleBookOpen(book);
   }, [handleBookOpen]);
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      controller.importFile(file).then((result) => {
-        const bookId = 'bookId' in result ? result.bookId : undefined;
-        const storedBook = bookId ? useBookStore.getState()?.books?.[bookId] : undefined;
-        const label = formatToastBookTitle(file.name, storedBook?.customTitle || storedBook?.title);
-        showToast(
-          `Imported "${label}"`,
-          "success",
-          bookId ? 5000 : undefined,
-          bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`) } : undefined,
-        );
-      }).catch((err) => {
-        if (err instanceof DuplicateBookError) {
-          setDuplicateQueue(prev => [...prev, file]);
-        } else {
-          showToast(`Import failed: ${presentError(err)}`, "error");
-        }
-      });
+  /** Imports files from the picker or a drop: one book, several, or ZIP archives. */
+  const importPickedFiles = useCallback((picked: File[]) => {
+    const supported = picked.filter((f) => /\.(epub|zip)$/i.test(f.name));
+    if (supported.length === 0) {
+      if (picked.length > 0) showToast("Only .epub and .zip files are supported", "error");
+      return;
     }
+    const skipped = picked.length - supported.length;
+    if (skipped > 0) {
+      showToast(`Skipped ${skipped} unsupported ${skipped === 1 ? 'file' : 'files'}`, "error");
+    }
+
+    const [file] = supported;
+    if (supported.length > 1 || /\.zip$/i.test(file.name)) {
+      controller.importFiles(supported).catch((err) => {
+        showToast(`Import failed: ${presentError(err)}`, "error");
+      });
+      return;
+    }
+
+    controller.importFile(file).then((result) => {
+      const bookId = 'bookId' in result ? result.bookId : undefined;
+      const storedBook = bookId ? useBookStore.getState()?.books?.[bookId] : undefined;
+      const label = formatToastBookTitle(file.name, storedBook?.customTitle || storedBook?.title);
+      showToast(
+        `Imported "${label}"`,
+        "success",
+        5000,
+        bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`), opensBookId: bookId } : undefined,
+      );
+    }).catch((err) => {
+      if (err instanceof DuplicateBookError) {
+        setDuplicateQueue(prev => [...prev, file]);
+      } else {
+        showToast(`Import failed: ${presentError(err)}`, "error");
+      }
+    });
+  }, [controller, navigate, showToast]);
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    importPickedFiles(Array.from(e.target.files ?? []));
     // Reset input so same file can be selected again if needed
     if (e.target.value) {
       e.target.value = '';
@@ -346,7 +388,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
         `Replaced "${label}"`,
         "success",
         bookId ? 5000 : undefined,
-        bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`) } : undefined,
+        bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`), opensBookId: bookId } : undefined,
       );
     } catch (e) {
       showToast(`Replace failed: ${presentError(e)}`, "error");
@@ -355,17 +397,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
   };
 
 
+  // Dragged text and links are not importable, so only files raise the overlay.
   const handleDragOver = useCallback((e: React.DragEvent) => {
+    if (!e.dataTransfer.types?.includes('Files')) return;
     e.preventDefault();
     e.stopPropagation();
     if (!dragActive) setDragActive(true);
   }, [dragActive]);
-
-  const handleDragEnter = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragActive(true);
-  }, []);
 
   const handleDragLeave = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -377,59 +415,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setDragActive(false);
-
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 1) {
-      // Several files dropped at once: batch-import all of them (the same
-      // path the empty-library uploader takes). Taking only files[0]
-      // silently discarded the rest.
-      const dropped = Array.from(e.dataTransfer.files);
-      const supported = dropped.filter((f) => /\.(epub|zip)$/i.test(f.name));
-      if (supported.length < dropped.length) {
-        showToast(`Skipped ${dropped.length - supported.length} unsupported file(s)`, "error");
-      }
-      if (supported.length > 0) {
-        controller.importFiles(supported).catch((err) => {
-          showToast(`Import failed: ${presentError(err)}`, "error");
-        });
-      }
-      return;
-    }
-
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      const file = e.dataTransfer.files[0];
-      if (file.name.toLowerCase().endsWith('.zip')) {
-        // A lone archive takes the same batch path a multi-file drop does;
-        // it used to be refused here while "a .zip plus anything" was accepted.
-        controller.importFiles([file]).catch((err) => {
-          showToast(`Import failed: ${presentError(err)}`, "error");
-        });
-        return;
-      }
-      if (!file.name.toLowerCase().endsWith('.epub')) {
-        showToast("Only .epub and .zip files are supported", "error");
-        return;
-      }
-
-      controller.importFile(file).then((result) => {
-        const bookId = 'bookId' in result ? result.bookId : undefined;
-        const storedBook = bookId ? useBookStore.getState()?.books?.[bookId] : undefined;
-        const label = formatToastBookTitle(file.name, storedBook?.customTitle || storedBook?.title);
-        showToast(
-          `Imported "${label}"`,
-          "success",
-          5000,
-          bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`) } : undefined,
-        );
-      }).catch((err) => {
-        if (err instanceof DuplicateBookError) {
-          setDuplicateQueue(prev => [...prev, file]);
-        } else {
-          showToast(`Import failed: ${presentError(err)}`, "error");
-        }
-      });
-    }
-  }, [controller, navigate, showToast]);
+    importPickedFiles(Array.from(e.dataTransfer.files ?? []));
+  }, [importPickedFiles]);
 
   const triggerFileUpload = () => {
     fileInputRef.current?.click();
@@ -455,7 +442,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
   const filteredAndSortedBooks = useMemo(() => {
     if (context !== 'library') return books;
     // BOLT OPTIMIZATION: Use debounced search query to prevent filtering/sorting on every keystroke
-    const query = foldForSearch(debouncedSearchQuery);
+    // Split before folding: the fold drops the spaces next to Han characters.
+    const words = debouncedSearchQuery.split(/\s+/).map(foldForSearch).filter(Boolean);
     const isDownloadedFilter = libraryFilterMode === 'downloaded';
 
     // 1 & 2. Mapless single-pass filter to prevent intermediate array allocations and GC thrashing
@@ -464,12 +452,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
       const book = books[i];
 
       let isMatch = true;
-      if (query) {
-        const titleStr = book.title || '';
-        const authorStr = book.author || '';
-        // BOLT OPTIMIZATION: Lazily fold only if an active query exists
-        // This avoids O(N) allocations when books change rapidly due to lastRead updates.
-        isMatch = foldForSearch(titleStr).includes(query) || foldForSearch(authorStr).includes(query);
+      if (words.length > 0) {
+        // Every word must appear, in the title or the author, so "orwell 1984"
+        // finds the book. Folding runs only while a query is active, which
+        // spares it on the frequent lastRead updates.
+        const haystack = foldForSearch(`${book.title || ''} ${book.author || ''}`);
+        isMatch = words.every((word) => haystack.includes(word));
       }
 
       if (isMatch) {
@@ -494,7 +482,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
       librarySortOrder === 'title' || librarySortOrder === 'author'
         ? collationRanks(books, librarySortOrder)
         : undefined;
+    const titleRanks = librarySortOrder === 'author' ? collationRanks(books, 'title') : undefined;
     const rankOf = (text: string | undefined) => ranks?.get(text || '') ?? 0;
+    const titleRankOf = (text: string | undefined) => titleRanks?.get(text || '') ?? 0;
     return filtered.sort((a, b) => {
       switch (librarySortOrder) {
         case 'recent':
@@ -503,11 +493,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
         case 'last_read': {
           // Sort by lastRead from reading state descending (most recently read first)
           // OPTIMIZATION: Use pre-computed lastRead from useAllBooks
-          return (b.lastRead || 0) - (a.lastRead || 0);
+          // Books never opened follow, newest first.
+          return (b.lastRead || 0) - (a.lastRead || 0) || (b.addedAt || 0) - (a.addedAt || 0);
         }
         case 'author':
-          // Sort by author ascending (A-Z) — numeric collation (I18N-10)
-          return rankOf(a.author) - rankOf(b.author);
+          // Sort by author ascending (A-Z) — numeric collation (I18N-10).
+          // Books without an author go last; one author's books are in title order.
+          return (
+            Number(!a.author) - Number(!b.author) ||
+            rankOf(a.author) - rankOf(b.author) ||
+            titleRankOf(a.title) - titleRankOf(b.title)
+          );
         case 'title':
           // Sort by title ascending (A-Z) — numeric collation (I18N-10)
           return rankOf(a.title) - rankOf(b.title);
@@ -536,6 +532,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
   useEffect(() => {
     rememberLibraryPager(pager);
   }, [pager]);
+  useEffect(() => {
+    rememberLibraryQuery(debouncedSearchQuery);
+  }, [debouncedSearchQuery]);
 
   const visibleBooks = useMemo(
     () => (visibleCount >= total ? filteredAndSortedBooks : filteredAndSortedBooks.slice(0, visibleCount)),
@@ -610,20 +609,25 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
   }, [context, viewMode, visibleBooks, staticMetadata, offloadedBookIds, handleBookOpen, handleDelete, handleOffload, handleRestore]);
 
 
+  const isSearching = debouncedSearchQuery.trim() !== '';
+
   return (
     <div
       data-testid="library-view"
       className="container mx-auto px-4 py-8 max-w-7xl min-h-screen flex flex-col bg-background text-foreground relative"
-      onDragEnter={handleDragEnter}
+      onDragEnter={handleDragOver}
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}
+      // Capture: a nested drop zone stops the event, and the overlay must still go.
+      onDropCapture={() => setDragActive(false)}
       onDrop={handleDrop}
     >
       <input
         type="file"
         ref={fileInputRef}
         onChange={handleFileSelect}
-        accept=".epub"
+        accept=".epub,.zip"
+        multiple
         className="hidden"
         data-testid="hidden-file-input"
         aria-label="Upload EPUB file"
@@ -632,10 +636,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
 
       {/* Drag Overlay */}
       {dragActive && (
-        <div className="absolute inset-4 z-50 bg-background/90 backdrop-blur-sm flex items-center justify-center border-4 border-primary border-dashed rounded-xl transition-all duration-200 pointer-events-none">
+        <div className="fixed inset-4 z-50 bg-background/90 backdrop-blur-sm flex items-center justify-center border-4 border-primary border-dashed rounded-xl transition-all duration-200 pointer-events-none">
           <div className="flex flex-col items-center gap-4 text-primary animate-in zoom-in-95 duration-200">
             <FilePlus className="w-20 h-20" />
-            <p className="text-3xl font-bold">Drop EPUB to import</p>
+            <p className="text-3xl font-bold text-center px-4">Drop EPUB or ZIP files to import</p>
           </div>
         </div>
       )}
@@ -699,11 +703,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
       )}
 
       <header className="mb-6 flex flex-col gap-4">
+        <h1 className="sr-only">{CONTEXT_HEADINGS[context]}</h1>
         {/* Top Row: Title and Actions */}
         <div className="flex justify-between items-center">
           <div className="flex items-center gap-3">
             <Select value={context} onValueChange={(val) => navigate(CONTEXT_ROUTES[val] ?? '/')}>
-              <SelectTrigger className="w-auto text-2xl sm:text-3xl font-bold border-0 shadow-none p-0 h-auto focus:ring-0 focus:ring-offset-0 focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:outline-none flex-shrink-0" aria-label="Select view context">
+              <SelectTrigger className="w-auto text-2xl sm:text-3xl font-bold border-0 shadow-none p-0 h-auto min-h-11 flex-shrink-0" aria-label="Select view context">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -740,14 +745,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
                 data-testid="header-add-button"
               >
                 {isImporting && books.length > 0 && !currentDuplicate ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    <span className="sr-only" aria-live="polite">Importing...</span>
-                  </>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                 ) : (
                   <Upload className="w-4 h-4" aria-hidden="true" />
                 )}
-                <span aria-hidden={isImporting} className="font-medium hidden sm:inline">
+                <span className="font-medium max-sm:sr-only">
                   {isImporting ? "Importing..." : "Import Book"}
                 </span>
               </Button>
@@ -773,6 +775,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
             <div className="w-full md:w-72">
               <LibrarySearchBar
                 ref={searchBarRef}
+                initialQuery={debouncedSearchQuery}
                 onQueryChange={setDebouncedSearchQuery}
                 filteredCount={filteredAndSortedBooks.length}
                 isFilteredEmpty={filteredAndSortedBooks.length === 0}
@@ -781,12 +784,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
 
             <div className="flex flex-row items-center justify-between gap-2 w-full md:w-auto">
               {/* Filter Toggle */}
-              <div className="flex items-center bg-muted/50 p-1 rounded-lg border shrink-0">
+              <div role="group" aria-label="Filter books" className="flex items-center bg-muted/50 p-1 rounded-lg border shrink-0">
                 <Button
                   variant={(!libraryFilterMode || libraryFilterMode === 'all') ? 'secondary' : 'ghost'}
                   size="sm"
                   onClick={() => setLibraryFilterMode('all')}
-                  className="h-7 px-2 sm:px-3 text-xs"
+                  aria-pressed={!libraryFilterMode || libraryFilterMode === 'all'}
+                  className="h-9 md:h-7 px-2 sm:px-3 text-xs"
                   data-testid="filter-all-books"
                 >
                   All Books
@@ -795,7 +799,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
                   variant={libraryFilterMode === 'downloaded' ? 'secondary' : 'ghost'}
                   size="sm"
                   onClick={() => setLibraryFilterMode('downloaded')}
-                  className="h-7 px-2 sm:px-3 text-xs"
+                  aria-pressed={libraryFilterMode === 'downloaded'}
+                  className="h-9 md:h-7 px-2 sm:px-3 text-xs"
                   data-testid="filter-downloaded-books"
                 >
                   On Device
@@ -810,7 +815,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
                   onValueChange={(val) => setLibrarySortOrder(val as 'recent' | 'last_read' | 'author' | 'title')}
                 >
                   <SelectTrigger
-                    className="w-[130px] sm:w-[180px] text-foreground text-xs sm:text-sm h-8 sm:h-10"
+                    className="w-[130px] sm:w-[180px] text-foreground text-xs sm:text-sm h-11 md:h-10"
                     data-testid="sort-select"
                     aria-label="Sort library by"
                   >
@@ -831,8 +836,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
 
       {error && (
         <section className="mb-6 flex-none">
-          <div className="p-4 bg-destructive/10 text-destructive rounded-lg">
-            {error}
+          <div className="p-4 bg-destructive/10 text-destructive rounded-lg flex items-center justify-between gap-2">
+            <span className="min-w-0 break-words">{error}</span>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="shrink-0 -my-2"
+              onClick={() => setError(null)}
+              aria-label="Dismiss error"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </Button>
           </div>
         </section>
       )}
@@ -886,15 +900,36 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
                 <ImportProgressUI />
               </div>
               {filteredAndSortedBooks.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
-                  <p className="text-lg">No books found matching "{debouncedSearchQuery}"</p>
-                  <Button
-                    variant="link"
-                    onClick={() => searchBarRef.current?.clearSearch()}
-                    className="mt-2"
-                  >
-                    Clear search
-                  </Button>
+                <div className="flex flex-col items-center justify-center py-12 text-center text-muted-foreground">
+                  <p className="text-lg max-w-full break-words">
+                    {isSearching ? `No books found matching "${debouncedSearchQuery}"` : 'No books on this device'}
+                  </p>
+                  {libraryFilterMode === 'downloaded' && (
+                    <>
+                      <p className="mt-1 text-sm">
+                        {isSearching
+                          ? 'Only books on this device were searched.'
+                          : 'The files for your books are not stored here.'}
+                      </p>
+                      <Button variant="link" onClick={() => setLibraryFilterMode('all')} className="mt-2">
+                        {isSearching ? 'Search all books' : 'Show all books'}
+                      </Button>
+                    </>
+                  )}
+                  {isSearching && (
+                    <Button
+                      variant="link"
+                      onClick={(e) => {
+                        searchBarRef.current?.clearSearch();
+                        // This button is about to go. Keep the keyboard user's
+                        // place, without raising a phone's on-screen keyboard.
+                        if (e.detail === 0) searchBarRef.current?.focus();
+                      }}
+                      className="mt-2"
+                    >
+                      Clear search
+                    </Button>
+                  )}
                 </div>
               ) : (
                 <>

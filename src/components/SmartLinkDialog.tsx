@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Dialog } from './ui/Dialog';
 import { Button } from './ui/Button';
 import { Checkbox } from './ui/Checkbox';
@@ -7,6 +7,8 @@ import { useBookStore } from '@store/useBookStore';
 import { getGenAIClient } from '@domains/google';
 import { Loader2, Link2, Unlink } from 'lucide-react';
 import { useGenAIStore } from '@store/useGenAIStore';
+import { useToastStore } from '@store/useToastStore';
+import { presentError } from '@app/errors/presentError';
 
 interface SmartLinkDialogProps {
     open: boolean;
@@ -55,52 +57,65 @@ export const SmartLinkDialog: React.FC<SmartLinkDialogProps> = ({ open, onOpenCh
         return new Map(unmappedBooks.map(b => [b.bookId, b]));
     }, [unmappedBooks]);
 
+    // Only the latest request may show its result: closing the dialog or
+    // starting over makes an answer still on its way obsolete.
+    const latestRequest = useRef(0);
+
+    const runMapping = async () => {
+        if (unmappedEntries.length === 0 || unmappedBooks.length === 0) {
+            setMappings([]);
+            return;
+        }
+
+        const request = ++latestRequest.current;
+        setIsLoading(true);
+        setError(null);
+
+        try {
+            // Deep feature import: loaded on first use.
+            const { mapReadingListToLibrary } = await import(
+                '@domains/google/genai/features/libraryMapping'
+            );
+            const generatedMappings = await mapReadingListToLibrary(
+                getGenAIClient(),
+                unmappedEntries,
+                unmappedBooks
+            );
+            if (request !== latestRequest.current) return;
+
+            // Keep valid pairs only, and each entry and book once: linking a
+            // second entry to the same book would overwrite the first.
+            const usedEntries = new Set<string>();
+            const usedBooks = new Set<string>();
+            const validMappings = generatedMappings.filter(m => {
+                if (!unmappedEntriesMap.has(m.readingListFilename) || !unmappedBooksMap.has(m.libraryBookId)) return false;
+                if (usedEntries.has(m.readingListFilename) || usedBooks.has(m.libraryBookId)) return false;
+                usedEntries.add(m.readingListFilename);
+                usedBooks.add(m.libraryBookId);
+                return true;
+            });
+
+            setMappings(validMappings);
+            setSelectedMappings(new Set(validMappings.map(m => m.readingListFilename)));
+        } catch (err) {
+            if (request !== latestRequest.current) return;
+            console.error("Failed to generate mappings:", err);
+            setError(presentError(err));
+        } finally {
+            if (request === latestRequest.current) setIsLoading(false);
+        }
+    };
+
     useEffect(() => {
         if (!open) {
             // Reset state when closed
+            latestRequest.current++;
             setMappings([]);
             setSelectedMappings(new Set());
             setError(null);
             setIsLoading(false);
             return;
         }
-
-        const runMapping = async () => {
-            if (unmappedEntries.length === 0 || unmappedBooks.length === 0) {
-                setMappings([]);
-                return;
-            }
-
-            setIsLoading(true);
-            setError(null);
-
-            try {
-                // Deep feature import: loaded on first use.
-                const { mapReadingListToLibrary } = await import(
-                    '@domains/google/genai/features/libraryMapping'
-                );
-                const generatedMappings = await mapReadingListToLibrary(
-                    getGenAIClient(),
-                    unmappedEntries,
-                    unmappedBooks
-                );
-
-                // Filter mappings to ensure they are valid
-                const validMappings = generatedMappings.filter(m => {
-                    const entryExists = unmappedEntriesMap.has(m.readingListFilename);
-                    const bookExists = unmappedBooksMap.has(m.libraryBookId);
-                    return entryExists && bookExists;
-                });
-
-                setMappings(validMappings);
-                setSelectedMappings(new Set(validMappings.map(m => m.readingListFilename)));
-            } catch (err) {
-                console.error("Failed to generate mappings:", err);
-                setError(err instanceof Error && err.message ? err.message : "An error occurred while matching books.");
-            } finally {
-                setIsLoading(false);
-            }
-        };
 
         if (isGenAIEnabled && open && mappings.length === 0 && !isLoading && !error) {
             runMapping();
@@ -121,6 +136,7 @@ export const SmartLinkDialog: React.FC<SmartLinkDialogProps> = ({ open, onOpenCh
     const handleApply = () => {
         const store = useReadingListStore.getState();
         const books = useBookStore.getState().books;
+        let linked = 0;
 
         mappings.forEach(mapping => {
             if (selectedMappings.has(mapping.readingListFilename)) {
@@ -135,10 +151,17 @@ export const SmartLinkDialog: React.FC<SmartLinkDialogProps> = ({ open, onOpenCh
                     });
                     // Remove old entry
                     store.removeEntry(oldEntry.filename);
+                    linked++;
                 }
             }
         });
 
+        if (linked > 0) {
+            useToastStore.getState().showToast(
+                linked === 1 ? 'readingList.linked.one' : { key: 'readingList.linked.many', params: { count: linked } },
+                'success'
+            );
+        }
         onOpenChange(false);
     };
 
@@ -162,27 +185,34 @@ export const SmartLinkDialog: React.FC<SmartLinkDialogProps> = ({ open, onOpenCh
                 </>
             }
         >
-            <div className="flex-1 overflow-auto p-4 flex flex-col h-[60vh]">
+            <div className="flex-1 overflow-auto sm:p-4 flex flex-col h-[60dvh]">
                 <p className="text-sm text-muted-foreground mb-4">
-                    GenAI can suggest links between reading list entries and books in your library that might not have matched exactly by filename.
+                    AI can suggest links between reading list entries and books in your library that might not have matched exactly by filename.
                 </p>
 
                 {isLoading ? (
-                    <div className="flex-1 flex flex-col items-center justify-center text-center">
+                    <div role="status" className="flex-1 flex flex-col items-center justify-center text-center">
                         <Loader2 className="w-8 h-8 animate-spin text-primary mb-4" />
                         <p className="text-sm text-muted-foreground">Analyzing your library...</p>
                     </div>
                 ) : error ? (
-                    <div className="flex-1 flex flex-col items-center justify-center text-center text-destructive">
-                        <Unlink className="w-8 h-8 mb-4 opacity-50" />
-                        <p className="text-sm">{error}</p>
+                    <div className="flex-1 flex flex-col items-center justify-center text-center">
+                        <Unlink className="w-8 h-8 mb-4 text-destructive opacity-50" />
+                        <p role="alert" className="text-sm text-destructive">{error}</p>
+                        <Button variant="outline" size="sm" className="mt-4 pointer-coarse:h-11" onClick={runMapping}>
+                            Try again
+                        </Button>
                     </div>
                 ) : mappings.length === 0 ? (
-                    <div className="flex-1 flex flex-col items-center justify-center text-center text-muted-foreground">
+                    <div role="status" className="flex-1 flex flex-col items-center justify-center text-center text-muted-foreground">
                         <Link2 className="w-8 h-8 mb-4 opacity-50" />
                         <p className="text-sm">No suggested mappings found.</p>
-                        {open && unmappedEntries.length === 0 && <p className="text-xs mt-2 opacity-80">All reading list entries are already linked.</p>}
-                        {open && unmappedBooks.length === 0 && <p className="text-xs mt-2 opacity-80">All library books are already linked.</p>}
+                        {open && unmappedEntries.length === 0 && <p className="text-xs mt-2 opacity-80">
+                            {Object.keys(readingListEntries || {}).length === 0 ? 'Your reading list is empty.' : 'All reading list entries are already linked.'}
+                        </p>}
+                        {open && unmappedBooks.length === 0 && <p className="text-xs mt-2 opacity-80">
+                            {Object.keys(libraryBooks || {}).length === 0 ? 'Your library is empty. Import some books first.' : 'All library books are already linked.'}
+                        </p>}
                     </div>
                 ) : (
                     <div className="flex-1 overflow-auto">
@@ -193,28 +223,28 @@ export const SmartLinkDialog: React.FC<SmartLinkDialogProps> = ({ open, onOpenCh
                                 if (!entry || !book) return null;
 
                                 return (
-                                    <div key={mapping.readingListFilename} className="flex items-start gap-3 p-3 border rounded-lg hover:bg-muted/5 transition-colors">
-                                        <div className="mt-1">
-                                            <Checkbox
-                                                checked={selectedMappings.has(mapping.readingListFilename)}
-                                                onCheckedChange={() => handleToggleSelection(mapping.readingListFilename)}
-                                                aria-label={`Select mapping for ${entry.title}`}
-                                            />
-                                        </div>
-                                        <div className="flex-1 grid grid-cols-[1fr_auto_1fr] gap-4 items-center">
-                                            <div className="text-sm min-w-0">
-                                                <p className="font-medium truncate" title={entry.title}>{entry.title}</p>
-                                                <p className="text-muted-foreground truncate" title={entry.author}>{entry.author}</p>
-                                                <p className="text-xs text-muted-foreground/70 mt-1">Reading List</p>
-                                            </div>
+                                    <label key={mapping.readingListFilename} htmlFor={`smart-link-${mapping.readingListFilename}`} className="flex items-start gap-3 p-3 border rounded-lg cursor-pointer hover:bg-muted/5 transition-colors">
+                                        <Checkbox
+                                            id={`smart-link-${mapping.readingListFilename}`}
+                                            className="mt-1"
+                                            checked={selectedMappings.has(mapping.readingListFilename)}
+                                            onCheckedChange={() => handleToggleSelection(mapping.readingListFilename)}
+                                            aria-label={`Link ${entry.title} to ${book.title}`}
+                                        />
+                                        <span className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] gap-2 sm:gap-4 items-center [overflow-wrap:anywhere]">
+                                            <span className="text-sm min-w-0">
+                                                <span className="block font-medium">{entry.title}</span>
+                                                <span className="block text-muted-foreground">{entry.author}</span>
+                                                <span className="block text-xs text-muted-foreground mt-1">Reading List</span>
+                                            </span>
                                             <Link2 className="w-4 h-4 shrink-0 text-muted-foreground" />
-                                            <div className="text-sm min-w-0">
-                                                <p className="font-medium truncate" title={book.title}>{book.title}</p>
-                                                <p className="text-muted-foreground truncate" title={book.author}>{book.author}</p>
-                                                <p className="text-xs text-muted-foreground/70 mt-1">Library</p>
-                                            </div>
-                                        </div>
-                                    </div>
+                                            <span className="text-sm min-w-0">
+                                                <span className="block font-medium">{book.title}</span>
+                                                <span className="block text-muted-foreground">{book.author}</span>
+                                                <span className="block text-xs text-muted-foreground mt-1">Library</span>
+                                            </span>
+                                        </span>
+                                    </label>
                                 );
                             })}
                         </div>

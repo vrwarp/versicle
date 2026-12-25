@@ -847,7 +847,7 @@ describe('LibraryService.remove', () => {
       },
     });
 
-    await expect(f.service.remove('a')).resolves.toBeUndefined();
+    await expect(f.service.remove('a')).rejects.toThrow('idb locked');
 
     expect(f.errors).toEqual(['Failed to remove book.']);
     expect(f.hasHydratedFlags.at(-1)).toBe(true);
@@ -892,7 +892,7 @@ describe('LibraryService.offload', () => {
       },
     });
 
-    await f.service.offload('a');
+    await expect(f.service.offload('a')).rejects.toThrow('no space');
 
     expect(f.offloadedSet.has('a')).toBe(false);
     expect(f.errors).toEqual(['Failed to offload book.']);
@@ -908,7 +908,7 @@ describe('LibraryService.offload', () => {
     });
     f.offloadedSet.add('a');
 
-    await f.service.offload('a');
+    await expect(f.service.offload('a')).rejects.toThrow('no space');
 
     expect(f.offloadedSet.has('a')).toBe(true);
     expect(f.calls).not.toContain('removeOffloaded:a');

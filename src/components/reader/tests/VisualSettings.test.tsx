@@ -109,7 +109,7 @@ describe('VisualSettings', () => {
   it('renders theme selector', () => {
     render(<VisualSettings />);
     expect(screen.getByText('Ambience')).toBeInTheDocument();
-    expect(screen.getByText('White')).toBeInTheDocument();
+    expect(screen.getByText('Light')).toBeInTheDocument();
     expect(screen.getByText('Sepia')).toBeInTheDocument();
     expect(screen.getByText('Dark')).toBeInTheDocument();
   });
@@ -181,5 +181,29 @@ describe('VisualSettings', () => {
     render(<VisualSettings />);
     fireEvent.click(screen.getByText('Scrolled'));
     expect(mockSetReaderViewMode).toHaveBeenCalledWith('scrolled');
+  });
+
+  describe('regression: controls had no name and limits gave no sign', () => {
+    it('names the language select', () => {
+      render(<VisualSettings />);
+      expect(screen.getByLabelText('Book Language')).toBe(screen.getByTestId('book-language-select'));
+    });
+
+    it('explains what Force Theme does', () => {
+      render(<VisualSettings />);
+      expect(screen.getByLabelText('Force Theme')).toHaveAccessibleDescription(/even when the book sets its own/);
+    });
+
+    it('marks only the buttons that are at their limit', () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const base = (usePreferencesStore as any).getMockImplementation();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (usePreferencesStore as any).mockImplementation((selector: any) => base((state: any) =>
+        selector({ ...state, fontProfiles: { en: { fontSize: 200, lineHeight: 1 } } })));
+      render(<VisualSettings />);
+      expect(screen.getByLabelText('Increase font size')).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByLabelText('Decrease font size')).toHaveAttribute('aria-disabled', 'false');
+      expect(screen.getByLabelText('Decrease line height')).toHaveAttribute('aria-disabled', 'true');
+    });
   });
 });

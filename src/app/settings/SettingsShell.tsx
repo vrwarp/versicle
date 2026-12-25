@@ -15,7 +15,7 @@
  *   handler pops the URL and the overlay closes; overlays INSIDE panels
  *   (e.g. the reading-list dialog) keep their own guards and win first.
  */
-import React, { Suspense, useCallback, useEffect, useMemo } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { MigrationStateService } from '@domains/sync/workspaces/MigrationStateService';
 import { X } from 'lucide-react';
@@ -106,14 +106,32 @@ export const SettingsShell: React.FC = () => {
     if (migrationPending) navigate(underlayPath, { replace: true });
   }, [migrationPending, navigate, underlayPath]);
 
+  // On a phone the sections are a sideways-scrolling strip, so a deep link to
+  // a later one would otherwise open with its own tab out of sight.
+  const activeTabRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    activeTabRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [activeTab]);
+
   if (migrationPending) return null;
 
   return (
     <Modal open onOpenChange={(open) => { if (!open) close(); }}>
       <ModalContent
         hideCloseButton
-        className="max-w-3xl h-[90vh] sm:h-[600px] flex flex-col sm:flex-row p-0 overflow-hidden gap-0 sm:rounded-lg"
+        // The height cap keeps the tabs and close button on screen on a phone held sideways.
+        className="max-w-3xl h-[90dvh] sm:h-[min(600px,90dvh)] flex flex-col sm:flex-row p-0 overflow-hidden gap-0 sm:rounded-lg"
         aria-describedby="global-settings-desc"
+        onOpenAutoFocus={(event) => {
+          // Start on the current section (arrow keys move on from there), not
+          // on Close, where Enter would dismiss what was just opened.
+          event.preventDefault();
+          activeTabRef.current?.focus();
+        }}
+        onEscapeKeyDown={(event) => {
+          // A field being edited in here uses Escape to end its own edit.
+          if (event.target instanceof Element && event.target.closest('[data-escape-cancels-edit]')) event.preventDefault();
+        }}
       >
         <VisuallyHidden>
           <ModalHeader>
@@ -128,9 +146,9 @@ export const SettingsShell: React.FC = () => {
           type="button"
           onClick={close}
           data-testid="settings-close-button"
-          className="absolute right-2 top-2 sm:right-4 sm:top-4 z-[60] rounded-full bg-background/80 backdrop-blur-sm p-2 shadow-sm border border-border opacity-100 hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none"
+          className="absolute right-2 top-2 sm:right-4 sm:top-4 z-[60] flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-background/80 backdrop-blur-sm shadow-sm border border-border opacity-100 hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none"
         >
-          <X className="h-4 w-4" />
+          <X className="h-4 w-4" aria-hidden="true" />
           <span className="sr-only">Close</span>
         </button>
 
@@ -143,7 +161,7 @@ export const SettingsShell: React.FC = () => {
           {/* Sidebar — a REAL tablist */}
           <TabsList
             aria-label="Settings sections"
-            className="w-full sm:w-1/4 h-auto bg-muted/30 border-b sm:border-r sm:border-b-0 p-2 sm:p-4 flex flex-row sm:flex-col gap-2 overflow-x-auto sm:overflow-visible items-center sm:items-stretch shrink-0 justify-start rounded-none text-foreground"
+            className="w-full sm:w-1/4 h-auto bg-muted/30 border-b sm:border-r sm:border-b-0 p-2 sm:p-4 flex flex-row sm:flex-col gap-2 overflow-x-auto scroll-pl-2 scroll-pr-14 sm:overflow-x-hidden sm:overflow-y-auto sm:scroll-p-4 items-center sm:items-stretch shrink-0 justify-start rounded-none text-foreground"
           >
             <h2 className="text-lg font-semibold mb-4 px-2 hidden sm:block" aria-hidden="true">
               Settings
@@ -151,12 +169,13 @@ export const SettingsShell: React.FC = () => {
             {SETTINGS_PANELS.map(({ id, labelKey, danger }) => (
               <TabsTrigger
                 key={id}
+                ref={id === activeTab ? activeTabRef : undefined}
                 value={id}
                 data-testid={`settings-tab-${id}`}
                 className={cn(
-                  'w-auto sm:w-full justify-start whitespace-nowrap flex-shrink-0 px-4 py-2 rounded-md',
+                  'w-auto sm:w-full justify-start whitespace-nowrap flex-shrink-0 px-4 py-3 sm:py-2 rounded-md',
                   'hover:bg-accent hover:text-accent-foreground data-[state=active]:bg-secondary',
-                  danger && 'text-destructive hover:text-destructive data-[state=active]:text-destructive mr-10 sm:mr-0',
+                  danger && 'text-destructive hover:text-destructive data-[state=active]:text-destructive mr-12 sm:mr-0',
                 )}
               >
                 {formatMessage(labelKey)}
@@ -171,7 +190,7 @@ export const SettingsShell: React.FC = () => {
               <TabsContent
                 key={id}
                 value={id}
-                className="w-full sm:w-3/4 p-4 sm:p-8 overflow-y-auto flex-1 mt-0 data-[state=inactive]:hidden"
+                className="w-full sm:w-3/4 p-4 sm:p-8 overflow-y-auto flex-1 mt-0 focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=inactive]:hidden"
               >
                 <ErrorBoundary>
                   <Suspense fallback={<PanelFallback />}>

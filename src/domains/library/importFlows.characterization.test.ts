@@ -333,7 +333,7 @@ describe('import flows characterization', () => {
       ]);
 
       expect(summary.imported).toBe(1);
-      expect(summary.failed).toEqual([{ filename: 'bad.zip', reason: 'Failed to process ZIP file.' }]);
+      expect(summary.failed).toEqual([{ filename: 'bad.zip', reason: 'This ZIP file could not be opened.' }]);
       expect(useBookStore.getState().books['id-inside_epub']).toBeDefined();
     });
   });

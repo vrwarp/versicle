@@ -26,6 +26,8 @@ export const SummaryPill: React.FC<SummaryPillProps> = ({
 }) => {
   const displayTitle = title || "Current Book";
   const displaySubtitle = subtitle || '';
+  // The name already opens with "Continue reading"; do not say it twice.
+  const ariaDetail = /^continue reading$/i.test(displaySubtitle) ? '' : displaySubtitle;
 
   return (
     <div
@@ -44,7 +46,8 @@ export const SummaryPill: React.FC<SummaryPillProps> = ({
       }}
       role="button"
       tabIndex={0}
-      aria-label={`Continue reading ${displayTitle}, ${displaySubtitle}, ${Math.round(progress)}% complete`}
+      aria-label={[`Continue reading ${displayTitle}`, ariaDetail, `${Math.round(progress)}% complete`].filter(Boolean).join(', ')}
+      title={displayTitle}
     >
       <div lang={title ? contentLang : undefined} className="text-xs font-bold truncate w-full opacity-90">
         {displayTitle}
@@ -53,7 +56,7 @@ export const SummaryPill: React.FC<SummaryPillProps> = ({
         <BookOpen size={12} className="opacity-70" aria-hidden="true" />
         {displaySubtitle}
       </div>
-      <div className="text-[10px] text-muted-foreground">
+      <div className="text-xs text-muted-foreground">
         {Math.round(progress)}% complete
       </div>
       {/* Progress Bar Background */}

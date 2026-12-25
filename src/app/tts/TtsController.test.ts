@@ -657,10 +657,13 @@ describe('TtsController', () => {
             expect(playback().downloadStatus).toBe('Ready');
             expect(playback().downloadProgress).toBe(100);
 
-            raw.downloadVoice.mockRejectedValueOnce(new Error('offline'));
+            raw.downloadVoice.mockRejectedValueOnce(new Error('ERR_FETCH 0x1f'));
             await controller.downloadVoice('v-piper');
             expect(playback().downloadStatus).toBe('Failed');
-            expect(playback().lastError).toBe('offline');
+            // Shown to the reader as a toast, so it says what to do.
+            expect(playback().lastError).toBe('The voice could not be downloaded. Check your connection and try again.');
+            // The next download starts from zero, not from where the last one ended.
+            expect(playback().downloadProgress).toBe(0);
             expect(playback().isDownloading).toBe(false);
         });
 

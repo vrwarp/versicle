@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, act } from '@testing-library/react';
+import { render, act, screen, fireEvent } from '@testing-library/react';
 import { createRef } from 'react';
 import { AnnotationLayer } from './AnnotationLayer';
 import { useAnnotationStore } from '@store/useAnnotationStore';
@@ -9,9 +9,10 @@ import type { HighlightLayerManager } from '@domains/reader/engine/HighlightLaye
 import type { UserAnnotation } from '~types/user-data';
 
 /** Called once per AnnotationLayer render, so its call count is the render count. */
-const { measureMarkers } = vi.hoisted(() => ({ measureMarkers: vi.fn((_engine: unknown, _cfis: string[]) => []) }));
+const { measureMarkers } = vi.hoisted(() => ({
+  measureMarkers: vi.fn((_engine: unknown, cfis: string[]) => cfis.map(cfi => ({ cfi, top: 100, left: 50 }))),
+}));
 vi.mock('@hooks/useCfiCoordinates', () => ({ useCfiCoordinates: measureMarkers }));
-vi.mock('../AnnotationMarkerOverlay', () => ({ AnnotationMarkerOverlay: () => null }));
 
 const CFI = 'epubcfi(/6/4!/4/2,/1:0,/1:5)';
 const base: UserAnnotation = {
@@ -64,6 +65,43 @@ describe('AnnotationLayer', () => {
       // The shared drawing was removed with a1 — and put back for a2.
       expect(attached.has(CFI)).toBe(true);
       expect(add.mock.calls.length).toBeGreaterThan(drawsBefore);
+    });
+  });
+
+  describe('regression: two notes on the same passage are both reachable', () => {
+    it('shows one marker per note, apart from each other, each opening its own note', () => {
+      const dispatchCompass = vi.fn();
+      useReaderUIStore.setState({ dispatchCompass });
+      useAnnotationStore.setState({
+        annotations: {
+          a1: { ...base, type: 'note', note: 'first' },
+          a2: { ...base, id: 'a2', type: 'note', note: 'second' },
+        },
+      });
+      const { manager } = fakeHighlights();
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+
+      render(
+        <AnnotationLayer
+          bookId="b1"
+          engine={{} as ReaderEngine}
+          highlights={manager}
+          isReady
+          containerNode={container}
+          viewerRef={createRef<HTMLDivElement>()}
+          measureDeps={[]}
+        />,
+      );
+
+      const first = screen.getByRole('button', { name: 'Note: first' });
+      const second = screen.getByRole('button', { name: 'Note: second' });
+      expect(first.style.top).not.toBe(second.style.top);
+
+      fireEvent.click(second);
+      expect(dispatchCompass).toHaveBeenCalledWith(
+        expect.objectContaining({ annotation: expect.objectContaining({ id: 'a2' }) }),
+      );
     });
   });
 

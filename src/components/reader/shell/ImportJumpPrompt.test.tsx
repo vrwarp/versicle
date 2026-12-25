@@ -1,20 +1,28 @@
 import React, { useEffect } from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useImportJumpPrompt } from './ImportJumpPrompt';
 import type { BookMetadata } from '~types/book';
+import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
+import { FakeReaderEngine } from '@domains/reader/engine/FakeReaderEngine';
+import { useToastStore } from '@store/useToastStore';
+import { useBackNavigationStore } from '@store/useBackNavigationStore';
 
-const Harness: React.FC<{ areLocationsReady: boolean }> = ({ areLocationsReady }) => {
+const Harness: React.FC<{
+  areLocationsReady: boolean;
+  engine?: ReaderEngine | null;
+  progress?: number;
+}> = ({ areLocationsReady, engine = null, progress = 0.42 }) => {
   const bookMetadata: BookMetadata = {
     id: 'book-1',
     title: 'War and Peace',
     author: 'Leo Tolstoy',
     addedAt: 1,
-    progress: 0.42,
+    progress,
   };
   const api = useImportJumpPrompt({
     bookId: 'book-1',
-    engine: null,
+    engine,
     areLocationsReady,
     bookMetadata,
   });
@@ -46,6 +54,51 @@ describe('ImportJumpPrompt', () => {
         fireEvent.click(cancelBtn);
       });
       expect(screen.queryByText('Locating...')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('regression: a saved place that cannot be found is reported', () => {
+    beforeEach(() => useToastStore.setState({ toasts: [] }));
+
+    const expectReported = () =>
+      vi.waitFor(() => {
+        expect(useToastStore.getState().toasts.at(-1)?.message).toContain('42%');
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      });
+
+    it('when the locations are ready but have no match', async () => {
+      const engine = new FakeReaderEngine();
+      vi.spyOn(engine.locations, 'cfiFromPercentage').mockReturnValue('');
+      render(<Harness areLocationsReady engine={engine} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Yes, jump to location' }));
+      await expectReported();
+    });
+
+    it('when the locations arrive while waiting but have no match', async () => {
+      const engine = new FakeReaderEngine();
+      vi.spyOn(engine.locations, 'cfiFromPercentage').mockReturnValue('');
+      const view = render(<Harness areLocationsReady={false} engine={engine} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Yes, jump to location' }));
+      view.rerender(<Harness areLocationsReady engine={engine} />);
+      await expectReported();
+    });
+  });
+
+  describe('regression: Back answers the open prompt', () => {
+    it('closes the dialog and hands Back over again', () => {
+      render(<Harness areLocationsReady />);
+      const { handlers } = useBackNavigationStore.getState();
+      expect(handlers).toHaveLength(1);
+      act(() => void handlers[0].handler());
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(useBackNavigationStore.getState().handlers).toHaveLength(0);
+    });
+  });
+
+  describe('regression: a barely started book is not offered a jump to 0%', () => {
+    it('rounds up to 1%', () => {
+      render(<Harness areLocationsReady progress={0.003} />);
+      expect(screen.getByText(/\(1%\)/)).toBeInTheDocument();
     });
   });
 });

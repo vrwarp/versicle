@@ -23,4 +23,12 @@ describe('ToastHost', () => {
       expect(screen.getByRole('alert').textContent).toBe('');
     });
   });
+
+  describe('regression: empty live regions were hidden, so a first toast could go unannounced', () => {
+    it('keeps both regions rendered while there are no toasts', () => {
+      render(<ToastHost />);
+      expect(screen.getByRole('status').className).not.toContain('empty:hidden');
+      expect(screen.getByRole('alert').className).not.toContain('empty:hidden');
+    });
+  });
 });

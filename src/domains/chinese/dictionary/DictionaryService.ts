@@ -64,7 +64,7 @@ const workerDictionaryImport: DictionaryImportPort = async (onProgress) => {
   return createWorkerDictionaryImport()(onProgress);
 };
 
-export type DictionaryStatus = 'empty' | 'importing' | 'ready' | 'error';
+type DictionaryStatus = 'empty' | 'importing' | 'ready' | 'error';
 
 export interface DictionaryProgress {
   status: DictionaryStatus;

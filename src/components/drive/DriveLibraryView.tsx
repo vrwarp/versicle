@@ -40,13 +40,13 @@ import { BackButtonPriority } from '@store/useBackNavigationStore';
 import { useNavigationGuard } from '@hooks/useNavigationGuard';
 import { getDriveLibrarySync, getGoogleAuthClient, GoogleAuthRequiredError } from '@domains/google';
 import { DuplicateBookError } from '~types/errors';
-import { presentError } from '@app/errors/presentError';
-import { compareTitles, formatRelativeTime } from '@kernel/locale/format';
+import { compareTitles, formatNumber, formatRelativeTime } from '@kernel/locale/format';
 import { createLogger } from '@lib/logger';
 import { formatToastBookTitle } from '@lib/utils';
 import { DriveBookCard } from './DriveBookCard';
 import { DriveBookListItem } from './DriveBookListItem';
 import { DrivePreviewSheet } from './DrivePreviewSheet';
+import { describeDriveError, DRIVE_RECONNECT_MESSAGE } from './driveErrors';
 
 const logger = createLogger('DriveLibraryView');
 
@@ -168,28 +168,39 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
         options?.overwrite ? `Replaced "${label}"` : `Imported "${label}"`,
         'success',
         bookId ? 5000 : undefined,
-        bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`) } : undefined,
+        bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`), opensBookId: bookId } : undefined,
       );
     } finally {
       setImportingId(null);
     }
   }, [navigate, showToast]);
 
+  /** Offer sign-in, and say how it went: the popup alone leaves no trace here. */
+  const promptReconnect = useCallback(() => {
+    showToast(DRIVE_RECONNECT_MESSAGE, 'error', 5000, {
+      label: 'common.reconnect',
+      onAction: () => {
+        getGoogleAuthClient().connect('drive').then(
+          () => showToast('Google Drive reconnected. You can carry on.', 'success'),
+          (error: unknown) => {
+            logger.error('Drive reconnect failed', error);
+            showToast('Google Drive was not reconnected. Try again.', 'error');
+          },
+        );
+      },
+    });
+  }, [showToast]);
+
   /** Toast for a genuinely failed import/replace (never for a duplicate). */
   const reportFailure = useCallback((verb: 'import' | 'replace', file: DriveFileIndex, error: unknown) => {
     logger.error(`Drive ${verb} failed`, error);
     if (error instanceof GoogleAuthRequiredError) {
-      showToast(
-        'Google Drive needs to be reconnected. Sign in and try again.',
-        'error',
-        5000,
-        { label: 'common.reconnect', onAction: () => { void getGoogleAuthClient().connect('drive'); } },
-      );
+      promptReconnect();
     } else {
-      // presentError maps error.code — the UI never relays raw service prose.
-      showToast(`Failed to ${verb} "${file.name}": ${presentError(error)}`, 'error');
+      // Mapped from error.code — the UI never relays raw service prose.
+      showToast(`Failed to ${verb} "${file.name}": ${describeDriveError(error, 'file')}`, 'error');
     }
-  }, [showToast]);
+  }, [promptReconnect, showToast]);
 
   const handleImport = useCallback(async (file: DriveFileIndex) => {
     if (importingId) return; // One import at a time.
@@ -226,9 +237,10 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
   // library's own dialogs register (LibraryView).
   useNavigationGuard(
     useCallback(() => {
-      if (importingId) return;
+      // Only the sheet whose own import is running refuses to close.
+      if (importingId && importingId === previewFile?.id) return;
       setPreviewFile(null);
-    }, [importingId]),
+    }, [importingId, previewFile]),
     BackButtonPriority.MODAL,
     !!previewFile,
   );
@@ -262,20 +274,26 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
       // expiry the silent path can only fail, so Refresh must be allowed to
       // reprompt for sign-in instead of failing behind a generic toast.
       await getDriveLibrarySync().scanAndIndex({ interactive: true });
+      const known = new Set(index.map((f) => f.id));
+      const added = (useDriveStore.getState?.()?.index ?? []).filter((f) => !known.has(f.id)).length;
+      showToast(
+        added > 0
+          ? `Found ${formatNumber(added)} new file${added === 1 ? '' : 's'} in Google Drive`
+          : 'No new files in Google Drive',
+        'success',
+      );
     } catch (error) {
       logger.error('Drive index refresh failed', error);
       if (error instanceof GoogleAuthRequiredError) {
-        showToast(
-          'Google Drive needs to be reconnected. Sign in and try again.',
-          'error',
-          5000,
-          { label: 'common.reconnect', onAction: () => { void getGoogleAuthClient().connect('drive'); } },
-        );
+        promptReconnect();
       } else {
-        showToast('Failed to refresh index', 'error');
+        showToast(`Could not refresh the list. ${describeDriveError(error, 'folder')}`, 'error');
       }
     }
-  }, [showToast]);
+  }, [index, promptReconnect, showToast]);
+
+  const trimmedQuery = debouncedQuery.trim();
+  const importingName = importingId ? index.find((f) => f.id === importingId)?.name : undefined;
 
   const refreshButton = (
     <Button
@@ -284,7 +302,7 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
       onClick={handleRefresh}
       disabled={isScanning}
       data-testid="drive-refresh-button"
-      className="gap-2 shrink-0"
+      className="gap-2 shrink-0 pointer-coarse:h-11"
     >
       {isScanning ? (
         <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -337,12 +355,17 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
 
         <div className="flex flex-row items-center justify-between gap-2 w-full md:w-auto">
           {/* Filter toggle */}
-          <div className="flex items-center bg-muted/50 p-1 rounded-lg border shrink-0">
+          <div
+            role="group"
+            aria-label="Filter Drive files"
+            className="flex items-center bg-muted/50 p-1 rounded-lg border shrink-0"
+          >
             <Button
               variant={filterMode === 'all' ? 'secondary' : 'ghost'}
               size="sm"
               onClick={() => setFilterMode('all')}
-              className="h-7 px-2 sm:px-3 text-xs"
+              aria-pressed={filterMode === 'all'}
+              className="h-7 pointer-coarse:h-10 px-2 sm:px-3 text-xs"
               data-testid="drive-filter-all"
             >
               All Files
@@ -351,7 +374,8 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
               variant={filterMode === 'new' ? 'secondary' : 'ghost'}
               size="sm"
               onClick={() => setFilterMode('new')}
-              className="h-7 px-2 sm:px-3 text-xs"
+              aria-pressed={filterMode === 'new'}
+              className="h-7 pointer-coarse:h-10 px-2 sm:px-3 text-xs"
               data-testid="drive-filter-new"
             >
               Not Imported
@@ -363,7 +387,7 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
             <span className="whitespace-nowrap hidden sm:inline">Sort by:</span>
             <Select value={sortOrder} onValueChange={(val) => setSortOrder(val as DriveSortOrder)}>
               <SelectTrigger
-                className="w-[130px] sm:w-[180px] text-foreground text-xs sm:text-sm h-8 sm:h-10"
+                className="w-[130px] sm:w-[180px] text-foreground text-xs sm:text-sm h-8 sm:h-10 pointer-coarse:h-11"
                 data-testid="drive-sort-select"
                 aria-label="Sort Drive files by"
               >
@@ -381,34 +405,56 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
 
       {/* Index status */}
       <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground mb-4 px-1">
-        <span className="truncate">
-          {index.length} file{index.length === 1 ? '' : 's'} indexed
-          {linkedFolderName ? ` in ${linkedFolderName}` : ''} • Last scan{' '}
-          {lastScanTime ? formatRelativeTime(lastScanTime) : 'never'}
+        <span className="min-w-0 break-words">
+          {formatNumber(index.length)} file{index.length === 1 ? '' : 's'} indexed
+          {linkedFolderName ? ` in ${linkedFolderName}` : ''} •{' '}
+          {lastScanTime ? `Last scan ${formatRelativeTime(lastScanTime)}` : 'Not scanned yet'}
         </span>
         {refreshButton}
       </div>
       <div role="status" aria-live="polite" className="sr-only">
-        {isScanning ? 'Scanning Google Drive' : ''}
+        {isScanning ? 'Scanning Google Drive' : importingName ? `Importing ${importingName}` : ''}
       </div>
 
       {index.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-12 text-muted-foreground text-center">
-          <p className="text-lg">No indexed files yet</p>
-          <p className="text-sm mt-1">Refresh the index to scan the linked folder.</p>
+          {isScanning ? (
+            <>
+              <p className="text-lg">Looking for EPUB files...</p>
+              <p className="text-sm mt-1">A large folder can take a while.</p>
+            </>
+          ) : lastScanTime ? (
+            <>
+              <p className="text-lg max-w-full break-words">
+                No EPUB files found in {linkedFolderName ? `"${linkedFolderName}"` : 'the linked folder'}
+              </p>
+              <p className="text-sm mt-1">Add books to it in Google Drive and refresh, or link another folder.</p>
+              <Button variant="link" onClick={() => navigate('/settings/sync')} className="mt-2">
+                Choose another folder
+              </Button>
+            </>
+          ) : (
+            <>
+              <p className="text-lg">No indexed files yet</p>
+              <p className="text-sm mt-1">Refresh the index to scan the linked folder.</p>
+            </>
+          )}
         </div>
       ) : total === 0 ? (
         <div className="flex flex-col items-center justify-center py-12 text-muted-foreground text-center">
-          <p className="text-lg">
-            {debouncedQuery
-              ? `No files found matching "${debouncedQuery}"`
-              : 'Every indexed file is already in your library'}
+          <p className="text-lg max-w-full break-words">
+            {!trimmedQuery
+              ? 'Every indexed file is already in your library'
+              : filterMode === 'new'
+                ? `No files left to import match "${trimmedQuery}"`
+                : `No files found matching "${trimmedQuery}"`}
           </p>
-          {debouncedQuery ? (
+          {trimmedQuery && (
             <Button variant="link" onClick={() => searchBarRef.current?.clearSearch()} className="mt-2">
               Clear search
             </Button>
-          ) : filterMode === 'new' ? (
+          )}
+          {filterMode === 'new' ? (
             <Button variant="link" onClick={() => setFilterMode('all')} className="mt-2">
               Show all files
             </Button>
@@ -456,7 +502,7 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
               role="status"
               aria-live="polite"
             >
-              Showing {visibleCount} of {total} files
+              Showing {formatNumber(visibleCount)} of {formatNumber(total)} files
             </div>
           )}
 
@@ -468,6 +514,7 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
       <DrivePreviewSheet
         file={previewFile}
         importing={!!previewFile && importingId === previewFile.id}
+        busy={!!importingId}
         onClose={() => setPreviewFile(null)}
         onImport={(file) => { void handleImport(file); }}
         onOpenBook={(bookId) => {

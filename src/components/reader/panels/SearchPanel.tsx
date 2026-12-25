@@ -26,6 +26,21 @@ import { createLogger } from '@lib/logger';
 
 const logger = createLogger('SearchPanel');
 
+interface LastSearch {
+    bookId: string;
+    query: string;
+    results: DetailedSearchResult[];
+    truncated: boolean;
+    openedIndex: number | null;
+}
+
+/**
+ * The last completed search of each reader session. The panel unmounts when
+ * it closes, so a reader who closes it to look at a match would otherwise
+ * come back to an empty box and have to search again.
+ */
+const lastSearches = new WeakMap<SearchSession, LastSearch>();
+
 export interface SearchPanelProps {
     bookId: string | undefined;
     /** The reader-session search surface (owned by the reader controller). */
@@ -40,14 +55,16 @@ interface SearchResultListProps {
     /** Display-only script conversion; the results themselves are never changed. */
     toDisplay: ((text: string) => string) | null;
     displayLang?: string;
-    onNavigate: (result: DetailedSearchResult) => void;
+    /** The match the reader last jumped to. */
+    openedIndex: number | null;
+    onOpen: (result: DetailedSearchResult, index: number) => void;
 }
 
 /**
  * The rendered matches. Memoized: the panel re-renders on every keystroke and
  * embedding-status poll, and the list holds up to hundreds of rows.
  */
-const SearchResultList = memo(function SearchResultList({ results, truncated, toDisplay, displayLang, onNavigate }: SearchResultListProps) {
+const SearchResultList = memo(function SearchResultList({ results, truncated, openedIndex, toDisplay, displayLang, onOpen }: SearchResultListProps) {
     const show = (text: string) => (toDisplay ? toDisplay(text) : text);
     return (
     <ul className="space-y-4">
@@ -58,8 +75,9 @@ const SearchResultList = memo(function SearchResultList({ results, truncated, to
                     <Button
                         variant="ghost"
                         data-testid={`search-result-${idx}`}
-                        className="text-left w-full h-auto p-2 block items-start justify-start font-normal overflow-hidden"
-                        onClick={() => onNavigate(result)}
+                        aria-current={idx === openedIndex ? 'true' : undefined}
+                        className={cn("text-left w-full h-auto p-2 block items-start justify-start font-normal overflow-hidden", idx === openedIndex && "bg-accent/50")}
+                        onClick={() => onOpen(result, idx)}
                     >
                         <p className="text-xs text-muted-foreground mb-1 truncate" title={sectionTitle ? `${sectionTitle} · Result ${idx + 1}` : `Result ${idx + 1}`}>
                             {sectionTitle ? `${sectionTitle} · ` : ''}Result {idx + 1}
@@ -68,7 +86,7 @@ const SearchResultList = memo(function SearchResultList({ results, truncated, to
                             {result.matchStartInExcerpt !== undefined && result.matchLengthInExcerpt !== undefined ? (
                                 <>
                                     {show(result.excerpt.substring(0, result.matchStartInExcerpt))}
-                                    <strong className="font-semibold text-foreground bg-primary/5 px-0.5 rounded">
+                                    <strong className="font-semibold text-foreground bg-primary/20 px-0.5 rounded">
                                         {show(result.excerpt.substring(result.matchStartInExcerpt, result.matchStartInExcerpt + result.matchLengthInExcerpt))}
                                     </strong>
                                     {show(result.excerpt.substring(result.matchStartInExcerpt + result.matchLengthInExcerpt))}
@@ -82,7 +100,7 @@ const SearchResultList = memo(function SearchResultList({ results, truncated, to
             );
         })}
         {truncated && (
-            <li className="text-center text-muted-foreground text-xs" role="status">
+            <li className="text-center text-muted-foreground text-xs">
                 Showing the first {results.length} matches
             </li>
         )}
@@ -96,15 +114,36 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
     onNavigate
 }) => {
     // Search State
-    const [searchQuery, setSearchQuery] = useState('');
-    const [activeSearchQuery, setActiveSearchQuery] = useState('');
-    const [searchResults, setSearchResults] = useState<DetailedSearchResult[]>([]);
-    const [truncated, setTruncated] = useState(false);
+    const [restored] = useState(() => {
+        const last = lastSearches.get(session);
+        return last?.bookId === bookId ? last : undefined;
+    });
+    const [searchQuery, setSearchQuery] = useState(restored?.query ?? '');
+    const [activeSearchQuery, setActiveSearchQuery] = useState(restored?.query ?? '');
+    const [searchResults, setSearchResults] = useState<DetailedSearchResult[]>(restored?.results ?? []);
+    const [truncated, setTruncated] = useState(restored?.truncated ?? false);
+    const [openedIndex, setOpenedIndex] = useState<number | null>(restored?.openedIndex ?? null);
     const [isSearching, setIsSearching] = useState(false);
+    const [searchFailed, setSearchFailed] = useState(false);
+    const inputRef = useRef<HTMLInputElement>(null);
+
+    // Opening the panel means typing a query — unless it reopens on earlier
+    // results, which the on-screen keyboard would cover.
+    useEffect(() => {
+        if (!restored) inputRef.current?.focus();
+    }, [restored]);
     const [embedStatus, setEmbedStatus] = useState<EmbeddingStatus | null>(null);
 
     // Indexing State
     const [isIndexing, setIsIndexing] = useState(false);
+    const [indexProblem, setIndexProblem] = useState<'no-text' | 'failed' | null>(null);
+    const [indexAttempt, setIndexAttempt] = useState(0);
+
+    const retryIndexing = useCallback(() => {
+        setIndexProblem(null);
+        setIsIndexing(true);
+        setIndexAttempt((attempt) => attempt + 1);
+    }, []);
 
     const { showToast } = useToastStore();
     const importController = useImportController();
@@ -123,10 +162,16 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
     useLayoutEffect(() => {
         onNavigateRef.current = onNavigate;
     });
-    const navigateToResult = useCallback((result: DetailedSearchResult) => onNavigateRef.current(result), []);
+    const openResult = useCallback((result: DetailedSearchResult, index: number) => {
+        setOpenedIndex(index);
+        const last = lastSearches.get(session);
+        if (last) last.openedIndex = index;
+        onNavigateRef.current(result);
+    }, [session]);
 
     useEffect(() => {
-        if (!bookId || session.isIndexed(bookId)) return;
+        // A retry always runs to the end, because that is what clears its progress bar.
+        if (!bookId || (indexAttempt === 0 && session.isIndexed(bookId))) return;
 
         let mounted = true;
         setIsIndexing(true);
@@ -143,10 +188,12 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                     outcome = await session.index(bookId);
                 }
                 if (outcome === 'no-text' && mounted) {
+                    setIndexProblem('no-text');
                     showToast('Search is unavailable for this book', 'error');
                 }
             } catch (e) {
                 logger.error('Indexing failed', e);
+                if (mounted) setIndexProblem('failed');
             } finally {
                 if (mounted) {
                     setIsIndexing(false);
@@ -159,7 +206,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
         return () => {
             mounted = false;
         };
-    }, [bookId, session, importController, showToast]);
+    }, [bookId, session, importController, showToast, indexAttempt]);
 
     useEffect(() => {
         if (!bookId || !session) return;
@@ -212,7 +259,14 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
 
     const handleSearch = useCallback(async () => {
         const capturedQuery = searchQuery.trim();
-        if (!capturedQuery || !bookId) return;
+        if (!capturedQuery || !bookId || indexProblem === 'no-text') return;
+        // Without an index every query would report "no results": build it
+        // first; the search is repeated once that settles.
+        if (indexProblem === 'failed') {
+            searchedWhileIndexing.current = true;
+            retryIndexing();
+            return;
+        }
         if (isIndexing) searchedWhileIndexing.current = true;
 
         // Always increment to invalidate any currently pending request
@@ -223,6 +277,8 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
         // before the new search completes.
         setSearchResults([]);
         setTruncated(false);
+        setOpenedIndex(null);
+        setSearchFailed(false);
 
         try {
             const batch = await session.search(bookId, capturedQuery);
@@ -232,22 +288,61 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                 setSearchResults(batch.results);
                 setTruncated(batch.truncated);
                 setIsSearching(false);
+                if (batch.results.length > 0) {
+                    lastSearches.set(session, {
+                        bookId,
+                        query: capturedQuery,
+                        results: batch.results,
+                        truncated: batch.truncated,
+                        openedIndex: null,
+                    });
+                }
             }
         } catch (e) {
             // Re-verify after async operation
             if (currentReq === requestCounter.current) {
                 logger.error("Search failed", e);
                 showToast("Search failed", "error");
+                setSearchFailed(true);
                 setIsSearching(false);
             }
         }
-    }, [searchQuery, bookId, session, showToast, isIndexing]);
+    }, [searchQuery, bookId, session, showToast, isIndexing, indexProblem, retryIndexing]);
 
     useEffect(() => {
         if (isIndexing || !searchedWhileIndexing.current) return;
         searchedWhileIndexing.current = false;
+        if (indexProblem) return;
         void handleSearch();
-    }, [isIndexing, handleSearch]);
+    }, [isIndexing, indexProblem, handleSearch]);
+
+    const clearSearch = () => {
+        // Drop a search still in flight too, so its results cannot land in
+        // the emptied panel.
+        requestCounter.current++;
+        searchedWhileIndexing.current = false;
+        lastSearches.delete(session);
+        setSearchQuery('');
+        setActiveSearchQuery('');
+        setSearchResults([]);
+        setTruncated(false);
+        setOpenedIndex(null);
+        setIsSearching(false);
+        setSearchFailed(false);
+        inputRef.current?.focus();
+    };
+
+    const waitingForIndex = isIndexing && !!activeSearchQuery && searchResults.length === 0;
+    const noResults = !!activeSearchQuery && searchResults.length === 0 && !isSearching && !isIndexing && !searchFailed && !indexProblem;
+
+    let status = '';
+    if (isSearching) status = 'Searching...';
+    else if (waitingForIndex) status = 'Results will appear when indexing finishes.';
+    else if (searchFailed) status = 'Search failed. Try again.';
+    else if (noResults) status = 'No results found';
+    else if (searchResults.length > 0) {
+        status = `${truncated ? 'First ' : ''}${searchResults.length} ${searchResults.length === 1 ? 'result' : 'results'} for “${activeSearchQuery}”`;
+    }
 
     return (
         <div data-testid="reader-search-sidebar" className="w-64 shrink-0 bg-surface border-r border-border overflow-y-auto overflow-x-hidden z-50 absolute inset-y-0 left-0 flex flex-col">
@@ -258,14 +353,22 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                 <div className="flex gap-2">
                     <div className="relative flex-1">
                         <Input
+                            ref={inputRef}
                             data-testid="search-input"
                             aria-label="Search query"
                             type="search"
+                            enterKeyHint="search"
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            autoComplete="off"
+                            spellCheck={false}
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             onKeyDown={(e) => {
                                 if (e.key === 'Enter') {
-                                    handleSearch();
+                                    void handleSearch();
+                                    // Put the on-screen keyboard away: it covers the results.
+                                    if (window.matchMedia?.('(pointer: coarse)')?.matches) e.currentTarget.blur();
                                 }
                             }}
                             placeholder="Search in book..."
@@ -276,7 +379,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                                 variant="ghost"
                                 size="icon"
                                 className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 text-muted-foreground hover:text-foreground"
-                                onClick={() => setSearchQuery('')}
+                                onClick={clearSearch}
                                 aria-label="Clear search"
                             >
                                 <X className="h-4 w-4" />
@@ -287,7 +390,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                         size="icon"
                         variant="ghost"
                         onClick={handleSearch}
-                        disabled={isSearching || !searchQuery}
+                        disabled={isSearching || !searchQuery.trim() || indexProblem === 'no-text'}
                         aria-label="Search"
                         className="shrink-0"
                     >
@@ -310,14 +413,35 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                         </div>
                     </div>
                 )}
+                {indexProblem && (
+                    <div className="mt-3 space-y-2 text-sm" role="alert">
+                        {indexProblem === 'no-text' ? (
+                            <p className="text-muted-foreground">This book has no text that can be searched.</p>
+                        ) : (
+                            <>
+                                <p className="text-destructive">This book could not be prepared for search.</p>
+                                <Button size="sm" variant="outline" onClick={retryIndexing}>Try again</Button>
+                            </>
+                        )}
+                    </div>
+                )}
             </div>
-            <div className="flex-1 overflow-y-auto p-4" aria-live="polite">
-                {isSearching ? (
-                    <div className="text-center text-muted-foreground" role="status" aria-live="polite">Searching...</div>
-                ) : searchResults.length > 0 ? (
-                    <SearchResultList results={searchResults} truncated={truncated} toDisplay={toDisplay} displayLang={displayLang} onNavigate={navigateToResult} />
-                ) : activeSearchQuery ? (
-                    <div className="text-center text-muted-foreground text-sm" role="status" aria-live="polite">No results found</div>
+            <div className="flex-1 overflow-y-auto p-4">
+                {/* Always mounted, so screen readers announce each change once
+                    instead of reading out the whole result list. */}
+                <div
+                    className={cn("text-center text-muted-foreground text-sm break-words", searchResults.length > 0 && "mb-3 text-xs")}
+                    role="status"
+                    aria-live="polite"
+                >
+                    {status}
+                </div>
+                {isSearching || waitingForIndex ? null : searchResults.length > 0 ? (
+                    <SearchResultList results={searchResults} truncated={truncated} openedIndex={openedIndex} toDisplay={toDisplay} displayLang={displayLang} onOpen={openResult} />
+                ) : noResults ? (
+                    <p className="mt-1 text-center text-muted-foreground text-xs break-words">
+                        Nothing matches “{activeSearchQuery}”. Check the spelling or try fewer words.
+                    </p>
                 ) : (
                     // Show embedding progress before any search starts
                     embedStatus && (
@@ -350,7 +474,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                                         </div>
                                     </div>
                                     <p className="text-[10px] text-muted-foreground italic">
-                                        Indexing fanning out from your page.
+                                        Starting with the pages nearest to where you are.
                                     </p>
                                 </>
                             )}

@@ -8,11 +8,26 @@
   <link rel="icon" type="image/png" href="/pwa-512x512.png" sizes="512x512" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#ffffff" />
   <title>Versicle</title>
+  <script>
+    // The chosen theme is stored in the library database, which opens only after
+    // the start screen shows. RootLayout keeps a copy here so that a dark or
+    // sepia reader is not met with a white screen at every start.
+    try {
+      var theme = localStorage.getItem('versicle-theme');
+      var color = { dark: '#020617', sepia: '#fffbeb' }[theme];
+      if (color) {
+        document.documentElement.classList.add(theme);
+        document.querySelector('meta[name="theme-color"]').content = color;
+      }
+    } catch (e) { /* storage blocked: start in the light theme */ }
+  </script>
 </head>
 
 <body>
   <div id="root"></div>
+  <noscript>Versicle needs JavaScript. Turn it on for this site, then reload the page.</noscript>
   <script type="module" src="/src/main.tsx"></script>
 </body>
 

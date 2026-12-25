@@ -5,6 +5,7 @@ import { useLibraryStore } from '@store/useLibraryStore';
 import { useBookStore } from '@store/useBookStore';
 import type { UserInventoryItem } from '~types/user-data';
 import { useAnnotationStore } from '@store/useAnnotationStore';
+import { useToastStore } from '@store/useToastStore';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 
 // Mock navigate
@@ -28,16 +29,17 @@ vi.mock('@store/useAnnotationStore', () => ({
         getState: vi.fn(),
     }),
     // The selector is exported from the annotation store module itself.
-    selectPendingAudioBookmarks: (state: { annotations?: Record<string, { type: string, pending?: boolean }> }) => {
-        return Object.values(state.annotations || {}).filter(
-            (a: { type: string, pending?: boolean }) => a.type === 'audio_bookmark' && a.pending
-        );
-    },
+    selectPendingAudioBookmarks: (state: { annotations?: Record<string, { type: string }> }) =>
+        Object.values(state.annotations || {}).filter((a) => a.type === 'audio-bookmark'),
 }));
 
 // Mock hooks
 vi.mock('@hooks/useGroupedAnnotations', () => ({
     useGroupedAnnotations: vi.fn(),
+}));
+
+vi.mock('@store/libraryViewStore', () => ({
+    useBook: (id: string) => (id === 'book-1' ? { title: 'Book One', language: 'zh' } : null),
 }));
 
 vi.mock('@hooks/useDebounce', () => ({
@@ -155,7 +157,7 @@ describe('GlobalNotesView', () => {
 
     it('renders pending audio bookmarks and allows interaction', () => {
         const mockBookmarks = {
-            'bookmark-1': { id: 'bookmark-1', bookId: 'book-1', type: 'audio_bookmark', pending: true, text: 'Test bookmark', created: 123456789 }
+            'bookmark-1': { id: 'bookmark-1', bookId: 'book-1', type: 'audio-bookmark', text: 'Test bookmark', created: 123456789 }
         };
 
         (useAnnotationStore as unknown as Mock).mockImplementation((selector) => {
@@ -193,6 +195,48 @@ describe('GlobalNotesView', () => {
             type: 'highlight',
             created: 123456789,
         }));
+    });
+
+    describe('regression: audio bookmark inbox', () => {
+        const bookmark = { id: 'b1', bookId: 'book-1', type: 'audio-bookmark', text: 'Passage', cfiRange: 'epubcfi(/1)', created: 5 };
+
+        beforeEach(() => {
+            (useAnnotationStore as unknown as Mock).mockImplementation((selector) => selector({ annotations: { b1: bookmark } }));
+            (useGroupedAnnotations as Mock).mockReturnValue([{ bookId: 'book-1', annotations: [bookmark], latestActivity: 5 }]);
+            useToastStore.getState().hideToast();
+        });
+
+        it('lists a pending bookmark once, with no empty-state message', () => {
+            renderComponent();
+            expect(screen.queryByTestId('book-notes-block')).toBeNull();
+            expect(screen.queryByText('No annotations yet')).toBeNull();
+        });
+
+        it('offers undo after Discard', () => {
+            renderComponent();
+            fireEvent.click(screen.getByText('Discard'));
+            const [toast] = useToastStore.getState().toasts;
+            toast.action?.onAction();
+            expect(mockAdd).toHaveBeenCalledWith(bookmark);
+        });
+
+        it('moves focus to the next bookmark after Discard', () => {
+            const second = { ...bookmark, id: 'b2', text: 'Second' };
+            (useAnnotationStore as unknown as Mock).mockImplementation((selector) => selector({ annotations: { b1: bookmark, b2: second } }));
+            renderComponent();
+            fireEvent.click(screen.getAllByText('Discard')[0]);
+            expect(document.activeElement?.textContent).toContain('Second');
+        });
+
+        it('opens the passage from the quote', () => {
+            (useLibraryStore.getState as Mock).mockReturnValue({
+                staticMetadata: { 'book-1': { title: 'Book One' } },
+                offloadedBookIds: new Set()
+            });
+            renderComponent();
+            fireEvent.click(screen.getByText('"Passage"'));
+            expect(mockNavigate).toHaveBeenCalledWith('/read/book-1?cfi=epubcfi(%2F1)');
+        });
     });
 
     describe('Navigation', () => {
@@ -275,6 +319,20 @@ describe('GlobalNotesView', () => {
             const blocks = screen.getAllByTestId('book-notes-block');
             expect(blocks.map(b => b.getAttribute('data-book'))).toEqual(['hit']);
         });
+
+        it('finds the notes of a book by its title in the other script', () => {
+            useBookStore.setState({
+                books: { hit: { bookId: 'hit', title: '紅樓夢', author: '曹雪芹', language: 'zh' } as UserInventoryItem },
+            });
+            (useGroupedAnnotations as Mock).mockReturnValue([
+                { bookId: 'hit', annotations: [ann('hit', '滿紙荒唐言')], latestActivity: 1 },
+                { bookId: 'miss', annotations: [ann('miss', '西遊記')], latestActivity: 1 },
+            ]);
+            renderComponent();
+            fireEvent.change(screen.getByTestId('notes-search-bar'), { target: { value: '红楼梦' } });
+            expect(screen.getAllByTestId('book-notes-block').map(b => b.getAttribute('data-book'))).toEqual(['hit']);
+            useBookStore.setState({ books: {} });
+        });
     });
 
     it('regression: tags inbox bookmarks with the book language so Han glyphs match it', () => {
@@ -282,7 +340,7 @@ describe('GlobalNotesView', () => {
             books: { 'book-1': { bookId: 'book-1', title: '紅樓夢', author: '曹雪芹', language: 'zh' } as UserInventoryItem },
         });
         (useAnnotationStore as unknown as Mock).mockImplementation((selector) => selector({
-            annotations: { b: { id: 'b', bookId: 'book-1', type: 'audio_bookmark', pending: true, text: '滿紙荒唐言', created: 1 } },
+            annotations: { b: { id: 'b', bookId: 'book-1', type: 'audio-bookmark', text: '滿紙荒唐言', created: 1 } },
         }));
         (useLibraryStore.getState as Mock).mockReturnValue({
             staticMetadata: { 'book-1': { title: '紅樓夢' } },
@@ -292,7 +350,7 @@ describe('GlobalNotesView', () => {
         renderComponent();
 
         expect(screen.getByText(/滿紙荒唐言/)).toHaveAttribute('lang', 'zh');
-        expect(screen.getByText('紅樓夢')).toHaveAttribute('lang', 'zh');
+        expect(screen.getByText('Book One')).toHaveAttribute('lang', 'zh');
         useBookStore.setState({ books: {} });
     });
 });

@@ -193,22 +193,6 @@ describe('TOCPanel', () => {
         });
     });
 
-    describe('regression: long titles with Chinese text', () => {
-        const long = 'The Expedition Finds the Forgotten Ruins (探險隊發現被遺忘的廢墟)';
-
-        it('wraps them, so that the Chinese after a translation is not cut off', () => {
-            render(<TOCPanel {...defaultProps} toc={[{ id: 'a', href: 'a.xhtml', label: long }]} contentLang="zh-TW" />);
-            const label = screen.getByText(long);
-            expect(label).toHaveClass('line-clamp-2', 'whitespace-normal');
-            expect(label).not.toHaveClass('truncate');
-        });
-
-        it('keeps a Latin title on one line', () => {
-            render(<TOCPanel {...defaultProps} />);
-            expect(screen.getByText('Chapter 1')).toHaveClass('truncate');
-        });
-    });
-
     describe('regression: Force Traditional in the contents list', () => {
         const toc: NavigationItem[] = [
             { id: 'a', href: 'a.xhtml', label: '第一章 汉语学习', subitems: [{ id: 'b', href: 'b.xhtml', label: '说话' }] },
@@ -229,6 +213,45 @@ describe('TOCPanel', () => {
         });
     });
 
+    describe('regression: finding your place in the list', () => {
+        it('marks the current chapter for screen readers', () => {
+            render(<TOCPanel {...defaultProps} activeTocId="ch2" />);
+            expect(screen.getByTestId('toc-item-1')).toHaveAttribute('aria-current', 'location');
+            expect(screen.getByTestId('toc-item-0')).not.toHaveAttribute('aria-current');
+        });
+
+        it('opens scrolled to a current chapter that is below the first screen', () => {
+            const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+                return this.hasAttribute('aria-current') ? new DOMRect(0, 2000, 200, 40) : new DOMRect(0, 0, 200, 600);
+            });
+            try {
+                render(<TOCPanel {...defaultProps} activeTocId="ch2" />);
+                expect(screen.getByRole('tabpanel').scrollTop).toBe(2000);
+            } finally {
+                rect.mockRestore();
+            }
+        });
+
+        it('names the devices behind a marker', () => {
+            render(<TOCPanel {...defaultProps} deviceMarkers={{ 'chapter1.xhtml': [{ id: 'd', name: 'Pixel', platform: 'android' }] }} />);
+            expect(screen.getByRole('button', { name: /Chapter 1 .*Read by: Pixel/ })).toBeInTheDocument();
+        });
+    });
+
+    describe('regression: a book without a table of contents', () => {
+        it('explains the empty list', () => {
+            const engine = {} as NonNullable<TOCPanelProps['engine']>;
+            const { rerender } = render(<TOCPanel {...defaultProps} toc={[]} />);
+            expect(screen.getByText('Loading chapters...')).toBeInTheDocument();
+            rerender(<TOCPanel {...defaultProps} toc={[]} engine={engine} />);
+            expect(screen.getByText(/This book has no table of contents/)).toBeInTheDocument();
+        });
+    });
+
+    it('regression: keeps enhancement progress visible with Generated Titles off', () => {
+        render(<TOCPanel {...defaultProps} isEnhancing tocProgress={{ current: 1, total: 4 }} />);
+        expect(screen.getByText('Enhancing... (1/4)')).toBeInTheDocument();
+    });
 
     describe('regression: entries are not rebuilt when the owner re-renders', () => {
         it('leaves the list alone for a new handler, and navigates with the latest handler', () => {

@@ -11,6 +11,7 @@ import { Profiler } from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderWithStores, storeSeed } from '@test/harness';
 import { useGenAIStore } from '@store/useGenAIStore';
+import { useToastStore } from '@store/useToastStore';
 import { useDeviceStore } from '@store/useDeviceStore';
 import { getDeviceId } from '@lib/device-id';
 import type { DeviceInfo, DeviceProfile } from '~types/device';
@@ -32,9 +33,21 @@ vi.mock('../../../components/ui/Select', () => ({
   SelectValue: () => null
 }));
 
-vi.mock('@components/ui/ConfirmDialog', () => ({
-  useConfirm: () => vi.fn().mockResolvedValue(true),
+const { confirmMock, exportMock } = vi.hoisted(() => ({
+  confirmMock: vi.fn(),
+  exportMock: vi.fn(),
 }));
+
+vi.mock('@components/ui/ConfirmDialog', () => ({
+  useConfirm: () => confirmMock,
+}));
+
+vi.mock('@lib/exportGzipped', () => ({ exportGzipped: exportMock }));
+
+beforeEach(() => {
+  confirmMock.mockReset().mockResolvedValue(true);
+  exportMock.mockReset().mockResolvedValue({});
+});
 
 /** Midnight-PT day key — MUST match the reconciler so the sibling stamp counts. */
 function ptDayString(epochMs: number): string {
@@ -266,5 +279,43 @@ describe('regression: GenAI state the panel does not render does not re-render i
 
     // (>= 1: the tab schedules a nested update of its own on re-render.)
     expect(probe.count()).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('regression: AI log actions ask first and report the outcome', () => {
+  const LOG = { id: 'l1', timestamp: 1, type: 'request' as const, method: 'analyze', payload: {} };
+  const renderWithLog = () => {
+    useToastStore.setState({ toasts: [] });
+    renderWithStores(<GenAIPanel />, {
+      seeds: [storeSeed(useGenAIStore, { isEnabled: true, logs: [LOG] })],
+    });
+  };
+  const click = async (name: string) => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name }));
+    });
+  };
+  const toastText = () => useToastStore.getState().toasts.map((t) => t.message).join(' ');
+
+  it('keeps the logs when clearing is not confirmed', async () => {
+    renderWithLog();
+    confirmMock.mockResolvedValue(false);
+    await click('Clear GenAI debug logs');
+    expect(useGenAIStore.getState().logs).toHaveLength(1);
+
+    // The button says what it does rather than the generic "Delete".
+    expect(confirmMock).toHaveBeenLastCalledWith(expect.objectContaining({ confirmKey: 'genai.clearLogs.confirm' }));
+
+    confirmMock.mockResolvedValue(true);
+    await click('Clear GenAI debug logs');
+    expect(useGenAIStore.getState().logs).toHaveLength(0);
+    expect(toastText()).toContain('AI debug logs cleared.');
+  });
+
+  it('says when the export failed', async () => {
+    renderWithLog();
+    exportMock.mockRejectedValue(new Error('nope'));
+    await click('Download GenAI debug logs');
+    expect(toastText()).toContain('were not exported');
   });
 });

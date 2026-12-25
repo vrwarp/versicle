@@ -17,23 +17,24 @@ import { useGenAIStore, DEFAULT_QUOTA_LIMITS } from '@store/useGenAIStore';
 import { useDeviceStore } from '@store/useDeviceStore';
 import { getDeviceId } from '@lib/device-id';
 import { sumActiveDeviceSpend } from '@app/quota/embedSpendReconciler';
+import { msUntilNextPtDay } from '@kernel/quota';
 import type { QuotaMeters } from '@components/settings';
 
 /** How often the live meters re-poll the injected snapshot. */
 const METER_POLL_MS = 1000;
 /** A rolling minute, for the RPM/TPM fill-rate ETA. */
 const WINDOW_MS = 60_000;
-
+const HOUR_MS = 3_600_000;
 
 /**
  * ms until a metric exhausts at the current fill rate: remaining headroom
- * divided by the per-ms fill (`used / WINDOW_MS`). Returns null when idle (no
+ * divided by the per-ms fill (`used / windowMs`). Returns null when idle (no
  * fill) or already at the limit — the tab renders that as a dash. Pure: derived
  * from the snapshot alone, so the ETA is reproducible from the meters.
  */
-function fillEta(used: number, limit: number): number | null {
+function fillEta(used: number, limit: number, windowMs = WINDOW_MS): number | null {
   if (used <= 0 || used >= limit) return null;
-  const ratePerMs = used / WINDOW_MS;
+  const ratePerMs = used / windowMs;
   if (ratePerMs <= 0) return null;
   return (limit - used) / ratePerMs;
 }
@@ -119,6 +120,11 @@ export function useQuotaMeters(): QuotaMeters {
       const activeDevices = useDeviceStore.getState().devices;
       const deviceId = getDeviceId();
       const nowMs = Date.now();
+      // Daily counters start again at midnight Pacific, so a daily fill rate is
+      // measured over the part of that day already gone. The reset time comes
+      // in whole hours, rounded up; half an hour is the middle of that error.
+      const msToReset = msUntilNextPtDay(nowMs);
+      const dayElapsedMs = Math.max(HOUR_MS / 2, 24.5 * HOUR_MS - msToReset);
 
       for (const poolKey of keys) {
         const snapshot = getQuotaSnapshot(poolKey);
@@ -165,8 +171,9 @@ export function useQuotaMeters(): QuotaMeters {
         }
 
         const poolProjectRpd = bg.rpd + sumActiveDeviceSpend(activeDevices, deviceId, nowMs);
-        const rpdEta = fillEta(poolProjectRpd, fg.limits.rpd);
-        if (rpdEta !== null) {
+        const rpdEta = fillEta(poolProjectRpd, fg.limits.rpd, dayElapsedMs);
+        // At this rate the counter resets first: the limit will not be reached.
+        if (rpdEta !== null && rpdEta < msToReset) {
           if (minRpdMs === null || rpdEta < minRpdMs) {
             minRpdMs = rpdEta;
             minRpdPool = poolKey;

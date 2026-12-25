@@ -15,6 +15,7 @@ import { queryEmbeddingsRepo } from '@data/repos/queryEmbeddings';
 import { embeddingsRepo } from '@data/repos/embeddings';
 import { searchTextRepo } from '@data/repos/searchText';
 import { getExcerpt, SearchEngine } from '@lib/search-engine';
+import { AppError } from '~types/errors';
 import type { DetailedSearchResult } from '~types/search';
 import { rederiveChunks } from '@domains/search/semanticRank';
 import { normalizeQueryKey } from '@domains/search/queryEmbeddingCache';
@@ -23,7 +24,14 @@ import type { EmbeddedRowView } from '@domains/search/embeddingPort';
 import type { CacheSearchTextRow, CacheEmbedJobsRow } from '@data/rows/cache';
 
 export type SearchStatus = 'idle' | 'searching' | 'success' | 'error';
-export type SearchErrorType = 'offline' | 'quota' | 'unconfigured' | 'general';
+export type SearchErrorType =
+  | 'offline'
+  | 'timeout'
+  | 'quota'
+  | 'disabled'
+  | 'unconfigured'
+  | 'rejected-key'
+  | 'general';
 
 export interface GroupedBookMatches {
   bookId: string;
@@ -167,6 +175,27 @@ function badgeFor(
   };
 }
 
+/** Sort a failed run into the kinds the view can give specific advice for. */
+function classifySearchError(err: unknown): SearchErrorType {
+  const message = err instanceof Error ? err.message : String(err);
+  if (err instanceof AppError) {
+    if (err.code === 'NET_OFFLINE') return 'offline';
+    if (err.code === 'NET_TIMEOUT') return 'timeout';
+    if (err.code === 'NET_RATE_LIMITED') return 'quota';
+    if (err.code === 'GENAI_NOT_CONFIGURED' || err.code === 'GENAI_EMBEDDING_NOT_CONFIGURED') {
+      return 'unconfigured';
+    }
+    const httpStatus = err.context?.status;
+    if (httpStatus === 401 || httpStatus === 403 || (httpStatus === 400 && /api key/i.test(message))) {
+      return 'rejected-key';
+    }
+  }
+  if (message.includes('429') || message.toLowerCase().includes('quota') || message.includes('RateLimit')) {
+    return 'quota';
+  }
+  return 'general';
+}
+
 /**
  * `groups` with the highlights set on one hit. Groups that do not hold the hit
  * keep their identity (a book can own several), so the memoized rows of the
@@ -208,7 +237,11 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
    * for its own truncation).
    */
   const [truncated, setTruncated] = useState(false);
+  /** How many books the last completed search could actually look inside. */
+  const [searchedBookCount, setSearchedBookCount] = useState(0);
   const [indexingStatuses, setIndexingStatuses] = useState<BookIndexingStatus[]>([]);
+  /** Tells "still reading the badges" and "could not read them" apart from an empty library. */
+  const [indexingLoad, setIndexingLoad] = useState<'loading' | 'ready' | 'error'>('loading');
 
   const activeHandleRef = useRef<SearchEngineHandle | null>(null);
   const requestedCardsRef = useRef<Set<string>>(new Set());
@@ -225,6 +258,8 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
   const runTokenRef = useRef(0);
   /** The query currently displayed, so a library CHANGE can re-run it. */
   const lastQueryRef = useRef('');
+  /** True while a finished result page is on screen (see `background` below). */
+  const showingResultsRef = useRef(false);
 
   useEffect(() => {
     depsRef.current = { ...DEFAULT_DEPS, ...deps };
@@ -324,22 +359,37 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
       if (active) {
         badgedBooksRef.current = books;
         setIndexingStatuses(list);
+        setIndexingLoad('ready');
       }
     }
-    loadStatuses();
+    loadStatuses().catch((err: unknown) => {
+      console.error('Failed to read library search status:', err);
+      if (active) setIndexingLoad((prev) => (prev === 'ready' ? prev : 'error'));
+    });
     return () => {
       active = false;
     };
   }, [books, badgesVisible]);
 
-  const executeSearch = useCallback(async (queryText: string) => {
+  const executeSearch = useCallback(async (queryText: string, options?: { background?: boolean }) => {
     const trimmed = queryText.trim();
     // Take the run token FIRST: every older run is superseded from here on and
     // must abandon its results instead of racing this one into setState.
     const runToken = ++runTokenRef.current;
     const isCurrent = () => runTokenRef.current === runToken;
-    // Nothing has been cut yet; the slice below re-raises this when it cuts.
-    setTruncated(false);
+    // A background refresh leaves the page the reader is looking at in place
+    // until the new one is ready, and for good if the refresh fails.
+    const quiet = options?.background === true && showingResultsRef.current;
+    const fail = (kind: SearchErrorType) => {
+      if (quiet) return;
+      setStatus('error');
+      setErrorType(kind);
+    };
+    if (!quiet) {
+      showingResultsRef.current = false;
+      // Nothing has been cut yet; the slice below re-raises this when it cuts.
+      setTruncated(false);
+    }
 
     if (!trimmed) {
       lastQueryRef.current = '';
@@ -352,15 +402,16 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
 
     lastQueryRef.current = trimmed;
     setQuery(trimmed);
-    setStatus('searching');
+    if (!quiet) setStatus('searching');
     setErrorType(undefined);
 
     const config = useGenAIStore.getState();
-    const isUnconfigured = !config.isEnabled || !config.apiKey;
-
-    if (isUnconfigured) {
-      setStatus('error');
-      setErrorType('unconfigured');
+    if (!config.apiKey) {
+      fail('unconfigured');
+      return;
+    }
+    if (!config.isEnabled) {
+      fail('disabled');
       return;
     }
 
@@ -372,11 +423,13 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
     //    the query cache makes this lookup itself when the vector is needed.
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       const queryNorm = normalizeQueryKey(trimmed);
-      const cachedRow = await ports.queryEmbeddingsRepo.get(`${embeddingModel}|${embeddingDims}|${queryNorm}`);
+      // An unreadable cache counts as a miss.
+      const cachedRow = await ports.queryEmbeddingsRepo
+        .get(`${embeddingModel}|${embeddingDims}|${queryNorm}`)
+        .catch(() => undefined);
       if (!isCurrent()) return;
       if (!cachedRow) {
-        setStatus('error');
-        setErrorType('offline');
+        fail('offline');
         return;
       }
     }
@@ -465,7 +518,10 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
 
       if (candidates === 0 || queryVectorMissing) {
         setResults([]);
+        setTruncated(false);
+        setSearchedBookCount(candidates);
         setStatus('success');
+        showingResultsRef.current = true;
         return;
       }
 
@@ -523,7 +579,9 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
       // Published with the results a superseded run never reaches, so the
       // notice can never outlive the page it describes.
       setTruncated(wasCut);
+      setSearchedBookCount(candidates);
       setStatus('success');
+      showingResultsRef.current = true;
 
       // 7. Add query to synced search history
       useSearchHistoryStore.getState().addQuery(trimmed);
@@ -582,13 +640,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
         activeHandleRef.current = null;
         handle.dispose();
       }
-      setStatus('error');
-      const errStr = err instanceof Error ? err.message : String(err);
-      if (errStr.includes('429') || errStr.toLowerCase().includes('quota') || errStr.includes('RateLimit')) {
-        setErrorType('quota');
-      } else {
-        setErrorType('general');
-      }
+      fail(classifySearchError(err));
     }
   }, [ensureHandle]);
 
@@ -603,7 +655,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
   const bookIdsKey = useMemo(() => books.map((b) => b.id).sort().join('|'), [books]);
   useEffect(() => {
     if (!lastQueryRef.current) return;
-    void executeSearch(lastQueryRef.current);
+    void executeSearch(lastQueryRef.current, { background: true });
   }, [bookIdsKey, executeSearch]);
 
   const triggerHighlightFor = useCallback(async (bookId: string, href: string, charOffset: number, excerpt: string) => {
@@ -652,7 +704,10 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
     setStatus,
     errorType,
     truncated,
+    searchedBookCount,
+    libraryBookCount: books.length,
     indexingStatuses,
+    indexingLoad,
     recentQueries,
     savedQueries,
     toggleSaved,

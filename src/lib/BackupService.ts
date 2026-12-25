@@ -162,7 +162,7 @@ export class BackupService {
    */
   async createFullBackup(onProgress?: (percent: number, message: string) => void): Promise<{ omittedFiles: number }> {
     let omittedFiles = 0;
-    onProgress?.(0, 'Preparing manifest...');
+    onProgress?.(0, 'Preparing your library...');
     const manifest = await this.generateManifest();
     const zip = new JSZip();
 
@@ -281,7 +281,7 @@ export class BackupService {
   }
 
   async restoreBackup(file: File, onProgress?: (percent: number, message: string) => void): Promise<void> {
-    onProgress?.(0, 'Analyzing file...');
+    onProgress?.(0, 'Reading the backup...');
 
     if (file.name.endsWith('.json') || file.name.endsWith('.gz')) {
       await this.restoreLightBackup(file, onProgress);
@@ -382,7 +382,7 @@ export class BackupService {
       throw new Error("Fatal: yjsSnapshot is missing. Legacy V1 restoration is not supported.");
     }
 
-    onProgress?.(2, 'Validating backup...');
+    onProgress?.(2, 'Checking the backup...');
 
     const envelope = backupManifestEnvelopeSchema.safeParse(manifest);
     if (!envelope.success) {
@@ -413,7 +413,7 @@ export class BackupService {
     logger.debug(`Validated Yjs snapshot: ${stateUpdate.byteLength} bytes`);
 
     // === Phase 2: Safety net — automatic pre-restore checkpoint ===
-    onProgress?.(5, 'Creating pre-restore checkpoint...');
+    onProgress?.(5, 'Saving a checkpoint of your current library...');
     // Dynamic import to keep CheckpointService (and its sync deps) out of this
     // module's eager import graph, mirroring the semantic-tree import above.
     const { CheckpointService } = await import('@domains/sync/checkpoints/CheckpointService');
@@ -461,7 +461,7 @@ export class BackupService {
     stateUpdate: Uint8Array,
     onProgress?: (percent: number, message: string) => void,
   ): Promise<void> {
-    onProgress?.(10, 'Applying Yjs snapshot...');
+    onProgress?.(10, 'Restoring your library...');
 
     // CRDT Issue: If we apply snapshot to current doc, deleted items remain deleted (Delete wins).
     // Solution: Wipe IDB data, then write snapshot cleanly.
@@ -482,7 +482,7 @@ export class BackupService {
     logger.debug('Writing Yjs snapshot via YjsSnapshotService...');
     await applySnapshot(stateUpdate);
 
-    onProgress?.(30, 'Syncing stores...');
+    onProgress?.(30, 'Restoring notes and reading progress...');
 
     // === Write Static Data to IDB (through the bookContent repo) ===
 
@@ -500,7 +500,7 @@ export class BackupService {
       }
     }
     if (incomingManifests.length > 0) {
-      onProgress?.(40, 'Restoring metadata...');
+      onProgress?.(40, 'Restoring book details...');
 
       // Read existing rows BEFORE the write so we can merge covers (the repo
       // writer is a synchronous gated transaction).
@@ -533,7 +533,7 @@ export class BackupService {
     // a malformed row (e.g. `locations` missing/non-string) is skipped with a
     // warning rather than written as `{ bookId, locations: undefined }`.
     if (manifest.locations && manifest.locations.length > 0) {
-      onProgress?.(60, 'Restoring locations...');
+      onProgress?.(60, 'Restoring page positions...');
       const validLocations: { bookId: string; locations: string }[] = [];
       for (const raw of manifest.locations as unknown[]) {
         const parsed = bookLocationsRowSchema.safeParse(raw);
@@ -548,7 +548,7 @@ export class BackupService {
 
     // === Restore Files (if ZIP) ===
     if (zip) {
-      onProgress?.(70, 'Restoring files...');
+      onProgress?.(70, 'Restoring book files...');
 
       const filesFolder = zip.folder('files');
       const restoredBookIds: string[] = [];
