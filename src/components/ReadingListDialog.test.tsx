@@ -66,8 +66,9 @@ const mockEntries = {
     }
 };
 
-const { mockRemoveEntry, mockUpsertEntry } = vi.hoisted(() => ({
+const { mockRemoveEntry, mockRemoveEntries, mockUpsertEntry } = vi.hoisted(() => ({
     mockRemoveEntry: vi.fn(),
+    mockRemoveEntries: vi.fn(),
     mockUpsertEntry: vi.fn()
 }));
 
@@ -77,8 +78,9 @@ vi.mock('@store/useReadingListStore', () => ({
         (selector: any) => selector ? selector({
             entries: mockEntries,
             removeEntry: mockRemoveEntry,
+            removeEntries: mockRemoveEntries,
             upsertEntry: mockUpsertEntry
-        }) : { entries: mockEntries, removeEntry: mockRemoveEntry, upsertEntry: mockUpsertEntry },
+        }) : { entries: mockEntries, removeEntry: mockRemoveEntry, removeEntries: mockRemoveEntries, upsertEntry: mockUpsertEntry },
         {
             getState: () => ({
                 entries: mockEntries,
@@ -92,6 +94,20 @@ vi.mock('@store/useReadingListStore', () => ({
 describe('ReadingListDialog', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+    });
+
+    describe('regression: batch delete is one store write', () => {
+        it('hands every selected entry to the store at once', () => {
+            render(<ReadingListDialog open={true} onOpenChange={vi.fn()} />);
+            fireEvent.click(screen.getByRole('checkbox', { name: /select all/i }));
+            fireEvent.click(screen.getByRole('button', { name: /delete \(3\)/i }));
+            const confirmation = screen.getAllByRole('dialog').at(-1)!;
+            fireEvent.click(within(confirmation).getByRole('button', { name: /^delete$/i }));
+
+            expect(mockRemoveEntry).not.toHaveBeenCalled();
+            expect(mockRemoveEntries).toHaveBeenCalledTimes(1);
+            expect([...mockRemoveEntries.mock.calls[0][0]].sort()).toEqual(['book1.epub', 'book2.epub', 'book3.epub']);
+        });
     });
 
     it('renders correctly', () => {

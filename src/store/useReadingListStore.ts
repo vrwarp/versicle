@@ -20,6 +20,8 @@ interface ReadingListState {
 
     addEntry: (entry: ReadingListEntry) => void;
     removeEntry: (filename: string) => void;
+    /** Remove several entries in one write: every write diffs the whole list into the CRDT. */
+    removeEntries: (filenames: Iterable<string>) => void;
     updateEntry: (filename: string, updates: Partial<ReadingListEntry>) => void;
     upsertEntry: (entry: ReadingListEntry) => void;
 }
@@ -37,6 +39,17 @@ export const useReadingListStore = create<ReadingListState>()(
             removeEntry: (filename) => set((state) => {
                 const { [filename]: _removed, ...remain } = state.entries;
                 return { entries: remain };
+            }),
+
+            removeEntries: (filenames) => set((state) => {
+                const entries = { ...state.entries };
+                let removed = false;
+                for (const filename of filenames) {
+                    if (!(filename in entries)) continue;
+                    delete entries[filename];
+                    removed = true;
+                }
+                return removed ? { entries } : state;
             }),
 
             updateEntry: (filename, updates) => set((state) => {

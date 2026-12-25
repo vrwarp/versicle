@@ -199,6 +199,7 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
     }, []);
 
     const removeEntry = useReadingListStore(state => state.removeEntry);
+    const removeEntries = useReadingListStore(state => state.removeEntries);
     const upsertEntry = useReadingListStore(state => state.upsertEntry);
 
     const handleBatchDelete = () => {
@@ -216,8 +217,7 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
                 return newSet;
             });
         } else if (deleteConfirmation.type === 'batch') {
-            const batch = Array.from(selectedEntries);
-            batch.forEach(f => removeEntry(f));
+            removeEntries(selectedEntries);
             setSelectedEntries(new Set());
         }
         setDeleteConfirmation(null);
