@@ -98,3 +98,24 @@ describe('ConfirmDialog (useConfirm / confirmDialog)', () => {
     await promise;
   });
 });
+
+describe('regression: closing a confirm dialog dropped focus to <body>', () => {
+  afterEach(() => {
+    resetConfirmQueueForTests();
+  });
+
+  it('returns focus to the control that asked', async () => {
+    render(
+      <>
+        <button type="button">opener</button>
+        <ConfirmHost />
+      </>,
+    );
+    const opener = screen.getByRole('button', { name: 'opener' });
+    opener.focus();
+    const promise = confirmDialog({ titleKey: 'data.regenerate.title' });
+    fireEvent.click(await screen.findByTestId('confirm-dialog-cancel'));
+    await expect(promise).resolves.toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+});

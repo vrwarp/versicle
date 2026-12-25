@@ -38,6 +38,8 @@ export interface ConfirmRequest {
 interface PendingConfirm {
   request: ConfirmRequest;
   resolve: (confirmed: boolean) => void;
+  /** What had focus when the question was asked; focus goes back there. */
+  opener: Element | null;
 }
 
 // Module-level queue + subscription (one source of truth, host-agnostic).
@@ -64,7 +66,7 @@ function getSnapshot(): readonly PendingConfirm[] {
  */
 export function confirmDialog(request: ConfirmRequest): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
-    setQueue([...queue, { request, resolve }]);
+    setQueue([...queue, { request, resolve, opener: document.activeElement }]);
   });
 }
 
@@ -83,7 +85,7 @@ export const ConfirmHost: React.FC = () => {
 
   if (!active) return null;
 
-  const { request } = active;
+  const { request, opener } = active;
   const settle = (confirmed: boolean) => {
     active.resolve(confirmed);
     setQueue(queue.filter((entry) => entry !== active));
@@ -96,7 +98,19 @@ export const ConfirmHost: React.FC = () => {
 
   return (
     <Modal open onOpenChange={(open) => { if (!open) settle(false); }}>
-      <ModalContent data-testid="confirm-dialog" className="max-w-md" hideCloseButton>
+      <ModalContent
+        data-testid="confirm-dialog"
+        className="max-w-md"
+        hideCloseButton
+        // There is no Radix trigger to return to, and Radix would otherwise
+        // leave focus on <body>.
+        onCloseAutoFocus={(event) => {
+          if (opener instanceof HTMLElement && opener.isConnected) {
+            event.preventDefault();
+            opener.focus();
+          }
+        }}
+      >
         <ModalHeader>
           <ModalTitle>{formatMessage(request.titleKey, request.params)}</ModalTitle>
           {request.bodyKey && (
