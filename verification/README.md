@@ -1,6 +1,6 @@
 # Verification suite (Playwright E2E)
 
-This directory is the Playwright end-to-end suite: 74 TypeScript specs
+This directory is the Playwright end-to-end suite: TypeScript specs
 (`*.spec.ts`) that drive the built app as user journeys. **The canonical
 testing document is `TESTING.md` at the repo root** — commands, the Docker
 flow, and the program rules live there; this file only describes what is in
@@ -40,8 +40,8 @@ time), so they must not share state or lean on fixed sleeps — see TESTING.md
   single-concern tests. Do not add new one-off bug specs; fold regression
   coverage into the owning journey (TESTING.md, program rules).
 - `test_maintenance.spec.ts`, `test_journey_reprocessing.spec.ts` — open
-  `EpubLibraryDB` directly with a **hardcoded version**; they must be
-  updated when `src/db/db.ts` bumps the DB version (see AGENTS.md).
+  `EpubLibraryDB` directly, without an explicit version, so a schema bump in
+  `src/data/schema.ts` needs no change here.
 - `test_perf_baseline.spec.ts` — performance instrumentation, not a
   journey: drives cold boot → demo-book import → book open → page turns →
   warm reload and records wall-clock step timings plus in-page User Timing
