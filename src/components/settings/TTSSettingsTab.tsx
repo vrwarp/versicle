@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Label } from '../ui/Label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/Select';
 import { PasswordInput } from '../ui/PasswordInput';
@@ -41,7 +41,10 @@ export interface TTSSettingsTabProps {
     voice: TTSVoice | null;
     voices: TTSVoice[];
     onVoiceChange: (voice: TTSVoice | null, lang?: string) => void;
+    /** Whether the voice last reported through `onViewedVoiceChange` is downloaded. */
     isVoiceReady: boolean;
+    /** The voice of the language profile on screen, which need not be the open book's. */
+    onViewedVoiceChange?: (voiceId: string | null) => void;
     isDownloading: boolean;
     downloadProgress: number;
     downloadStatus: string | null;
@@ -115,6 +118,7 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
     voices,
     onVoiceChange,
     isVoiceReady,
+    onViewedVoiceChange,
     isDownloading,
     downloadProgress,
     downloadStatus,
@@ -137,6 +141,11 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
     const configProfile = profiles?.[configLanguage];
     const configVoiceId = configProfile?.voiceId || (configLanguage === activeLanguage ? _voice?.id : null);
     const configVoice = configVoiceId ? voices.find(v => v.id === configVoiceId) || null : null;
+
+    const viewedVoiceId = configVoice?.id ?? null;
+    useEffect(() => {
+        onViewedVoiceChange?.(viewedVoiceId);
+    }, [viewedVoiceId, onViewedVoiceChange]);
 
     const currentMinSentenceLength = configProfile?.minSentenceLength ?? getDefaultMinSentenceLength(configLanguage);
 

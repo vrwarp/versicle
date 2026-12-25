@@ -91,6 +91,15 @@ describe('TTSSettingsTab', () => {
         expect(screen.getByText('Select Voice')).toBeInTheDocument();
     });
 
+    describe('regression: the missing-Mandarin-voice notice', () => {
+        it('stays away when the Chinese voice is tagged cmn-CN', () => {
+            const zh = { id: 'z', name: 'Z', lang: 'cmn-CN', provider: 'piper' as const };
+            render(<TTSSettingsTab {...defaultProps} activeLanguage="zh" providerId="piper" voices={[zh]} />);
+            expect(screen.queryByTestId('mandarin-voice-warning')).toBeNull();
+            expect(screen.getByTestId('select-item-z')).toBeInTheDocument();
+        });
+    });
+
     it('shows voice download status when voice is selected', () => {
         render(
             <TTSSettingsTab

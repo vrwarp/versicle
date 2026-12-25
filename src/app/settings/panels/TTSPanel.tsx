@@ -59,6 +59,9 @@ const TTSPanel: React.FC = () => {
   const { downloadVoice, deleteVoice, checkVoiceDownloaded } = useAudioCommands();
 
   const [isVoiceReady, setIsVoiceReady] = useState(false);
+  // The panel can show the Chinese profile while an English book is open, so
+  // readiness follows the voice on screen, not the one that is speaking.
+  const [viewedVoiceId, setViewedVoiceId] = useState<string | null>(null);
 
   /**
    * Explicit "Test Key" action (API-key edits are buffered): the commit
@@ -91,8 +94,8 @@ const TTSPanel: React.FC = () => {
 
   useEffect(() => {
     let ignore = false;
-    if (providerId === 'piper' && voice) {
-      checkVoiceDownloaded(voice.id).then(isReady => {
+    if (providerId === 'piper' && viewedVoiceId) {
+      checkVoiceDownloaded(viewedVoiceId).then(isReady => {
         if (!ignore) {
           setIsVoiceReady(isReady);
         }
@@ -101,7 +104,7 @@ const TTSPanel: React.FC = () => {
       setIsVoiceReady(false);
     }
     return () => { ignore = true; };
-  }, [providerId, voice, checkVoiceDownloaded, isDownloading]);
+  }, [providerId, viewedVoiceId, checkVoiceDownloaded, isDownloading]);
 
   return (
     <TTSSettingsTab
@@ -120,6 +123,7 @@ const TTSPanel: React.FC = () => {
       voices={voices}
       onVoiceChange={(v, lang) => setVoiceId(v?.id ?? null, lang)}
       isVoiceReady={isVoiceReady}
+      onViewedVoiceChange={setViewedVoiceId}
       isDownloading={isDownloading}
       downloadProgress={downloadProgress}
       downloadStatus={downloadStatus}
