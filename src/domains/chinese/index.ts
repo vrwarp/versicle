@@ -20,7 +20,7 @@ import {
 } from './engine/ChineseContentProcessor';
 
 export type { ChineseReadingHooks };
-export { HAN_RE } from './engine/PinyinGeometryEngine';
+export { HAN_RE, ensurePinyin, getPinyin } from './engine/PinyinGeometryEngine';
 
 /** Handle returned by {@link registerChineseReading}. */
 export interface ChineseReadingRegistration {
