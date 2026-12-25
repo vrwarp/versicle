@@ -32,8 +32,8 @@ const ZH_BOOK_RULE = /^\(\?<!\[\\u4e00-\\u9fa5\]\)\((.+)\)\(\?=\\s\?\\d\+\)$/;
 
 /** Where an abbreviation may start: not inside a word, unless after "see" / "and". */
 const ZH_LEAD = '(?:(?<![\\u4e00-\\u9fff])|(?<=[见見参參和与與及]))';
-/** `5:3`, `5章3`, `23篇` — a chapter that is unmistakably a citation. */
-const ZH_CHAPTER = '\\d{1,3}\\s?(?::\\s?\\d|章|篇)';
+/** `5:3`, `5章3`, `23篇`, `5-7章` — a chapter that is unmistakably a citation. */
+const ZH_CHAPTER = '\\d{1,3}\\s?(?::\\s?\\d|(?:[-–—~至]\\s?\\d{1,3}\\s?)?[章篇])';
 /** `五3` — the printed-Bible form, a Chinese chapter glued to an Arabic verse. */
 const ZH_NUMERAL_CHAPTER = '[一二三四五六七八九十百〇○]{1,6}\\d{1,3}(?!\\d|\\s?[:章篇])';
 

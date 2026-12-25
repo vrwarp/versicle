@@ -112,6 +112,8 @@ describe('regression: Chinese Bible abbreviations are only expanded in citations
 
     it.each([
         ['太 5章', '馬太福音 5章'],
+        ['太5-7章', '馬太福音5-7章'],
+        ['創1至3章', '創世記1至3章'],
         ['(诗23)', '(詩篇23)'],
         ['林前 13', '哥林多前書 13'],
         ['诗23篇', '詩篇23篇'],
