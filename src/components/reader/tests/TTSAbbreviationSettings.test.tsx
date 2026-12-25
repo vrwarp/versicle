@@ -1,5 +1,6 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { TTSAbbreviationSettings } from '../TTSAbbreviationSettings';
+import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { ConfirmHost } from '@components/ui/ConfirmDialog';
 import { vi } from 'vitest';
 
@@ -166,5 +167,30 @@ describe('regression: Enter that commits an IME candidate does not add the entry
         fireEvent.change(input, { target: { value: '他们' } });
         fireEvent.keyDown(input, { key: 'Enter' });
         expect(mockSetSentenceStarters).toHaveBeenCalledWith(['He', '他们']);
+    });
+});
+
+describe('regression: exported lists with Chinese entries open correctly in Excel', () => {
+    it('starts the CSV with a UTF-8 BOM', async () => {
+        vi.mocked(useTTSSettingsStore).mockReturnValue({
+            customAbbreviations: ['甲醇'],
+            alwaysMerge: [],
+            sentenceStarters: [],
+        });
+        const createObjectURL = vi.fn((_blob: Blob) => 'blob:url');
+        global.URL.createObjectURL = createObjectURL as typeof URL.createObjectURL;
+        global.URL.revokeObjectURL = vi.fn();
+        const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+        render(<TTSAbbreviationSettings />);
+        fireEvent.click(screen.getAllByTitle('Download CSV')[0]);
+
+        const bytes = await new Promise<Uint8Array>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+            reader.readAsArrayBuffer(createObjectURL.mock.calls[0][0]);
+        });
+        expect(Array.from(bytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+        click.mockRestore();
     });
 });

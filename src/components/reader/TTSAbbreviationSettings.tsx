@@ -73,7 +73,10 @@ const StringListManager: React.FC<StringListManagerProps> = ({
 
     const handleDownload = () => {
         const csvContent = SimpleListCSV.generate(items, importHeader);
-        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        // Excel reads a BOM-less CSV in the system code page (GBK/Big5 on
+        // Chinese Windows), so non-ASCII lists need one. Import strips it.
+        const bom = /[^\u0000-\u007f]/.test(csvContent) ? '\uFEFF' : '';
+        const blob = new Blob([bom, csvContent], { type: 'text/csv;charset=utf-8;' });
         const link = document.createElement('a');
         if (link.download !== undefined) {
             const url = URL.createObjectURL(blob);
