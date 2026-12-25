@@ -27,6 +27,8 @@ import { createLogger } from '../../logger';
 
 const logger = createLogger('AnalysisApplier');
 
+type TableAdaptations = { indices: number[], text: string }[];
+
 export interface AnalysisApplierDeps {
     ctx: EngineContext;
     driver: SectionAnalysisDriver;
@@ -40,6 +42,8 @@ export class AnalysisApplier {
     private lastAppliedAnalysisSectionId: string | null = null;
     private lastAppliedAnalysisTimestamp: number = 0;
     private generation = 0;
+    /** What was last applied per section: each write has to respect the other. */
+    private applied: { key: string, mask: Set<number>, adaptations: TableAdaptations } | null = null;
 
     constructor(private readonly deps: AnalysisApplierDeps) {}
 
@@ -74,6 +78,7 @@ export class AnalysisApplier {
     reset(): void {
         this.lastAppliedAnalysisSectionId = null;
         this.lastAppliedAnalysisTimestamp = 0;
+        this.applied = null;
     }
 
     /** Re-run the handler against the cached snapshot when a success row exists. */
@@ -130,7 +135,7 @@ export class AnalysisApplier {
             : null;
 
         // 2. Compute the Table Adaptations
-        let adaptations: { indices: number[], text: string }[] = [];
+        let adaptations: TableAdaptations = [];
         if (genAISettings.isEnabled && genAISettings.isTableAdaptationEnabled && analysis.tableAdaptations) {
             const ttsContent = await this.deps.ctx.content.getTTSPreparation(bookId, sectionId);
             if (ttsContent) {
@@ -148,13 +153,30 @@ export class AnalysisApplier {
             if (this.deps.getBookId() !== bookId) return;
             if (this.deps.queue.currentSectionIndex !== sectionIndex) return;
 
+            const applied = this.appliedFor(bookId, sectionIndex);
+            applied.adaptations = adaptations;
             if (!mask) {
-                this.deps.queue.applySkippedMask(new Set(), sectionId);
+                applied.mask = new Set();
+                this.deps.queue.applySkippedMask(applied.mask, sectionId);
             } else if (mask.size > 0) {
+                applied.mask = mask;
                 this.deps.queue.applySkippedMask(mask, sectionId);
             }
-            this.deps.queue.applyTableAdaptations(adaptations);
+            this.writeAdaptations(applied);
         });
+    }
+
+    private appliedFor(bookId: string, sectionIndex: number) {
+        const key = `${bookId}/${sectionIndex}`;
+        if (this.applied?.key !== key) {
+            this.applied = { key, mask: new Set(), adaptations: [] };
+        }
+        return this.applied;
+    }
+
+    /** A table wholly inside the skipped references stays unread. */
+    private writeAdaptations({ mask, adaptations }: { mask: Set<number>, adaptations: TableAdaptations }) {
+        this.deps.queue.applyTableAdaptations(adaptations.filter(a => !a.indices.every(i => mask.has(i))));
     }
 
     /**
@@ -166,7 +188,15 @@ export class AnalysisApplier {
         return (mask: Set<number>) => {
             void this.deps.enqueue('analysis.maskCallback', async () => {
                 if (this.deps.getBookId() === bookId && this.deps.queue.currentSectionIndex === sectionIndex) {
+                    const applied = this.appliedFor(bookId, sectionIndex);
+                    applied.mask = mask;
                     this.deps.queue.applySkippedMask(mask, sectionId);
+                    // The mask rewrites every skip flag, including the ones
+                    // that hide rows an adaptation already narrates.
+                    const settings = this.deps.ctx.genAI.getSettings();
+                    if (settings.isEnabled && settings.isTableAdaptationEnabled) {
+                        this.writeAdaptations(applied);
+                    }
                 }
             });
         };
@@ -174,10 +204,12 @@ export class AnalysisApplier {
 
     /** Table-adaptation companion of {@link maskCallback}. */
     adaptationsCallback(bookId: string, sectionIndex: number) {
-        return (adaptations: { indices: number[], text: string }[]) => {
+        return (adaptations: TableAdaptations) => {
             void this.deps.enqueue('analysis.adaptationsCallback', async () => {
                 if (this.deps.getBookId() === bookId && this.deps.queue.currentSectionIndex === sectionIndex) {
-                    this.deps.queue.applyTableAdaptations(adaptations);
+                    const applied = this.appliedFor(bookId, sectionIndex);
+                    applied.adaptations = adaptations;
+                    this.writeAdaptations(applied);
                 }
             });
         };
