@@ -40,7 +40,7 @@ export const EditReadingListEntryDialog: React.FC<EditReadingListEntryDialogProp
     const [rating, setRating] = useState<number | undefined>(entry?.rating);
 
     const handleSave = () => {
-        if (!entry) return;
+        if (!entry || !title.trim()) return;
         const updatedEntry: ReadingListEntry = {
             ...entry,
             title,
@@ -169,7 +169,7 @@ export const EditReadingListEntryDialog: React.FC<EditReadingListEntryDialogProp
                     <Button variant="outline" onClick={() => onOpenChange(false)}>
                         Cancel
                     </Button>
-                    <Button onClick={handleSave}>Save changes</Button>
+                    <Button onClick={handleSave} disabled={!title.trim()}>Save changes</Button>
                 </div>
             </ModalContent>
         </Modal>
