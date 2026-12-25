@@ -144,11 +144,6 @@ type RegisteredProviderId = (typeof PROVIDERS)[number]['id'];
  */
 export type TTSProviderId = RegisteredProviderId;
 
-/** Whether a persisted id names a device (on-device synthesis) provider. */
-export function isDeviceProviderId(id: string): boolean {
-    return id === 'webspeech' || id === 'capacitor' || id === 'local';
-}
-
 /** Descriptor ids that require an API key (drives `apiKeys` map + settings fields). */
 export type TTSApiKeyProviderId = Extract<(typeof PROVIDERS)[number], { requiresApiKey: true }>['id'];
 
@@ -245,6 +240,18 @@ export function asVoiceDownloadable(provider: ITTSProvider): (ITTSProvider & Voi
     const descriptor = descriptorForInstance(provider);
     if (!descriptor?.capabilities.downloadableVoices) return null;
     return provider as ITTSProvider & VoiceDownloadable;
+}
+
+/** Providers that authenticate with a user-supplied key, and can prove it works. */
+interface ApiKeyVerifiable {
+    verifyApiKey(): Promise<void>;
+}
+
+/** Narrow a live provider to its key check (descriptor-driven; see above). */
+export function asApiKeyVerifiable(provider: ITTSProvider): (ITTSProvider & ApiKeyVerifiable) | null {
+    const descriptor = descriptorForInstance(provider);
+    if (!descriptor?.requiresApiKey) return null;
+    return provider as ITTSProvider & ApiKeyVerifiable;
 }
 
 /** Narrow a live provider to its locale capability (descriptor-driven; see above). */

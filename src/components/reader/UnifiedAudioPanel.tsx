@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import { useTTSSettingsStore, selectActiveRate } from '@store/useTTSSettingsStore';
-import { isDeviceProviderId } from '@lib/tts/providers/registry';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
 import { useShallow } from 'zustand/react/shallow';
@@ -13,6 +12,10 @@ import { Label } from '../ui/Label';
 import { TTSQueue } from './TTSQueue';
 import { Play, Pause, RotateCcw, RotateCw, Mic, RefreshCw } from 'lucide-react';
 import { LexiconManager } from './LexiconManager';
+import { useToastStore } from '@store/useToastStore';
+import { createLogger } from '@lib/logger';
+
+const logger = createLogger('UnifiedAudioPanel');
 
 /**
  * A comprehensive panel for controlling Text-to-Speech playback and settings.
@@ -26,7 +29,6 @@ export const UnifiedAudioPanel = () => {
     rate,
     setRate,
     setVoiceId,
-    providerId,
     sanitizationEnabled,
     setSanitizationEnabled,
     prerollEnabled,
@@ -36,7 +38,6 @@ export const UnifiedAudioPanel = () => {
     rate: selectActiveRate(state),
     setRate: state.setRate,
     setVoiceId: state.setVoiceId,
-    providerId: state.providerId,
     sanitizationEnabled: state.sanitizationEnabled,
     setSanitizationEnabled: state.setSanitizationEnabled,
     prerollEnabled: state.prerollEnabled,
@@ -78,8 +79,15 @@ export const UnifiedAudioPanel = () => {
 
   const handleRefreshVoices = async () => {
       setIsRefreshing(true);
-      await loadVoices();
-      setIsRefreshing(false);
+      try {
+          await loadVoices();
+      } catch (e) {
+          // A provider that cannot list voices must not leave Refresh spinning.
+          logger.warn('Could not refresh the voice list', e);
+          useToastStore.getState().showToast('Could not refresh the voice list.', 'error');
+      } finally {
+          setIsRefreshing(false);
+      }
   };
 
   return (
@@ -95,13 +103,13 @@ export const UnifiedAudioPanel = () => {
        <div className="player-stage bg-muted/30 p-4 border-b">
           {/* Main Controls */}
           <div className="flex justify-center items-center gap-6 mb-4">
-             <Button data-testid="tts-rewind-button" variant="ghost" size="icon" onClick={() => seek(-15)} aria-label={isDeviceProviderId(providerId) ? "Previous Sentence" : "Rewind 15s"}>
+             <Button data-testid="tts-rewind-button" variant="ghost" size="icon" onClick={() => seek(-15)} aria-label="Previous Sentence">
                 <RotateCcw className="h-6 w-6" />
              </Button>
              <Button data-testid="tts-play-pause-button" size="icon" className="h-12 w-12 rounded-full" disabled={!engineReady} onClick={isPlaying ? pause : play} aria-label={isPlaying ? "Pause" : "Play"}>
                 {isPlaying ? <Pause className="h-6 w-6" /> : <Play className="h-6 w-6" />}
              </Button>
-             <Button data-testid="tts-forward-button" variant="ghost" size="icon" onClick={() => seek(15)} aria-label={isDeviceProviderId(providerId) ? "Next Sentence" : "Forward 15s"}>
+             <Button data-testid="tts-forward-button" variant="ghost" size="icon" onClick={() => seek(15)} aria-label="Next Sentence">
                 <RotateCw className="h-6 w-6" />
              </Button>
           </div>
@@ -209,6 +217,7 @@ export const UnifiedAudioPanel = () => {
              data-testid="tts-queue-tab-btn"
              variant={view === 'queue' ? 'default' : 'ghost'}
              onClick={() => setView('queue')}
+             aria-pressed={view === 'queue'}
              size="sm"
           >
              Up Next
@@ -217,6 +226,7 @@ export const UnifiedAudioPanel = () => {
              data-testid="tts-settings-tab-btn"
              variant={view === 'settings' ? 'default' : 'ghost'}
              onClick={() => setView('settings')}
+             aria-pressed={view === 'settings'}
              size="sm"
           >
              Settings

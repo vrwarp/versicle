@@ -11,7 +11,7 @@ import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
 import { useToastStore } from '@store/useToastStore';
-import { resolveDescriptor, type TTSApiKeyProviderId } from '@lib/tts/providers/registry';
+import { asApiKeyVerifiable, resolveDescriptor, type TTSApiKeyProviderId } from '@lib/tts/providers/registry';
 import { TTSSettingsTab } from '@components/settings';
 import { createLogger } from '@lib/logger';
 
@@ -63,8 +63,8 @@ const TTSPanel: React.FC = () => {
   /**
    * Explicit "Test Key" action (API-key edits are buffered): the commit
    * happens on blur; here we build a throwaway provider from the registry
-   * with the entered key and probe it (init + voice listing) WITHOUT
-   * touching the active provider.
+   * with the entered key and probe it (init + voice listing + a request the
+   * service authenticates) WITHOUT touching the active provider.
    */
   const handleTestApiKey = async (provider: TTSApiKeyProviderId, key: string) => {
     const descriptor = resolveDescriptor(provider);
@@ -76,6 +76,9 @@ const TTSPanel: React.FC = () => {
       }
       await probe.init();
       const probeVoices = await probe.getVoices();
+      // OpenAI's and LemonFox's voice lists are built in: without a request,
+      // any text at all was reported as "key OK".
+      await asApiKeyVerifiable(probe)?.verifyApiKey();
       if (probeVoices.length > 0) {
         showToast(`${descriptor.displayName}: key OK (${probeVoices.length} voices available).`, 'success');
       } else {
