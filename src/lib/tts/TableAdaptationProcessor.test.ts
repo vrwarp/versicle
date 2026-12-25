@@ -337,3 +337,20 @@ describe('regression: a caller joining an in-flight analysis still hears from it
         ]);
     });
 });
+
+describe('regression: a nested image judged "not a table" is not read after its table', () => {
+    it('leaves the inner sentences to the narrated table around them', () => {
+        const processor = new TableAdaptationProcessor(new FakeEngineContext());
+        const sentences: SentenceNode[] = [
+            { text: 'Outer cell', cfi: 'epubcfi(/6/14!/4/2/2/2/1:0)' },
+            { text: 'Nested layout cell', cfi: 'epubcfi(/6/14!/4/2/4/2/2/2/1:0)' },
+        ];
+
+        const result = processor.mapSentencesToAdaptations(sentences, new Map([
+            ['epubcfi(/6/14!/4/2)', 'The table, in words.'],
+            ['epubcfi(/6/14!/4/2/4/2)', ''],
+        ]));
+
+        expect(result).toEqual([{ indices: [0, 1], text: 'The table, in words.' }]);
+    });
+});

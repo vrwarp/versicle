@@ -272,8 +272,12 @@ export class TableAdaptationProcessor {
         const result: { indices: number[], text: string }[] = [];
 
         // We only care about CFIs that are keys in our adaptations map (which come from table images)
-        // Sort by length descending to handle nested tables (match most specific first)
-        const tableRoots = Array.from(adaptationsMap.keys()).sort((a, b) => b.length - a.length);
+        // Sort by length descending to handle nested tables (match most specific first).
+        // An empty text is a persisted "not a table" verdict: it claims nothing, so a
+        // narrated table around it still covers those sentences.
+        const tableRoots = Array.from(adaptationsMap.keys())
+            .filter(root => adaptationsMap.get(root))
+            .sort((a, b) => b.length - a.length);
 
         // Create a map to collect indices for each table root
         const tableIndices = new Map<string, number[]>();
@@ -359,8 +363,7 @@ export class TableAdaptationProcessor {
             }
         }
 
-        // Construct result. An empty text is a persisted "not a table" verdict:
-        // the sentences under that root play as they are.
+        // Construct result.
         for (const [root, indices] of tableIndices.entries()) {
             const text = adaptationsMap.get(root);
             if (text) {
