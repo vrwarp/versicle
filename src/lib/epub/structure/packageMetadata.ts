@@ -170,6 +170,8 @@ const wordCount = (s: string): number => s.split(/\s+/).filter(Boolean).length;
 
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
+const HAN_LETTER = /\p{Script=Han}/u;
+
 /** The words of `text` for comparing: letters only, without case or accents. */
 export const foldedWords = (text: string): string[] => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/\p{L}+/gu) ?? [];
 
@@ -191,11 +193,23 @@ const EDITOR_ROLES = new Set([
 ]);
 const PUBLISHER_ROLES = new Set(['pbl', 'publisher', 'bkp', 'dst', 'isb']);
 
+/** What a Chinese credit line writes behind a name (`鲁迅 著`), or before one with a colon (`作者：余华`). */
+const CHINESE_ROLES =
+  '原著者?|原作者?|编著者?|編著者?|合著|著者|著作|作者|撰文|著|撰|主编|主編|编者|編者|选编|選編|编选|編選|编辑|編輯|编|編|编译|編譯|译注|譯注|译者|譯者|翻译|翻譯|译|譯|校注|校译|校譯|校|注释|注釋|注|绘者|繪者|绘图|繪圖|插图|插圖|插画|插畫|绘|繪|续|續|作序|序';
+const CHINESE_ROLE_WORD = new RegExp(`(?:${CHINESE_ROLES})$`, 'u');
+
+function kindOfChineseRole(role: string): CreditKind {
+  if (/^(?:编译|編譯)$/.test(role) || /[译譯校注绘繪插续續序]/.test(role)) return 'other';
+  return /[著作撰]/.test(role) ? 'author' : 'editor';
+}
+
 /** The kind a role code or word stands for; `undefined` when there is no usable role. */
 function kindOfRole(role: string): CreditKind | undefined {
   // Codes also appear as relator URIs (`…/relators/aut`) and as `marc:aut`.
   const code = role.toLowerCase().split(/[/:#]/).pop()!.replace(/[.\s]/g, '');
   if (!code) return undefined;
+  const chinese = CHINESE_ROLE_WORD.exec(code)?.[0] === code ? kindOfChineseRole(code) : undefined;
+  if (chinese) return chinese;
   if (AUTHOR_ROLES.has(code)) return 'author';
   if (EDITOR_ROLES.has(code)) return 'editor';
   if (code === 'b09' || /^serieseditors?$/.test(code)) return 'seriesEditor';
@@ -224,6 +238,7 @@ export function isOrganizationName(name: string): boolean {
 /** What tools write, and lists end with, where a name should be. */
 const PLACEHOLDER_NAMES = new Set([
   '', 'unknown', 'unknown author', 'author', 'author unknown', 'undefined', 'null', 'none', 'n a', 'na', 'untitled', 'et al', '未知', '作者不详',
+  '作者不詳', '不详', '不詳', '未知作者', '作者未知', '作者', '著者', '暂无', '暫無',
 ]);
 const isPlaceholderName = (name: string): boolean => PLACEHOLDER_NAMES.has((name.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(' '));
 
@@ -369,6 +384,70 @@ function readPeople(text: string): NamedPeople[] | undefined {
   return groups.length > 0 && groups.every((group): group is NamedPeople => !!group) ? groups : undefined;
 }
 
+/** `[美]`, `（清）`, `【英】`: where, or under which dynasty, the person behind it lived. */
+const CHINESE_ORIGIN = /^[([（［【〔]\s*\p{Script=Han}{1,6}\s*[)\]）］】〕]\s*/u;
+const CHINESE_LABEL = new RegExp(`^(?:${CHINESE_ROLES})\\s*[:：]\\s*`, 'u');
+const CHINESE_LABEL_START = new RegExp(`\\s+(?=(?:${CHINESE_ROLES})\\s*[:：])`, 'gu');
+/** `(作者)`, ` 著`, `著`. The bracket or the space makes sure of a word that could end a name too. */
+const CHINESE_TAIL = new RegExp(`(\\s*[(（[［【]\\s*|\\s+|)(${CHINESE_ROLES})\\s*[)）\\]］】]?$`, 'u');
+/** Between people; not inside a bracket, which may hold a name's original spelling. */
+const CHINESE_SEPARATOR = /\s*(?:[、，,；;/|]|\s[&＆]\s)\s*(?![^（(]*[）)])/u;
+/** A space ends a credit once the role is said: `曹雪芹 著 高鹗 续`. */
+const CHINESE_CREDIT_END = new RegExp(`(\\p{Script=Han}(?:\\s?(?:${CHINESE_ROLES})))\\s+(?=[\\p{L}[(（［【〔])`, 'gu');
+/** Surnames of two characters, which a comma may part from the given name (`欧阳, 修`). */
+const COMPOUND_SURNAME = /^(?:欧阳|歐陽|司马|司馬|诸葛|諸葛|上官|东方|東方|皇甫|尉迟|尉遲|公孙|公孫|慕容|令狐|夏侯|司徒|长孙|長孫|宇文|端木)$/;
+
+/**
+ * The people of a Chinese credit line, each with the role written beside the
+ * name; a name without one shares the next role (`曹雪芹、高鹗 著`).
+ * `undefined` when the line is not Chinese or a part of it may not be a name.
+ */
+function readChinesePeople(text: string): NamedPeople[] | undefined {
+  if (text.length > MAX_LINE_LENGTH || !HAN_LETTER.test(text)) return undefined;
+  const sorted = /^(\p{Script=Han}{1,2})\s*[,，]\s*(\p{Script=Han}{1,2})$/u.exec(text);
+  if (sorted && (sorted[1].length === 1 || COMPOUND_SURNAME.test(sorted[1]))) {
+    return [{ names: [sorted[1] + sorted[2]], inverted: false }];
+  }
+  const parts = text.replace(CHINESE_CREDIT_END, '$1；').replace(CHINESE_LABEL_START, '；').split(CHINESE_SEPARATOR).filter(Boolean);
+  const groups: NamedPeople[] = [];
+  let waiting: NamedPeople[] = [];
+  // `译者：甲、乙`: names behind a labelled one share its label.
+  let labelled: CreditKind | undefined;
+  const settle = (kind: CreditKind) => {
+    for (const group of waiting) group.kind = kind;
+    waiting = [];
+  };
+  for (const part of parts) {
+    // `余华/著`: a role on its own belongs to the name before it.
+    if (CHINESE_ROLE_WORD.exec(part)?.[0] === part) {
+      if (waiting.length === 0) return undefined;
+      settle(kindOfChineseRole(part));
+      continue;
+    }
+    const label = CHINESE_LABEL.exec(part)?.[0] ?? '';
+    let name = part.slice(label.length).replace(CHINESE_ORIGIN, '');
+    const tail = CHINESE_TAIL.exec(name);
+    let role = label.replace(/[\s:：]/g, '');
+    if (tail && tail.index > 0) {
+      const rest = name.slice(0, tail.index);
+      // `李嘉译` alone may be a person called so; `余华著` is not.
+      const isName = !tail[1] && ([...rest].length < 2 || (parts.length === 1 && [...rest].length === 2 && !/[著者]$|../u.test(tail[2])));
+      if (!isName) {
+        name = rest;
+        role ||= tail[2];
+      }
+    }
+    if (!name || (!role && !HAN_LETTER.test(name)) || /[:：《》]/.test(name)) return undefined;
+    const group: NamedPeople = { names: [name.trim()], inverted: false };
+    groups.push(group);
+    waiting.push(group);
+    if (label) labelled = kindOfChineseRole(role);
+    if (role) settle(kindOfChineseRole(role));
+    else if (labelled) settle(labelled);
+  }
+  return groups.length > 0 ? groups : undefined;
+}
+
 /**
  * A name exported together with its own sort form and no separator:
  * `Jane DoeDoe, Jane`. Returns the reading form, or `undefined`.
@@ -431,6 +510,7 @@ const LISTED_WHEN_CUT = 3;
 
 /** `A`, `A and B`, `A, B, and C`; CJK names keep their own separator, names with commas or an `and` of their own get `;`. */
 export function joinNames(names: readonly string[]): string {
+  if (names.length > MAX_LISTED && names.every((n) => HAN_LETTER.test(n))) return `${names.slice(0, LISTED_WHEN_CUT).join('、')}等`;
   const listed = names.length > MAX_LISTED ? [...names.slice(0, LISTED_WHEN_CUT), 'et al.'] : names;
   if (listed.length > 1 && listed.some((n) => /, | and | & /.test(n))) return listed.join('; ');
   if (listed.length > 1 && listed.every((n) => CJK.test(n))) return listed.join('、');
@@ -483,7 +563,10 @@ function peopleOf(credit: PackageCredit, before: readonly Person[]): Person[] {
   // Behind an author, a creator without a role may just as well be the
   // translator, a genre or a program, and say so in any language.
   if (!declared && before.some(({ kind }) => kind !== 'other')) return [];
-  const groups = readPeople(text);
+  const chinese = readChinesePeople(text);
+  // `王大山 译` with nobody else credited: the role says more than the name alone.
+  if (!declared && before.length === 0 && chinese?.every(({ kind }) => kind === 'other')) return [{ name: text, kind: 'other' }];
+  const groups = chinese ?? readPeople(text);
   if (groups) {
     // A role in the text narrows a missing or `aut` role, which exporters
     // stamp on every creator; it never promotes a declared translator.

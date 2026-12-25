@@ -193,8 +193,8 @@ describe('principalAuthor — how a creator string is read', () => {
     [' \u200bAda   Marsh ', 'Ada Marsh'],
     // other scripts are never reordered
     ['林小雨、陳大文', '林小雨、陳大文'],
-    ['（美）林小雨', '（美）林小雨'],
-    ['林小雨 著', '林小雨 著'],
+    ['（美）林小雨', '林小雨'],
+    ['林小雨 著', '林小雨'],
     ['Ólafur Björnsson', 'Ólafur Björnsson'],
   ])('%s', (raw, expected) => {
     expect(cleanNames(raw)).toBe(expected);
@@ -325,6 +325,55 @@ describe('principalAuthor — how a creator string is read', () => {
     expect(joinNames(names)).toBe('A One, B Two, C Three, et al.');
     expect(joinNames(names.slice(0, 6))).toMatch(/, and F Six$/);
   });
+});
+
+describe('regression: Chinese credit lines', () => {
+  it.each([
+    ['（美）海明威', '海明威'],
+    ['[美]海明威 著', '海明威'],
+    ['【英】狄更斯', '狄更斯'],
+    ['〔清〕曹雪芹　著', '曹雪芹'],
+    ['[英] J.K.罗琳 著；马爱农 译', 'J.K.罗琳'],
+    ['（美）Ernest Hemingway 著', 'Ernest Hemingway'],
+    ['鲁迅 著', '鲁迅'],
+    ['魯迅 著', '魯迅'],
+    ['作者：余华', '余华'],
+    ['余华著', '余华'],
+    ['余华/著', '余华'],
+    ['刘慈欣(作者)', '刘慈欣'],
+    ['刘慈欣（作者）', '刘慈欣'],
+    ['金庸 著；张三 译', '金庸'],
+    ['作者：海明威 译者：余光中', '海明威'],
+    ['加西亚·马尔克斯著，范晔译', '加西亚·马尔克斯'],
+    ['曹雪芹 著 高鹗 续', '曹雪芹'],
+    ['曹雪芹，高鹗', '曹雪芹、高鹗'],
+    ['曹雪芹, 高鹗 著', '曹雪芹、高鹗'],
+    ['曹雪芹 & 高鹗', '曹雪芹、高鹗'],
+    ['余, 华', '余华'],
+    ['欧阳, 修', '欧阳修'],
+    ['张三主编；李四 译', '张三'],
+    ['张三等著', '张三等'],
+    ['\u{20BB7}野家 著', '\u{20BB7}野家'],
+  ])('%s is shown as %s', (declared, shown) => {
+    expect(cleanNames(declared)).toBe(shown);
+  });
+
+  it('reads Chinese role words given as the role', () => {
+    expect(authorOf(creator('范晔', ' opf:role="译者"') + creator('余华', ' opf:role="作者"'))).toBe('余华');
+  });
+
+  it('shortens a long list with 等, and skips placeholders', () => {
+    expect(cleanNames('甲一、乙二、丙三、丁四、戊五、己六、庚七')).toBe('甲一、乙二、丙三等');
+    expect(authorOf(creator('未知作者'))).toBeUndefined();
+    expect(authorOf(creator('作者不詳'))).toBeUndefined();
+  });
+
+  it.each(['罗贯中', '欧阳修', '李嘉译', '张著', '加西亚 马尔克斯', '海明威（Hemingway, E.）', '刘慈欣 / Ken Liu', '人民文学出版社'])(
+    'leaves %s as declared',
+    (name) => {
+      expect(cleanNames(name)).toBe(name);
+    },
+  );
 });
 
 describe('listedNames', () => {
