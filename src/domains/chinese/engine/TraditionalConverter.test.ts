@@ -145,4 +145,21 @@ describe('TraditionalConverter', () => {
     expect(applyDisplayScript(node, true)).toBe('這是第二頁');
     expect(applyDisplayScript(node, false)).toBe('这是第二页');
   });
+
+  it.each([
+    ['范先生和余老师来了', '范先生和余老師來了'],
+    ['他姓于，叫于小姐。于经理说：“范总！”', '他姓于，叫于小姐。于經理說：“范總！”'],
+    ['老范说：郁太太找老余。', '老范說：郁太太找老余。'],
+    ['他属于某种人；于某种程度上，养老范围很大', '他屬於某種人；於某種程度上，養老範圍很大'],
+    ['我喜欢读余华的小说', '我喜歡讀余華的小說'],
+    // The merged words keep their conversion.
+    ['其余先生由于老师', '其餘先生由於老師'],
+    ['模范老师，业余老师', '模範老師，業餘老師'],
+    ['对于老师，关于小姐', '對於老師，關於小姐'],
+    ['老百姓于是云集', '老百姓於是雲集'],
+    ['多余的，忧郁的', '多餘的，憂鬱的'],
+  ])('regression: surnames that merge with another word: %s', async (simplified, traditional) => {
+    await ensureOpenCC();
+    expect(toTraditional(simplified)).toBe(traditional);
+  });
 });

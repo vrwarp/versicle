@@ -43,7 +43,7 @@ export function toTraditional(text: string): string {
   if (!converter) {
     throw new Error('OpenCC module not loaded. Call ensureOpenCC() first.');
   }
-  return converter(text);
+  return restoreSurnames(text, alignCodeUnits(text, converter(text)));
 }
 
 /**
@@ -59,6 +59,35 @@ const SCRIPT_NEUTRAL = new Set(
     // (著名, 乾坤, 角徵羽, 慰藉).
     '著乾么於夥徵藉',
 );
+
+/**
+ * Surnames that are also the Simplified merge of a commoner word (余/餘,
+ * 范/範, 于/於, 郁/鬱). OpenCC's phrase table only knows famous full names,
+ * so outside those the surname has to be recognised by its context: after 姓,
+ * or opening a clause (or following a verb/preposition that takes a person)
+ * in front of a form of address. 于 is itself a preposition, hence the
+ * narrower lead-in.
+ */
+const TITLE =
+  '(?=先生|老师|小姐|太太|女士|夫人|师傅|教授|医生|大夫|经理|队长|局长|校长|主任|警官|大人|姑娘|总(?![额数量和体共是])|某(?![种些个一天年日月时地处])|[伯叔]|哥(?!哥)|姐(?!姐))';
+const SURNAME = new RegExp(
+  '(?<=(?<!百)姓)[余范于郁云游]' +
+    '|(?<=老)[余范](?=$|[^\\p{Script=Han}]|[说道笑问也就的和])' +
+    `|(?<=^|[^\\p{Script=Han}]|[是和的跟与叫找给请见让说问被把])[余范郁]${TITLE}` +
+    `|(?<=^|[^\\p{Script=Han}]|[是和跟叫找请问])于${TITLE}` +
+    '|余(?=秋雨)|(?<![其业剩多残])余(?=华(?![人侨语文裔]))',
+  'gu',
+);
+
+/** Put the surnames cn→tw mistook for the merged word back. */
+function restoreSurnames(source: string, translated: string): string {
+  if (translated.length !== source.length) return translated;
+  let result = translated;
+  for (const { index } of source.matchAll(SURNAME)) {
+    result = result.slice(0, index) + source[index] + result.slice(index + 1);
+  }
+  return result;
+}
 
 /** Longest text prefix weighed when classifying a document's script. */
 const SCRIPT_SAMPLE_LENGTH = 20_000;
@@ -212,7 +241,7 @@ export function applyDisplayScript(textNode: Text, forceTraditional: boolean): s
 
   // 2. In-place string mutation (structure untouched)
   if (forceTraditional && !isNativeTraditional(cached, originalText)) {
-    const translated = alignCodeUnits(originalText, toTraditional(originalText));
+    const translated = toTraditional(originalText);
     // CH-7 guard: a length-changing conversion would desync every
     // code-unit offset computed against the displayed text. Skip + record.
     if (translated.length !== originalText.length) {
