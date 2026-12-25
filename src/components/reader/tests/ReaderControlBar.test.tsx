@@ -522,6 +522,66 @@ describe('ReaderControlBar', () => {
     });
   });
 
+  describe('regression: a note of only spaces is not saved', () => {
+    it('adds nothing for a new selection', () => {
+      const add = vi.fn();
+      mockUseAnnotationStore.mockImplementation((selector: any) => selector({ add, update: vi.fn(), remove: vi.fn() }));
+      mockUseToastStore.mockImplementation((selector: any) => selector({ showToast: vi.fn() }));
+      mockUseReaderUIStore.mockImplementation((selector: any) =>
+        selector(readerUIState({ currentBookId: '123', compass: annotationMode() })),
+      );
+
+      render(<ReaderControlBar />);
+      fireEvent.click(screen.getByTestId('popover-add-note-button'));
+      fireEvent.change(screen.getByPlaceholderText('Add a note...'), { target: { value: '   ' } });
+      fireEvent.click(screen.getByText('Save'));
+
+      expect(add).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('regression: the close that follows a copy only closes the toolbar it was made from', () => {
+    const copyThen = async (after: (rerender: () => void, show: (compass: unknown) => void) => void) => {
+      const dispatchCompass = vi.fn();
+      const show = (compass: unknown) =>
+        mockUseReaderUIStore.mockImplementation((selector: any) =>
+          selector(readerUIState({ currentBookId: '123', compass, dispatchCompass })),
+        );
+      mockUseAnnotationStore.mockImplementation((selector: any) => selector({}));
+      mockUseToastStore.mockImplementation((selector: any) => selector({ showToast: vi.fn() }));
+      show(annotationMode());
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
+      vi.useFakeTimers();
+      try {
+        const { rerender } = render(<ReaderControlBar />);
+        fireEvent.click(screen.getByTestId('popover-copy-button'));
+        after(() => rerender(<ReaderControlBar />), show);
+        await vi.advanceTimersByTimeAsync(1500);
+        return dispatchCompass;
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+      }
+    };
+
+    it('closes it when nothing else happened', async () => {
+      expect(await copyThen(() => {})).toHaveBeenCalledWith({ type: 'ACTION_COMMITTED' });
+    });
+
+    it('leaves a note that was begun meanwhile open', async () => {
+      const dispatchCompass = await copyThen(() => fireEvent.click(screen.getByTestId('popover-add-note-button')));
+      expect(dispatchCompass).not.toHaveBeenCalled();
+    });
+
+    it('leaves the toolbar of a newer selection open', async () => {
+      const dispatchCompass = await copyThen((rerender, show) => {
+        show(annotationMode({ selection: { x: 0, y: 0, cfiRange: 'cfi-2', text: 'other text' } }));
+        rerender();
+      });
+      expect(dispatchCompass).not.toHaveBeenCalled();
+    });
+  });
+
   describe('regression: annotation delete Undo action, SummaryPill restore gate, and pillVisible sync', () => {
     it('attaches an Undo action on annotation delete that re-adds the deleted annotation', () => {
       const mockAdd = vi.fn();

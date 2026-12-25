@@ -86,13 +86,21 @@ export const ReaderControlBar: React.FC = () => {
         setPillVisible: state.setPillVisible,
     })));
 
+    // The live interaction, for work that finishes later (see 'copy').
+    const compassRef = useRef(compass);
+    useEffect(() => {
+        compassRef.current = compass;
+    }, [compass]);
+
     // Check for remote progress
     const remoteProgress = useRemoteProgress(currentBookId);
 
     // Determining if we should show the sync alert
     // 1. Must have remote progress
-    // 2. Must not have been dismissed for this specific device/timestamp combo (simplified to deviceId for now)
-    const showSyncAlert = remoteProgress && !dismissedSyncAlerts.has(remoteProgress.deviceId);
+    // 2. Must not have been dismissed for this book and device: this bar outlives
+    //    the reader, so a bare device id would silence every other book too
+    const syncAlertKey = remoteProgress ? `${currentBookId}:${remoteProgress.deviceId}` : '';
+    const showSyncAlert = remoteProgress && !dismissedSyncAlerts.has(syncAlertKey);
 
     // perf: this component is mounted app-wide (RootLayout), so it must never
     // subscribe to anything that churns on a page turn beyond what it draws.
@@ -210,7 +218,7 @@ export const ReaderControlBar: React.FC = () => {
                     update(selection.annotationId, { note: '', type: 'highlight' });
                     showToast("Note removed", "success");
                     dispatchCompass({ type: 'ACTION_COMMITTED' });
-                } else if (payload && currentBookId) {
+                } else if (payload?.trim() && currentBookId) {
                     if (selection?.annotationId) {
                         update(selection.annotationId, { note: payload, type: 'note' });
                     } else {
@@ -232,7 +240,14 @@ export const ReaderControlBar: React.FC = () => {
                     navigator.clipboard.writeText(selection.text).then(() => {
                         showToast("Copied to clipboard", "success");
                         // Keep the toolbar up briefly so the "copied" check is seen.
-                        setTimeout(() => dispatchCompass({ type: 'ACTION_COMMITTED' }), 1000);
+                        setTimeout(() => {
+                            // Close only the toolbar the copy was made from: by now
+                            // the reader may have selected something else, or begun a
+                            // note, and closing THAT threw the typed text away.
+                            if (compassRef.current !== compass) return;
+                            if (pillRegionRef.current?.querySelector('textarea')) return;
+                            dispatchCompass({ type: 'ACTION_COMMITTED' });
+                        }, 1000);
                     }).catch(() => {
                         showToast("Failed to copy", "error");
                     });
@@ -287,7 +302,7 @@ export const ReaderControlBar: React.FC = () => {
                 break;
             case 'dismiss':
                 if (variant === 'sync-alert' && remoteProgress) {
-                    setDismissedSyncAlerts(prev => new Set(prev).add(remoteProgress.deviceId));
+                    setDismissedSyncAlerts(prev => new Set(prev).add(syncAlertKey));
                 } else {
                     dispatchCompass({ type: 'DISMISSED' });
                 }
@@ -342,7 +357,7 @@ export const ReaderControlBar: React.FC = () => {
                             const commands = readerCommandsRegistry.get();
                             if (remoteProgress && commands) {
                                 commands.jumpTo(remoteProgress.cfi);
-                                setDismissedSyncAlerts(prev => new Set(prev).add(remoteProgress.deviceId));
+                                setDismissedSyncAlerts(prev => new Set(prev).add(syncAlertKey));
                             }
                         }}
                         onDismiss={() => handleAnnotationAction('dismiss')}
