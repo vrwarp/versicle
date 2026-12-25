@@ -100,3 +100,15 @@ describe('regression: a leading decimal point keeps its space', () => {
     expect(Sanitizer.sanitize(text)).toBe(text);
   });
 });
+
+describe('regression: brackets around a removed citation go with it', () => {
+  it('leaves no empty brackets behind', () => {
+    expect(Sanitizer.sanitize('This is known ([1]) today.')).toBe('This is known today.');
+    expect(Sanitizer.sanitize('This is known ([1], [2]).')).toBe('This is known.');
+  });
+
+  it('keeps empty brackets the author wrote', () => {
+    expect(Sanitizer.sanitize('Call main() first.')).toBe('Call main() first.');
+    expect(Sanitizer.sanitize('Call main() first [1].')).toBe('Call main() first.');
+  });
+});

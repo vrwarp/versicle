@@ -14,6 +14,9 @@ export const RegexPatterns = {
     // Simple numeric citations: \[ \d+ \]
     CITATION_NUMERIC: /\[\s*\d+(?:\s*,\s*\d+)*\s*\]/,
 
+    // The same inside parentheses, "([1])" or "([1], [2])", which go with it
+    CITATION_NUMERIC_IN_PARENTHESES: /\(\s*\[\s*\d+(?:\s*,\s*\d+)*\s*\](?:\s*[,;]?\s*\[\s*\d+(?:\s*,\s*\d+)*\s*\])*\s*\)/,
+
     // Parenthetical citations are harder to distinguish from normal text.
     // We'll target specific common patterns like (Name, Year) or (Name Year)
     // careful not to match "(He said hello)"
