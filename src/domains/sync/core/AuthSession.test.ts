@@ -368,6 +368,22 @@ describe('AuthSession.signOut', () => {
   });
 });
 
+describe('AuthSession sign-out and sign-in — the mock-session arm', () => {
+  it('delivers the signed-out and the signed-in user without touching Firebase', async () => {
+    mockSession = { uid: 'mock-user', email: 'mock@example.com' };
+    const seen: Array<string | null> = [];
+    const session = makeSession();
+    await session.start((u) => seen.push(u?.uid ?? null));
+
+    await session.signOut();
+    await session.signIn();
+
+    expect(seen).toEqual(['mock-user', null, 'mock-user']);
+    expect(signOutWithGoogle).not.toHaveBeenCalled();
+    expect(signInWithGoogle).not.toHaveBeenCalled();
+  });
+});
+
 describe('AuthSession.stop', () => {
   it('detaches the auth listener and drops every subscriber', async () => {
     const unsubscribe = vi.fn();

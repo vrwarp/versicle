@@ -208,6 +208,13 @@ export class MockFireProvider extends ObservableV2<MockFireProviderEvents> {
             this.emit('saved', [at]);
         } catch (e) {
             logger.error('Failed to save to storage:', e);
+            // Parity with y-cinder: a save that could not be committed is
+            // announced, and the data goes out with the next one (the mock
+            // always writes the whole doc).
+            this.emit('save-rejected', [{
+                code: 'max-retries-exceeded',
+                error: e instanceof Error ? e : new Error(String(e)),
+            }]);
         }
     }
 

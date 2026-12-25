@@ -57,10 +57,24 @@ export class ProviderConnection {
       this.attachedWorkspaceId = workspaceId;
       this.attachedAt = Date.now();
 
+      // The transport recovers by itself, and only announces it through its
+      // success events: a re-sync after a listener failure ends in `synced`,
+      // and a rejected batch stays queued and goes out with the next `saved`.
+      // Without clearing the status there, one failed save left "Sync Error"
+      // up until a reload while everything was syncing again. Each side only
+      // clears its own failure (a save going through says nothing about the
+      // listeners).
+      let listening = true;
+      let saving = true;
+      const reportRecovered = (): void => {
+        if (listening && saving && this.connection === connection) deps.setStatus('connected');
+      };
+
       // Transport error events, normalized by the backend adapter.
       // No UX here: the transport announces, wireSyncEvents presents.
       connection.on('connection-error', (event) => {
         logger.error('Firestore connection error:', event);
+        listening = false;
         deps.setStatus('error');
         events.emit({
           type: 'connection-error',
@@ -70,6 +84,7 @@ export class ProviderConnection {
 
       connection.on('sync-failure', (error) => {
         logger.error('Firestore sync failure after max retries:', error);
+        listening = false;
         deps.setStatus('error');
         events.emit({
           type: 'sync-failure',
@@ -79,6 +94,7 @@ export class ProviderConnection {
 
       connection.on('save-rejected', (event) => {
         logger.error('Firestore save rejected:', event);
+        saving = false;
         deps.setStatus('error');
         events.emit({
           type: 'save-rejected',
@@ -90,6 +106,10 @@ export class ProviderConnection {
 
       connection.on('synced', () => {
         logger.info(`Initial sync complete for workspace: ${workspaceId}`);
+        if (!listening) {
+          listening = true;
+          reportRecovered();
+        }
       });
 
       connection.on('corrupted-document', (event) => {
@@ -99,6 +119,10 @@ export class ProviderConnection {
       // A committed save → lastSyncTime (the `flushed` semantics).
       connection.on('saved', (at) => {
         events.emit({ type: 'flushed', at });
+        if (!saving) {
+          saving = true;
+          reportRecovered();
+        }
       });
 
       // Epoch transition (y-cinder squash): the provider has fenced
