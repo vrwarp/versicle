@@ -145,6 +145,7 @@ export const BookCover: React.FC<BookCoverProps & { showActions?: boolean }> = R
                 >
                     <BookActionMenu
                         book={book}
+                        isGhostBook={isGhostBook}
                         onDelete={() => onDelete(book)}
                         onOffload={() => onOffload(book)}
                         onRestore={() => onRestore(book)}
