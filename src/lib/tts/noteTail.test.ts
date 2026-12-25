@@ -464,6 +464,29 @@ describe('findNoteTail', () => {
     });
 });
 
+describe('regression: a notes chapter divided by "Notes to …" subheadings is skipped whole', () => {
+    const entries = [
+        'Hale, The Coast (Boston: Quay Press, 1931), 12.',
+        'Lowe, Tides (London: Mast, 1940), 4.',
+    ].map((text, i): [string, Mark[]] => [text, [head(i + 1, `chapter_1.xhtml#r${i}`)]]);
+
+    it('starts at the heading that opens the section, not at the last subheading', () => {
+        const rows = ['Notes', 'Notes to Chapter 1', ...entries, 'Notes to Chapter 2', ...entries];
+        expect(locate(rows)).toMatchObject({ start: 0, evidence: 'heading' });
+    });
+
+    it('does so when the first subheading is the only opening heading', () => {
+        const rows = ['Notes to Chapter 1', ...entries, 'Notes to Chapter 2', ...entries];
+        expect(locate(rows)).toMatchObject({ start: 0, evidence: 'heading' });
+    });
+
+    it('leaves an essay titled "Notes on …" to be read above its own notes', () => {
+        const essay = ['Cited in passing, Hale (1931).', 'And again, Lowe (1940).'].map((t, i) => `${i + 1}. ${t}`);
+        const rows = ['Notes on Harbors', ...essay, 'Notes to Chapter 2', ...entries];
+        expect(locate(rows)?.start).toBe(3);
+    });
+});
+
 describe('findNumberedTail', () => {
     const at = (rows: string[]) => findNumberedTail(rows.map(grouped));
 

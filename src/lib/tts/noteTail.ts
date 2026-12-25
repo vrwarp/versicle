@@ -106,6 +106,8 @@ const NOTES_HEADING_RE = new RegExp(
 );
 
 const NOTES_ON_RE = /\s(?:to|for|on)\s/i;
+/** "Notes to Chapter 2": one division of a longer set of notes. */
+const NOTES_DIVISION_RE = /\s(?:to|for)\s/i;
 
 /** Lists of sources that carry no note numbers. */
 const BIBLIOGRAPHY_HEADING_RE = new RegExp(
@@ -656,13 +658,19 @@ function findPairedTail(
  * A "Notes" heading whose entries count up from 1 and run to the end of the
  * section, or a heading that opens a section made mostly of entries (the notes
  * chapter at the back of a book, whose numbering restarts for every chapter).
+ * Where that chapter is divided by "Notes to …" subheadings, the opening heading
+ * wins over the last division.
  */
 function findHeadedTail(
     groups: ReadonlyArray<NoteGroup>,
     heads: ReadonlyArray<NoteHead>,
 ): NoteTail | null {
+    let division: NoteTail | null = null;
     for (let i = groups.length - 2; i >= 0; i--) {
         if (!isNotesHeading(groups[i].fullText)) continue;
+        // Above a division, only a heading that opens the section can widen it,
+        // and an essay "on" something is not that heading.
+        if (division && (i > 1 || /\son\s/i.test(groups[i].fullText))) continue;
         const entries = heads.filter(h => h.group > i);
         // "Notes to Chapter 3" and "Notes for Leaders" look alike, and the
         // second kind of list points to passages and times of day.
@@ -676,12 +684,15 @@ function findHeadedTail(
             return { start: 0, evidence: 'heading', pairs: 0 };
         }
         const first = entries[0];
-        if (first?.group !== i + 1 || first.label !== '1') continue;
+        if (division || first?.group !== i + 1 || first.label !== '1') continue;
         let last = first;
         for (let h = neighbour(heads, last, 1); h; h = neighbour(heads, h, 1)) last = h;
-        if (closesSection(groups, heads, first, last)) return { start: i, evidence: 'heading', pairs: 0 };
+        if (!closesSection(groups, heads, first, last)) continue;
+        const tail: NoteTail = { start: i, evidence: 'heading', pairs: 0 };
+        if (!NOTES_DIVISION_RE.test(groups[i].fullText)) return tail;
+        division = tail;
     }
-    return null;
+    return division;
 }
 
 /** The unbroken run of groups opening with a back-link that ends the section. */
