@@ -6,6 +6,7 @@ const diffData = {
   library: {
     added: {},
     removed: {},
+    unchangedCount: 0,
     modified: { b1: { old: { marker: 1 }, new: { marker: 2 } } },
   },
 };
