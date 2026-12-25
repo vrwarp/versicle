@@ -13,10 +13,10 @@
  */
 import { z } from 'zod';
 
-export const backupManifestEnvelopeSchema = z.looseObject({
+export const backupManifestEnvelopeSchema = /*#__PURE__*/ (() => z.looseObject({
   version: z.union([z.literal(2), z.literal(3)]),
   timestamp: z.string(),
   yjsSnapshot: z.string().min(1),
   staticManifests: z.array(z.looseObject({ bookId: z.string() })).optional(),
   locations: z.array(z.looseObject({ bookId: z.string() })).optional(),
-});
+}))();

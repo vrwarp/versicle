@@ -59,7 +59,10 @@ export function normalizeMetadata(text: string): string {
 // Bounded cache to prevent memory leaks while optimizing O(N*M) selector loops
 // that repeatedly check the same titles/authors during render phases.
 const matchKeyCache = new Map<string, string>();
-const MAX_CACHE_SIZE = 5000;
+const workKeyCache = new Map<string, string>();
+// A projection pass looks up every library book and reading-list entry in the
+// same order, so a bound below that count would evict each key before its reuse.
+const MAX_CACHE_SIZE = 20_000;
 
 /**
  * Generates a composite match key from a title and author.
@@ -147,9 +150,17 @@ export function primaryAuthorKey(author: string): string {
  * Empty when either half is missing — a title alone identifies no work.
  */
 export function generateWorkKey(title: string, author: string): string {
+    const rawKey = `${title}\0${author}`;
+    const cached = workKeyCache.get(rawKey);
+    if (cached !== undefined) return cached;
+
     const work = normalizeMetadata(title).replace(/\s*\([^)]*$/, "");
     const person = primaryAuthorKey(author);
-    return work && person ? `${work}\0${person}` : "";
+    const result = work && person ? `${work}\0${person}` : "";
+
+    if (workKeyCache.size >= MAX_CACHE_SIZE) workKeyCache.clear();
+    workKeyCache.set(rawKey, result);
+    return result;
 }
 
 const VOLUME_NUMBER = /(?:(?:^|[^a-z])(?:book|bk|volume|vol|part|pt)[\s._]*|#\s*)(\d+(?:\.\d+)?|[ivxl]+(?![a-z]))/gi;

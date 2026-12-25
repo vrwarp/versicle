@@ -216,6 +216,16 @@ function textLengthOf(el: Element): number {
   return (text.length > MAX_BLOCK_TEXT * 4 ? text : cleanText(text)).length;
 }
 
+/** `read`, asked once per element. Only for as long as the document does not change. */
+function oncePerElement<T>(read: (el: Element) => T): (el: Element) => T {
+  const known = new Map<Element, T>();
+  return (el) => {
+    let value = known.get(el);
+    if (value === undefined) known.set(el, (value = read(el)));
+    return value;
+  };
+}
+
 const joinTokens = (tokens: readonly string[]) => tokens.join(' ').toLowerCase().replace(/\s+/g, ' ').trim();
 
 /**
@@ -223,8 +233,7 @@ const joinTokens = (tokens: readonly string[]) => tokens.join(' ').toLowerCase()
  * class="chapter-title"><p>…</p></div>`); one around a few short lines says
  * something about the page; one around the whole text says nothing.
  */
-function describe(el: Element, textLength: number): Pick<TextBlock, 'classes' | 'hint' | 'types'> {
-  const inner = textElement(el);
+function describe(el: Element, inner: Element, textLength: number, lengthOf: (el: Element) => number): Pick<TextBlock, 'classes' | 'hint' | 'types'> {
   const own = inner === el ? [el] : [el, inner];
   const classes = own.map((e) => e.getAttribute('class') ?? '');
   const hints = own.map(tokens);
@@ -233,7 +242,7 @@ function describe(el: Element, textLength: number): Pick<TextBlock, 'classes' | 
   for (let up = el.parentElement, depth = 0; up && depth < 8 && localName(up) !== 'html'; up = up.parentElement, depth++) {
     types.push(...epubTypes(up), up.getAttribute('role') ?? '');
     if (extra > MAX_WRAPPER_EXTRA) continue;
-    extra = localName(up) === 'body' ? Infinity : textLengthOf(up) - textLength;
+    extra = localName(up) === 'body' ? Infinity : lengthOf(up) - textLength;
     if (extra <= MAX_WRAPPER_EXTRA) hints.push(tokens(up));
     if (extra <= 0) classes.push(up.getAttribute('class') ?? '');
   }
@@ -280,18 +289,22 @@ function startNode(from: Element, root: Node, styleOf?: StyleReader): Node | nul
 export function collectTextBlocks(root: Element, options: CollectOptions = {}): TextBlock[] {
   const { from, limit = DEFAULT_LIMIT, styleOf } = options;
   const blocks: TextBlock[] = [];
+  // The blocks of a chapter share their wrappers, and each holds the text of the whole chapter.
+  const lengthOf = oncePerElement(textLengthOf);
+  const textElementOf = oncePerElement(textElement);
 
   const emit = (el: Element, nodes: readonly Node[]) => {
     const { text: raw, image } = gather(nodes, styleOf);
     const text = cleanText(raw);
     if (!text && image === null) return;
+    const inner = textElementOf(el);
     blocks.push({
       tag: localName(el),
       level: headingLevel(el),
       text: text.slice(0, MAX_BLOCK_TEXT),
       length: text.length,
-      ...describe(el, text.length),
-      style: styleOf?.(textElement(el)) ?? null,
+      ...describe(el, inner, text.length, lengthOf),
+      style: styleOf?.(inner) ?? null,
       image: text ? null : image,
     });
   };

@@ -92,3 +92,31 @@ describe('UnifiedAudioPanel Accessibility', () => {
     expect(slider).toHaveAttribute('aria-labelledby', 'speed-label');
   });
 });
+
+describe('regression: a speed change does not rebuild the voice list', () => {
+  it('keeps the voice options when only the rate moves', () => {
+    let reads = 0;
+    const voices = ['a', 'b', 'c'].map(id =>
+      Object.defineProperty({ id, lang: 'en-US' }, 'name', { get: () => { reads++; return `Voice ${id}`; } }));
+    const stateAt = (rate: number) => ({
+      isPlaying: false,
+      engineReady: true,
+      activeLanguage: 'en',
+      profiles: { en: { voiceId: null, rate, minSentenceLength: 36 } },
+      voice: null,
+      voices,
+      providerId: 'webspeech',
+    });
+    mockUseTTSStore.mockImplementation((selector: any) => selector(stateAt(1)));
+    const { rerender } = render(<Sheet open={true}><UnifiedAudioPanel /></Sheet>);
+    fireEvent.click(screen.getByTestId('tts-settings-tab-btn'));
+    expect(reads).toBeGreaterThan(0);
+    reads = 0;
+
+    mockUseTTSStore.mockImplementation((selector: any) => selector(stateAt(1.1)));
+    rerender(<Sheet open={true}><UnifiedAudioPanel /></Sheet>);
+
+    expect(screen.getAllByText('1.1x').length).toBeGreaterThan(0);
+    expect(reads).toBe(0);
+  });
+});

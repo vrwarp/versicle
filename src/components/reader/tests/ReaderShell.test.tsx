@@ -11,6 +11,18 @@ import { CURRENT_BOOK_VERSION } from '@lib/constants';
 
 // Mock dependencies
 vi.mock('epubjs');
+// Counts header renders through an icon only the header draws.
+const { headerRenders } = vi.hoisted(() => ({ headerRenders: vi.fn() }));
+vi.mock('lucide-react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('lucide-react')>();
+  return {
+    ...actual,
+    Highlighter: () => {
+      headerRenders();
+      return null;
+    },
+  };
+});
 vi.mock('@data/connection', () => ({
   getConnection: vi.fn(() => Promise.resolve({
      
@@ -294,5 +306,23 @@ describe('ReaderView', () => {
     });
 
     window.requestAnimationFrame = originalRaf;
+  });
+
+  describe('regression: page turns leave the header alone', () => {
+    it('does not re-render the header when only the shell re-renders', async () => {
+      renderComponent();
+      await waitFor(() => expect(mockRenderTo).toHaveBeenCalled());
+      act(() => {
+        useReaderUIStore.setState({ immersiveMode: false, currentSectionTitle: 'Chapter 1' });
+      });
+      headerRenders.mockClear();
+
+      // The shell subscribes to the pinyin size; the header does not show it.
+      act(() => {
+        usePreferencesStore.setState({ pinyinSize: 133 });
+      });
+
+      expect(headerRenders).not.toHaveBeenCalled();
+    });
   });
 });

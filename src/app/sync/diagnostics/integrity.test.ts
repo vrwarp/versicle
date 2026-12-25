@@ -835,3 +835,31 @@ describe('runIntegrityChecks', () => {
     expect(r.remote).toEqual({ verdict: 'error', error: 'Error: offline', ms: 1, providerBefore: null });
   });
 });
+
+describe('regression: the live doc is summarized once per unchanged run', () => {
+  it('walks the live maps once across the replica checks, and again after a write', async () => {
+    const doc = getYDoc();
+    const library = doc.getMap('library');
+    library.set('books', {});
+    h.storeState = { books: {} };
+    const update = Y.encodeStateAsUpdate(doc);
+    let write = false;
+    h.orchestrator = {
+      getDiagnostics: () => ({ provider: null }),
+      downloadRemoteStateForDiagnostics: async () => {
+        if (write) library.set('order', []);
+        return { ok: true, workspaceId: 'ws_1', update, ms: 1 };
+      },
+    };
+    await applySnapshot(update);
+    const keys = vi.spyOn(library, 'keys');
+
+    await runIntegrityChecks();
+    expect(keys).toHaveBeenCalledTimes(1);
+
+    keys.mockClear();
+    write = true;
+    await runIntegrityChecks();
+    expect(keys).toHaveBeenCalledTimes(2);
+  });
+});

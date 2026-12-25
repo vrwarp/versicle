@@ -38,6 +38,10 @@ export function createSearchNavigator(
 ): SearchNavigator {
   const highlightMs = opts.highlightMs ?? SEARCH_HIGHLIGHT_MS;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  // Rendering a section takes a while, so a second result can be picked before
+  // the first has landed. Only the newest navigation goes on after an await:
+  // a superseded one would render its own section over the newer result.
+  let latest = 0;
 
   const clearHighlight = (): void => {
     if (timer !== null) {
@@ -51,9 +55,11 @@ export function createSearchNavigator(
     async navigate(result) {
       const engine = getEngine();
       if (!engine) return;
+      const current = ++latest;
 
       // 1. Render the section — also the fallback landing position.
       await engine.display(result.href);
+      if (current !== latest) return;
 
       // 2. Resolve the exact occurrence against the now-rendered section.
       const views = engine.getContentViews();
@@ -67,6 +73,7 @@ export function createSearchNavigator(
 
       // 3. Land on the match's page + flash the temporary highlight.
       await engine.display(resolved.cfi);
+      if (current !== latest) return;
       clearHighlight();
       const live = getEngine();
       if (!live) return;
@@ -76,6 +83,9 @@ export function createSearchNavigator(
         getEngine()?.highlights.clear('search');
       }, highlightMs);
     },
-    dispose: clearHighlight,
+    dispose() {
+      latest += 1;
+      clearHighlight();
+    },
   };
 }

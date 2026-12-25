@@ -22,9 +22,10 @@
  * healed (by key) on the next index read, but would serve stale fields until
  * the manifest is next rewritten.
  */
-import { unwrap } from 'idb';
+import { unwrap, type IDBPObjectStore } from 'idb';
 import { getConnection } from '../connection';
 import { write } from '../write-gate';
+import type { EpubLibraryDB } from '../schema';
 import { handleDbError } from '../errors';
 import type {
   StaticManifestRow,
@@ -103,6 +104,9 @@ interface DerivedContentReplacement {
   ttsPrep: CacheTtsPreparationRow[];
   tableImages: (Omit<TableImageRow, 'imageBlob'> & { imageBlob: Blob | ArrayBuffer })[];
 }
+
+/** The spine step (and optional id assertion) a table's point CFI starts with. */
+const SPINE_STEP_PATTERN = /^epubcfi\(\/\d+\/\d+(?:\[[^\]!]*\])?!/;
 
 const toArrayBuffer = async (value: Blob | ArrayBuffer): Promise<ArrayBuffer> =>
   value instanceof Blob ? value.arrayBuffer() : Promise.resolve(value);
@@ -231,9 +235,11 @@ class BookContentRepo {
       const db = await getConnection();
       const tx = db.transaction(['static_manifests', 'static_resources', 'static_structure'], 'readonly');
 
-      const manifest = await tx.objectStore('static_manifests').get(id);
-      const resourceKey = await tx.objectStore('static_resources').getKey(id);
-      const structure = await tx.objectStore('static_structure').get(id);
+      const [manifest, resourceKey, structure] = await Promise.all([
+        tx.objectStore('static_manifests').get(id),
+        tx.objectStore('static_resources').getKey(id),
+        tx.objectStore('static_structure').get(id),
+      ]);
 
       await tx.done;
 
@@ -406,29 +412,49 @@ class BookContentRepo {
    * work set) should use this rather than {@link getTableImages}, which
    * reads every table row of the book and wraps each stored ArrayBuffer in a
    * fresh Blob — 10–25 MB of Blob churn per section load on a table-heavy
-   * book, twice per chapter boundary (load + prewarm). This walks the same
-   * `by_bookId` index with a cursor and copies out three strings per row.
+   * book, twice per chapter boundary (load + prewarm).
    *
-   * A value cursor still deserializes the row (the image bytes cannot be
-   * skipped without a schema change) but nothing is retained: no Blob wrapper
-   * is ever constructed, and the engine memoizes the result per book.
+   * A row cannot be read without its image bytes, so the CFIs come from the
+   * row keys and only {@link readTableLocations}' one sample per section is
+   * deserialized; the engine memoizes the result per book.
    */
   async listTableLocations(bookId: string): Promise<TableLocation[]> {
-    const locations: TableLocation[] = [];
     try {
       const db = await getConnection();
-      const index = db
-        .transaction('cache_table_images', 'readonly')
-        .objectStore('cache_table_images')
-        .index('by_bookId');
-      let cursor = await index.openCursor(bookId);
-      while (cursor) {
-        const { id, cfi, sectionId } = cursor.value;
-        locations.push({ id, cfi, sectionId });
-        cursor = await cursor.continue();
-      }
+      const tx = db.transaction('cache_table_images', 'readonly');
+      return await this.readTableLocations(tx.store, bookId);
     } catch (error) {
       handleDbError(error);
+    }
+    return [];
+  }
+
+  /**
+   * A book's table locations in row-key order, inside the caller's readonly
+   * transaction. The row key is `${bookId}-${cfi}`, and every table of one
+   * spine item shares that item's section, so one row per spine step names the
+   * section for all of them. A key of any other shape has its own row read.
+   * Rows are read one at a time so a single image is held at once.
+   */
+  private async readTableLocations(
+    store: Pick<IDBPObjectStore<EpubLibraryDB, ['cache_table_images'], 'cache_table_images'>, 'get' | 'index'>,
+    bookId: string,
+  ): Promise<TableLocation[]> {
+    const keyPrefix = `${bookId}-`;
+    const sectionBySpineStep = new Map<string, string>();
+    const locations: TableLocation[] = [];
+    for (const id of await store.index('by_bookId').getAllKeys(bookId)) {
+      const cfi = id.startsWith(keyPrefix) ? id.slice(keyPrefix.length) : '';
+      const spineStep = SPINE_STEP_PATTERN.exec(cfi)?.[0];
+      const known = spineStep === undefined ? undefined : sectionBySpineStep.get(spineStep);
+      if (known !== undefined) {
+        locations.push({ id, cfi, sectionId: known });
+        continue;
+      }
+      const row = await store.get(id);
+      if (!row) continue;
+      if (spineStep !== undefined) sectionBySpineStep.set(spineStep, row.sectionId);
+      locations.push({ id, cfi: row.cfi, sectionId: row.sectionId });
     }
     return locations;
   }
@@ -443,22 +469,19 @@ class BookContentRepo {
   async getTableImages(bookId: string, sectionId?: string): Promise<TableImage[]> {
     try {
       const db = await getConnection();
-      // Filtered reads stream a cursor and keep ONLY the matching rows: a
-      // getAll would hold every table image of the book in one array at once
-      // (only to discard all but one section's).
+      // Filtered reads fetch ONLY the matching rows: a getAll would hold every
+      // table image of the book in one array at once (only to discard all but
+      // one section's).
       const rows: TableImageRow[] = [];
       if (sectionId === undefined) {
         rows.push(...(await db.getAllFromIndex('cache_table_images', 'by_bookId', bookId)));
       } else {
-        const index = db
-          .transaction('cache_table_images', 'readonly')
-          .objectStore('cache_table_images')
-          .index('by_bookId');
-        let cursor = await index.openCursor(bookId);
-        while (cursor) {
-          if (cursor.value.sectionId === sectionId) rows.push(cursor.value);
-          cursor = await cursor.continue();
-        }
+        const tx = db.transaction('cache_table_images', 'readonly');
+        const locations = await this.readTableLocations(tx.store, bookId);
+        const matches = await Promise.all(
+          locations.filter((l) => l.sectionId === sectionId).map((l) => tx.store.get(l.id)),
+        );
+        for (const row of matches) if (row) rows.push(row);
       }
       return rows.map(row => {
         // imageBlob may be ArrayBuffer at runtime (stored as ArrayBuffer for WebKit IDB
@@ -491,6 +514,22 @@ class BookContentRepo {
   }
 
   // ── Writers (all through the gate, synchronous populate) ───────────────
+
+  /**
+   * The keys of a book's `[TTS preparation, table image]` rows, for the
+   * writers that drop them. One readonly transaction OUTSIDE the gate, with
+   * both requests issued before the first await.
+   */
+  private async listDerivedRowKeys(bookId: string): Promise<[prepKeys: string[], tableKeys: string[]]> {
+    const db = await getConnection();
+    const tx = db.transaction(['cache_tts_preparation', 'cache_table_images'], 'readonly');
+    const keys = await Promise.all([
+      tx.objectStore('cache_tts_preparation').index('by_bookId').getAllKeys(bookId),
+      tx.objectStore('cache_table_images').index('by_bookId').getAllKeys(bookId),
+    ]);
+    await tx.done;
+    return keys;
+  }
 
   /**
    * Ingests extracted book data (static + derived cache rows; user data is
@@ -531,9 +570,7 @@ class BookContentRepo {
       let stalePrepKeys: string[] = [];
       let staleTableKeys: string[] = [];
       if (mode === 'overwrite') {
-        const db = await getConnection();
-        stalePrepKeys = await db.getAllKeysFromIndex('cache_tts_preparation', 'by_bookId', bookId);
-        staleTableKeys = await db.getAllKeysFromIndex('cache_table_images', 'by_bookId', bookId);
+        [stalePrepKeys, staleTableKeys] = await this.listDerivedRowKeys(bookId);
       }
 
       await write([
@@ -607,9 +644,7 @@ class BookContentRepo {
         }))
       );
 
-      const db = await getConnection();
-      const oldPrepKeys = await db.getAllKeysFromIndex('cache_tts_preparation', 'by_bookId', bookId);
-      const oldTableKeys = await db.getAllKeysFromIndex('cache_table_images', 'by_bookId', bookId);
+      const [oldPrepKeys, oldTableKeys] = await this.listDerivedRowKeys(bookId);
 
       await write([
         'static_manifests', 'static_structure', 'cache_tts_preparation', 'cache_table_images',
@@ -669,9 +704,7 @@ class BookContentRepo {
    */
   async deleteBook(id: string): Promise<void> {
     try {
-      const db = await getConnection();
-      const prepKeys = await db.getAllKeysFromIndex('cache_tts_preparation', 'by_bookId', id);
-      const tableKeys = await db.getAllKeysFromIndex('cache_table_images', 'by_bookId', id);
+      const [prepKeys, tableKeys] = await this.listDerivedRowKeys(id);
 
       await write([
         'static_manifests', 'static_resources', 'static_structure',
@@ -798,6 +831,40 @@ class BookContentRepo {
   // ── Maintenance (orphan scan/prune over the book-content stores) ───────
 
   /**
+   * Keys of the `[files, locations, TTS prep]` rows whose parent book is not
+   * in `validBookIds`. Key-only: a preparation row holds a whole section's
+   * sentences, so its owner comes from the `by_bookId` index — one unique-key
+   * step per book, then the row keys of the orphaned books alone.
+   */
+  private async listOrphanKeys(
+    db: Awaited<ReturnType<typeof getConnection>>,
+    validBookIds: Set<string>,
+  ): Promise<[files: string[], locations: string[], ttsPrep: string[]]> {
+    const isOrphan = (bookId: string) => !validBookIds.has(bookId);
+
+    const listOrphanPrepKeys = async (): Promise<string[]> => {
+      const tx = db.transaction('cache_tts_preparation');
+      const index = tx.store.index('by_bookId');
+      const orphanIds: string[] = [];
+      let cursor = await index.openKeyCursor(null, 'nextunique');
+      while (cursor) {
+        if (isOrphan(cursor.key)) orphanIds.push(cursor.key);
+        cursor = await cursor.continue();
+      }
+      const keys = await Promise.all(orphanIds.map((bookId) => index.getAllKeys(bookId)));
+      await tx.done;
+      return keys.flat();
+    };
+
+    const [files, locations, ttsPrep] = await Promise.all([
+      db.getAllKeys('static_resources'),
+      db.getAllKeys('cache_render_metrics'),
+      listOrphanPrepKeys(),
+    ]);
+    return [files.filter(isOrphan), locations.filter(isOrphan), ttsPrep];
+  }
+
+  /**
    * Counts records whose parent book is not in `validBookIds`
    * (files, locations, TTS prep). Read-only.
    */
@@ -805,26 +872,12 @@ class BookContentRepo {
     try {
       const db = await getConnection();
 
-      const resourceKeys = await db.getAllKeys('static_resources');
-      const orphanedFiles = resourceKeys.filter((k) => !validBookIds.has(k.toString()));
-
-      const metricKeys = await db.getAllKeys('cache_render_metrics');
-      const orphanedLocations = metricKeys.filter((k) => !validBookIds.has(k.toString()));
-
-      let orphanedPrep = 0;
-      const prepStore = db.transaction('cache_tts_preparation').objectStore('cache_tts_preparation');
-      let prepCursor = await prepStore.openCursor();
-      while (prepCursor) {
-        if (!validBookIds.has(prepCursor.value.bookId)) {
-          orphanedPrep++;
-        }
-        prepCursor = await prepCursor.continue();
-      }
+      const [fileKeys, locationKeys, prepKeys] = await this.listOrphanKeys(db, validBookIds);
 
       return {
-        files: orphanedFiles.length,
-        locations: orphanedLocations.length,
-        tts_prep: orphanedPrep
+        files: fileKeys.length,
+        locations: locationKeys.length,
+        tts_prep: prepKeys.length
       };
     } catch (error) {
       handleDbError(error);
@@ -932,22 +985,7 @@ class BookContentRepo {
     try {
       const db = await getConnection();
 
-      const fileKeys = (await db.getAllKeys('static_resources'))
-        .filter((k) => !validBookIds.has(k.toString()));
-      const locationKeys = (await db.getAllKeys('cache_render_metrics'))
-        .filter((k) => !validBookIds.has(k.toString()));
-
-      const prepKeys: string[] = [];
-      {
-        const prepStore = db.transaction('cache_tts_preparation').objectStore('cache_tts_preparation');
-        let cursor = await prepStore.openCursor();
-        while (cursor) {
-          if (!validBookIds.has(cursor.value.bookId)) {
-            prepKeys.push(cursor.primaryKey as string);
-          }
-          cursor = await cursor.continue();
-        }
-      }
+      const [fileKeys, locationKeys, prepKeys] = await this.listOrphanKeys(db, validBookIds);
 
       await write(['static_resources', 'cache_render_metrics', 'cache_tts_preparation'], (tx) => {
         const filesStore = tx.objectStore('static_resources');

@@ -107,4 +107,18 @@ describe('BookListItem', () => {
             expect(mockOnOpen).not.toHaveBeenCalled();
         });
     });
+
+    describe('regression: off-screen rows do not load their covers', () => {
+        it('defers the cover image to the browser', () => {
+            Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { controller: {} } });
+            try {
+                renderItem({ ...mockBook, coverUrl: '/__versicle__/covers/1' });
+                const cover = screen.getByAltText('Cover for Test Book');
+                expect(cover).toHaveAttribute('loading', 'lazy');
+                expect(cover).toHaveAttribute('decoding', 'async');
+            } finally {
+                Reflect.deleteProperty(navigator, 'serviceWorker');
+            }
+        });
+    });
 });

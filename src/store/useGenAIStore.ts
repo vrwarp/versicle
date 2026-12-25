@@ -1,7 +1,7 @@
 export type ReferenceDetectionStrategy = 'gemini' | 'deterministic';
 
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist, type PersistStorage } from 'zustand/middleware';
 import { createDedupedJSONStorage } from '@lib/persistStorage';
 import type { GenAILogEntry } from '@domains/google';
 import type { ContentType } from '~types/content-analysis';
@@ -367,6 +367,38 @@ const V3_SUPERSEDED_DEFAULTS: Record<string, QuotaLimits> = {
 const sameLimits = (a: QuotaLimits, b: QuotaLimits): boolean =>
   a.rpm === b.rpm && a.tpm === b.tpm && a.rpd === b.rpd;
 
+/**
+ * Whether two persisted slices hold the same references. Local because this
+ * store is in the TTS worker's type graph, which may not gain a zustand module.
+ */
+const sameSlice = (a: PersistedGenAIState, b: PersistedGenAIState): boolean =>
+  (Object.keys(b) as (keyof PersistedGenAIState)[]).every((key) => a[key] === b[key]);
+
+/**
+ * The deduped storage plus a check ABOVE the serializer: persist hands over a
+ * freshly partialized slice after every set, and an activity-log append leaves
+ * every field of it identical. Comparing the ~20 references skips the
+ * `JSON.stringify` of the quota table for each log line. Setters replace
+ * values instead of mutating them, so reference equality is sufficient.
+ */
+function createGenAIStorage(): PersistStorage<PersistedGenAIState> | undefined {
+  const base = createDedupedJSONStorage<PersistedGenAIState>();
+  if (!base) return undefined;
+  let written: PersistedGenAIState | null = null;
+  return {
+    getItem: (name) => base.getItem(name),
+    setItem: (name, value) => {
+      if (written !== null && sameSlice(written, value.state)) return;
+      base.setItem(name, value);
+      written = value.state;
+    },
+    removeItem: (name) => {
+      written = null;
+      return base.removeItem(name);
+    },
+  };
+}
+
 export const useGenAIStore = create<GenAIState>()(
   persist(
     (set) => ({
@@ -456,11 +488,11 @@ export const useGenAIStore = create<GenAIState>()(
       name: 'genai-storage',
       version: 5,
       // Deduped: `logs` is an in-memory ring buffer OUTSIDE the allowlist
-      // below, but persist re-serializes and re-writes the whole settings blob
-      // after every set — so without dedup each log line (GenAI request,
-      // embedding request, TTS worker log) would cost a JSON.stringify of ~20
-      // keys plus a synchronous localStorage commit of an unchanged payload.
-      storage: createDedupedJSONStorage<PersistedGenAIState>(),
+      // below, but persist hands the whole settings slice to the storage after
+      // every set — so without dedup each log line (GenAI request, embedding
+      // request, TTS worker log) would cost a JSON.stringify of ~20 keys plus
+      // a synchronous localStorage commit of an unchanged payload.
+      storage: createGenAIStorage(),
       partialize: (state): PersistedGenAIState => ({
         apiKey: state.apiKey,
         model: state.model,

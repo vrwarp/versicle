@@ -12,10 +12,11 @@
  *  - `basename`  — file name alone, used only when unique in the package.
  */
 import type { ManifestEntry, PackageModel } from './packageModel';
-import { basename, canonicalKey, normalizePath, safeDecode, splitFragment } from './paths';
+import { basename, normalizePath, safeDecode, splitFragment } from './paths';
 
 export type MatchStrength = 'exact' | 'strict' | 'canonical' | 'basename';
 
+/** `canonicalKey` in ./paths before case folding: lower-casing the one gives the other, so a lookup decodes a path once. */
 function strictKey(path: string): string {
   return normalizePath(safeDecode(splitFragment(path)[0]).normalize('NFC'));
 }
@@ -40,9 +41,11 @@ export class PackageIndex {
     this.model = model;
     for (const entry of model.manifest) {
       if (!this.exact.has(entry.href)) this.exact.set(entry.href, entry);
-      addUnique(this.strict, strictKey(entry.href), entry);
-      addUnique(this.canonical, canonicalKey(entry.href), entry);
-      addUnique(this.base, basename(canonicalKey(entry.href)), entry);
+      const strict = strictKey(entry.href);
+      const canonical = strict.toLowerCase();
+      addUnique(this.strict, strict, entry);
+      addUnique(this.canonical, canonical, entry);
+      addUnique(this.base, basename(canonical), entry);
     }
     model.spine.forEach((href, i) => {
       if (!this.spinePos.has(href)) this.spinePos.set(href, i);
@@ -61,13 +64,15 @@ export class PackageIndex {
     const exact = this.exact.get(bare);
     if (exact) return { entry: exact, strength: 'exact' };
     if (weakest === 'exact') return undefined;
-    const strict = this.strict.get(strictKey(bare));
+    const strictPath = strictKey(bare);
+    const strict = this.strict.get(strictPath);
     if (strict) return { entry: strict, strength: 'strict' };
     if (weakest === 'strict') return undefined;
-    const canonical = this.canonical.get(canonicalKey(bare));
+    const canonicalPath = strictPath.toLowerCase();
+    const canonical = this.canonical.get(canonicalPath);
     if (canonical) return { entry: canonical, strength: 'canonical' };
     if (weakest === 'canonical') return undefined;
-    const base = this.base.get(basename(canonicalKey(bare)));
+    const base = this.base.get(basename(canonicalPath));
     return base ? { entry: base, strength: 'basename' } : undefined;
   }
 

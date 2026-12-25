@@ -256,3 +256,45 @@ test('malformed EPUB: a book that lists a chapter twice and missing ones imports
   expect(read).toEqual(['Text/c0.xhtml', 'Text/02-title.xhtml', 'Text/c1.xhtml', 'Text/c2.xhtml', 'Text/more.xhtml']);
   await utils.captureScreenshot(page, 'malformed_10_chapter_listed_twice');
 });
+
+test.describe('with the sanitizer on, as in production', () => {
+  test.use({ sanitizationDisabled: false });
+
+  test('malformed EPUB: scripts and event handlers never reach the page', async ({ page }) => {
+    const zip = await JSZip.loadAsync(fs.readFileSync(fixture('nav-subfolder-undeclared-cover')));
+    const chapter = Object.keys(zip.files).find((name) => name.endsWith('Text/CH1.xhtml'))!;
+    const source = await zip.file(chapter)!.async('string');
+    zip.file(
+      chapter,
+      source.replace(
+        /<\/body>/,
+        '<p id="hostile" onclick="parent.document.title=1">Hostile paragraph</p>' +
+          '<img src="missing.png" onerror="parent.document.title=1" alt=""/>' +
+          '<script>parent.document.title = 1</script><p>After the script</p></body>',
+      ),
+    );
+
+    await utils.resetApp(page);
+    await page.getByTestId('hidden-file-input').setInputFiles({
+      name: 'hostile.epub',
+      mimeType: 'application/epub+zip',
+      buffer: await zip.generateAsync({ type: 'nodebuffer' }),
+    });
+    const card = page.locator("[data-testid^='book-card-']").filter({ hasText: 'Nav In Subfolder' }).first();
+    await expect(card).toBeVisible({ timeout: 30000 });
+    await card.click();
+    await utils.waitForReaderReady(page);
+    await openToc(page);
+    await jumpVia(page, 'toc-item-3', 'Text/CH1.xhtml');
+
+    const frame = page.frameLocator('[data-testid="reader-iframe-container"] iframe').first();
+    await expect(frame.locator('#hostile')).toHaveText('Hostile paragraph');
+    await expect(frame.getByText('After the script')).toBeAttached();
+    expect(
+      await frame.locator('html').evaluate((html) => ({
+        scripts: html.querySelectorAll('script').length,
+        handlers: html.querySelectorAll('[onclick], [onerror]').length,
+      })),
+    ).toEqual({ scripts: 0, handlers: 0 });
+  });
+});

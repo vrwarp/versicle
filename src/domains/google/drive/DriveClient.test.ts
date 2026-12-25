@@ -171,6 +171,46 @@ describe('DriveClient', () => {
     expect(files.map((f) => f.id).sort()).toEqual(['f-root', 'f-sub']);
   });
 
+  describe('regression: recursive scans list folders concurrently', () => {
+    it('overlaps sibling listings and keeps depth-first order', async () => {
+      let active = 0;
+      let peak = 0;
+      const auth = makeAuth();
+      const egress = vi.fn(async (_id: string, url: string) => {
+        const q = new URL(url).searchParams.get('q') ?? '';
+        const parent = q.slice(1, q.indexOf("' in parents"));
+        const isFolderQuery = q.includes("mimeType = 'application/vnd.google-apps.folder'");
+        active += 1;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setTimeout(resolve, parent === 'a' ? 5 : 0));
+        active -= 1;
+        if (!isFolderQuery) return jsonResponse({ files: [{ id: `f-${parent}` }] });
+        const subs = parent === 'root' ? ['a', 'b', 'c'] : [];
+        return jsonResponse({ files: subs.map((id) => ({ id })) });
+      }) as unknown as EgressFn;
+      const client = new DriveClient({ auth, egress });
+
+      const files = await client.listFilesRecursive('root');
+
+      expect(files.map((f) => f.id)).toEqual(['f-root', 'f-a', 'f-b', 'f-c']);
+      expect(peak).toBeGreaterThan(2);
+    });
+
+    it('drops a rejected token once when concurrent requests all get 401', async () => {
+      const auth = makeAuth();
+      let calls = 0;
+      const egress = vi.fn(async () => {
+        calls += 1;
+        return calls <= 2 ? new Response('', { status: 401 }) : jsonResponse({ files: [] });
+      }) as unknown as EgressFn;
+      const client = new DriveClient({ auth, egress });
+
+      await client.listFilesRecursive('root');
+
+      expect(auth.invalidateToken).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('downloadFile returns the blob and maps failures', async () => {
     const { client } = makeClient([new Response('epub-bytes')]);
     const blob = await client.downloadFile('file-1');

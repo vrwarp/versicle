@@ -336,6 +336,44 @@ describe('NetworkGateway.egress', () => {
     });
   });
 
+  describe('regression: one caller signal shared by a long run of requests', () => {
+    const URL_ = 'https://www.googleapis.com/drive/v3/files';
+
+    it('gains no listener per request, and still aborts a returned response', async () => {
+      const seen: AbortSignal[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+          seen.push(init.signal!);
+          return new Response('ok');
+        }),
+      );
+      const run = new AbortController();
+      const add = vi.spyOn(run.signal, 'addEventListener');
+      for (let i = 0; i < 3; i++) await egress('drive', URL_, {}, { signal: run.signal });
+      expect(add).not.toHaveBeenCalled();
+
+      run.abort('stop');
+      expect(seen.map((s) => [s.aborted, s.reason])).toEqual(Array(3).fill([true, 'stop']));
+    });
+
+    it('without AbortSignal.any, a failed request leaves no listener behind', async () => {
+      const native = AbortSignal.any;
+      Reflect.set(AbortSignal, 'any', undefined);
+      try {
+        vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('down')));
+        const run = new AbortController();
+        const add = vi.spyOn(run.signal, 'addEventListener');
+        const remove = vi.spyOn(run.signal, 'removeEventListener');
+        await expect(egress('drive', URL_, {}, { signal: run.signal })).rejects.toThrow('down');
+        expect(add).toHaveBeenCalledTimes(1);
+        expect(remove).toHaveBeenCalledWith('abort', add.mock.calls[0][1]);
+      } finally {
+        Reflect.set(AbortSignal, 'any', native);
+      }
+    });
+  });
+
   describe('session counters (the CostEstimator replacement)', () => {
     it('counts requests and best-effort bytes out per destination', async () => {
       await egress('drive', 'https://www.googleapis.com/drive/v3/files');

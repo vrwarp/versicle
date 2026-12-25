@@ -13,6 +13,7 @@ import { PlaybackController } from './PlaybackController';
 import { SEEK_SETTLE_MS } from './SeekCoalescer';
 import { FakeEngineContext } from './FakeEngineContext';
 import { FakePlaybackBackend } from './FakePlaybackBackend';
+import { lexiconApplier } from '../LexiconApplier';
 import type { MediaPlatformFactory, PlatformEvents } from '../PlatformIntegration';
 
 function makePlatform() {
@@ -567,6 +568,164 @@ describe('PlaybackController', () => {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             expect((svc as any).stateManager.currentIndex).toBe(0); // guard bailed (would be 3)
             expect(backend.played.length).toBe(playedBefore); // no stale re-synthesis
+        });
+    });
+
+    describe('regression: preload targets the sentence that plays next', () => {
+        it('skips masked items instead of synthesizing one that is never spoken', async () => {
+            const { svc, backend } = makeEngine();
+            await svc.setQueue([
+                { text: 'One.', cfi: '1' },
+                { text: 'Skipped a.', cfi: '2', isSkipped: true },
+                { text: 'Skipped b.', cfi: '3', isSkipped: true },
+                { text: 'Four.', cfi: '4' },
+            ]);
+            await svc.play();
+            expect(backend.preloaded.map((p) => p.text)).toEqual(['Four.']);
+
+            backend.fireEnd();
+            await vi.waitFor(() => expect(backend.played.at(-1)?.text).toBe('Four.'));
+            expect(backend.preloaded).toHaveLength(1);
+        });
+    });
+
+    describe('regression: section inputs are read together', () => {
+        it('starts the metadata and lexicon-preference reads while the content read is pending', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [{ sectionId: 'sec1', title: 'Chapter 1', characterCount: 100 }];
+            const { svc } = makeEngine(ctx);
+            await svc.setBookId('book1');
+
+            let releaseContent = () => {};
+            ctx.content.getTTSPreparation = () => new Promise((resolve) => {
+                releaseContent = () => resolve({ sentences: [{ text: 'Hello.', cfi: 'c1' }] } as never);
+            });
+            const getMetadata = vi.spyOn(ctx.book, 'getMetadata');
+            const getPreference = vi.spyOn(ctx.lexicon, 'getBibleLexiconPreference');
+
+            const loaded = svc.loadSection(0, false);
+            await vi.waitFor(() => expect(getMetadata).toHaveBeenCalledTimes(1));
+            expect(getPreference).toHaveBeenCalledTimes(1);
+            expect(svc.getQueue()).toHaveLength(0);
+
+            releaseContent();
+            await loaded;
+            expect(svc.getQueue().map((item) => item.text)).toEqual(['Hello.']);
+        });
+    });
+
+    describe('regression: an unchanged state is not broadcast again', () => {
+        it('publishes once per auto-advanced sentence, not again when its audio starts', async () => {
+            const { svc, backend } = makeEngine();
+            await svc.setQueue([{ text: 'One.', cfi: '1' }, { text: 'Two.', cfi: '2' }]);
+            await svc.play();
+            backend.fireStart();
+            await sequenced(svc, () => {});
+
+            const published: Array<{ index: number; status: string }> = [];
+            svc.subscribe((s) => { published.push({ index: s.index, status: s.status }); });
+            await new Promise((resolve) => setTimeout(resolve, 0)); // the subscribe replay
+            published.length = 0;
+
+            backend.fireEnd();
+            await vi.waitFor(() => expect(backend.played).toHaveLength(2));
+            backend.fireStart();
+            await sequenced(svc, () => {});
+
+            expect(published).toEqual([{ index: 1, status: 'playing' }]);
+        });
+    });
+
+    describe('regression: a burst of speed or voice changes synthesizes once', () => {
+        async function playing() {
+            const eng = makeEngine();
+            await eng.svc.setQueue([{ text: 'One.', cfi: '1' }, { text: 'Two.', cfi: '2' }]);
+            await eng.svc.play();
+            eng.backend.fireStart();
+            await sequenced(eng.svc, () => {});
+            expect(eng.backend.played).toHaveLength(1);
+            return eng;
+        }
+
+        it('restarts the sentence only at the speed a slider drag ends on', async () => {
+            const { svc, backend } = await playing();
+            await Promise.all([1.1, 1.2, 1.3, 1.4].map((speed) => svc.setSpeed(speed)));
+            expect(backend.played.slice(1)).toEqual([{ text: 'One.', voiceId: '', speed: 1.4 }]);
+        });
+
+        it('restarts the sentence only with the voice picked last', async () => {
+            const { svc, backend } = await playing();
+            await Promise.all(['a', 'b', 'c'].map((voiceId) => svc.setVoice(voiceId)));
+            expect(backend.played.slice(1)).toEqual([{ text: 'One.', voiceId: 'c', speed: 1 }]);
+        });
+
+        it('still restarts when a drag returns to the speed it started from', async () => {
+            const { svc, backend } = await playing();
+            await Promise.all([svc.setSpeed(1.5), svc.setSpeed(1)]);
+            expect(backend.played.slice(1)).toEqual([{ text: 'One.', voiceId: '', speed: 1 }]);
+        });
+    });
+
+    describe('regression: restoring a session reads its section once', () => {
+        async function restore(isEnabled: boolean) {
+            const ctx = new FakeEngineContext();
+            ctx.genAISettings = {
+                isEnabled, isContentAnalysisEnabled: true, isTableAdaptationEnabled: true,
+                contentFilterSkipTypes: ['reference'],
+            } as never;
+            ctx.sections['book1'] = [{ sectionId: 'sec1', characterCount: 100 }];
+            ctx.ttsContent['book1/sec1'] = { sentences: [{ text: 'One.', cfi: 'epubcfi(/6/2!/4/2)', sourceIndices: [0] }] };
+            ctx.sessions['book1'] = {
+                bookId: 'book1',
+                playbackQueue: [{ text: 'One.', cfi: 'epubcfi(/6/2!/4/2)', sourceIndices: [0] }],
+                updatedAt: 1,
+            } as never;
+            ctx.progress['book1'] = { currentQueueIndex: 0, currentSectionIndex: 0 } as never;
+            ctx.analyses['book1/sec1'] = {
+                status: 'success', generatedAt: 1,
+                tableAdaptations: [{ rootCfi: 'epubcfi(/6/2!/4/2)', text: 'Adapted.' }],
+            } as never;
+            const reads = vi.spyOn(ctx.content, 'getTTSPreparation');
+            const { svc } = makeEngine(ctx);
+            await svc.setBookId('book1');
+            await vi.waitFor(() => expect(svc.getQueue()).toHaveLength(1));
+            return { svc, ctx, reads };
+        }
+
+        it('shares one content read across the cached mask, detection and adaptations', async () => {
+            const { svc, ctx, reads } = await restore(true);
+            await vi.waitFor(() => expect(svc.getQueue()[0].text).toBe('Adapted.'));
+            await vi.waitFor(() => expect(ctx.contentAnalysisFetchLog.length).toBeGreaterThan(0));
+            await sequenced(svc, () => {});
+            expect(reads).toHaveBeenCalledTimes(1);
+        });
+
+        it('reads no content with GenAI off', async () => {
+            const { svc, reads } = await restore(false);
+            await sequenced(svc, () => {});
+            expect(reads).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('regression: each sentence takes one lexicon pass', () => {
+        it('reuses the pass made for the preload when that sentence plays', async () => {
+            const applyLexicon = vi.spyOn(lexiconApplier, 'applyLexicon');
+            try {
+                const ctx = new FakeEngineContext();
+                ctx.lexiconRules = [{ id: '1', original: 'cat', replacement: 'feline', created: 0 } as never];
+                const { svc, backend } = makeEngine(ctx);
+                await svc.setQueue(['cat one.', 'cat two.', 'cat three.'].map((text) => ({ text, cfi: text })));
+                await svc.play();
+                backend.fireEnd();
+                await vi.waitFor(() => expect(backend.played).toHaveLength(2));
+                backend.fireEnd();
+                await vi.waitFor(() => expect(backend.played).toHaveLength(3));
+
+                expect(backend.played.map((p) => p.text)).toEqual(['feline one.', 'feline two.', 'feline three.']);
+                expect(applyLexicon.mock.calls.map(([text]) => text)).toEqual(['cat one.', 'cat two.', 'cat three.']);
+            } finally {
+                applyLexicon.mockRestore();
+            }
         });
     });
 

@@ -91,12 +91,20 @@ export const useReaderUIStore = create<ReaderUIState>((set, get) => ({
     setToc: (toc) => set({ toc }),
     setImmersiveMode: (enabled) => set({ immersiveMode: enabled }),
     setCurrentSection: (title, id, anchor) =>
-        set((state) => ({
-            currentSectionTitle: title,
-            currentSectionId: id,
-            currentSectionAnchor:
-                anchor !== undefined ? anchor : id === state.currentSectionId ? state.currentSectionAnchor : null,
-        })),
+        set((state) => {
+            const nextAnchor =
+                anchor !== undefined ? anchor : id === state.currentSectionId ? state.currentSectionAnchor : null;
+            // Every page turn reports its section, and most stay inside the
+            // current one: returning `state` keeps those from notifying.
+            if (
+                state.currentSectionTitle === title &&
+                state.currentSectionId === id &&
+                state.currentSectionAnchor === nextAnchor
+            ) {
+                return state;
+            }
+            return { currentSectionTitle: title, currentSectionId: id, currentSectionAnchor: nextAnchor };
+        }),
     setSectionTitle: (title, id) => {
         if (get().currentSectionId === id) set({ currentSectionTitle: title });
     },

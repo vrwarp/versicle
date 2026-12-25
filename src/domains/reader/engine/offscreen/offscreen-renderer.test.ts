@@ -3,7 +3,7 @@ import {
   extractContentOffscreen,
   isHeavyMediaAsset,
   tableMarkupOf,
-  referencesAssetFile,
+  assetReferenceMatcher,
   withinChapterTimeLimit,
 } from './offscreen-renderer';
 import ePub from 'epubjs';
@@ -293,6 +293,50 @@ describe('extractContentOffscreen', () => {
     ).rejects.toThrow('Extraction cancelled');
 
     expect(mockRendition.display).toHaveBeenCalledTimes(1);
+  });
+
+  describe('regression: a cancelled import stops inside a long section', () => {
+    beforeEach(() => {
+      const doc = document.implementation.createHTMLDocument();
+      doc.body.innerHTML = '<table><tr><td>x</td></tr></table>'.repeat(50);
+      mockBook.spine.items = [{ href: 'whole-book.xhtml' }];
+      mockRendition.getContents.mockReturnValue([
+        { document: doc, cfiFromRange: vi.fn(), cfiFromNode: vi.fn() },
+      ]);
+    });
+
+    it('captures no further tables', async () => {
+      const controller = new AbortController();
+      vi.mocked(snapdom.toBlob).mockImplementation(async () => {
+        controller.abort();
+        return new Blob(['x']);
+      });
+
+      await expect(
+        extractContentOffscreen(new Blob(['x']), {}, undefined, controller.signal),
+      ).rejects.toThrow('Extraction cancelled');
+
+      expect(snapdom.toBlob).toHaveBeenCalledTimes(1);
+      expect(mockBook.destroy).toHaveBeenCalled();
+    });
+
+    it('extracts no further sentences once a yield sees the cancellation', async () => {
+      const controller = new AbortController();
+      const resumed = vi.fn();
+      vi.mocked(extractSentencesFromNodeAsync).mockImplementationOnce(async (_root, _cfi, _options, control) => {
+        controller.abort();
+        await control!.yieldFn!();
+        resumed();
+        return { sentences: [], citationMarkers: [] };
+      });
+
+      await expect(
+        extractContentOffscreen(new Blob(['x']), {}, undefined, controller.signal),
+      ).rejects.toThrow('Extraction cancelled');
+
+      expect(resumed).not.toHaveBeenCalled();
+      expect(snapdom.toBlob).not.toHaveBeenCalled();
+    });
   });
 
   it('reports no base styles when nothing could be measured', async () => {
@@ -765,12 +809,28 @@ describe('extractContentOffscreen', () => {
 
     it('matches a reference across relative-path and encoding shapes', () => {
       const markup = '<table><img src="../img/pea%20cock.png"/></table>';
-      expect(referencesAssetFile(markup, 'OEBPS/img/pea cock.png')).toBe(true);
-      expect(referencesAssetFile(markup, 'img/pea%20cock.png')).toBe(true);
-      expect(referencesAssetFile(markup, 'img/other.png')).toBe(false);
-      expect(referencesAssetFile('<table>x</table>', '')).toBe(false);
+      expect(assetReferenceMatcher('OEBPS/img/pea cock.png')(markup)).toBe(true);
+      expect(assetReferenceMatcher('img/pea%20cock.png')(markup)).toBe(true);
+      expect(assetReferenceMatcher('img/other.png')(markup)).toBe(false);
+      expect(assetReferenceMatcher('')('<table>x</table>')).toBe(false);
       // Same matcher serves stylesheet text.
-      expect(referencesAssetFile('td{background-image:url(../i/bg.png)}', 'i/bg.png')).toBe(true);
+      expect(assetReferenceMatcher('i/bg.png')('td{background-image:url(../i/bg.png)}')).toBe(true);
+    });
+
+    it('derives the spellings of an asset name once, not once per section', async () => {
+      const decode = vi.spyOn(globalThis, 'decodeURIComponent');
+      const html = Array.from({ length: 20 }, (_, i) => ({ href: `ch${i}.xhtml` }));
+      mockBook.resources = makeResources({
+        assets: [{ href: 'images/plate1.jpg', type: 'image/jpeg' }],
+        html,
+        sections: Object.fromEntries(html.map(({ href }) => [href, '<table><td>x</td></table>'])),
+      });
+      renderEmptyChapters();
+
+      await extractContentOffscreen(new Blob(['x']));
+
+      expect(decode.mock.calls.filter(([name]) => name === 'plate1.jpg')).toHaveLength(1);
+      decode.mockRestore();
     });
   });
 });

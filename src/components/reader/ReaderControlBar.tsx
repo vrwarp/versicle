@@ -422,12 +422,15 @@ export const ReaderControlBar: React.FC = () => {
                 </div>
             </div>
 
-            <LexiconManager
-                key={lexiconOpen ? 'open' : 'closed'}
-                open={lexiconOpen}
-                onOpenChange={setLexiconOpen}
-                initialTerm={lexiconText}
-            />
+            {/* Mounted only while open: the manager walks every lexicon rule
+                on each render, and this bar re-renders as the reader moves. */}
+            {lexiconOpen && (
+                <LexiconManager
+                    open
+                    onOpenChange={setLexiconOpen}
+                    initialTerm={lexiconText}
+                />
+            )}
         </>
     );
 };

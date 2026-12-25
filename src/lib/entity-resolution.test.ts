@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { normalizeMetadata, generateMatchKey, generateWorkKey, isGenericTitle, primaryAuthorKey, volumesConflict } from './entity-resolution';
 import { parseMarkup } from './epub/structure/markup';
 import { parsePackageMetadata, principalAuthor } from './epub/structure/packageMetadata';
@@ -532,5 +532,19 @@ describe('volumesConflict', () => {
         expect(volumesConflict('Harbor - Book 2.5.epub', 'Harbor - Book 2.epub')).toBe(true);
         expect(volumesConflict('Harbor - Book 1.epub', 'harbor.epub')).toBe(false);
         expect(volumesConflict('The Book Thief.epub', 'The Book Lover.epub')).toBe(false);
+    });
+});
+
+describe('regression: match keys are not recomputed per projection pass', () => {
+    it('normalizes an author once across repeated work-key lookups', () => {
+        const spy = vi.spyOn(String.prototype, 'normalize');
+        try {
+            const first = generateWorkKey('Cached Work Title', 'Cached Q. Author');
+            const second = generateWorkKey('Cached Work Title', 'Cached Q. Author');
+            expect(second).toBe(first);
+            expect(spy).toHaveBeenCalledTimes(1);
+        } finally {
+            spy.mockRestore();
+        }
     });
 });

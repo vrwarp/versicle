@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { bookContent } from '@data/repos/bookContent';
 
 /**
@@ -28,6 +28,8 @@ export function useCoverUrl(
   const useSwRoute = !!(coverUrlFromSelector && hasController);
 
   const [objectUrl, setObjectUrl] = useState<string | undefined>(undefined);
+  /** An object URL was handed to state and has not been cleared since. */
+  const publishedRef = useRef(false);
 
   // A cover exists (the selector emitted a route for it) but its bytes were
   // not materialized and the SW cannot serve them: read the single row.
@@ -35,7 +37,10 @@ export function useCoverUrl(
 
   useEffect(() => {
     if (useSwRoute || (!coverBlob && !needsOnDemandRead)) {
+      // Every SW-served or coverless card lands here on mount, with nothing to clear.
+      if (!publishedRef.current) return;
       const handle = setTimeout(() => {
+        publishedRef.current = false;
         setObjectUrl(undefined);
       }, 0);
       return () => clearTimeout(handle);
@@ -49,6 +54,7 @@ export function useCoverUrl(
       if (cancelled) return;
       url = URL.createObjectURL(blob);
       handle = setTimeout(() => {
+        publishedRef.current = true;
         setObjectUrl(url);
       }, 0);
     };

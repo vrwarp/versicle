@@ -185,6 +185,25 @@ describe('useCfiCoordinates', () => {
     expect(result.current).toBe(initialCoords);
   });
 
+  describe('regression: a book without notes watches nothing', () => {
+    it('subscribes only while there is a CFI to measure, and clears when the last goes', () => {
+      rectsByCall = [{ top: 100, right: 150 }];
+      const { result, rerender } = renderHook(
+        ({ cfis }) => useCfiCoordinates(engineStub, cfis),
+        { initialProps: { cfis: [] as string[] } },
+      );
+      expect(listeners).toHaveLength(0);
+
+      rerender({ cfis: ['epubcfi(/2/2/2)'] });
+      expect(listeners).toHaveLength(1);
+      expect(result.current).toHaveLength(1);
+
+      rerender({ cfis: [] });
+      expect(listeners).toHaveLength(0);
+      expect(result.current).toEqual([]);
+    });
+  });
+
   /**
    * perf: measuring EVERY note CFI on every relocation and resize tick is
    * wasteful. `getRangeRects` on a CFI whose section is not rendered still

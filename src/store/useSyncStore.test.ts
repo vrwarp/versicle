@@ -73,4 +73,36 @@ describe('useSyncStore', () => {
             expect(writes()).toBe(2);
         });
     });
+
+    describe('regression: connection and auth status are not persisted, so they commit nothing', () => {
+        it('status and auth transitions never touch localStorage', () => {
+            useSyncStore.getState().setLastSyncTime(1_700_000_100_000);
+            const before = writes();
+
+            const s = useSyncStore.getState();
+            s.setFirestoreStatus('connecting');
+            s.setFirestoreStatus('connected');
+            s.setFirebaseAuthStatus('signed-in');
+            s.setFirebaseUserEmail('reader@example.com');
+
+            expect(writes()).toBe(before);
+            expect(useSyncStore.getState().firestoreStatus).toBe('connected');
+        });
+
+        it('a repeated status notifies no subscriber', () => {
+            const s = useSyncStore.getState();
+            s.setFirestoreStatus('connected');
+            s.setFirebaseAuthStatus('signed-in');
+            s.setFirebaseUserEmail('reader@example.com');
+            const listener = vi.fn();
+            const unsubscribe = useSyncStore.subscribe(listener);
+
+            s.setFirestoreStatus('connected');
+            s.setFirebaseAuthStatus('signed-in');
+            s.setFirebaseUserEmail('reader@example.com');
+
+            expect(listener).not.toHaveBeenCalled();
+            unsubscribe();
+        });
+    });
 });

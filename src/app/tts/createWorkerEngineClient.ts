@@ -246,11 +246,9 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
     // throws on reads of never-replicated slices — no silent defaults).
     let currentBookId: string | null = null;
     const slices = createReplicatedSlices({ getCurrentBookId: () => currentBookId });
-    for (const slice of slices) {
-        for (const update of slice.snapshot()) {
-            await engine.applyStateUpdate(update);
-        }
-    }
+    // Posted together: the message channel keeps their order, so the boot pays for one worker
+    // round trip rather than one per slice.
+    await Promise.all(slices.flatMap((slice) => slice.snapshot()).map((update) => engine.applyStateUpdate(update)));
     const sliceUnsubs = slices.map((slice) =>
         slice.subscribe((update) => { void engine.applyStateUpdate(update); }));
 
@@ -264,9 +262,7 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
         currentBookId = bookId;
         if (bookId) {
             // Pre-push the per-book reads the engine performs synchronously inside setBookId.
-            for (const update of bookSnapshotUpdates(bookId)) {
-                await engine.applyStateUpdate(update);
-            }
+            await Promise.all(bookSnapshotUpdates(bookId).map((update) => engine.applyStateUpdate(update)));
         }
         engine.setBookId(bookId);
     };

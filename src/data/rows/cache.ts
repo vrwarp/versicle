@@ -21,11 +21,11 @@ import type { TTSQueueItem, Timepoint } from '~types/tts';
 import { binaryValueSchema, staticManifestRowSchema, type StaticManifestRow } from './static';
 
 /** `cache_render_metrics` row (key: bookId). */
-export const cacheRenderMetricsRowSchema = z.looseObject({
+export const cacheRenderMetricsRowSchema = /*#__PURE__*/ (() => z.looseObject({
   bookId: z.string().min(1),
   locations: z.string(),
   pageCount: z.number().optional(),
-});
+}))();
 export type CacheRenderMetricsRow = {
   bookId: string;
   locations: string;
@@ -37,15 +37,15 @@ export type CacheRenderMetricsRow = {
  * array (the untrusted restore ingress). Invalid rows are skipped with a
  * warning — never written.
  */
-export const bookLocationsRowSchema = z.looseObject({
+export const bookLocationsRowSchema = /*#__PURE__*/ (() => z.looseObject({
   bookId: z.string().min(1),
   locations: z.string(),
-});
-const timepointSchema = z.looseObject({
+}))();
+const timepointSchema = /*#__PURE__*/ (() => z.looseObject({
   timeSeconds: z.number(),
   charIndex: z.number(),
   type: z.string().optional(),
-});
+}))();
 
 /**
  * `cache_audio_blobs` row (key: SHA-256 cache key).
@@ -56,7 +56,7 @@ const timepointSchema = z.looseObject({
  * byte-length field new writes stamp for the LRU eviction job; absent on
  * older rows, backfilled by the audioCache repo's post-open idle job.
  */
-export const cacheAudioBlobRowSchema = z.looseObject({
+export const cacheAudioBlobRowSchema = /*#__PURE__*/ (() => z.looseObject({
   key: z.string().min(1),
   audio: z.custom<ArrayBuffer>((v) => v instanceof ArrayBuffer, {
     message: 'Expected ArrayBuffer',
@@ -66,7 +66,7 @@ export const cacheAudioBlobRowSchema = z.looseObject({
   createdAt: z.number(),
   lastAccessed: z.number(),
   size: z.number().optional(),
-});
+}))();
 export type CacheAudioBlobRow = {
   key: string;
   audio: ArrayBuffer;
@@ -78,22 +78,22 @@ export type CacheAudioBlobRow = {
 };
 
 /** The persisted TTS playback queue item (embedded in `cache_session_state`). */
-const ttsQueueItemSchema = z.looseObject({
+const ttsQueueItemSchema = /*#__PURE__*/ (() => z.looseObject({
   text: z.string(),
   cfi: z.string().nullable(),
   title: z.string().optional(),
   isPreroll: z.boolean().optional(),
   isSkipped: z.boolean().optional(),
   sourceIndices: z.array(z.number()).optional(),
-});
+}))();
 
 /** `cache_session_state` row (key: bookId). */
-export const cacheSessionStateRowSchema = z.looseObject({
+export const cacheSessionStateRowSchema = /*#__PURE__*/ (() => z.looseObject({
   bookId: z.string().min(1),
   playbackQueue: z.array(ttsQueueItemSchema),
   lastPauseTime: z.number().optional(),
   updatedAt: z.number(),
-});
+}))();
 export type CacheSessionStateRow = {
   bookId: string;
   playbackQueue: TTSQueueItem[];
@@ -101,7 +101,7 @@ export type CacheSessionStateRow = {
   updatedAt: number;
 };
 
-const citationMarkerSchema = z.looseObject({
+const citationMarkerSchema = /*#__PURE__*/ (() => z.looseObject({
   cfi: z.string(),
   markerText: z.string(),
   super: z.boolean(),
@@ -110,17 +110,17 @@ const citationMarkerSchema = z.looseObject({
   leading: z.boolean(),
   fontSizeRatio: z.number().optional(),
   targetHref: z.string().optional(),
-});
+}))();
 
 /** `cache_tts_preparation` row (key: `${bookId}-${sectionId}`). */
-export const cacheTtsPreparationRowSchema = z.looseObject({
+export const cacheTtsPreparationRowSchema = /*#__PURE__*/ (() => z.looseObject({
   id: z.string().min(1),
   bookId: z.string().min(1),
   sectionId: z.string(),
   sentences: z.array(z.looseObject({ text: z.string(), cfi: z.string() })),
   citationMarkers: z.array(citationMarkerSchema).optional(),
   extractionVersion: z.number().optional(),
-});
+}))();
 export type CacheTtsPreparationRow = {
   id: string;
   bookId: string;
@@ -135,13 +135,13 @@ export type CacheTtsPreparationRow = {
  * canonically an ArrayBuffer on disk (WebKit normalization at ingest);
  * the `~types/cache` interface says `Blob` because reads re-wrap it.
  */
-export const tableImageRowSchema = z.looseObject({
+export const tableImageRowSchema = /*#__PURE__*/ (() => z.looseObject({
   id: z.string().min(1),
   bookId: z.string().min(1),
   sectionId: z.string(),
   cfi: z.string(),
   imageBlob: binaryValueSchema,
-});
+}))();
 export type TableImageRow = {
   id: string;
   bookId: string;
@@ -157,7 +157,7 @@ export type TableImageRow = {
  * pre-existing books. `extractionVersion` is the invalidation stamp:
  * rows below the current extraction version are re-extracted.
  */
-const searchTextSectionSchema = z.looseObject({
+const searchTextSectionSchema = /*#__PURE__*/ (() => z.looseObject({
   href: z.string(),
   title: z.string(),
   text: z.string(),
@@ -169,16 +169,16 @@ const searchTextSectionSchema = z.looseObject({
    * get re-extracted (no migration, no schema-version bump).
    */
   sectionTextHash: z.string().optional(),
-});
+}))();
 /**
  * @public C1 row contract: no parse call site yet — kept exported as the
  * drift-guard anchor (`_SearchTextSchemaMatches` below pins it to the type).
  */
-export const cacheSearchTextRowSchema = z.looseObject({
+export const cacheSearchTextRowSchema = /*#__PURE__*/ (() => z.looseObject({
   bookId: z.string().min(1),
   extractionVersion: z.number(),
   sections: z.array(searchTextSectionSchema),
-});
+}))();
 export type CacheSearchTextRow = {
   bookId: string;
   extractionVersion: number;
@@ -188,11 +188,11 @@ export type CacheSearchTextRow = {
 /** A persisted binary field: canonically ArrayBuffer (WebKit-safe structured
  *  clone), same guard as cacheAudioBlobRowSchema.audio. Read paths re-wrap the
  *  buffer as the typed-array view the compute layer expects. */
-const embeddingBinarySchema = z.custom<ArrayBuffer>((v) => v instanceof ArrayBuffer, {
+const embeddingBinarySchema = /*#__PURE__*/ (() => z.custom<ArrayBuffer>((v) => v instanceof ArrayBuffer, {
   message: 'Expected ArrayBuffer',
-});
+}))();
 
-const embeddingChunkSchema = z.looseObject({
+const embeddingChunkSchema = /*#__PURE__*/ (() => z.looseObject({
   /** CFI (EPUB position locator) of the chunk start. The indexer chunks plain
    *  text and cannot derive a CFI without the live reader view, so it writes
    *  '' for `cfiStart`/`cfiEnd`; the char offsets below carry the position. */
@@ -207,9 +207,9 @@ const embeddingChunkSchema = z.looseObject({
    *  extraction version re-embeds the book, so these never silently go stale.) */
   charStart: z.number().optional(),
   charEnd: z.number().optional(),
-});
+}))();
 
-const embeddingSectionSchema = z.looseObject({
+const embeddingSectionSchema = /*#__PURE__*/ (() => z.looseObject({
   href: z.string(),
   /** Invalidation stamp: cheapHash of the section text, computed at import. */
   sectionTextHash: z.string(),
@@ -220,7 +220,7 @@ const embeddingSectionSchema = z.looseObject({
   /** Per-vector float32 quantization scales, persisted as the raw .buffer;
    *  re-wrapped to Float32Array on read. */
   scales: embeddingBinarySchema,
-});
+}))();
 
 /**
  * `cache_embeddings` row (key: bookId) — the precomputed embedding vectors
@@ -233,7 +233,7 @@ const embeddingSectionSchema = z.looseObject({
  * @public B1 row contract: no parse call site yet — kept exported as the
  * drift-guard anchor (`_EmbeddingsSchemaMatches` below pins it).
  */
-export const cacheEmbeddingsRowSchema = z.looseObject({
+export const cacheEmbeddingsRowSchema = /*#__PURE__*/ (() => z.looseObject({
   bookId: z.string().min(1),
   model: z.string(),
   dims: z.number(),
@@ -241,7 +241,7 @@ export const cacheEmbeddingsRowSchema = z.looseObject({
   quant: z.literal('int8-pervec'),
   extractionVersion: z.number(),
   sections: z.array(embeddingSectionSchema),
-});
+}))();
 export type CacheEmbeddingsRow = {
   bookId: string;
   model: string;
@@ -274,7 +274,7 @@ export type CacheEmbeddingsRow = {
  * @public B1 row contract: no parse call site yet — kept exported as the
  * drift-guard anchor (`_EmbedJobsSchemaMatches` below pins it).
  */
-export const cacheEmbedJobsRowSchema = z.looseObject({
+export const cacheEmbedJobsRowSchema = /*#__PURE__*/ (() => z.looseObject({
   bookId: z.string().min(1),
   extractionVersion: z.number(),
   sections: z.array(
@@ -302,7 +302,7 @@ export const cacheEmbedJobsRowSchema = z.looseObject({
    */
   embeddableSections: z.number().optional(),
   updatedAt: z.number(),
-});
+}))();
 export type CacheEmbedJobsRow = {
   bookId: string;
   extractionVersion: number;
@@ -315,14 +315,14 @@ export type CacheEmbedJobsRow = {
  * @public B1 row contract: no parse call site yet — kept exported as the
  * drift-guard anchor (`_QueryEmbeddingsSchemaMatches` below pins it).
  */
-export const cacheQueryEmbeddingsRowSchema = z.looseObject({
+export const cacheQueryEmbeddingsRowSchema = /*#__PURE__*/ (() => z.looseObject({
   key: z.string().min(1),
   query: z.string(),
   model: z.string(),
   dims: z.number(),
   vector: embeddingBinarySchema,
   createdAt: z.number(),
-});
+}))();
 export type CacheQueryEmbeddingsRow = {
   key: string;
   query: string;
@@ -349,7 +349,7 @@ export type CacheQueryEmbeddingsRow = {
  *
  * @public C1 row contract: parsed at the repo read boundary.
  */
-export const cacheDrivePreviewRowSchema = z.looseObject({
+export const cacheDrivePreviewRowSchema = /*#__PURE__*/ (() => z.looseObject({
   fileId: z.string().min(1),
   md5Checksum: z.string().optional(),
   fetchedAt: z.number(),
@@ -362,7 +362,7 @@ export const cacheDrivePreviewRowSchema = z.looseObject({
   identifiers: z.array(z.string()).optional(),
   cover: binaryValueSchema.optional(),
   coverType: z.string().optional(),
-});
+}))();
 export type CacheDrivePreviewRow = {
   fileId: string;
   md5Checksum?: string;
@@ -400,9 +400,9 @@ export type CacheDrivePreviewRow = {
  * only by repos/bookContent) — kept exported as the drift-guard anchor
  * (`_BookIndexSchemaMatches` below pins it).
  */
-export const cacheBookIndexRowSchema = staticManifestRowSchema
+export const cacheBookIndexRowSchema = /*#__PURE__*/ (() => staticManifestRowSchema
   .omit({ coverBlob: true })
-  .extend({ hasCover: z.boolean() });
+  .extend({ hasCover: z.boolean() }))();
 export type CacheBookIndexRow = Omit<StaticManifestRow, 'coverBlob'> & {
   /** Whether the manifest row carries a cover thumbnail. */
   hasCover: boolean;

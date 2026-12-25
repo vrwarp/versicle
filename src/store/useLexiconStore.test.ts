@@ -109,4 +109,50 @@ describe('useLexiconStore', () => {
         useLexiconStore.getState().setBiblePreference('book1', 'off');
         expect(useLexiconStore.getState().settings['book1'].bibleLexiconEnabled).toBe('off');
     });
+
+    describe('regression: a write that changes nothing does not invalidate the compiled lexicon', () => {
+        it('notifies only for a real rule or preference change', () => {
+            const store = () => useLexiconStore.getState();
+            store().addRule({ original: 'a', replacement: 'b' });
+            const id = Object.keys(store().rules)[0];
+            store().setBiblePreference('book1', 'on');
+            // replicationSpec.ts sends the worker a stale-lexicon ping per notification.
+            const listener = vi.fn();
+            const unsubscribe = useLexiconStore.subscribe(listener);
+
+            store().updateRule(id, { original: 'a', replacement: 'b' });
+            store().setBiblePreference('book1', 'on');
+            store().deleteRule('missing');
+            expect(listener).not.toHaveBeenCalled();
+
+            store().updateRule(id, { original: 'a', replacement: 'c' });
+            store().setBiblePreference('book1', 'default');
+            store().deleteRule(id);
+            expect(listener).toHaveBeenCalledTimes(3);
+            expect(store().rules).toEqual({});
+            unsubscribe();
+        });
+    });
+
+    describe('regression: many rules are added in one write', () => {
+        it('keeps their order after the existing rules and notifies once', () => {
+            useLexiconStore.getState().addRule({ original: 'first', replacement: '1' });
+            const listener = vi.fn();
+            const unsubscribe = useLexiconStore.subscribe(listener);
+
+            useLexiconStore.getState().addRules([
+                { original: 'second', replacement: '2' },
+                { original: 'third', replacement: '3' },
+            ]);
+            useLexiconStore.getState().addRules([]);
+            unsubscribe();
+
+            expect(listener).toHaveBeenCalledTimes(1);
+            const rules = Object.entries(useLexiconStore.getState().rules);
+            expect(rules.every(([key, rule]) => key === rule.id)).toBe(true);
+            expect(rules.map(([, rule]) => [rule.original, rule.order])).toEqual([
+                ['first', 0], ['second', 1], ['third', 2],
+            ]);
+        });
+    });
 });

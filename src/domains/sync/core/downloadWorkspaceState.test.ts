@@ -395,3 +395,39 @@ describe('regression: async destroy rejection on teardown', () => {
     );
   });
 });
+
+describe('downloadWorkspaceState — inspect', () => {
+  const opts = { maxWaitTimeMs: 1, maxUpdatesThreshold: 1 };
+
+  it('hands over the hydrated temp doc before it is destroyed', async () => {
+    const backend = makeBackend(rec, (doc, emitSynced) => {
+      seed(doc, 'cloud');
+      setTimeout(emitSynced, 0);
+    });
+    let seen: unknown;
+
+    const update = await downloadWorkspaceState(backend, 'ws_1', {
+      ...opts,
+      inspect: (doc) => {
+        seen = doc.getMap('library').get('probe');
+      },
+    });
+
+    expect(seen).toBe('cloud');
+    expect(readProbe(update)).toBe('cloud');
+  });
+
+  it('rejects, and still tears down, when the inspection throws', async () => {
+    const backend = makeBackend(rec, (_doc, emitSynced) => setTimeout(emitSynced, 0));
+
+    await expect(
+      downloadWorkspaceState(backend, 'ws_1', {
+        ...opts,
+        inspect: () => {
+          throw new Error('unreadable');
+        },
+      })
+    ).rejects.toThrow('unreadable');
+    expect(rec.destroys).toBe(1);
+  });
+});

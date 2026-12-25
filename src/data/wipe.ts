@@ -254,13 +254,13 @@ export async function wipeAllData(options: WipeOptions = {}): Promise<void> {
   }
 
   // 2. Delete every app database outright — no store enumeration to go stale.
-  const blocked: string[] = [];
+  //    Independent databases, deleted together: each may take seconds (a large
+  //    library, or a wait up to the step timeout) while the user looks at a
+  //    frozen page.
+  let blocked: string[] = [];
   if (typeof indexedDB !== 'undefined') {
-    for (const name of APP_DATABASES) {
-      if (await deleteDatabase(name) === 'blocked') {
-        blocked.push(name);
-      }
-    }
+    const outcomes = await Promise.all(APP_DATABASES.map(deleteDatabase));
+    blocked = APP_DATABASES.filter((_, i) => outcomes[i] === 'blocked');
   }
 
   // 3. Clear the remaining origin storage the app owns. This runs even when a

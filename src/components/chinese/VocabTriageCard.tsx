@@ -35,15 +35,18 @@ interface TileData {
   compound: CompoundHit | null;
 }
 
-/** Interactive individual character tile. */
-const VocabTile: React.FC<{
+/**
+ * Interactive individual character tile. Memoized: a selection can hold
+ * hundreds of characters, and each toggle changes the known state of one.
+ */
+const VocabTile = React.memo<{
   char: string;
   pinyin: string;
   definition: string;
   compound: CompoundHit | null;
   isKnown: boolean;
-  onToggle: () => void;
-}> = ({ char, pinyin, definition, compound, isKnown, onToggle }) => {
+  onToggle: (char: string) => void;
+}>(({ char, pinyin, definition, compound, isKnown, onToggle }) => {
   const [showTooltip, setShowTooltip] = useState(false);
   const tileRef = useRef<HTMLDivElement>(null);
 
@@ -69,7 +72,7 @@ const VocabTile: React.FC<{
         >
           {/* Main Tile */}
           <button
-            onClick={onToggle}
+            onClick={() => onToggle(char)}
             className={cn(
               "relative flex flex-col items-center justify-center w-12 h-14 rounded-xl border transition-all duration-200 select-none",
               isKnown
@@ -130,7 +133,8 @@ const VocabTile: React.FC<{
       </PopoverContent>
     </Popover>
   );
-};
+});
+VocabTile.displayName = 'VocabTile';
 
 export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
   // Scoped selectors: re-render only when these slices change, not on
@@ -256,7 +260,7 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
               definition={tile?.definition || ''}
               compound={tile?.compound ?? null}
               isKnown={isKnown}
-              onToggle={() => toggleKnownCharacter(char)}
+              onToggle={toggleKnownCharacter}
             />
           );
         })}

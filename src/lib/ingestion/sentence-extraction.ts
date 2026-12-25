@@ -95,6 +95,12 @@ const CHAPTER_AND_VERSE_RE = /\d:\s?(?:\d{1,3}(?:\s?[–—-]\s?|,\s+)){0,20}$/;
 
 /** A sentence of three words or more that has just ended. */
 const ENDED_SENTENCE_RE = /\p{L}\S*\s+\S*\p{L}.*\s\S*\p{L}{2}[.!?…][”’"'»)\]]{0,2}$/u;
+/**
+ * How such a sentence ends. ENDED_SENTENCE_RE backtracks over the whole
+ * context before it can fail, so text without this ending never reaches it:
+ * an index asks the question for each of its thousands of page links.
+ */
+const SENTENCE_END_RE = /\p{L}{2}[.!?…][”’"'»)\]]{0,2}$/u;
 /** A word inside running text, with the punctuation and quotes that follow it. */
 const SENTENCE_WORD_RE = /\p{L}{2}[,;]?[”’"'»)\]]{0,2}$/u;
 /** Shorter text without a full stop is an entry of an index or a contents list, not a sentence. */
@@ -227,7 +233,7 @@ function isGluedToSentence(el: Element): boolean {
     const before = textBefore(el, POINTER_CONTEXT);
     const isInSentence = before.length >= MIN_SENTENCE_LENGTH && SENTENCE_WORD_RE.test(before)
         && (before.match(/\d+/g) ?? []).length <= MAX_SENTENCE_NUMBERS;
-    return (isInSentence || ENDED_SENTENCE_RE.test(before)) && !PLACE_POINTER_RE.test(`${before} `);
+    return (isInSentence || (SENTENCE_END_RE.test(before) && ENDED_SENTENCE_RE.test(before))) && !PLACE_POINTER_RE.test(`${before} `);
 }
 
 /** A link into a notes file ("notes.xhtml#x"), or to an id that names a note ("app2.xhtml#fn12"). */
