@@ -274,3 +274,12 @@ describe('regression: selecting text in a book with printed pinyin', () => {
     expect(CONTROLLER).toContain('textWithoutRuby(range, selection.toString())');
   });
 });
+
+describe('regression: a search deep link keeps the chapter path as the spine writes it', () => {
+  it('does not decode the location parameter a second time', () => {
+    expect(CONTROLLER).not.toContain('decodeURIComponent(locationOverride)');
+    const href = 'Text/%E7%AC%AC50%25.xhtml';
+    const params = new URLSearchParams(`?location=${encodeURIComponent(href)}`);
+    expect(params.get('location')).toBe(href);
+  });
+});

@@ -291,6 +291,8 @@ export function useReaderController(
 
   const [searchParams] = useSearchParams();
   const cfiOverride = searchParams.get('cfi');
+  // Already decoded by URLSearchParams. A second decode throws on a chapter file
+  // name holding '%' and turns an escaped Chinese name into one the spine lacks.
   const locationOverride = searchParams.get('location');
   const deepOffset = searchParams.get('offset');
   const deepLength = searchParams.get('length');
@@ -300,7 +302,7 @@ export function useReaderController(
   // the DISPLAY target resolves live via getInitialLocation below.)
   const initialLocation = useMemo(() => {
     if (cfiOverride) return decodeURIComponent(cfiOverride);
-    if (locationOverride) return decodeURIComponent(locationOverride);
+    if (locationOverride) return locationOverride;
     return bookId ? useReadingStateStore.getState().getProgress(bookId)?.currentCfi : undefined;
   }, [bookId, cfiOverride, locationOverride]);
 
@@ -332,7 +334,7 @@ export function useReaderController(
     if (cfiOverride) {
       location = decodeURIComponent(cfiOverride);
     } else if (locationOverride) {
-      location = decodeURIComponent(locationOverride);
+      location = locationOverride;
     } else {
       location = bookId
         ? useReadingStateStore.getState().getProgress(bookId)?.currentCfi || undefined
@@ -1053,7 +1055,7 @@ export function useReaderController(
     if (!isReady || !locationOverride || !deepOffset || !deepLength) return;
 
     const result: DetailedSearchResult = {
-      href: decodeURIComponent(locationOverride),
+      href: locationOverride,
       charOffset: Number(deepOffset),
       matchLength: Number(deepLength),
       occurrence: 1,
