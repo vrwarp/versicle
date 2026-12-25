@@ -131,6 +131,12 @@ export function countDerivedBooks(lexicon: BibleLexiconData): { latin: number; c
 const VERSE_PAIR = /(?<![A-Za-z0-9])(?:(\d{1,3})(?:\s?[:：]\s?|\.)|([ivxlc]{1,7})\.\s?)(\d{1,3})(?!\d)/g;
 /** "10:30 am", "9:15 p.m." — a clock time, never a verse. */
 const CLOCK_SUFFIX = /^\s?[ap]\.?\s?m\b/i;
+/**
+ * "约10:30左右", "，但3:1的比分": 约 and 但 are John and Daniel only when no
+ * word for a time or a score follows. "太5:3的教导" stays a verse.
+ */
+const CJK_CLOCK_OR_SCORE_SUFFIX =
+    /^\s?(?:分|左右|前[后後]|上下|[许許]|[时時]|[开開]始|出[发發]|到[达達]|抵[达達]|[离離][开開]|起床|入睡|[结結]束|[领領]先|落[后後]|[获獲][胜勝]|[击擊][败敗]|[战戰][胜勝]|的?(?:比[例分率]|[优優][势勢]))/;
 /** Up to four words ("Song of Solomon", "cf. 1 Cor") ending right before the chapter. */
 const LATIN_TAIL = /((?:[A-Za-z0-9]+\.?\s){0,3}[A-Za-z0-9]+)\.?\s{0,2}$/;
 const CJK_CHAR = /[\u4e00-\u9fff]/;
@@ -189,6 +195,8 @@ export function createScriptureScanner(lexicon: BibleLexiconData): ScriptureScan
                 if (chapter !== undefined && !isPlausibleNumber(chapter, MAX_CHAPTER)) continue;
                 if (!isPlausibleNumber(verse, MAX_VERSE)) continue;
                 if (CLOCK_SUFFIX.test(text.slice(m.index + whole.length, m.index + whole.length + 6))) continue;
+
+                if (CJK_CLOCK_OR_SCORE_SUFFIX.test(text.slice(m.index + whole.length, m.index + whole.length + 6))) continue;
 
                 const before = text.slice(Math.max(0, m.index - LOOKBEHIND_CHARS), m.index);
                 // Like the lexicon rules, allow one space between name and chapter.

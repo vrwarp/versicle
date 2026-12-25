@@ -140,3 +140,16 @@ describe('end to end: realistic passages', () => {
         expect(citesScripture(profile)).toBe(false);
     });
 });
+
+describe('regression: Chinese times and scores are not verses', () => {
+    it.each([
+        '第二天，约10:30左右，他们到了车站。', '次日，約9:15出發，中午抵達。', '主队全场压制，但3:1的比分并不稳妥。',
+        '他说：约7:45开始。', '客隊反擊，但2:1領先後就收縮防守。', '两种溶液，约3:1的比例混合。',
+    ])('%s', async (text) => {
+        expect((await scan(text)).references).toBe(0);
+    });
+
+    it('still counts the verses of the same books', async () => {
+        expect((await scan('（约10:30）、但3:16；太5:3的教导，约3:16说，約 3：16-18。')).references).toBe(5);
+    });
+});
