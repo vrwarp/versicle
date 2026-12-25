@@ -759,3 +759,34 @@ describe('regression: chapters numbered with a Chinese numeral alone', () => {
     expect(sameOrdinal(parseOrdinal('十二')!, parseOrdinal('第12章')!)).toBe(true);
   });
 });
+
+describe('regression: Chinese text that is no title', () => {
+  const BODY = `<p>${'夜色漸漸深了，街上沒有人說話。'.repeat(20)}</p>`;
+  const styled = (html: string, context?: HeadingContext) => {
+    document.body.innerHTML = html;
+    return findHeading(collectTextBlocks(document.body, { styleOf: computedStyleReader(document) }), context, document.body.textContent ?? '');
+  };
+
+  it('does not take a sentence set in large or bold type for the heading', () => {
+    expect(styled(`<p style="font-size:24px">那天夜裡，他終於回到了家。</p>${BODY}`)).toMatchObject({ kind: 'opening' });
+    expect(styled(`<p style="font-weight:bold">那天夜裡，他終於回到了家。</p>${BODY}`)).toMatchObject({ kind: 'opening' });
+    expect(styled(`<p style="font-size:24px">歸途</p>${BODY}`)).toMatchObject({ kind: 'heading', title: '歸途' });
+  });
+
+  it.each(['謹以此書獻給我的母親', '谨以此书献给我的母亲', '獻給所有遠行的人', '献给小明'])('reads %j as the dedication', (text) => {
+    expect(headingOf(`<p>${text}</p>`, { index: 2 })).toEqual({ kind: 'matter', title: 'Dedication' });
+  });
+
+  it.each(['图书在版编目（CIP）数据', '侵权必究', '國際書號：978-957-00-0000-0'])('reads a page with %j as the copyright page', (text) => {
+    expect(headingOf(`<p>歸途</p><p>${text}</p>`, { index: 1 })).toEqual({ kind: 'matter', title: 'Copyright' });
+  });
+
+  it('never cuts a rare character in half', () => {
+    expect(openingWords(`${'山'.repeat(23)}𠮷野家${'水'.repeat(20)}`)).toBe(`“${'山'.repeat(23)}…”`);
+    expect(shortenTitle(`${'山'.repeat(99)}𠮷野家`)).toBe(`${'山'.repeat(99)}…`);
+  });
+
+  it('shortens a long title at its punctuation', () => {
+    expect(shortenTitle(`${'山'.repeat(60)}：${'水'.repeat(60)}`)).toBe('山'.repeat(60));
+  });
+});

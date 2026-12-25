@@ -315,10 +315,10 @@ const STOCK_SECTION =
   /^(?:(?:chapter |lesson |unit |learning )?(?:overview|outline|objectives|outcomes|goals|summary|review)|abstract|background|key (?:terms|words|ideas|points|concepts)|before you (?:begin|start|read)|in this (?:chapter|lesson|unit)|exercises?(?: \d+)?|warm-?up)$/i;
 
 /** What a copyright page says and a photo credit does not. */
-const COPYRIGHT_MARK = /all rights reserved|\bISBN\b|^(?:first )?published (?:by|in)\b|版權所有|版权所有/imu;
+const COPYRIGHT_MARK = /all rights reserved|\bISBN\b|^(?:first )?published (?:by|in)\b|版[權权]所有|[圖图][書书]在版[編编]目|侵[權权]必究|翻印必究|著作[權权]所有|(?:[國国][際际]|[標标][準准])[書书][號号]/imu;
 const COPYRIGHT_NOTICE = /copyright infringement is against the law/i;
 /** Words that open a dedication and nothing else. */
-const DEDICATION = /^(?:(?:lovingly |affectionately )?dedicated (?:in .{3,20} )?to|in (?:loving |fond )?memory of|this book is (?:dedicated to|for))\b/i;
+const DEDICATION = /^(?:(?:lovingly |affectionately )?dedicated (?:in .{3,20} )?to|in (?:loving |fond )?memory of|this book is (?:dedicated to|for))\b|^(?:[謹谨]?以此[書书].{0,12}|[謹谨]以本[書书]|[謹谨]|本[書书])?[獻献][給给](?!\p{L}*(?:了|的.*[。，]))/iu;
 /** "For Anna", "To my parents, who kept the lamps lit", when that is all there is on the page: with more text below it may be a poem. */
 const DEDICATED_TO_NAME =
   /^(?:To|TO|For|FOR)\s+(?:my\s|our\s|\p{Lu}[\p{L}.’'-]*(?:\s\p{Lu}[\p{L}.’'-]*)*\s?(?:$|[,.:;&(]|(?:and|with|who|in)\b))/u;
@@ -391,7 +391,7 @@ const CHAPTER_TITLE_CLASS = /(?:^|[\s_-])chap(?:ter)?[_-]?(?:title|tit|name|head
 
 /** One CJK character carries about as much as two and a half Latin ones. */
 function weight(block: TextBlock): number {
-  const cjk = block.text.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g)?.length ?? 0;
+  const cjk = block.text.match(/[\u3040-\u30ff\p{Script=Han}\uac00-\ud7af]/gu)?.length ?? 0;
   return block.length + cjk * 1.5;
 }
 
@@ -438,7 +438,8 @@ function isLabelled(block: TextBlock): boolean {
 
 /** "Nobody answered the door." Old books end headings in a full stop too, but short ones or in capitals: "THE MILL." */
 function isSentence(text: string): boolean {
-  return /[.,;…]$/.test(text) && /\s\p{Ll}{4}/u.test(text);
+  // Chinese titles do not end in a full stop or a comma.
+  return (/[.,;…]$/.test(text) && /\s\p{Ll}{4}/u.test(text)) || /\p{Script=Han}.*[。，；、：][」』”’]?$/u.test(text);
 }
 
 /** Anything but an ornament ("* * *"). */
@@ -460,7 +461,7 @@ function isHeading(block: TextBlock, base: number): boolean {
 /** A bold line that opens a page without any other heading. Bold are also the first words of many texts, so it must not look like a sentence. */
 function isBoldTitle(block: TextBlock): boolean {
   const text = flat(block.text);
-  return !!block.style?.bold && weight(block) <= MAX_LINE && !LONE_KEYWORD.test(text) && !/^\p{Ll}|[.,;…!?]["”’]?$/u.test(text);
+  return !!block.style?.bold && weight(block) <= MAX_LINE && !LONE_KEYWORD.test(text) && !/^\p{Ll}|[.,;…!?。，；！？：]["”’」』]?$/u.test(text);
 }
 
 // ── Assembly ────────────────────────────────────────────────────────────────
@@ -469,20 +470,23 @@ function isBoldTitle(block: TextBlock): boolean {
 export function shortenTitle(title: string, limit = MAX_HEADING_LENGTH): string {
   if (title.length <= limit) return title;
   const head = title.slice(0, limit);
-  const clause = Math.max(...Array.from(head.matchAll(/[:;]\s|\?(?=\s)|\s—\s/g), (m) => (m[0] === '?' ? m.index + 1 : m.index)), 0);
+  const clause = Math.max(...Array.from(head.matchAll(/[:;]\s|[：；。]|\?(?=\s)|\s—\s/g), (m) => (m[0] === '?' ? m.index + 1 : m.index)), 0);
   if (clause > limit * 0.4) return head.slice(0, clause);
   const space = head.lastIndexOf(' ');
-  return `${head.slice(0, space > limit * 0.5 ? space : limit).replace(/[\s,;:—–-]+$/, '')}…`;
+  const whole = /[\ud800-\udbff]$/.test(head) ? limit - 1 : limit;
+  return `${head.slice(0, space > limit * 0.5 ? space : whole).replace(/[\s,;:—–，、；：-]+$/, '')}…`;
 }
 
 /** The first words of the text, quoted so they cannot be mistaken for a title. */
 export function openingWords(text: string): string {
   const clean = flat(text).replace(/["“”«»「」]/g, '');
   if (!clean) return '';
-  const limit = /[\u3040-\u30ff\u3400-\u9fff]/.test(clean) ? MAX_OPENING_LENGTH / 2 : MAX_OPENING_LENGTH;
+  const limit = /[\u3040-\u30ff\p{Script=Han}]/u.test(clean) ? MAX_OPENING_LENGTH / 2 : MAX_OPENING_LENGTH;
   const space = clean.lastIndexOf(' ', limit);
-  const head = clean.length <= limit ? clean : clean.slice(0, space > limit * 0.5 ? space : limit);
-  return `“${head.replace(/[\s,;:.。，；…–—-]+$/, '')}…”`;
+  // A rare character takes two code units: never keep half of one.
+  const whole = /[\ud800-\udbff]/.test(clean[limit - 1] ?? '') ? limit - 1 : limit;
+  const head = clean.length <= limit ? clean : clean.slice(0, space > limit * 0.5 ? space : whole);
+  return `“${head.replace(/[\s,;:.。，；：、…–—-]+$/, '')}…”`;
 }
 
 /** Characters older imports kept of a chapter's first sentence, before "...". */
