@@ -1538,6 +1538,30 @@ describe('regression: anchorAt() located every TOC anchor of the chapter again o
   });
 });
 
+describe('regression: listing the rendered sections forced a layout', () => {
+  it('measures the iframe offset only when it is read', () => {
+    let measured = 0;
+    const frame = {
+      get offsetTop() {
+        measured += 1;
+        return 40;
+      },
+      offsetLeft: 8,
+    };
+    const contents = { document, window: { frameElement: frame }, sectionIndex: 0 };
+    const { engine } = build({
+      rendition: { getContents: () => [contents] },
+      book: { spine: { get: () => ({ href: 'c.html', index: 0 }) } },
+    });
+
+    const [view] = engine.getContentViews();
+    expect(view.sectionHref).toBe('c.html');
+    expect(measured).toBe(0);
+    expect(view.iframeOffset).toEqual({ top: 40, left: 8 });
+    expect(measured).toBe(1);
+  });
+});
+
 describe('regression: getNavLabel() walked the whole TOC for every session of the reading history', () => {
   it('walks the navigation once, and again only for another navigation', () => {
     const toc = Array.from({ length: 20 }, (_, i) => ({ id: `n${i}`, href: `c${i}.html`, label: `Part ${i}` }));

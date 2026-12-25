@@ -634,9 +634,13 @@ export class EpubJsEngine implements ReaderEngine {
       sectionHref: this.sectionHrefOf(contents),
       document: contents.document,
       window: contents.window,
-      iframeOffset: {
-        top: iframe?.offsetTop || 0,
-        left: iframe?.offsetLeft || 0,
+      // Measured when asked for: it forces a layout of the page, and most
+      // readers of a view (every relocation and section render) do not need it.
+      get iframeOffset() {
+        return {
+          top: iframe?.offsetTop || 0,
+          left: iframe?.offsetLeft || 0,
+        };
       },
       cfiFromRange: (range: Range) => contents.cfiFromRange(range),
     };
