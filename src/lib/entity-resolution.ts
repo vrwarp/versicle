@@ -12,6 +12,42 @@
 /** No title or author line is longer; a corrupt one must not hold up the patterns below, which look ahead from every bracket. */
 const MAX_METADATA_LENGTH = 1_000;
 
+const HAN = /\p{Script=Han}/u;
+
+/** Fullwidth ASCII (`：`, `（`, `２`) as its plain form, and the other brackets of Chinese metadata as the ones the patterns below know. */
+function toHalfwidth(text: string): string {
+    return text
+        .replace(/[\uff01-\uff5e]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+        .replace(/[【〔]/g, "[")
+        .replace(/[】〕]/g, "]");
+}
+
+const HAN_DIGITS = "〇一二三四五六七八九";
+const NUMERAL = "\\d+|[〇零一二两兩三四五六七八九十百]+";
+
+/** `12`, `十二`, `二十`, `一百零三`, `一二`: the number a volume is counted by. */
+function parseNumeral(text: string): number {
+    if (/^\d/.test(text)) return Number.parseInt(text, 10);
+    const digits = text.replace(/零/g, "〇").replace(/[两兩]/g, "二");
+    if (!/[十百]/.test(digits)) return Number(Array.from(digits, (d) => HAN_DIGITS.indexOf(d)).join(""));
+    let total = 0;
+    let digit = 0;
+    for (const d of digits) {
+        if (d === "十" || d === "百") {
+            total += (digit || 1) * (d === "十" ? 10 : 100);
+            digit = 0;
+        } else {
+            digit = HAN_DIGITS.indexOf(d);
+        }
+    }
+    return total + digit;
+}
+
+/** `第一卷`, `第2册`, `卷三`, `(四)`: one of a set, by number. Not `第一部分`, a part of one book. */
+const HAN_VOLUME = new RegExp(`第\\s*(${NUMERAL})\\s*(?:[卷册冊集辑輯季]|部(?!分))|卷\\s*(${NUMERAL})|[(\\[]\\s*([〇零一二三四五六七八九十]+)\\s*[)\\]]`, "g");
+/** `上册`, `(下)`: one of a set of two or three. */
+const HAN_PART = /([上中下])(?:[册冊卷]|部(?!分))|[([]\s*([上中下])\s*[)\]]/g;
+
 /**
  * Normalizes a metadata string (title or author) for fuzzy comparison.
  *
@@ -19,25 +55,42 @@ const MAX_METADATA_LENGTH = 1_000;
  * 1. Lowercase
  * 2. Strip trailing file extensions (.epub, .pdf, .mobi, .azw3)
  * 3. Remove parenthetical/bracketed metadata (e.g. "[Deluxe Edition]", "(2nd ed.)")
+ *    — but a Chinese volume number is kept there: it names another book
  * 4. Replace structural punctuation (- _ : , .) with spaces
  * 5. Remove quotes and apostrophes entirely
  * 6. Collapse whitespace and trim
  * 7. Strip trailing contributor role suffixes (e.g. "gen. ed.", "trans.")
  * 8. Nullify generic "unknown author" strings
+ * 9. Close up the spaces around Chinese characters, which separate nothing
  */
 export function normalizeMetadata(text: string): string {
+    return closeUpHan(normalizeSpaced(text));
+}
+
+const closeUpHan = (text: string): string => text.replace(/(?<=\p{Script=Han}) | (?=\p{Script=Han})/gu, "");
+
+/** {@link normalizeMetadata} before its last step: the spaces still show where punctuation stood. */
+function normalizeSpaced(text: string): string {
     if (!text) return "";
 
-    let normalized = text.slice(0, MAX_METADATA_LENGTH).toLowerCase();
+    let normalized = toHalfwidth(text.slice(0, MAX_METADATA_LENGTH)).toLowerCase();
+    const isChinese = HAN.test(normalized);
+    if (isChinese) {
+        normalized = normalized
+            .replace(HAN_VOLUME, (_, a?: string, b?: string, c?: string) => ` 卷${parseNumeral(a ?? b ?? c ?? "")} `)
+            .replace(HAN_PART, (_, a?: string, b?: string) => ` ${a ?? b}册 `);
+    }
 
     // 2. Strip file extensions at the end of the string
     normalized = normalized.replace(/\.(epub|pdf|mobi|azw3)$/i, "");
 
     // 3. Remove parenthetical or bracketed metadata
-    normalized = normalized.replace(/\(.*?\)|\[.*?\]/g, "");
+    normalized = normalized.replace(/\(.*?\)|\[.*?\]/g, (note) => (isChinese ? ` ${(note.match(/卷\d+|[上中下]册/g) ?? []).join(" ")} ` : ""));
 
     // 4. Replace structural punctuation with spaces
     normalized = normalized.replace(/[-_:,.]/g, " ");
+
+    if (isChinese) normalized = normalized.replace(/[、。·・•;!?/|~—–…《》〈〉「」『』]/g, " ");
 
     // 5. Remove possessives and quotes entirely
     normalized = normalized.replace(/['"\u2018\u2019\u201C\u201D]/g, "");
@@ -77,15 +130,15 @@ export function generateMatchKey(title: string, author: string): string {
         return cached;
     }
 
-    let normTitle = normalizeMetadata(title);
-    const normAuthor = normalizeMetadata(author);
+    let normTitle = normalizeSpaced(title);
+    const normAuthor = normalizeSpaced(author);
 
     // Strip author prefix from title if present (common filename pattern: "Author - Title.epub")
     // e.g. "francis chan crazy love" with author "francis chan" → "crazy love"
     if (normAuthor && normTitle.startsWith(normAuthor + " ")) {
         normTitle = normTitle.slice(normAuthor.length).trim();
     }
-    const result = `${normTitle} ${normAuthor}`.replace(/\s+/g, " ").trim();
+    const result = `${closeUpHan(normTitle)} ${closeUpHan(normAuthor)}`.replace(/\s+/g, " ").trim();
 
     if (matchKeyCache.size >= MAX_CACHE_SIZE) {
         // Simple eviction: clear the cache if it gets too large.
@@ -99,7 +152,7 @@ export function generateMatchKey(title: string, author: string): string {
 
 /** Is this what tools write when they do not know a title? It says nothing about which book it is. */
 export function isGenericTitle(title: string): boolean {
-    return /^(?:untitled|unknown|title)?$/i.test(title.trim());
+    return /^(?:untitled|unknown|title|未知|未命名|[无無]标题|[无無]標題|未知书名|未知書名|未知标题|未知標題)?$/i.test(title.trim());
 }
 
 /** Words that open or close an author line without being part of a name. "Ed" is one only with its period: it is short for Edward too. */

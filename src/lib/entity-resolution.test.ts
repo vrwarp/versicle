@@ -534,3 +534,45 @@ describe('volumesConflict', () => {
         expect(volumesConflict('The Book Thief.epub', 'The Book Lover.epub')).toBe(false);
     });
 });
+
+describe('regression: Chinese titles of the same book match', () => {
+    it.each([
+        ['三体：黑暗森林', '三体:黑暗森林'],
+        ['三体：黑暗森林', '三体 黑暗森林'],
+        ['《三体》', '三体'],
+        ['三 体', '三体'],
+        ['三体　Ⅱ', '三体Ⅱ'],
+        ['活着（精装版）', '活着'],
+        ['活着【豆瓣高分】', '活着'],
+        ['ＡＩ简史', 'AI简史'],
+        ['平凡的世界（第一部）', '平凡的世界 第1部'],
+        ['资治通鉴 第十二卷', '资治通鉴（卷12）'],
+        ['红楼梦（上）', '红楼梦 上册'],
+        ['余华 - 活着', '活着'],
+    ])('%s and %s', (a, b) => {
+        expect(generateMatchKey(a, '余华')).toBe(generateMatchKey(b, '余华'));
+        expect(generateMatchKey(a, '余华')).not.toBe(generateMatchKey('许三观卖血记', '余华'));
+    });
+
+    it.each([
+        ['红楼梦（上册）', '红楼梦（下册）'],
+        ['红楼梦（上）', '红楼梦（下）'],
+        ['平凡的世界（第一部）', '平凡的世界（第二部）'],
+        ['平凡的世界（一）', '平凡的世界（二）'],
+        ['史记【卷十】', '史记【卷一】'],
+        ['活着', '活着与我'],
+    ])('but %s and %s stay two books', (a, b) => {
+        expect(generateMatchKey(a, '余华')).not.toBe(generateMatchKey(b, '余华'));
+        expect(generateWorkKey(a, '余华')).not.toBe(generateWorkKey(b, '余华'));
+    });
+});
+
+describe('regression: Chinese placeholder titles are generic', () => {
+    it.each(['未知', '未命名', '无标题', '無標題', '未知书名'])('%s', (title) => {
+        expect(isGenericTitle(title)).toBe(true);
+    });
+
+    it('does not take 无题 for one, which poems are called', () => {
+        expect(isGenericTitle('无题')).toBe(false);
+    });
+});
