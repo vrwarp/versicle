@@ -16,6 +16,7 @@ import { useState, useEffect } from 'react';
 import { useGenAIStore, DEFAULT_QUOTA_LIMITS } from '@store/useGenAIStore';
 import { useDeviceStore } from '@store/useDeviceStore';
 import { getDeviceId } from '@lib/device-id';
+import { msSincePtDayStart } from '@kernel/quota';
 import { sumActiveDeviceSpend } from '@app/quota/embedSpendReconciler';
 import type { QuotaMeters } from '@components/settings';
 
@@ -23,19 +24,22 @@ import type { QuotaMeters } from '@components/settings';
 const METER_POLL_MS = 1000;
 /** A rolling minute, for the RPM/TPM fill-rate ETA. */
 const WINDOW_MS = 60_000;
-
+/**
+ * The one pool whose daily spend the other devices publish (wireGoogle's
+ * `setQuotaStore` hook), so the only one their spend can be counted against.
+ */
+const SHARED_SPEND_POOL = 'gemini-embedding-2';
 
 /**
- * ms until a metric exhausts at the current fill rate: remaining headroom
- * divided by the per-ms fill (`used / WINDOW_MS`). Returns null when idle (no
- * fill) or already at the limit — the tab renders that as a dash. Pure: derived
- * from the snapshot alone, so the ETA is reproducible from the meters.
+ * ms until a metric exhausts at its current fill rate: remaining headroom
+ * divided by the per-ms fill (`used / elapsedMs`), where `elapsedMs` is how long
+ * the counter has been filling — a rolling minute for RPM/TPM, the Pacific day so
+ * far for RPD. Returns null when idle (no fill) or already at the limit — the tab
+ * renders that as a dash.
  */
-function fillEta(used: number, limit: number): number | null {
+function fillEta(used: number, limit: number, elapsedMs: number): number | null {
   if (used <= 0 || used >= limit) return null;
-  const ratePerMs = used / WINDOW_MS;
-  if (ratePerMs <= 0) return null;
-  return (limit - used) / ratePerMs;
+  return ((limit - used) * elapsedMs) / used;
 }
 
 const EMPTY_METERS: QuotaMeters = {
@@ -125,6 +129,9 @@ export function useQuotaMeters(): QuotaMeters {
       const activeDevices = useDeviceStore.getState().devices;
       const deviceId = getDeviceId();
       const nowMs = Date.now();
+      const siblingSpend = sumActiveDeviceSpend(activeDevices, deviceId, nowMs);
+      // At least a minute, so a request just after midnight is not an infinite rate.
+      const dayElapsedMs = Math.max(WINDOW_MS, msSincePtDayStart(nowMs));
 
       for (const poolKey of keys) {
         const snapshot = getQuotaSnapshot(poolKey);
@@ -154,7 +161,7 @@ export function useQuotaMeters(): QuotaMeters {
           activePools.push(poolKey);
         }
 
-        const rpmEta = fillEta(fgRpm, fg.limits.rpm);
+        const rpmEta = fillEta(fgRpm, fg.limits.rpm, WINDOW_MS);
         if (rpmEta !== null) {
           if (minRpmMs === null || rpmEta < minRpmMs) {
             minRpmMs = rpmEta;
@@ -162,7 +169,7 @@ export function useQuotaMeters(): QuotaMeters {
           }
         }
 
-        const tpmEta = fillEta(fgTpm, fg.limits.tpm);
+        const tpmEta = fillEta(fgTpm, fg.limits.tpm, WINDOW_MS);
         if (tpmEta !== null) {
           if (minTpmMs === null || tpmEta < minTpmMs) {
             minTpmMs = tpmEta;
@@ -170,8 +177,8 @@ export function useQuotaMeters(): QuotaMeters {
           }
         }
 
-        const poolProjectRpd = bg.rpd + sumActiveDeviceSpend(activeDevices, deviceId, nowMs);
-        const rpdEta = fillEta(poolProjectRpd, fg.limits.rpd);
+        const poolProjectRpd = bg.rpd + (poolKey === SHARED_SPEND_POOL ? siblingSpend : 0);
+        const rpdEta = fillEta(poolProjectRpd, fg.limits.rpd, dayElapsedMs);
         if (rpdEta !== null) {
           if (minRpdMs === null || rpdEta < minRpdMs) {
             minRpdMs = rpdEta;
@@ -181,7 +188,7 @@ export function useQuotaMeters(): QuotaMeters {
       }
 
       // Add the other active devices' spend EXACTLY once
-      totalProjectRpd += sumActiveDeviceSpend(activeDevices, deviceId, nowMs);
+      totalProjectRpd += siblingSpend;
 
       const next: QuotaMeters = {
         fg: { rpm: totalFgRpm, tpm: totalFgTpm, rpd: totalFgRpd, limits: { rpd: totalFgRpdLimit } },

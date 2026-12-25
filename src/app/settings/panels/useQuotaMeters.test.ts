@@ -52,6 +52,66 @@ describe('useQuotaMeters', () => {
     expect(result.current.activePools.length).toBeGreaterThan(0);
   });
 
+  describe('regression: the daily time-to-exhaustion is a daily figure', () => {
+    const HOUR_MS = 3_600_000;
+    const usage = (rpd: number, limits = LIMITS) => ({
+      fg: { rpm: 0, tpm: 0, rpd, limits },
+      fgd: { rpm: 0, tpm: 0, rpd, limits },
+      bg: { rpm: 0, tpm: 0, rpd, limits },
+    });
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(Date.UTC(2026, 5, 13, 19, 0, 0)); // 12:00 in Los Angeles
+    });
+
+    it('rates the day so far, not the last minute', () => {
+      act(() => {
+        useGenAIStore.setState({
+          getQuotaSnapshot: (pool) => usage(pool === 'gemini-3.5-flash-lite' ? 750 : 0),
+        });
+      });
+      const { result } = renderHook(() => useQuotaMeters());
+
+      // 750 of 1000 in 12 hours leaves 250, or 4 hours — not 20 seconds.
+      expect(result.current.etas.rpdMs).toBe(4 * HOUR_MS);
+      expect(result.current.etas.rpdPool).toBe('gemini-3.5-flash-lite');
+    });
+
+    it("counts the other devices' embedding against the embedding pool only", () => {
+      const now = Date.now();
+      act(() => {
+        useDeviceStore.setState({
+          devices: {
+            sibling: {
+              id: 'sibling',
+              name: 'Sibling',
+              platform: 'iOS',
+              browser: 'Safari',
+              model: 'iPhone',
+              userAgent: 'test',
+              appVersion: '1.0.0',
+              lastActive: now,
+              created: now,
+              profile: { theme: 'light', fontSize: 16, ttsVoiceURI: null, ttsRate: 1, ttsPitch: 1 },
+              embedSpend: { day: '2026-06-13', rpd: 15, tpm: 0 },
+            },
+          },
+        });
+        // Every other pool has a ceiling the sibling's 15 requests would be close to.
+        useGenAIStore.setState({
+          getQuotaSnapshot: (pool) =>
+            usage(0, pool === 'gemini-embedding-2' ? LIMITS : { rpm: 5, tpm: 250_000, rpd: 20 }),
+        });
+      });
+      const { result } = renderHook(() => useQuotaMeters());
+
+      expect(result.current.projectRpd).toBe(15);
+      expect(result.current.etas.rpdPool).toBe('gemini-embedding-2');
+      expect(result.current.etas.rpdMs).toBe((985 * 12 * HOUR_MS) / 15);
+    });
+  });
+
   /**
    * A poll that built a fresh meters object every second, whether or not a
    * single number had moved, would re-render GenAIPanel — and with it the
