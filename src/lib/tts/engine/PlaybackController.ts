@@ -930,8 +930,11 @@ export class PlaybackController implements TtsEngine {
             });
             this.startPending = false;
 
-            if (this.stateManager.hasNext()) {
-                const nextItem = this.stateManager.queue[this.stateManager.currentIndex + 1];
+            // The item next() will land on: skipped ones are never spoken, and
+            // native TTS queues whatever is preloaded right behind this sentence.
+            const currentIndex = this.stateManager.currentIndex;
+            const nextItem = this.stateManager.queue.find((candidate, i) => i > currentIndex && !candidate.isSkipped);
+            if (nextItem) {
                 const nextProcessed = lexiconApplier.applyLexicon(nextItem.text, rules);
                 this.providerManager.preload(nextProcessed, {
                     voiceId,

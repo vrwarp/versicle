@@ -399,6 +399,17 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: preload targets the sentence that plays next', () => {
+        it('steps over skipped items', async () => {
+            const { svc, backend } = makeEngine();
+            await svc.setQueue([
+                { text: 'One', cfi: '1' }, { text: '[1]', cfi: '2', isSkipped: true }, { text: 'Three', cfi: '3' },
+            ]);
+            await svc.play();
+            expect(backend.preloaded.map((p) => p.text)).toEqual(['Three']);
+        });
+    });
+
     describe('regression: a paused position survives browsing to another chapter and back', () => {
         it('reloads the chapter at the sentence it was paused on, not sentence 1', async () => {
             const ctx = new FakeEngineContext();
