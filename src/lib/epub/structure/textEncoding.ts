@@ -42,12 +42,12 @@ function guessChineseEncoding(bytes: Uint8Array): 'gb18030' | 'big5' | undefined
     }
     if (pairs < 2) return undefined;
     const score = everyday / pairs;
-    if (score < EVERYDAY_SHARE) {
-      // Rarer characters, such as traditional ones in GBK: go by the words.
-      const han = new TextDecoder(encoding).decode(bytes).match(/\p{Script=Han}/gu) ?? [];
-      const common = han.filter((char) => COMMON_HAN.has(char)).length;
-      if (han.length < RUNNING_TEXT || common < han.length * COMMON_SHARE) continue;
-    }
+    // Rarer characters, such as traditional ones in GBK, are told by the words
+    // around them; everyday ones without any such word are another language.
+    const han = new TextDecoder(encoding).decode(bytes).match(/\p{Script=Han}/gu) ?? [];
+    const common = han.filter((char) => COMMON_HAN.has(char)).length;
+    const isLong = han.length >= RUNNING_TEXT;
+    if (score < EVERYDAY_SHARE ? !isLong || common < han.length * COMMON_SHARE : isLong && common === 0) continue;
     if (score > (best?.score ?? 0)) best = { encoding, score };
   }
   return best?.encoding;

@@ -42,6 +42,8 @@ describe('regression: Chinese text that is not in the encoding it declares', () 
   it('leaves other languages as they were', () => {
     const french = file('<p>#</p>', '4c92e974e92c2064e96ae02070617373e92e2093436166e99420e02063f474e92c20666f72ea742c206e61ef766574e92e');
     expect(decodeText(french)).toBe(new TextDecoder().decode(french));
+    const korean = file('<p>#</p>', 'b9d9b4e5b0a1c0c720b5eeb4ebb4c220b9e3bbf5b5b5b7cf20c4d1c1ae20c0d6befab4d92e20b1d7b4c220bfecb8aeb0a120c0ccb0f7bfa120bfc220c0fbc0cc20c0d6b4d9b0ed20b8bbc7dfb4d92e20c6c4b5b520bcd2b8aeb0a120b8d6b8aebcad20b5e9b7c1bfd4b0ed20bec6b9abb5b520b4ebb4e4c7cfc1f620becabed2b4d92e');
+    expect(decodeText(korean)).toBe(new TextDecoder().decode(korean));
     const declared = file('<meta charset="euc-jp"/><p>#</p>', 'c5f4c2e6a4ceb8f7');
     expect(decodeText(declared)).toBe('<meta charset="euc-jp"/><p>灯台の光</p>');
   });

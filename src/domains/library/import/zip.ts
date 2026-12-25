@@ -7,7 +7,6 @@
 // jszip (~96KB min) otherwise rides the eager LibraryView graph (via the
 // ImportOrchestrator) into the entry chunk and is parsed on every boot.
 import { CancellationError } from '@lib/cancellable-task-runner';
-import { decodeEntryNames } from '@lib/epub/structure/textEncoding';
 import { createLogger } from '@lib/logger';
 
 const logger = createLogger('Ingestion');
@@ -82,6 +81,7 @@ export async function listZipEpubEntries(
   signal?: AbortSignal,
 ): Promise<ZipEpubEntry[]> {
   const { default: JSZipCtor } = await import('jszip');
+  const { decodeEntryNames } = await import('@lib/epub/structure/textEncoding');
   const zip = new JSZipCtor();
 
   try {
