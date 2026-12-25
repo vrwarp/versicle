@@ -388,5 +388,33 @@ describe('SearchPanel', () => {
             });
         });
     });
-});
 
+    describe('regression: typing does not re-render the result list', () => {
+        it('leaves the rows alone while the query changes, and navigates with the latest handler', async () => {
+            let reads = 0;
+            const result = {
+                href: 'ch1.xhtml',
+                charOffset: 0,
+                occurrence: 0,
+                get excerpt() { reads += 1; return 'a match'; },
+            };
+            const session = {
+                isIndexed: () => true,
+                getEmbeddingStatus: async () => null,
+                search: async () => ({ results: [result], truncated: false }),
+            } as unknown as SearchSession;
+            const { rerender } = renderPanel({ session });
+            await runSearch('match');
+            await screen.findByTestId('search-result-0');
+            const before = reads;
+
+            const onNavigate = vi.fn();
+            rerender(<SearchPanel bookId={BOOK_ID} session={session} onNavigate={onNavigate} />);
+            fireEvent.change(screen.getByTestId('search-input'), { target: { value: 'matches' } });
+
+            expect(reads).toBe(before);
+            fireEvent.click(screen.getByTestId('search-result-0'));
+            expect(onNavigate).toHaveBeenCalledTimes(1);
+        });
+    });
+});
