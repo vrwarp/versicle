@@ -108,13 +108,13 @@ function truncateWords(text: string, maxWords: number): string {
 function truncateChars(text: string, maxChars: number): string {
   const t = text.trim();
   if (t.length <= maxChars) return t;
+  const cut = t.lastIndexOf(' ', maxChars);
   // In unspaced text the last space may be right after the entry number
   // ("[1] 鲁迅…"), and cutting there would leave only the number.
-  if (UNSPACED_TEXT.test(t.slice(0, maxChars))) {
+  if (cut < maxChars / 2 && UNSPACED_TEXT.test(t.slice(0, maxChars))) {
     const head = sliceChars(t, maxChars);
     return head.length < t.length ? head + '…' : t;
   }
-  const cut = t.lastIndexOf(' ', maxChars);
   return (cut > 0 ? t.slice(0, cut) : t.slice(0, maxChars)) + '…';
 }
 
