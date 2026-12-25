@@ -128,4 +128,17 @@ describe.each(engines)('the player on a %s speech engine', (speech) => {
         expect(app.rig.begun.slice(0, 4)).toEqual(chapter('A', 1));
         await app.close();
     });
+
+    it('settles on the provider picked last', async () => {
+        app = await AppRig.create({ speech });
+        await app.openBook('A');
+        await app.openChapter('A-ch1.xhtml');
+        await app.rig.until('sentence 2', hearing('Book A chapter 1 sentence 2.'));
+        await app.change('the provider and back', (s) => { s.setProviderId('openai'); s.setProviderId('webspeech'); });
+        await app.rig.advance(2_000);
+        expect(app.screen).toMatchObject({ button: 'play', voices: ['Sim English', 'Sim British', 'Sim Mandarin'] });
+        await app.pressButton();
+        await app.rig.until('sentence 3', hearing('Book A chapter 1 sentence 3.'));
+        await app.close();
+    });
 });
