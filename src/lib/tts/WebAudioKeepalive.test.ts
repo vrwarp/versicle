@@ -169,6 +169,21 @@ describe('WebAudioKeepalive', () => {
             expect(ctx.state).toBe('suspended');
         });
     });
+
+    describe('regression: watchdog rebuild during a debounced stop', () => {
+        it('still stops after the delay', () => {
+            keepalive.play('silence');
+            contexts[0].currentTime = 1;
+            vi.advanceTimersByTime(WATCHDOG_MS); // records t=1
+            vi.advanceTimersByTime(WATCHDOG_MS); // stall 1
+            vi.advanceTimersByTime(WATCHDOG_MS - 100);
+
+            keepalive.stopWithDebounce(500); // paused just before the stall 2 tick
+            vi.advanceTimersByTime(500);
+
+            expect(contexts[contexts.length - 1].state).toBe('suspended');
+        });
+    });
 });
 
 describe('KeepaliveSelector', () => {
