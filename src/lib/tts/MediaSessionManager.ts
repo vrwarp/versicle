@@ -69,6 +69,7 @@ export interface MediaSessionCallbacks {
 export class MediaSessionManager {
   private isNative = Capacitor.isNativePlatform();
   private hasWebMediaSession = typeof navigator !== 'undefined' && 'mediaSession' in navigator;
+  private metadataGeneration = 0;
 
   /**
    * Initializes the MediaSessionManager with the provided callbacks.
@@ -181,6 +182,7 @@ export class MediaSessionManager {
   async setMetadata(metadata: MediaSessionMetadata) {
     logger.info('setMetadata', this.isNative ? 'native' : (this.hasWebMediaSession ? 'web' : 'none'),
       { title: metadata.title, artist: metadata.artist, hasArtwork: !!(metadata.artwork && metadata.artwork.length) });
+    const generation = ++this.metadataGeneration;
     let artwork = metadata.artwork;
 
     // Process artwork (fetch, crop to square, convert to base64) for both Native and Web
@@ -202,6 +204,9 @@ export class MediaSessionManager {
         logger.warn("Failed to process artwork", e);
       }
     }
+
+    // Artwork processing can take seconds, so a newer update may already be on screen.
+    if (generation !== this.metadataGeneration) return;
 
     if (this.isNative) {
       await MediaSession.setMetadata({

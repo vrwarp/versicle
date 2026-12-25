@@ -246,6 +246,30 @@ describe('MediaSessionManager', () => {
 
   });
 
+  describe('regression: slow artwork from an earlier update', () => {
+    it('does not overwrite newer metadata when the older cover finishes last', async () => {
+      (Capacitor.isNativePlatform as Mock).mockReturnValue(false);
+      global.Image = class {
+        onload: () => void = () => { };
+        onerror: () => void = () => { };
+        width = 100;
+        height = 100;
+        set src(value: string) {
+          setTimeout(() => this.onload(), value === 'slow.jpg' ? 30 : 1);
+        }
+      } as unknown as typeof Image;
+      const manager = new MediaSessionManager(callbacks);
+      const base = { artist: 'a', album: 'b' };
+
+      await Promise.all([
+        manager.setMetadata({ ...base, title: 'Old', artwork: [{ src: 'slow.jpg' }] }),
+        manager.setMetadata({ ...base, title: 'New', artwork: [] }),
+      ]);
+
+      expect(mediaSessionMock.metadata.init.title).toBe('New');
+    });
+  });
+
   describe('Native Environment', () => {
     beforeEach(() => {
       (Capacitor.isNativePlatform as Mock).mockReturnValue(true);
