@@ -66,10 +66,14 @@ const ApiKeyField: React.FC<{
 }> = ({ option, value, onCommit, onTest }) => {
     const [draft, setDraft] = useState(value);
 
-    const commit = () => {
-        if (draft !== value) {
-            onCommit(option.id, draft);
+    // Pasted keys often carry stray spaces, which the providers reject.
+    const commit = (): string => {
+        const key = draft.trim();
+        setDraft(key);
+        if (key !== value) {
+            onCommit(option.id, key);
         }
+        return key;
     };
 
     return (
@@ -88,10 +92,7 @@ const ApiKeyField: React.FC<{
                     variant="outline"
                     size="sm"
                     data-testid={`tts-${option.id}-test-key`}
-                    onClick={() => {
-                        commit();
-                        onTest?.(option.id, draft);
-                    }}
+                    onClick={() => onTest?.(option.id, commit())}
                 >
                     Test Key
                 </Button>

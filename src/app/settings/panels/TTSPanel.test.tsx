@@ -102,4 +102,17 @@ describe('TTSPanel', () => {
             expect(toasts.messages()).toContainEqual(expect.stringContaining('network down'));
         });
     });
+
+    describe('regression: an API key pasted with surrounding spaces', () => {
+        it('is stored without them', () => {
+            seedStore(useTTSSettingsStore, { providerId: 'google' });
+            const { container } = render(<TTSPanel />);
+            const field = container.querySelector('#tts-google-key') as HTMLInputElement;
+
+            fireEvent.change(field, { target: { value: '  abc123 ' } });
+            fireEvent.blur(field);
+
+            expect(useTTSSettingsStore.getState().apiKeys.google).toBe('abc123');
+        });
+    });
 });
