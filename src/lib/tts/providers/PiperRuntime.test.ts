@@ -126,4 +126,29 @@ describe('PiperRuntime', () => {
             runtime.dispose();
         });
     });
+
+    describe('regression: an uncaught worker error reported twice', () => {
+        // An uncaught exception reaches the main thread as an 'error' message with no
+        // request id and then again as the Worker's own error event.
+        it('fails only the request that crashed, not the one queued behind it', async () => {
+            const runtime = new PiperRuntime();
+            const first = runtime.generate({ text: 'one', ...VOICE_A });
+            const firstFails = expect(first).rejects.toThrow('RuntimeError: unreachable');
+            const second = runtime.generate({ text: 'two', ...VOICE_A });
+            second.catch(() => {});
+            await flush();
+
+            const crashed = ManualWorker.created[0];
+            crashed.onmessage?.({ data: { kind: 'error', error: 'RuntimeError: unreachable' } });
+            await firstFails;
+            await flush();
+            crashed.onerror?.({});
+            await flush();
+
+            ManualWorker.created.at(-1)?.reply();
+            await expect(second).resolves.toMatchObject({ duration: 1 });
+            expect(crashed.terminated).toBe(true);
+            runtime.dispose();
+        });
+    });
 });

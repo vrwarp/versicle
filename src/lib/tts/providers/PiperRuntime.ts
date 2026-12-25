@@ -344,9 +344,12 @@ export class PiperRuntime {
     private ensureWorker(): Worker {
         if (this.worker) return this.worker;
         const worker = new Worker(this.assetsBaseUrl + 'piper_worker.js');
-        worker.onmessage = (event: MessageEvent<PiperWorkerMessage>) =>
-            this.handleWorkerMessage(event.data);
+        // Events a replaced worker had already queued must not touch its successor.
+        worker.onmessage = (event: MessageEvent<PiperWorkerMessage>) => {
+            if (this.worker === worker) this.handleWorkerMessage(event.data);
+        };
         worker.onerror = (e) => {
+            if (this.worker !== worker) return;
             console.error('Piper Worker Error', e);
             this.terminateWorker(new Error('Piper worker crashed during generation'));
         };
@@ -382,8 +385,14 @@ export class PiperRuntime {
                 break;
             }
             case 'error': {
-                if (!current) return;
-                if (data.requestId !== undefined && data.requestId !== current.id) return;
+                if (data.requestId === undefined) {
+                    // An uncaught exception inside the worker. The browser reports the same
+                    // crash again through onerror, so the worker is replaced now, before the
+                    // next queued request is posted to it and fails for the old crash.
+                    this.terminateWorker(new Error(String(data.error)));
+                    return;
+                }
+                if (!current || data.requestId !== current.id) return;
                 this.pending = null;
                 current.reject(new Error(String(data.error)));
                 break;
