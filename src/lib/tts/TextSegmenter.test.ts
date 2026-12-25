@@ -1021,3 +1021,13 @@ describe('regression: separator between merged Chinese segments', () => {
         expect(merge('Chapter One', 'Start', 'en')).toBe('Chapter One. Start');
     });
 });
+
+describe('regression: Latin abbreviation inside a Chinese sentence', () => {
+    it('does not end the sentence after Mr. or Dr.', () => {
+        const segments = new TextSegmenter('zh').segment('昨天我见到了Mr. 王和他的太太。');
+        const nodes = segments.map(s => ({ text: s.text.trim(), cfi: '' }));
+        expect(nodes).toHaveLength(2);
+        const refined = TextSegmenter.refineSegments(nodes, ['Mr.'], DEFAULT_ALWAYS_MERGE, DEFAULT_SENTENCE_STARTERS, 6, 'zh');
+        expect(refined.map(s => s.text)).toEqual(['昨天我见到了Mr. 王和他的太太。']);
+    });
+});

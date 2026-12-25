@@ -116,6 +116,20 @@ export class TextScanningTrie {
     }
 
     /**
+     * True when an ASCII word starts right after Chinese text: `我认识Dr. 王`
+     * has no space or punctuation in front of the abbreviation. Covers CJK
+     * punctuation, Han (surrogates included: rare Han are astral) and
+     * fullwidth forms. Hangul is excluded.
+     */
+    private static isScriptChange(prev: number, code: number): boolean {
+        return code <= TextScanningTrie.MAX_ASCII && (
+            (prev >= 0x2E80 && prev <= 0x9FFF) ||
+            (prev >= 0xDC00 && prev <= 0xDFFF) ||
+            (prev >= 0xF900 && prev <= 0xFAFF) ||
+            (prev >= 0xFF00 && prev <= 0xFFEF));
+    }
+
+    /**
      * Inserts a string into the Trie.
      * @param text - The text to insert.
      * @param reverse - Whether to insert the text in reverse order (for suffix matching).
@@ -189,11 +203,12 @@ export class TextScanningTrie {
 
             // If we found a potential match in the Trie
             if (node._end) {
-                // Verify boundary: Previous char must be Punctuation, Whitespace, or Start
+                // Verify boundary: Previous char must be Punctuation, Whitespace, Start, or Chinese before Latin
                 const prevIndex = i - 1;
                 const isBoundary = prevIndex < 0 ||
                                    TextScanningTrie.isWhitespace(text.charCodeAt(prevIndex)) ||
-                                   TextScanningTrie.isPunctuation(text.charCodeAt(prevIndex));
+                                   TextScanningTrie.isPunctuation(text.charCodeAt(prevIndex)) ||
+                                   TextScanningTrie.isScriptChange(text.charCodeAt(prevIndex), code);
 
                 if (isBoundary) {
                     // Valid match found.
@@ -250,11 +265,12 @@ export class TextScanningTrie {
 
             // If we found a potential match in the Trie
             if (node._end) {
-                // Verify boundary: Previous char must be Punctuation, Whitespace, or Start
+                // Verify boundary: Previous char must be Punctuation, Whitespace, Start, or Chinese before Latin
                 const prevIndex = i - 1;
                 const isBoundary = prevIndex < 0 ||
                                    TextScanningTrie.isWhitespace(text.charCodeAt(prevIndex)) ||
-                                   TextScanningTrie.isPunctuation(text.charCodeAt(prevIndex));
+                                   TextScanningTrie.isPunctuation(text.charCodeAt(prevIndex)) ||
+                                   TextScanningTrie.isScriptChange(text.charCodeAt(prevIndex), code);
 
                 if (isBoundary) {
                     return true;
