@@ -49,6 +49,10 @@ const DataPanel: React.FC = () => {
   const [regenerationProgress, setRegenerationProgress] = useState<string | null>(null);
   const [regenerationPercent, setRegenerationPercent] = useState(0);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  // One backup or restore at a time: a second export only downloads the file
+  // twice, but a restore over a running restore (or a wipe under it) races
+  // two replacements of the same database.
+  const [isBackupBusy, setIsBackupBusy] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
   const [isRescanningCovers, setIsRescanningCovers] = useState(false);
   const [coverRescanResult, setCoverRescanResult] = useState<string | null>(null);
@@ -89,8 +93,8 @@ const DataPanel: React.FC = () => {
   };
 
   /** Show a failure message on the import overlay, then dismiss it. */
-  const failCsvImport = () => {
-    setCsvImportMessage('Failed to import CSV.');
+  const failCsvImport = (message = 'Failed to import CSV.') => {
+    setCsvImportMessage(message);
     setTimeout(() => setIsCsvImporting(false), CSV_FAILURE_DISMISS_MS);
   };
 
@@ -116,8 +120,13 @@ const DataPanel: React.FC = () => {
         setCsvImportMessage('Parsing CSV...');
         await new Promise(r => setTimeout(r, 500));
         const entries = parseReadingListCSV(text);
+        if (entries.length === 0) {
+          failCsvImport('No reading list entries found in this file.');
+          return;
+        }
+        const entryCount = `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`;
 
-        setCsvImportMessage(`Importing ${entries.length} entries and syncing with library...`);
+        setCsvImportMessage(`Importing ${entryCount} and syncing with library...`);
         await new Promise(r => setTimeout(r, 500));
 
         const store = useReadingListStore.getState();
@@ -176,7 +185,7 @@ const DataPanel: React.FC = () => {
           });
         }
 
-        setCsvImportMessage(`Successfully imported ${entries.length} entries.`);
+        setCsvImportMessage(`Successfully imported ${entryCount}.`);
         setCsvImportComplete(true);
       } catch (err) {
         logger.error('CSV import failed', err);
@@ -242,12 +251,20 @@ const DataPanel: React.FC = () => {
     setRegenerationPercent(0);
 
     try {
-      await maintenanceService.regenerateAllMetadata((current, total, message) => {
+      const { failed } = await maintenanceService.regenerateAllMetadata((current, total, message) => {
         setRegenerationProgress(message);
         setRegenerationPercent(total > 0 ? Math.round((current / total) * 100) : 0);
       });
-      setRegenerationProgress('Regeneration complete.');
       setRegenerationPercent(100);
+      if (failed > 0) {
+        // Stays up: a book that could not be regenerated needs attention.
+        setRegenerationProgress(
+          `Regeneration finished, but ${failed} book${failed === 1 ? '' : 's'} could not be regenerated.`,
+        );
+        setIsRegenerating(false);
+        return;
+      }
+      setRegenerationProgress('Regeneration complete.');
       setTimeout(() => {
         setIsRegenerating(false);
         setRegenerationProgress(null);
@@ -263,12 +280,15 @@ const DataPanel: React.FC = () => {
     setIsRescanningCovers(true);
     setCoverRescanResult(null);
     try {
-      const { scanned, found } = await rescanCovers();
-      setCoverRescanResult(
-        scanned === 0
-          ? 'Every book on this device already has a cover.'
-          : `Found ${found} cover${found === 1 ? '' : 's'} for ${scanned} book${scanned === 1 ? '' : 's'} without one.`,
-      );
+      const { scanned, found, failed } = await rescanCovers();
+      const summary =
+        scanned > 0
+          ? `Found ${found} cover${found === 1 ? '' : 's'} for ${scanned} book${scanned === 1 ? '' : 's'} without one.`
+          : failed > 0
+            ? ''
+            : 'Every book on this device already has a cover.';
+      const problem = failed > 0 ? `${failed} book${failed === 1 ? '' : 's'} could not be checked.` : '';
+      setCoverRescanResult([summary, problem].filter(Boolean).join(' '));
     } catch (e) {
       logger.error('Cover re-scan failed', e);
       setCoverRescanResult('Cover re-scan failed.');
@@ -278,6 +298,7 @@ const DataPanel: React.FC = () => {
   };
 
   const handleExportLight = async () => {
+    setIsBackupBusy(true);
     try {
       setBackupStatus('Exporting metadata...');
       await backupService.createLightBackup();
@@ -285,10 +306,13 @@ const DataPanel: React.FC = () => {
     } catch (error) {
       logger.error('Export light failed', error);
       setBackupStatus('Export failed.');
+    } finally {
+      setIsBackupBusy(false);
     }
   };
 
   const handleExportFull = async () => {
+    setIsBackupBusy(true);
     try {
       setBackupStatus('Starting full backup...');
       const { omittedFiles } = await backupService.createFullBackup((percent, msg) => {
@@ -299,10 +323,12 @@ const DataPanel: React.FC = () => {
       const outcome = omittedFiles > 0
         ? `Full backup saved, but ${omittedFiles} book file${omittedFiles === 1 ? ' was' : 's were'} not included (offloaded or missing).`
         : 'Full backup complete.';
-      setTimeout(() => setBackupStatus(outcome), 2000);
+      setBackupStatus(outcome);
     } catch (error) {
       logger.error('Export full failed', error);
       setBackupStatus('Full backup failed. Check console.');
+    } finally {
+      setIsBackupBusy(false);
     }
   };
 
@@ -320,6 +346,7 @@ const DataPanel: React.FC = () => {
       return;
     }
 
+    setIsBackupBusy(true); // stays set after a success: the page is about to reload
     try {
       setBackupStatus('Starting restore...');
       const newCloudLibrary = await runWithRestoreFork(() =>
@@ -336,6 +363,7 @@ const DataPanel: React.FC = () => {
     } catch (error) {
       logger.error('Restore failed', error);
       setBackupStatus(`Restore failed: ${error instanceof Error ? error.message : 'Unknown error'} `);
+      setIsBackupBusy(false);
     }
   };
 
@@ -361,6 +389,7 @@ const DataPanel: React.FC = () => {
         onExportReadingList={handleExportReadingList}
         onImportReadingList={handleImportReadingListFile}
         backupStatus={backupStatus}
+        isBackupBusy={isBackupBusy}
         onExportFull={handleExportFull}
         onExportLight={handleExportLight}
         onRestoreBackup={handleRestoreBackupFile}

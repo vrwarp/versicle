@@ -12,6 +12,8 @@ export interface DataManagementTabProps {
     onImportReadingList: (file: File) => void;
     // Backup
     backupStatus: string | null;
+    /** A backup or restore is running: no second one, and no wipe under it. */
+    isBackupBusy?: boolean;
     onExportFull: () => void;
     onExportLight: () => void;
     onRestoreBackup: (file: File) => void;
@@ -38,6 +40,7 @@ export const DataManagementTab: React.FC<DataManagementTabProps> = ({
     onExportReadingList,
     onImportReadingList,
     backupStatus,
+    isBackupBusy = false,
     onExportFull,
     onExportLight,
     onRestoreBackup,
@@ -115,14 +118,14 @@ export const DataManagementTab: React.FC<DataManagementTabProps> = ({
                 </p>
                 <div className="flex flex-col gap-2">
                     <div className="flex flex-col sm:flex-row gap-2">
-                        <Button onClick={onExportFull} variant="outline" className="flex-1">
+                        <Button onClick={onExportFull} variant="outline" disabled={isBackupBusy} className="flex-1">
                             Full ZIP Export
                         </Button>
-                        <Button onClick={onExportLight} variant="outline" className="flex-1">
+                        <Button onClick={onExportLight} variant="outline" disabled={isBackupBusy} className="flex-1">
                             Quick JSON Export
                         </Button>
                     </div>
-                    <Button onClick={() => fileInputRef.current?.click()} variant="default" className="w-full">
+                    <Button onClick={() => fileInputRef.current?.click()} variant="default" disabled={isBackupBusy} className="w-full">
                         Restore Backup
                     </Button>
                     <input
@@ -135,7 +138,7 @@ export const DataManagementTab: React.FC<DataManagementTabProps> = ({
                         aria-label="Restore backup file"
                     />
                     {backupStatus && (
-                        <p className="text-sm text-primary font-medium animate-pulse">
+                        <p className={`text-sm text-primary font-medium ${isBackupBusy ? 'animate-pulse' : ''}`} role="status">
                             {backupStatus}
                         </p>
                     )}
@@ -160,7 +163,7 @@ export const DataManagementTab: React.FC<DataManagementTabProps> = ({
                         <span aria-hidden={isScanning}>{isScanning ? "Scanning..." : "Check & Repair Database"}</span>
                     </Button>
                     {orphanScanResult && (
-                        <p className="text-sm text-muted-foreground">{orphanScanResult}</p>
+                        <p className="text-sm text-muted-foreground" role="status">{orphanScanResult}</p>
                     )}
                     <Button onClick={onRegenerateMetadata} variant="outline" disabled={isRegenerating} className="gap-2">
                         {isRegenerating && (
@@ -175,7 +178,7 @@ export const DataManagementTab: React.FC<DataManagementTabProps> = ({
                         </div>
                     )}
                     {regenerationProgress && !isRegenerating && (
-                        <p className="text-sm text-muted-foreground">{regenerationProgress}</p>
+                        <p className="text-sm text-muted-foreground" role="status">{regenerationProgress}</p>
                     )}
                     {onRescanCovers && (
                         <Button
@@ -195,7 +198,7 @@ export const DataManagementTab: React.FC<DataManagementTabProps> = ({
                         </Button>
                     )}
                     {coverRescanResult && (
-                        <p className="text-sm text-muted-foreground" data-testid="rescan-covers-result">{coverRescanResult}</p>
+                        <p className="text-sm text-muted-foreground" data-testid="rescan-covers-result" role="status">{coverRescanResult}</p>
                     )}
                 </div>
             </div>
@@ -203,7 +206,7 @@ export const DataManagementTab: React.FC<DataManagementTabProps> = ({
             {/* Danger Zone */}
             <div className="border-t pt-4 space-y-4">
                 <h3 className="text-lg font-medium text-destructive">Danger Zone</h3>
-                <Button variant="destructive" onClick={onClearAllData} disabled={isClearing} className="gap-2">
+                <Button variant="destructive" onClick={onClearAllData} disabled={isClearing || isBackupBusy} className="gap-2">
                     {isClearing && (
                         <>
                             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

@@ -47,6 +47,15 @@ describe('DataManagementTab', () => {
         expect(screen.getByText('Exporting...')).toBeInTheDocument();
     });
 
+    it('regression: allows one backup or restore at a time, and no wipe under it', () => {
+        const { rerender } = render(<DataManagementTab {...defaultProps} isBackupBusy backupStatus="Restore: 30%" />);
+        const names = ['Full ZIP Export', 'Quick JSON Export', 'Restore Backup', 'Clear All Data'];
+        for (const name of names) expect(screen.getByRole('button', { name })).toBeDisabled();
+
+        rerender(<DataManagementTab {...defaultProps} backupStatus="Restore failed" />);
+        for (const name of names) expect(screen.getByRole('button', { name })).toBeEnabled();
+    });
+
     it('renders maintenance section', () => {
         render(<DataManagementTab {...defaultProps} />);
 
