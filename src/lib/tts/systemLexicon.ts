@@ -46,7 +46,7 @@ function zhBookPattern(alternatives: string): string {
     const isEverydayWord = !/[^|]{2}/.test(alternatives) || /^提/.test(alternatives);
     if (!isEverydayWord) {
         // 约三16 is John 3:16; 3 John needs its own chapter or a space (约三1:4, 约三 4).
-        const tail = /^[约約]/.test(alternatives) ? `(?=\\s\\d|${ZH_CHAPTER})` : '(?=\\s?\\d)';
+        const tail = /^[约約]/.test(alternatives) ? `(?=\\s\\d|${ZH_CHAPTER})` : `(?=\\s?\\d|${ZH_NUMERAL_CHAPTER})`;
         return `${ZH_LEAD}(${alternatives})${tail}`;
     }
     const cited = `${ZH_LEAD}(?:${alternatives})(?=\\s?${ZH_CHAPTER}|${ZH_NUMERAL_CHAPTER})`;
@@ -59,13 +59,46 @@ function refineChineseRule(rule: RawRule): RawRule {
     return alternatives ? { ...rule, original: zhBookPattern(alternatives) } : rule;
 }
 
+const zhReadingRule = (original: string, replacement: string): RawRule => ({
+    original,
+    replacement,
+    isRegex: true,
+    matchType: 'regex',
+    language: 'zh',
+});
+
+/**
+ * Chapter-and-verse wording, run after the book names are expanded: a voice
+ * reads a bare `3:16` as the time 三点十六分. Anchored to a full book name so
+ * real times keep their form. Psalms count in 篇, every other book in 章.
+ */
+function zhVerseRules(rules: ReadonlyArray<RawRule>): RawRule[] {
+    const names = new Set(rules.filter((r) => r.language === 'zh' && ZH_BOOK_RULE.test(r.original)).map((r) => r.replacement));
+    const psalms = [...names].filter((name) => /篇$/.test(name));
+    const others = [...names].filter((name) => !/篇$/.test(name));
+    const chapter = '\\s?([一二三四五六七八九十百〇○]{1,6}(?=\\d)|\\d{1,3}(?=:))';
+    const verse = ':?\\s?(\\d{1,3})(?![\\d:])';
+    return [
+        zhReadingRule('(?<=\\d:\\d{1,3})\\s?[—~]\\s?(?=\\d{1,3})', '至'),
+        ...([[psalms, '篇'], [others, '章']] as const).flatMap(([books, unit]) => {
+            const book = `(${books.join('|')})`;
+            return [
+                zhReadingRule(`${book}${chapter}:?\\s?(\\d{1,3})至(\\d{1,3}):(\\d{1,3})(?![\\d:])`, `$1$2${unit}$3节至$4${unit}$5节`),
+                zhReadingRule(`${book}${chapter}:?\\s?(\\d{1,3})(?:至|[-–—~])(\\d{1,3})(?![\\d:])`, `$1$2${unit}$3至$4节`),
+                zhReadingRule(`${book}${chapter}${verse}`, `$1$2${unit}$3节`),
+            ];
+        }),
+    ];
+}
+
 /** Per-language compiled Bible rules; stable references per language key. */
 const compiledByLanguage = new Map<string, Promise<ReadonlyArray<LexiconRule>>>();
 
 async function compileBibleRules(language?: string): Promise<ReadonlyArray<LexiconRule>> {
     const { rules } = await loadBibleLexicon();
-    const totalCount = rules.length;
-    const compiled: LexiconRule[] = rules
+    const allRules = [...rules, ...zhVerseRules(rules)];
+    const totalCount = allRules.length;
+    const compiled: LexiconRule[] = allRules
         // Language semantics: a rule without a language always applies;
         // a request without a language matches everything; otherwise
         // prefix-match (zh matches zh-TW).

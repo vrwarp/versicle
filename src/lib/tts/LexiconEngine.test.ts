@@ -265,7 +265,8 @@ describe('regression: LexiconServiceBible (system-rule injection)', () => {
         const untagged = raw.filter(r => !r.language).length;
         expect(zhTagged).toBeGreaterThan(0); // the data ships zh book-name rules
         // 'zh-TW' prefix-matches rules tagged 'zh'; 'en' excludes them.
-        expect(zh.length).toBe(untagged + zhTagged);
+        // (The provider appends its own zh verse-wording rules to the data's.)
+        expect(zh.length).toBeGreaterThanOrEqual(untagged + zhTagged);
         expect(en1.length).toBe(raw.filter(r => !r.language || 'en'.startsWith(r.language.toLowerCase())).length);
     });
 });
