@@ -435,3 +435,30 @@ describe('regression: cached WAV audio keeps a WAV type', () => {
     expect(sink.playedBlobs[0].type).toBe(type);
   });
 });
+
+describe('regression: the first moments of a sentence play at the chosen speed', () => {
+  let sink: FakeAudioSink;
+  let provider: TestProvider;
+  const options: TTSOptions = { voiceId: 'v1', speed: 1 };
+  const segment = (text = 'audio'): SpeechSegment => ({ audio: new Blob([text], { type: 'audio/mp3' }) });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mockGenerateKey.mockImplementation((text) => Promise.resolve(`key-${text}`));
+    mockGet.mockResolvedValue(undefined);
+    sink = new FakeAudioSink();
+    provider = new TestProvider(sink, spyCache);
+  });
+
+  it('sets the rate before waiting for playback to start', async () => {
+    provider.fetchAudioDataMock.mockResolvedValue(segment());
+    let sinkStarted!: () => void;
+    sink.playBlob = () => new Promise<void>((resolve) => { sinkStarted = resolve; });
+    const play = provider.play('fast', { voiceId: 'v1', speed: 2 });
+    await vi.waitFor(() => expect(sinkStarted).toBeDefined());
+    const rateAtStart = sink.rate;
+    sinkStarted();
+    await play;
+    expect(rateAtStart).toBe(2);
+  });
+});

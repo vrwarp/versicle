@@ -146,16 +146,15 @@ export abstract class BaseCloudProvider implements ITTSProvider {
     const { audio } = await this.getOrFetch(text, options);
     this.assertCurrentPlay(generation);
 
-    // We need to wait for playback to START. playBlob resolves when it starts.
-    if (audio) {
-      await this.audioPlayer.playBlob(audio);
-      this.assertCurrentPlay(generation);
-    }
     // Speed policy: audio is always synthesized at 1.0; `options.speed` is a
-    // playback-time rate applied at the sink AFTER the source is loaded, because the
+    // playback-time rate applied at the sink AFTER the source is assigned, because the
     // media load algorithm resets `playbackRate` whenever a new src is assigned
     // (the sink also pins `defaultPlaybackRate` so later loads inherit the rate).
+    // It is set before waiting for the start, so no audio is heard at the old rate.
+    const started = audio ? this.audioPlayer.playBlob(audio) : undefined;
     this.audioPlayer.setRate(options.speed);
+    await started;
+    this.assertCurrentPlay(generation);
   }
 
   async preload(text: string, options: TTSOptions): Promise<void> {
