@@ -5,6 +5,9 @@ import type { PluginListenerHandle } from '@capacitor/core';
 import { playEarconOscillators } from '../earcons';
 import { flightRecorder } from '../TTSFlightRecorder';
 
+/** The rejection the engine treats as a deliberate interruption, not a failure. */
+const interrupted = () => new DOMException('TTS playback stopped', 'AbortError');
+
 export class CapacitorTTSProvider implements ITTSProvider {
   id = 'local';
   private voiceMap = new Map<string, TTSVoice>();
@@ -24,6 +27,8 @@ export class CapacitorTTSProvider implements ITTSProvider {
   private lastText: string | null = null;
   private audioContext: AudioContext | null = null;
   private disposed = false;
+  /** Set by stop()/pause(), cleared by play(): nothing may be queued natively meanwhile. */
+  private halted = false;
 
   async init(): Promise<void> {
     await this.getVoices();
@@ -91,6 +96,9 @@ export class CapacitorTTSProvider implements ITTSProvider {
   }
 
   async play(text: string, options: TTSOptions): Promise<void> {
+    if (this.disposed) throw interrupted();
+    this.halted = false;
+
     // Check for Smart Handoff eligibility
     const isContentMatch = text === this.nextText;
     const isNaturalFlow = this.currentUtteranceFinished;
@@ -137,15 +145,19 @@ export class CapacitorTTSProvider implements ITTSProvider {
 
     // --- STANDARD FLUSH ---
     // If we are here, we are NOT handing off.
-    // Clean up any pending preload state because it's invalid now.
-    this.nextText = null;
-    this.nextUtterancePromise = null;
-
     try {
         await TextToSpeech.stop();
     } catch {
         // Ignore errors if nothing was playing
     }
+
+    // A stop, pause, dispose or newer play during the await owns the speaker now.
+    // Rejecting as an interruption also keeps the caller from queueing a preload.
+    if (this.activeUtteranceId !== myId) throw interrupted();
+
+    // The flush below drops everything queued natively, so no preload survives it.
+    this.nextText = null;
+    this.nextUtterancePromise = null;
 
     const { lang, voice: voiceIndex } = this.speechTarget(options.voiceId);
 
@@ -184,6 +196,8 @@ export class CapacitorTTSProvider implements ITTSProvider {
       // We use QueueStrategy 1 (Add) to append this to the native Android buffer
       // immediately after the current utterance. The `play` method will later
       // check if `nextText` matches and adopt the running promise instead of restarting.
+      // With playback halted the native queue is empty, so "add" would speak out loud.
+      if (this.disposed || this.halted) return;
 
       this.nextText = text;
 
@@ -210,6 +224,7 @@ export class CapacitorTTSProvider implements ITTSProvider {
   stop(): void {
     flightRecorder.record('CAP', 'stop');
     this.activeUtteranceId++;
+    this.halted = true;
     this.lastText = null;
 
     // Clear preload state
@@ -224,6 +239,7 @@ export class CapacitorTTSProvider implements ITTSProvider {
     flightRecorder.record('CAP', 'pause');
     // Native pause not reliable, so we stop.
     this.activeUtteranceId++;
+    this.halted = true;
 
     // Clear preload state
     this.nextText = null;

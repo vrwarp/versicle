@@ -419,4 +419,50 @@ describe('CapacitorTTSProvider', () => {
 
     expect(removeSpy).toHaveBeenCalled();
   });
+
+  describe('regression: nothing is spoken after a stop', () => {
+    const OPTIONS = { voiceId: '', speed: 1 };
+    let releaseNativeStop: () => void;
+
+    beforeEach(() => {
+      vi.mocked(TextToSpeech.speak).mockReset().mockReturnValue(new Promise(() => {}));
+      vi.mocked(TextToSpeech.stop).mockReset().mockResolvedValue(undefined);
+      vi.mocked(TextToSpeech.stop).mockImplementationOnce(
+        () => new Promise<void>(resolve => { releaseNativeStop = resolve; }));
+    });
+
+    it.each(['stop', 'pause', 'dispose'] as const)('%s() while play() waits for the native stop wins', async (halt) => {
+      const events = vi.fn();
+      provider.on(events);
+
+      const outcome = expect(provider.play('hello', OPTIONS)).rejects.toMatchObject({ name: 'AbortError' });
+      provider[halt]();
+      releaseNativeStop();
+      await outcome;
+
+      expect(TextToSpeech.speak).not.toHaveBeenCalled();
+      expect(events).not.toHaveBeenCalled();
+    });
+
+    it('a newer play() wins over one still waiting for the native stop', async () => {
+      const outcome = expect(provider.play('old', OPTIONS)).rejects.toMatchObject({ name: 'AbortError' });
+      await provider.play('new', OPTIONS);
+      releaseNativeStop();
+      await outcome;
+
+      expect(vi.mocked(TextToSpeech.speak).mock.calls.map(([o]) => o.text)).toEqual(['new']);
+    });
+
+    it.each(['stop', 'pause', 'dispose'] as const)('a preload arriving after %s() is not queued', async (halt) => {
+      const playing = provider.play('hello', OPTIONS);
+      releaseNativeStop();
+      await playing;
+      provider[halt]();
+      vi.mocked(TextToSpeech.speak).mockClear();
+
+      await provider.preload('next', OPTIONS);
+
+      expect(TextToSpeech.speak).not.toHaveBeenCalled();
+    });
+  });
 });
