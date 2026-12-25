@@ -99,6 +99,9 @@ function decodeFragment(target: string): string {
   }
 }
 
+/** epub.js reports a position's LEFT edge; the line it is on reaches about this far to the right. */
+const VERTICAL_LINE_PX = 32;
+
 interface WritingModeContents {
   window: Window;
   document: Document;
@@ -125,6 +128,37 @@ function installBodyWritingMode(proto: WritingModePrototype | undefined): void {
   };
   patched.readsBody = true;
   proto.writingMode = patched;
+}
+
+interface ScrollManagerPrototype {
+  moveTo: ((
+    this: {
+      isPaginated: boolean;
+      settings: { axis?: string; direction?: string };
+      scrollTo(x: number, y: number, silent: boolean): void;
+    },
+    offset: { left: number; top: number },
+    width: number,
+  ) => void) & { scrollsSideways?: true };
+}
+
+/**
+ * A scrolled chapter in vertical-rl writing runs sideways, but epub.js moves
+ * to a position by its height only and landed every jump on the chapter's
+ * END. Scroll offsets there count down from 0 at the right edge. Patched once.
+ */
+function installSidewaysMoveTo(manager: unknown): void {
+  const proto = manager ? (Object.getPrototypeOf(manager) as ScrollManagerPrototype | null) : null;
+  if (!proto || typeof proto.moveTo !== 'function' || proto.moveTo.scrollsSideways) return;
+  const original = proto.moveTo;
+  const patched: ScrollManagerPrototype['moveTo'] = function (offset, width) {
+    if (this.isPaginated || this.settings.axis !== 'horizontal' || this.settings.direction !== 'rtl') {
+      return original.call(this, offset, width);
+    }
+    this.scrollTo(Math.min(0, offset.left + VERTICAL_LINE_PX - width), 0, true);
+  };
+  patched.scrollsSideways = true;
+  proto.moveTo = patched;
 }
 
 /**
@@ -761,6 +795,8 @@ export class EpubJsEngine implements ReaderEngine {
     try {
       rendition.hooks?.content?.register?.((contents: Contents) => {
         if (!contents?.document) return;
+        // Runs before epub.js moves to the position it was asked to show.
+        installSidewaysMoveTo(internals(rendition).manager);
         try {
           const iframe = contents.window?.frameElement as HTMLIFrameElement | null;
           if (iframe && !iframe.getAttribute('title')) {

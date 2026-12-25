@@ -1628,3 +1628,40 @@ describe('regression: a vertical book that sets its writing mode on <body>', () 
     expect(pagedAs({ html: 'vertical-rl', body: 'horizontal-tb' }).mode).toBe('vertical-rl');
   });
 });
+
+describe('regression: a jump inside a scrolled chapter in vertical writing', () => {
+  class FakeManager {
+    isPaginated = false;
+    settings: { axis: string; direction: string };
+    container = null;
+    scrolledTo: number[] = [];
+    constructor(axis: string, direction: string) {
+      this.settings = { axis, direction };
+    }
+    getContents() {
+      return [];
+    }
+    scrollTo(x: number, y: number) {
+      this.scrolledTo = [x, y];
+    }
+    // epub.js 0.3: only the height is looked at when not paginated.
+    moveTo(offset: { left: number; top: number }, width: number) {
+      this.scrollTo(this.settings.direction === 'rtl' ? 600 - width : 0, offset.top);
+    }
+  }
+  const scrolledTo = (axis: string, direction: string) => {
+    const manager = new FakeManager(axis, direction);
+    const { rendition } = build({ rendition: { manager } });
+    rendition.contentHooks[0]({ document: document.implementation.createHTMLDocument('c') } as unknown as Contents);
+    manager.moveTo({ left: 1000, top: 40 }, 1800);
+    return manager.scrolledTo;
+  };
+
+  it('scrolls sideways to the position, not to the end of the chapter', () => {
+    expect(scrolledTo('horizontal', 'rtl')).toEqual([-768, 0]);
+  });
+
+  it('leaves chapters that scroll down to epub.js', () => {
+    expect(scrolledTo('vertical', 'ltr')).toEqual([0, 40]);
+  });
+});
