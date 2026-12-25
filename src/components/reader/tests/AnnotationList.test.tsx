@@ -2,6 +2,9 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AnnotationList } from '../AnnotationList';
 import { ConfirmHost } from '@components/ui/ConfirmDialog';
 import { useAnnotationStore } from '@store/useAnnotationStore';
+import { useBookStore } from '@store/useBookStore';
+import { usePreferencesStore } from '@store/usePreferencesStore';
+import type { UserInventoryItem } from '~types/user-data';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('lucide-react', () => ({
@@ -127,5 +130,21 @@ describe('AnnotationList', () => {
     });
     render(<AnnotationList onNavigate={vi.fn()} />);
     expect(screen.getByLabelText(`Navigate to annotation: ${'字'.repeat(49)}𠮷...`)).toBeInTheDocument();
+  });
+
+  it('regression: shows a Simplified highlight in Traditional when Traditional is forced', async () => {
+    useBookStore.setState({
+      books: { b1: { bookId: 'b1', title: '红楼梦', author: '曹雪芹', language: 'zh' } as UserInventoryItem },
+    });
+    useAnnotationStore.setState({
+      annotations: {
+        '1': { id: '1', bookId: 'b1', cfiRange: 'cfi1', text: '满纸荒唐言', type: 'highlight', color: 'yellow', created: 0 },
+      },
+    });
+    usePreferencesStore.setState({ forceTraditionalChinese: true });
+    render(<AnnotationList bookId="b1" onNavigate={vi.fn()} />);
+    expect(await screen.findByText('滿紙荒唐言')).toBeInTheDocument();
+    usePreferencesStore.setState({ forceTraditionalChinese: false });
+    useBookStore.setState({ books: {} });
   });
 });

@@ -5,6 +5,7 @@ import type { Annotation } from '~types/user-data';
 import { Button } from '../ui/Button';
 import { useConfirm } from '../ui/ConfirmDialog';
 import { formatDate } from '@kernel/locale/format';
+import { useTraditionalDisplay } from './useTraditionalDisplay';
 import { useBook } from '@store/libraryViewStore';
 
 interface Props {
@@ -36,6 +37,9 @@ export const AnnotationList: React.FC<Props> = ({ onNavigate, bookId }) => {
   const confirmDelete = useConfirm();
   // Content-language attribution for book excerpts (i18n ADR §3).
   const contentLang = useBook(bookId ?? null)?.language;
+  // A highlight keeps the script it was made in; show it in the page's.
+  const toDisplayScript = useTraditionalDisplay(contentLang);
+  const displayText = (text: string) => (toDisplayScript ? toDisplayScript(text) : text);
 
   const handleDelete = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
@@ -118,7 +122,7 @@ export const AnnotationList: React.FC<Props> = ({ onNavigate, bookId }) => {
                     onClick={() => onNavigate(annotation.cfiRange)}
                     role="button"
                     tabIndex={0}
-                    aria-label={`Navigate to annotation: ${excerpt(annotation.text)}`}
+                    aria-label={`Navigate to annotation: ${excerpt(displayText(annotation.text))}`}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         if (e.target !== e.currentTarget) return;
@@ -134,7 +138,7 @@ export const AnnotationList: React.FC<Props> = ({ onNavigate, bookId }) => {
                       </div>
                     )}
                     <p data-testid="annotation-text" lang={contentLang} className="text-sm text-foreground line-clamp-3 border-l-2 pl-2" style={{ borderColor: annotation.color }}>
-                      {annotation.text}
+                      {displayText(annotation.text)}
                     </p>
                     <p className="text-xs text-muted-foreground mt-1">
                       {formatDate(annotation.created)}

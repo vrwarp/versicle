@@ -16,6 +16,7 @@ import { useSectionDuration } from '@hooks/useSectionDuration';
 import { readerCommandsRegistry } from '@domains/reader/ui/ReaderCommands';
 import { PillShell } from '../../ui/PillShell';
 import { Button } from '../../ui/Button';
+import { useTraditionalDisplay } from '../useTraditionalDisplay';
 import { cn } from '@lib/utils';
 
 export interface AudioPillProps {
@@ -107,8 +108,12 @@ export const AudioPill: React.FC<AudioPillProps> = ({
 
   const currentItem = queue[currentIndex];
   // Title priority: Subtitle Prop (real-time toggle) -> Queue Item Title -> Reader Store Title -> "Section X"
-  const sectionTitle = subtitle || currentItem?.title || readerSectionTitle || `Section ${currentIndex + 1}`;
-  const displayTitle = title || book?.title || "Current Book";
+  const storedSectionTitle = subtitle || currentItem?.title || readerSectionTitle || `Section ${currentIndex + 1}`;
+  const storedTitle = title || book?.title || "Current Book";
+  // Same script as the page, the contents panel and the queue.
+  const toDisplayScript = useTraditionalDisplay(book?.language);
+  const sectionTitle = toDisplayScript ? toDisplayScript(storedSectionTitle) : storedSectionTitle;
+  const displayTitle = toDisplayScript ? toDisplayScript(storedTitle) : storedTitle;
 
   const handleRecenter = (e: React.MouseEvent) => {
     e.stopPropagation();
