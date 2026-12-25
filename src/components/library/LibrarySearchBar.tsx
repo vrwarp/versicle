@@ -1,4 +1,4 @@
-import { useState, useEffect, forwardRef, useImperativeHandle } from 'react';
+import { useState, useEffect, useRef, forwardRef, useImperativeHandle } from 'react';
 import { Search, X } from 'lucide-react';
 import { Input } from '../ui/Input';
 import { Button } from '../ui/Button';
@@ -12,7 +12,7 @@ interface LibrarySearchBarProps {
   /** Placeholder + accessible name. Defaults to the library wording. */
   placeholder?: string;
   label?: string;
-  /** Plural noun used in the screen-reader result count ("12 books found"). */
+  /** Regular ("-s") plural used in the screen-reader result count ("12 books found", "1 book found"). */
   itemNoun?: string;
   testId?: string;
 }
@@ -31,20 +31,27 @@ export const LibrarySearchBar = forwardRef<LibrarySearchBarRef, LibrarySearchBar
   testId = 'library-search-input'
 }, ref) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
   const debouncedSearchQuery = useDebounce(searchQuery, 300);
 
   useEffect(() => {
     onQueryChange(debouncedSearchQuery);
   }, [debouncedSearchQuery, onQueryChange]);
 
-  useImperativeHandle(ref, () => ({
-    clearSearch: () => setSearchQuery('')
-  }));
+  // Every control that clears the search unmounts once the query is empty, so
+  // hand focus to the field instead of dropping it on <body>.
+  const clearSearch = () => {
+    setSearchQuery('');
+    inputRef.current?.focus();
+  };
+
+  useImperativeHandle(ref, () => ({ clearSearch }));
 
   return (
     <div className="relative w-full">
       <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
       <Input
+        ref={inputRef}
         type="search"
         placeholder={placeholder}
         aria-label={label}
@@ -58,7 +65,7 @@ export const LibrarySearchBar = forwardRef<LibrarySearchBarRef, LibrarySearchBar
           variant="ghost"
           size="icon"
           className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 text-muted-foreground hover:text-foreground"
-          onClick={() => setSearchQuery('')}
+          onClick={clearSearch}
           aria-label="Clear search"
         >
           <X className="h-4 w-4" />
@@ -69,7 +76,7 @@ export const LibrarySearchBar = forwardRef<LibrarySearchBarRef, LibrarySearchBar
         {debouncedSearchQuery ? (
           isFilteredEmpty
             ? `No ${itemNoun} found`
-            : `${filteredCount} ${itemNoun} found`
+            : `${filteredCount} ${filteredCount === 1 ? itemNoun.replace(/s$/, '') : itemNoun} found`
         ) : ''}
       </div>
     </div>

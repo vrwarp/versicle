@@ -4,8 +4,10 @@
  *
  * The shelf mounts {@link LIBRARY_PAGE_SIZE} books at a time and pages the
  * rest in as its sentinel scrolls into range. Opening a book unmounts the
- * shelf; coming back must find it as deep as it was left, because the browser
- * restores the scroll position and the rows have to exist for it to land on.
+ * shelf; coming back must find it as deep as it was left, and at the same
+ * scroll offset — which needs the rows to exist to land on. The browser only
+ * restores the offset for a history step back; the reader's own back button
+ * pushes `/`, so the shelf keeps the offset itself.
  */
 
 /**
@@ -38,7 +40,19 @@ export function rememberLibraryPager(pager: LibraryPager): void {
   lastPager = pager;
 }
 
-/** Test seam: forget the remembered depth between cases. */
+let lastScroll: { key: string; top: number } | null = null;
+
+/** The scroll offset the shelf was left at, or 0 when `key` names another list. */
+export function recallLibraryScroll(key: string): number {
+  return lastScroll?.key === key ? lastScroll.top : 0;
+}
+
+export function rememberLibraryScroll(key: string, top: number): void {
+  lastScroll = { key, top };
+}
+
+/** Test seam: forget the remembered depth and offset between cases. */
 export function resetLibraryPagingForTests(): void {
   lastPager = null;
+  lastScroll = null;
 }

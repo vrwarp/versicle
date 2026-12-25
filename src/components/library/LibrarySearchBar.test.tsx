@@ -128,4 +128,43 @@ describe('LibrarySearchBar', () => {
         expect(screen.getByText('5 books found')).toBeInTheDocument();
         vi.useRealTimers();
     });
+
+    describe('regression: clearing the search drops keyboard focus on <body>', () => {
+        it('moves focus to the field, from the clear button and from the ref', () => {
+            const ref = React.createRef<LibrarySearchBarRef>();
+            render(<LibrarySearchBar ref={ref} onQueryChange={vi.fn()} filteredCount={0} isFilteredEmpty={false} />);
+            const input = screen.getByTestId('library-search-input');
+
+            fireEvent.change(input, { target: { value: 'test' } });
+            const clearButton = screen.getByRole('button', { name: 'Clear search' });
+            clearButton.focus();
+            fireEvent.click(clearButton);
+            expect(clearButton).not.toBeInTheDocument();
+            expect(input).toHaveFocus();
+
+            input.blur();
+            act(() => ref.current?.clearSearch());
+            expect(input).toHaveFocus();
+        });
+    });
+
+    describe('regression: the result count reads "1 books found"', () => {
+        it.each([
+            ['books', '1 book found'],
+            ['files', '1 file found'],
+        ])('uses the singular of %s for one result', (itemNoun, expected) => {
+            vi.useFakeTimers();
+            render(<LibrarySearchBar onQueryChange={vi.fn()} filteredCount={1} isFilteredEmpty={false} itemNoun={itemNoun} />);
+
+            act(() => {
+                fireEvent.change(screen.getByTestId('library-search-input'), { target: { value: 'test' } });
+            });
+            act(() => {
+                vi.advanceTimersByTime(350);
+            });
+
+            expect(screen.getByRole('status')).toHaveTextContent(expected);
+            vi.useRealTimers();
+        });
+    });
 });

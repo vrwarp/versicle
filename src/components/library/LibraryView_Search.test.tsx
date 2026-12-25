@@ -103,6 +103,36 @@ describe('LibraryView Search', () => {
         expect(screen.queryByTestId('book-card-3')).not.toBeInTheDocument();
     });
 
+    describe('regression: the search misses what the metadata spells differently', () => {
+        it.each([
+            ['an unaccented query', 'bronte', 'Jane Eyre', 'Charlotte Bront\u00eb'],
+            ['a composed accent against a decomposed one', 'caf\u00e9', 'Cafe\u0301 Stories', 'Anna Lee'],
+            ['a straight apostrophe against a typographic one', "ender's", 'Ender\u2019s Shadow', 'Orson Scott Card'],
+            ['a typographic apostrophe (iOS types it) against a straight one', 'ender\u2019s', "Ender's Shadow", 'Orson Scott Card'],
+            ['a hyphen against an en dash', '1914-1918', 'The War, 1914\u20131918', 'A. Historian'],
+        ])('%s', (_case, query, title, author) => {
+            useBookStore.setState({
+                books: {
+                    hit: { bookId: 'hit', title, author, addedAt: 1, lastInteraction: 1, tags: [], status: 'unread' as const },
+                    miss: { bookId: 'miss', title: 'Emma', author: 'Jane Austen', addedAt: 1, lastInteraction: 1, tags: [], status: 'unread' as const },
+                },
+            });
+            render(
+                <MemoryRouter>
+                    <LibraryView />
+                </MemoryRouter>
+            );
+
+            act(() => {
+                fireEvent.change(screen.getByTestId('library-search-input'), { target: { value: query } });
+                vi.advanceTimersByTime(300);
+            });
+
+            expect(screen.getByTestId('book-card-hit')).toBeInTheDocument();
+            expect(screen.queryByTestId('book-card-miss')).not.toBeInTheDocument();
+        });
+    });
+
     it('handles empty search results', () => {
         render(
             <MemoryRouter>
