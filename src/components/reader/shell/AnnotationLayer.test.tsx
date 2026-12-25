@@ -8,7 +8,9 @@ import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import type { HighlightLayerManager } from '@domains/reader/engine/HighlightLayerManager';
 import type { UserAnnotation } from '~types/user-data';
 
-vi.mock('@hooks/useCfiCoordinates', () => ({ useCfiCoordinates: () => [] }));
+/** Called once per AnnotationLayer render, so its call count is the render count. */
+const { measureMarkers } = vi.hoisted(() => ({ measureMarkers: vi.fn(() => []) }));
+vi.mock('@hooks/useCfiCoordinates', () => ({ useCfiCoordinates: measureMarkers }));
 vi.mock('../AnnotationMarkerOverlay', () => ({ AnnotationMarkerOverlay: () => null }));
 
 const CFI = 'epubcfi(/6/4!/4/2,/1:0,/1:5)';
@@ -99,6 +101,32 @@ describe('AnnotationLayer', () => {
           annotation: expect.objectContaining({ id: 'a1', note: 'one' }),
         }),
       );
+    });
+  });
+
+  describe('regression: a shell re-render with the same inputs skips the layer', () => {
+    it('renders again only when a measure trigger changes', () => {
+      const { manager } = fakeHighlights();
+      const engine = {} as ReaderEngine;
+      const viewerRef = createRef<HTMLDivElement>();
+      const shell = (fontSize: number) => (
+        <AnnotationLayer
+          bookId="b1"
+          engine={engine}
+          highlights={manager}
+          isReady
+          containerNode={null}
+          viewerRef={viewerRef}
+          measureDeps={[fontSize, 'paginated']}
+        />
+      );
+      const { rerender } = render(shell(100));
+      const afterMount = measureMarkers.mock.calls.length;
+      rerender(shell(100));
+      rerender(shell(100));
+      expect(measureMarkers).toHaveBeenCalledTimes(afterMount);
+      rerender(shell(120));
+      expect(measureMarkers.mock.calls.length).toBeGreaterThan(afterMount);
     });
   });
 

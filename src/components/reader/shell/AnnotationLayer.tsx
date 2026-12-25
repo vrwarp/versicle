@@ -8,7 +8,7 @@
  *  - renders the note-marker geometry overlay (useCfiCoordinates +
  *    AnnotationMarkerOverlay portal into the engine container).
  */
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { memo, useEffect, useMemo, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import type { HighlightLayerManager } from '@domains/reader/engine/HighlightLayerManager';
@@ -65,7 +65,25 @@ export interface AnnotationLayerProps {
   measureDeps: unknown[];
 }
 
-export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
+/** Prop equality with `measureDeps` compared by element: the shell builds that array per render. */
+function sameLayerProps(prev: AnnotationLayerProps, next: AnnotationLayerProps): boolean {
+  return (
+    prev.bookId === next.bookId &&
+    prev.engine === next.engine &&
+    prev.highlights === next.highlights &&
+    prev.isReady === next.isReady &&
+    prev.containerNode === next.containerNode &&
+    prev.viewerRef === next.viewerRef &&
+    prev.measureDeps.length === next.measureDeps.length &&
+    prev.measureDeps.every((dep, i) => Object.is(dep, next.measureDeps[i]))
+  );
+}
+
+/**
+ * Memoized: the shell re-renders on every page turn (book progress is part of
+ * the metadata it holds), and none of that reaches this layer.
+ */
+export const AnnotationLayer = memo<AnnotationLayerProps>(function AnnotationLayer({
   bookId,
   engine,
   highlights,
@@ -73,7 +91,7 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
   containerNode,
   viewerRef,
   measureDeps,
-}) => {
+}) {
   const loadAnnotations = useAnnotationStore(state => state.loadAnnotations);
   const dispatchCompass = useReaderUIStore(state => state.dispatchCompass);
 
@@ -258,4 +276,4 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
       containerNode={containerNode}
     />
   );
-};
+}, sameLayerProps);
