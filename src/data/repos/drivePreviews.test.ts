@@ -151,5 +151,19 @@ describe('drivePreviews repo', () => {
       expect(swept).toEqual({ deleted: 2, freedBytes: 2000 });
       expect((await drivePreviews.listFileIds()).sort()).toEqual(['added', 'f1', 'f2', 'f3']);
     });
+
+    it('answers stats and clear from known sizes', async () => {
+      const cover = new Blob([new Uint8Array(1000)], { type: 'image/png' });
+      await drivePreviews.put({ fileId: 's-ok', status: 'ok', cover });
+      await drivePreviews.put({ fileId: 's-bad', status: 'unextractable' });
+      expect(await drivePreviews.stats()).toEqual({ cached: 1, unextractable: 1, bytes: 1000 });
+
+      const reads = vi.spyOn(IDBObjectStore.prototype, 'get');
+      const valueCursors = vi.spyOn(IDBObjectStore.prototype, 'openCursor');
+      expect(await drivePreviews.stats()).toEqual({ cached: 1, unextractable: 1, bytes: 1000 });
+      expect(await drivePreviews.clear()).toEqual({ deleted: 2, freedBytes: 1000 });
+      expect(reads).not.toHaveBeenCalled();
+      expect(valueCursors).not.toHaveBeenCalled();
+    });
   });
 });

@@ -82,15 +82,23 @@ function toPreview(row: CacheDrivePreviewRow): DrivePreview {
   };
 }
 
+/** What the occupancy readout and the eviction sweep need to know of a row. */
+interface MeasuredRow {
+  fileId: string;
+  lastAccessedAt: number;
+  size: number;
+  unextractable: boolean;
+}
+
 class DrivePreviewsRepo {
   /**
-   * Row sizes learned by the last eviction sweep, valid while the row still
+   * Row sizes learned by the last {@link measureRows}, valid while the row still
    * carries the `lastAccessedAt` it was measured at. Measuring a row reads its
    * cover (IndexedDB cannot project fields), and the trickle crawler sweeps
    * after every batch, so only rows this map does not cover are read again.
-   * Replaced by every sweep: at most one entry per stored row.
+   * Replaced by every measurement: at most one entry per stored row.
    */
-  private measured = new Map<string, { lastAccessedAt: number; size: number }>();
+  private measured = new Map<string, Omit<MeasuredRow, 'fileId'>>();
 
   /**
    * The cached preview for a Drive file, or undefined when never fetched.
@@ -184,25 +192,16 @@ class DrivePreviewsRepo {
 
   /**
    * Row counts + stored cover bytes, for the settings occupancy readout.
-   * Streams a readonly cursor rather than `getAll` — the latter would
-   * materialize every cover buffer just to measure it.
+   * Goes through {@link measureRows}, so covers measured before are not read
+   * again just to add up their sizes.
    */
   async stats(): Promise<DrivePreviewStats> {
     try {
       const db = await getConnection();
-      const tx = db.transaction('cache_drive_previews', 'readonly');
-      let cached = 0;
-      let unextractable = 0;
-      let bytes = 0;
-      let cursor = await tx.store.openCursor();
-      while (cursor) {
-        const row = cursor.value;
-        if (row.status === 'unextractable') unextractable += 1;
-        else cached += 1;
-        bytes += rowByteSize(row);
-        cursor = await cursor.continue();
-      }
-      await tx.done;
+      const rows = await this.measureRows(db);
+      const unextractable = rows.filter((row) => row.unextractable).length;
+      const cached = rows.length - unextractable;
+      const bytes = rows.reduce((sum, row) => sum + row.size, 0);
       return { cached, unextractable, bytes };
     } catch (error) {
       handleDbError(error);
@@ -241,20 +240,21 @@ class DrivePreviewsRepo {
   }
 
   /**
-   * Every row's `{fileId, lastAccessedAt, size}`, reading the covers of only
+   * Every row as a {@link MeasuredRow}, reading the covers of only
    * the rows {@link measured} does not cover. `by_lastAccessed` index keys
    * carry the stamp that validates the memo; a row without a stamp is absent
    * from that index, so a count mismatch falls back to the full cursor.
    */
   private async measureRows(
     db: Awaited<ReturnType<typeof getConnection>>,
-  ): Promise<{ fileId: string; lastAccessedAt: number; size: number }[]> {
-    const entries: { fileId: string; lastAccessedAt: number; size: number }[] = [];
+  ): Promise<MeasuredRow[]> {
+    const entries: MeasuredRow[] = [];
     const measure = (row: CacheDrivePreviewRow) =>
       entries.push({
         fileId: row.fileId,
         lastAccessedAt: row.lastAccessedAt ?? 0,
         size: rowByteSize(row),
+        unextractable: row.status === 'unextractable',
       });
 
     const tx = db.transaction('cache_drive_previews', 'readonly');
@@ -281,9 +281,7 @@ class DrivePreviewsRepo {
     }
     await tx.done;
 
-    this.measured = new Map(
-      entries.map(({ fileId, lastAccessedAt, size }) => [fileId, { lastAccessedAt, size }]),
-    );
+    this.measured = new Map(entries.map(({ fileId, ...known }) => [fileId, known]));
     return entries;
   }
 
