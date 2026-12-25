@@ -153,3 +153,13 @@ describe('regression: Chinese chapter and verse are not read as a clock time', (
         expect(await speakChinese('他3:16到家')).toBe('他3:16到家');
     });
 });
+
+describe('regression: Latin verse and chapter marks in a Chinese book', () => {
+    it.each([
+        ['参v.5', '参第5節'],
+        ['见 vv 12', '见 第12節'],
+        ['(ch. 3)', '(第3章)'],
+    ])('%s', async (text, expected) => {
+        expect(await speakChinese(text)).toBe(expected);
+    });
+});

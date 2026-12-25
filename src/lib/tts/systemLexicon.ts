@@ -55,7 +55,12 @@ function zhBookPattern(alternatives: string): string {
 }
 
 function refineChineseRule(rule: RawRule): RawRule {
-    const alternatives = rule.language === 'zh' ? ZH_BOOK_RULE.exec(rule.original)?.[1] : undefined;
+    if (rule.language !== 'zh') return rule;
+    // `v.5`, `ch 3`: a Chinese unit follows its number (第5節), so the match takes the number in.
+    if (/^[節章]$/.test(rule.replacement)) {
+        return { ...rule, original: rule.original.replace(/\(\?=(.*)\\d\+\)$/, '$1(\\d+)'), replacement: `第$2${rule.replacement}` };
+    }
+    const alternatives = ZH_BOOK_RULE.exec(rule.original)?.[1];
     return alternatives ? { ...rule, original: zhBookPattern(alternatives) } : rule;
 }
 
