@@ -232,3 +232,72 @@ describe('regression: cached alignment survives the cache-read path', () => {
     expect(provider.fetchAudioDataMock).not.toHaveBeenCalled();
   });
 });
+
+describe('regression: a superseded play never reaches the shared sink', () => {
+  let sink: FakeAudioSink;
+  let provider: TestProvider;
+  const options: TTSOptions = { voiceId: 'v1', speed: 1 };
+  const segment = (text = 'audio'): SpeechSegment => ({ audio: new Blob([text], { type: 'audio/mp3' }) });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mockGenerateKey.mockImplementation((text) => Promise.resolve(`key-${text}`));
+    mockGet.mockResolvedValue(undefined);
+    sink = new FakeAudioSink();
+    provider = new TestProvider(sink, spyCache);
+  });
+
+  it.each(['stop', 'pause', 'dispose'] as const)('rejects as an interruption when %s() lands during the cache read', async (command) => {
+    let finishRead!: (row: { audio: ArrayBuffer }) => void;
+    mockGet.mockReturnValue(new Promise((resolve) => { finishRead = resolve; }));
+    const outcome = provider.play('old', options).then(() => 'started', (e) => e);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    provider[command]();
+    finishRead({ audio: new ArrayBuffer(4) });
+
+    expect(await outcome).toMatchObject({ name: 'AbortError' });
+    expect(sink.playedBlobs).toHaveLength(0);
+  });
+
+  it('starts no paid synthesis for a request stopped during its cache read', async () => {
+    let finishRead!: () => void;
+    mockGet.mockReturnValue(new Promise<void>((resolve) => { finishRead = resolve; }));
+    provider.fetchAudioDataMock.mockResolvedValue(segment());
+    const outcome = provider.play('old', options).then(() => 'started', (e) => e);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    provider.stop();
+    finishRead();
+
+    expect(await outcome).toMatchObject({ name: 'AbortError' });
+    expect(provider.fetchAudioDataMock).not.toHaveBeenCalled();
+  });
+
+  it('plays only the newest of two overlapping plays, whichever loads last', async () => {
+    let finishOld!: (value: SpeechSegment) => void;
+    const newest = segment('new');
+    provider.fetchAudioDataMock.mockImplementation((text: string) =>
+      text === 'old' ? new Promise((resolve) => { finishOld = resolve; }) : Promise.resolve(newest));
+    const old = provider.play('old', options).then(() => 'started', (e) => e);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await provider.play('new', options);
+    finishOld(segment('old'));
+
+    expect(await old).toMatchObject({ name: 'AbortError' });
+    expect(sink.playedBlobs).toEqual([newest.audio]);
+  });
+
+  it('emits no start when stopped while the sink is still starting', async () => {
+    provider.fetchAudioDataMock.mockResolvedValue(segment());
+    let sinkStarted!: () => void;
+    sink.playBlob = () => new Promise<void>((resolve) => { sinkStarted = resolve; });
+    const events: string[] = [];
+    provider.on((event) => events.push(event.type));
+    const outcome = provider.play('old', options).then(() => 'started', (e) => e);
+    await vi.waitFor(() => expect(sinkStarted).toBeDefined());
+    provider.stop();
+    sinkStarted();
+
+    expect(await outcome).toMatchObject({ name: 'AbortError' });
+    expect(events).toEqual([]);
+  });
+});

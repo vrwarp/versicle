@@ -53,6 +53,11 @@ export abstract class BaseCloudProvider implements ITTSProvider {
   private disposed = false;
   /** Aborts in-flight synthesis fetches on stop()/dispose(). */
   private abortController: AbortController | null = null;
+  /**
+   * Bumped by every play()/pause()/stop()/dispose(). A play whose number is no
+   * longer current was superseded and must not touch the shared sink.
+   */
+  private playGeneration = 0;
 
   /**
    * @param audioSink The audio-output device. The manager injects ONE shared
@@ -96,21 +101,40 @@ export abstract class BaseCloudProvider implements ITTSProvider {
    * playback has started; REJECTS exactly once on failure — it never also emits an
    * `error` event for the same failure (a double signal would double-fire the
    * fallback). The engine owns recovery, keyed on the rejection the manager
-   * rethrows as `ProviderPlaybackError`.
+   * rethrows as `ProviderPlaybackError`. A play superseded before it became
+   * audible rejects as an interruption (AbortError), whatever its request did.
    */
   async play(text: string, options: TTSOptions): Promise<void> {
+    const generation = ++this.playGeneration;
+    try {
+      await this.startPlayback(text, options, generation);
+    } catch (e) {
+      this.assertCurrentPlay(generation);
+      throw e;
+    }
+    this.emit({ type: 'start' });
+  }
+
+  private assertCurrentPlay(generation: number): void {
+    if (generation !== this.playGeneration) {
+      throw new DOMException('TTS playback superseded', 'AbortError');
+    }
+  }
+
+  private async startPlayback(text: string, options: TTSOptions, generation: number): Promise<void> {
     const { audio } = await this.getOrFetch(text, options);
+    this.assertCurrentPlay(generation);
 
     // We need to wait for playback to START. playBlob resolves when it starts.
     if (audio) {
       await this.audioPlayer.playBlob(audio);
+      this.assertCurrentPlay(generation);
     }
     // Speed policy: audio is always synthesized at 1.0; `options.speed` is a
     // playback-time rate applied at the sink AFTER the source is loaded, because the
     // media load algorithm resets `playbackRate` whenever a new src is assigned
     // (the sink also pins `defaultPlaybackRate` so later loads inherit the rate).
     this.audioPlayer.setRate(options.speed);
-    this.emit({ type: 'start' });
   }
 
   async preload(text: string, options: TTSOptions): Promise<void> {
@@ -122,6 +146,9 @@ export abstract class BaseCloudProvider implements ITTSProvider {
   }
 
   protected async getOrFetch(text: string, options: TTSOptions): Promise<SpeechSegment> {
+    // Taken before the first await, so a stop() during the cache read cancels
+    // this request instead of letting it start a synthesis nobody will hear.
+    const upstream = this.currentAbortSignal();
     // The cache key is speed-independent: synthesis always happens at 1.0 and the
     // playback rate is applied at the sink, so one cached blob serves every speed.
     const cacheKey = await this.cache.generateKey(text, options.voiceId);
@@ -135,6 +162,8 @@ export abstract class BaseCloudProvider implements ITTSProvider {
       };
     }
 
+    if (upstream.aborted) throw upstream.reason;
+
     // 2. Active Registry Check
     const existingPromise = this.requestRegistry.get(cacheKey);
     if (existingPromise) {
@@ -143,7 +172,7 @@ export abstract class BaseCloudProvider implements ITTSProvider {
 
     // 3. Initiate Fetch (Owner)
     const fetchPromise = (async () => {
-      const lease = this.synthesisLease();
+      const lease = this.synthesisLease(upstream);
       try {
         const result = await this.fetchAudioData(text, options, lease.signal);
         if (!result.audio) {
@@ -179,11 +208,7 @@ export abstract class BaseCloudProvider implements ITTSProvider {
    * recover from). Composed manually: `AbortSignal.any` is too new for the older
    * WebKit versions this app still targets.
    */
-  private synthesisLease(): { signal: AbortSignal; release(): void } {
-    if (!this.abortController) {
-      this.abortController = new AbortController();
-    }
-    const upstream = this.abortController.signal;
+  private synthesisLease(upstream: AbortSignal): { signal: AbortSignal; release(): void } {
     const local = new AbortController();
     const onUpstreamAbort = () => local.abort(upstream.reason);
     if (upstream.aborted) {
@@ -204,6 +229,13 @@ export abstract class BaseCloudProvider implements ITTSProvider {
     };
   }
 
+  private currentAbortSignal(): AbortSignal {
+    if (!this.abortController) {
+      this.abortController = new AbortController();
+    }
+    return this.abortController.signal;
+  }
+
   /** Abort every in-flight synthesis fetch (they reject as AbortError). */
   private abortInFlight(): void {
     if (this.abortController) {
@@ -213,10 +245,12 @@ export abstract class BaseCloudProvider implements ITTSProvider {
   }
 
   pause(): void {
+      this.playGeneration++;
       this.audioPlayer.pause();
   }
 
   stop(): void {
+      this.playGeneration++;
       this.audioPlayer.stop();
       this.abortInFlight();
   }
@@ -237,6 +271,7 @@ export abstract class BaseCloudProvider implements ITTSProvider {
   dispose(): void {
       if (this.disposed) return;
       this.disposed = true;
+      this.playGeneration++;
       this.audioPlayer.stop();
       this.abortInFlight();
       this.eventListeners = [];
