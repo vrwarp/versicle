@@ -35,7 +35,7 @@ export function formatPinyin(numbered: string): string {
 }
 
 /** `裡|里[li3]`, `家[jia1]`: optional Traditional|Simplified pair + pinyin. */
-const CROSS_REFERENCE = /(?:([\p{Script=Han}A-Za-z0-9·]+)\|)?([\p{Script=Han}A-Za-z0-9·]*\p{Script=Han}[\p{Script=Han}A-Za-z0-9·]*)?\[([^\]]*\d[^\]]*)\]/gu;
+const CROSS_REFERENCE = /(?:([\p{Script=Han}A-Za-z0-9·，]+)\|)?([\p{Script=Han}A-Za-z0-9·，]*\p{Script=Han}[\p{Script=Han}A-Za-z0-9·，]*)?\[([^\]]*\d[^\]]*)\]/gu;
 
 /** Cross-references keep one form (the script of `word`) and marked pinyin. */
 function formatReferences(definitions: string, word: string): string {

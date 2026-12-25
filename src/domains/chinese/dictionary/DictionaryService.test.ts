@@ -520,12 +520,13 @@ describe('regression: Traditional variant forms CC-CEDICT does not key', () => {
     await deleteDb();
   });
 
-  it('resolves 説話 via 说话 under the written form, exact keys first', async () => {
+  it('resolves 説話 via 說話 under the written form, exact keys first', async () => {
     const service = new DictionaryService({
       runImport: createInProcessDictionaryImport(async (url: string) =>
         url === '/dict/cedict.json'
           ? jsonResponse({
-              说话: ['shuo1 hua4', 'to speak'],
+              說話: ['shuo1 hua4', 'to speak'],
+              发现: ['fa1 xian4', 'to discover'],
               裡: ['li3', 'inside'],
               里: ['li3', 'unit of length'],
             })
@@ -537,6 +538,8 @@ describe('regression: Traditional variant forms CC-CEDICT does not key', () => {
     expect(await service.getEntry('説話')).toEqual(['shuō huà', 'to speak']);
     expect((await service.getEntry('裡'))?.[1]).toBe('inside');
     expect(await service.getCompound('他在説話', 2)).toMatchObject({ word: '説話' });
+    // 髮 (hair) and 發 share a Simplified form but are not variants.
+    expect(await service.getCompound('頭髮現在', 2)).toBeNull();
   });
 });
 

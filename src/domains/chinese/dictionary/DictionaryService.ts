@@ -37,7 +37,7 @@ import { dictionary, type DictEntryTuple } from '@data/repos/dictionary';
 import { createLogger } from '@lib/logger';
 import { findCompoundWord, findCompoundWords, type CompoundHit } from './compoundLookup';
 import { formatEntry } from './formatEntry';
-import { canonicalizeChar } from '../vocabulary/canonicalize';
+import { toStandardGlyphs } from './variantGlyphs';
 import {
   META_ENTRY_COUNT,
   META_IMPORTED_AT,
@@ -132,18 +132,19 @@ export class DictionaryService {
   /** Batched lookup (one transaction). */
   async getEntries(words: readonly string[]): Promise<Map<string, DictEntryTuple>> {
     const raw = await dictionary.getEntries(words);
-    // Variant forms CC-CEDICT does not key (説話) resolve through their
-    // Simplified form, still reported under the word as written.
+    // Variant glyphs CC-CEDICT keys only in compounds' standard form (説話 →
+    // 說話), still reported under the word as written. Not a Simplified fold:
+    // that merges distinct characters and would read 頭髮現 as holding 发现.
     const fallbacks = new Map<string, string>();
     for (const word of words) {
       if (raw.has(word)) continue;
-      const canonical = Array.from(word, canonicalizeChar).join('');
-      if (canonical !== word) fallbacks.set(word, canonical);
+      const standard = toStandardGlyphs(word);
+      if (standard !== word) fallbacks.set(word, standard);
     }
     if (fallbacks.size > 0) {
-      const canonical = await dictionary.getEntries([...new Set(fallbacks.values())]);
+      const standard = await dictionary.getEntries([...new Set(fallbacks.values())]);
       for (const [word, key] of fallbacks) {
-        const entry = canonical.get(key);
+        const entry = standard.get(key);
         if (entry) raw.set(word, entry);
       }
     }
