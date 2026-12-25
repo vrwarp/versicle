@@ -21,6 +21,29 @@ interface ExportOptions {
  */
 export const NATIVE_WRITE_CHUNK_BYTES = 3 * 512 * 1024;
 
+/** The longest file name Android's filesystem accepts, in UTF-8 bytes. */
+const MAX_NAME_BYTES = 255;
+
+/**
+ * Shortens a file name that is too long to create, keeping its extension. The
+ * limit counts bytes and a Han character takes three, so an 85-character
+ * Chinese book title is already over it. Cuts between code points.
+ */
+function fitFileName(name: string): string {
+  const encoder = new TextEncoder();
+  const bytes = (s: string) => encoder.encode(s).length;
+  if (bytes(name) <= MAX_NAME_BYTES) return name;
+  const extension = /\.[a-z0-9]{1,10}$/i.exec(name)?.[0] ?? '';
+  let room = MAX_NAME_BYTES - bytes(extension);
+  let stem = '';
+  for (const char of name.slice(0, name.length - extension.length)) {
+    room -= bytes(char);
+    if (room < 0) break;
+    stem += char;
+  }
+  return stem + extension;
+}
+
 /**
  * Unified export function that handles both Web (download) and Native (share) workflows.
  */
@@ -33,7 +56,7 @@ export async function exportFile({ filename, data, mimeType = 'text/plain' }: Ex
       //    NATIVE_WRITE_CHUNK_BYTES. Everything goes over as base64 binary
       //    (no `encoding`), so text is written as its UTF-8 bytes and a chunk
       //    boundary can never split a character.
-      const path = filename;
+      const path = fitFileName(filename);
       let offset = 0;
       do {
         const chunk = await blobToBase64(blob.slice(offset, offset + NATIVE_WRITE_CHUNK_BYTES));
