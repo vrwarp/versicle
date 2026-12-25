@@ -71,6 +71,9 @@ const TOP_K = 100;
 /** Books whose rows are read+ranked at once (bounds resident corpora/vectors). */
 const BOOK_CONCURRENCY = 4;
 
+/** Resume-journal rows read at once for the indexing badges (a few hundred bytes each). */
+const JOB_CONCURRENCY = 16;
+
 /** The slice of the embedding client the whole-library query consumes. */
 interface QueryEmbeddingClientPort {
   embed(
@@ -231,52 +234,59 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
     let active = true;
     async function loadStatuses() {
       const { embeddingsRepo: embeddings, searchTextRepo: searchText } = depsRef.current;
-      const list: BookIndexingStatus[] = [];
       const sortedBooks = [...books].sort((a, b) => (b.lastRead || 0) - (a.lastRead || 0));
-      for (const book of sortedBooks) {
-        if (!active) return;
+      const list: BookIndexingStatus[] = new Array(sortedBooks.length);
 
-        const itemBase = {
+      const setBadge = (index: number, badge: ReturnType<typeof badgeFor>) => {
+        const book = sortedBooks[index];
+        list[index] = {
           bookId: book.id,
           title: book.title,
           author: book.author || '',
           coverPalette: book.coverPalette,
           coverUrl: book.coverUrl,
           coverBlob: book.coverBlob,
+          ...badge,
         };
+      };
 
-        // The resume journal alone answers the badge: it lists the embedded
-        // sections and (since the indexer stamps it) how many sections CAN be
-        // embedded. Reading the whole search text AND the whole packed vector
-        // row of every book in the library just to render a badge is what this
-        // avoids.
+      // The resume journal alone answers the badge: it lists the embedded
+      // sections and (since the indexer stamps it) how many sections CAN be
+      // embedded. Reading the whole search text AND the whole packed vector
+      // row of every book in the library just to render a badge is what this
+      // avoids.
+      const unstamped: number[] = [];
+      await forEachWithConcurrency(sortedBooks, JOB_CONCURRENCY, async (book, index) => {
+        if (!active) return;
         const job = await embeddings.getJob(book.id);
-        if (!active) return;
         if (job && typeof job.embeddableSections === 'number') {
-          list.push({ ...itemBase, ...badgeFor(job.sections.length, job.embeddableSections) });
-          continue;
-        }
-
-        // Fallback for books whose journal lacks the stamp (or is absent):
-        // read the full search-text and embeddings rows.
-        const text = await searchText.get(book.id);
-        if (!active) return;
-        const embed = await embeddings.get(book.id);
-        if (!active) return;
-
-        if (!text) {
-          list.push({ ...itemBase, status: 'unindexed' });
-        } else if (!embed || embed.sections.length === 0) {
-          list.push({ ...itemBase, status: 'unindexed' });
+          setBadge(index, badgeFor(job.sections.length, job.embeddableSections));
         } else {
-          // Only text-bearing sections can be embedded: a text-less spine item
-          // (image-only cover page, blank section-break page) yields zero
-          // chunks and never lands in the embeddings row, so counting it in the
-          // total would strand the book at N-1/N — perpetually one section shy.
-          const total = text.sections.filter((s) => sectionHasEmbeddableText(s.text)).length;
-          list.push({ ...itemBase, ...badgeFor(embed.sections.length, total) });
+          unstamped.push(index);
         }
-      }
+      });
+
+      // Fallback for books whose journal lacks the stamp (or is absent): read
+      // the embeddings row, then the search text. These rows are megabytes, so
+      // fewer are resident at once, and a never-embedded book is unindexed
+      // whatever its text says, so its text is not loaded.
+      await forEachWithConcurrency(unstamped, BOOK_CONCURRENCY, async (index) => {
+        if (!active) return;
+        const bookId = sortedBooks[index].id;
+        const embed = await embeddings.get(bookId);
+        if (!active) return;
+        const text = embed && embed.sections.length > 0 ? await searchText.get(bookId) : undefined;
+        if (!embed || !text) {
+          setBadge(index, { status: 'unindexed' });
+          return;
+        }
+        // Only text-bearing sections can be embedded: a text-less spine item
+        // (image-only cover page, blank section-break page) yields zero
+        // chunks and never lands in the embeddings row, so counting it in the
+        // total would strand the book at N-1/N — perpetually one section shy.
+        const total = text.sections.filter((s) => sectionHasEmbeddableText(s.text)).length;
+        setBadge(index, badgeFor(embed.sections.length, total));
+      });
       if (active) {
         setIndexingStatuses(list);
       }

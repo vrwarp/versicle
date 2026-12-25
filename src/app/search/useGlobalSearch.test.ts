@@ -532,6 +532,34 @@ describe('useGlobalSearch', () => {
       expect(spies.embeddingsGet).toHaveBeenCalledWith('bk-legacy');
     });
 
+    it('never loads the text of a book that has no vectors', async () => {
+      seedBooks('bk-1', 'bk-2');
+      const { deps, spies } = makeDeps({
+        corpora: new Map([['bk-1', corpusRow('bk-1', 3)], ['bk-2', corpusRow('bk-2', 3)]]),
+      });
+      const { result } = renderHook(() => useGlobalSearch(deps));
+      await waitFor(() => expect(result.current.indexingStatuses).toHaveLength(2));
+      expect(result.current.indexingStatuses.map((s) => s.status)).toEqual(['unindexed', 'unindexed']);
+      expect(spies.searchTextGet).not.toHaveBeenCalled();
+    });
+
+    it('reads the job rows of several books at once', async () => {
+      seedBooks('bk-1', 'bk-2', 'bk-3');
+      const { deps, spies } = makeDeps();
+      let inFlight = 0;
+      let peak = 0;
+      spies.embeddingsGetJob.mockImplementation(async (bookId: string) => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await Promise.resolve();
+        inFlight -= 1;
+        return jobRow(bookId, 1, 1);
+      });
+      const { result } = renderHook(() => useGlobalSearch(deps));
+      await waitFor(() => expect(result.current.indexingStatuses).toHaveLength(3));
+      expect(peak).toBe(3);
+    });
+
     it('reports an unindexed book with no rows at all', async () => {
       seedBooks('bk-empty');
       const { deps } = makeDeps();
