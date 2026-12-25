@@ -1816,6 +1816,22 @@ const MEASURE_LEFT = /[\p{N}一二两三四五六七八九十百千万亿几这�
 /** 只身, 只言片语, 只字不提: zhī without a numeral. */
 const SINGLE_TAILS = charSet('身言字只');
 
+/** What follows 还给 when 给 is "to" somebody: 把书还给我, not the filler of 还给忘了. */
+const RECIPIENTS = charSet('我你您他她它人原图圖');
+/** What somebody is taken for after 把…当. */
+const ROLES = wordSet(
+  '朋友 亲人 親人 孩子 傻子 外人 儿子 兒子 女儿 女兒 敌人 敵人 宝贝 寶貝 笑话 笑話 回事 一回 一个 一個',
+);
+const ADDRESSEES = charSet('我你您他她');
+
+/** Whether the clause leading up to `i` disposes of an object with 把 or 将. */
+function hasDisposal(cps: string[], i: number): boolean {
+  for (let at = i - 1; at >= 0 && at >= i - 12 && /\p{Script=Han}/u.test(cps[at]); at--) {
+    if (cps[at] === '把' || cps[at] === '将' || cps[at] === '將') return true;
+  }
+  return false;
+}
+
 /**
  * The reading the neighbouring characters give a structural particle, or null
  * when they do not settle it. pinyin-pro only knows 地/得/著 and the adverb 只
@@ -1841,6 +1857,28 @@ function particleReading(cps: string[], i: number): string | null {
       return null;
     case '只':
       return MEASURE_LEFT.test(prev) || SINGLE_TAILS.has(next) ? null : 'zhǐ';
+    case '还':
+    case '還': {
+      if (next !== '给' && next !== '給') return null;
+      const after = cps[i + 2] ?? '';
+      const to = after === '了' ? (cps[i + 3] ?? '') : after;
+      return RECIPIENTS.has(to) && hasDisposal(cps, i) ? 'huán' : null;
+    }
+    case '当':
+    case '當':
+      return ROLES.has(next + (cps[i + 2] ?? '')) && hasDisposal(cps, i) ? 'dàng' : null;
+    case '单':
+    case '單': {
+      // The surname opens its clause; 订单先生效 does not.
+      if (/\p{Script=Han}/u.test(prev)) return null;
+      const title = next + (cps[i + 2] ?? '');
+      return (title === '先生' || title === '女士') && !/[成效产產]/u.test(cps[i + 3] ?? '') ? 'shàn' : null;
+    }
+    case '冲':
+    case '衝':
+      return (next === '着' || next === '著') && ADDRESSEES.has(cps[i + 2] ?? '') && !/[水浪雨流]/u.test(prev)
+        ? 'chòng'
+        : null;
     case '著':
       return DURATIVE_VERBS.has(prev) &&
         (!DURATIVE_BLOCKERS.has(next) || DURATIVE_OBJECT_TAILS.has(next + (cps[i + 2] ?? ''))) &&
@@ -1853,7 +1891,9 @@ function particleReading(cps: string[], i: number): string | null {
 }
 
 /** The dictionary readings {@link particleReading} may replace. */
-const PARTICLE_FALLBACKS: ReadonlySet<string> = new Set(['dì', 'dé', 'zhù', 'zhī']);
+const PARTICLE_FALLBACKS: ReadonlySet<string> = new Set([
+  'dì', 'dé', 'zhù', 'zhī', 'hái', 'dāng', 'chōng', 'dān',
+]);
 
 /**
  * Apply the curated polyphonic overrides to a per-code-point `pinyinArray`

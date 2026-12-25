@@ -358,3 +358,20 @@ describe('regression: particle rules firing on a neighbouring noun', () => {
     expect(reading(text, char)).toBe(expected);
   });
 });
+
+describe('regression: readings only the surrounding clause settles', () => {
+  it.each([
+    ['把书还给我', '还', 'huán'],
+    ['請將錢還給他', '還', 'huán'],
+    ['把这事还给忘了', '还', 'hái'],
+    ['他还给我写信', '还', 'hái'],
+    ['把他当朋友', '当', 'dàng'],
+    ['把他送到当地', '当', 'dāng'],
+    ['单先生来了', '单', 'shàn'],
+    ['订单先生效', '单', 'dān'],
+    ['他冲着我笑', '冲', 'chòng'],
+    ['河水冲着他的脚', '冲', 'chōng'],
+  ])('%s reads %s as %s', (text, char, expected) => {
+    expect(reading(text, char)).toBe(expected);
+  });
+});
