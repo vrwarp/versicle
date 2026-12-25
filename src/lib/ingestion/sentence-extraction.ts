@@ -522,15 +522,14 @@ const IGNORED_TAGS = new Set([
  */
 const TYPESETTING_CHARS_RE = /[\u00ad\u200b\u2060\ufeff]/g;
 
-/** True for an element the `hidden` attribute hides, unless a stylesheet shows it anyway. */
-function isHiddenByAttribute(el: Element): boolean {
-    if (!el.hasAttribute('hidden')) return false;
+/** True for an element the `hidden` attribute or a stylesheet hides. */
+function isHidden(el: Element): boolean {
     try {
         // No display is known without a window or outside the document: trust the attribute.
         const display = el.ownerDocument.defaultView?.getComputedStyle(el).display;
-        return !display || display === 'none';
+        return display ? display === 'none' : el.hasAttribute('hidden');
     } catch {
-        return true;
+        return el.hasAttribute('hidden');
     }
 }
 
@@ -719,7 +718,7 @@ function createExtractionRun(
             const tagName = el.tagName.toUpperCase();
 
             // Skip ignored tags, hidden elements and printed page numbers
-            if (IGNORED_TAGS.has(tagName) || isHiddenByAttribute(el) || isPrintedPageNumber(el)) {
+            if (IGNORED_TAGS.has(tagName) || (el !== rootNode && isHidden(el)) || isPrintedPageNumber(el)) {
                 return;
             }
 

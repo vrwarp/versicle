@@ -545,7 +545,7 @@ describe('extraction v3 — raw at rest (5c-PR4; phase5-tts-strangler.md §5c.1)
 
   it('pins the version constant (rows written from here on are unrefined)', () => {
     // v4: exponents/subscripts spoken, ruby annotations skipped. v5: powers worded.
-    expect(TTS_EXTRACTION_VERSION).toBe(5);
+    expect(TTS_EXTRACTION_VERSION).toBe(6);
   });
 
   it.each([
@@ -743,6 +743,17 @@ describe('regression: text the page hides was read aloud', () => {
 
   it('reads an element that the book shows in spite of the attribute', () => {
     expect(extract('<p hidden="" style="display: block">Shown after all.</p>')).toEqual(['Shown after all.']);
+  });
+
+  it('skips an element that a stylesheet hides', () => {
+    expect(extract('<p>Yes<span style="display: none">secret</span> no.</p>')).toEqual(['Yes no.']);
+  });
+
+  it('reads a chapter whose own root is hidden while it is prepared', () => {
+    const div = document.createElement('div');
+    div.style.display = 'none';
+    div.innerHTML = '<p>Still a chapter.</p>';
+    expect(extractSentencesFromNode(div, () => 'cfi').sentences.map(x => x.text)).toEqual(['Still a chapter.']);
   });
 });
 
