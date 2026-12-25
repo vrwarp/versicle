@@ -9,6 +9,7 @@ import type { TTSCache } from '../TTSCache';
  */
 export class OpenAIProvider extends BaseCloudProvider {
   id = 'openai';
+  protected override readonly defaultVoiceId = 'alloy';
   private apiKey: string | null = null;
 
   constructor(apiKey?: string, audioSink?: AudioSink, cache?: TTSCache) {

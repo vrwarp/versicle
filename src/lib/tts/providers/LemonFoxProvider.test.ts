@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { LemonFoxProvider } from './LemonFoxProvider';
+import { OpenAIProvider } from './OpenAIProvider';
+import { FakeAudioSink } from '../engine/FakeAudioSink';
+import type { TTSCache } from '../TTSCache';
 import type { TTSOptions } from './types';
 
 // No module mocks (vi.mock is banned in providers/): these tests only
@@ -120,6 +123,23 @@ describe('LemonFoxProvider', () => {
       const body = JSON.parse((global.fetch as Mock).mock.calls[0][1].body);
       expect(body.speed).toBeUndefined();
       expect(JSON.stringify(body)).not.toContain('1.5');
+    });
+  });
+
+  describe('regression: a voice id shared with OpenAI does not share its cached audio', () => {
+    it('looks "alloy" up under a different key than OpenAI does', async () => {
+      const keys: string[] = [];
+      const cache = {
+        generateKey: (text: string, voiceId: string) => Promise.resolve(`${text}|${voiceId}`),
+        get: (key: string) => { keys.push(key); return Promise.resolve({ audio: new ArrayBuffer(4) }); },
+      } as unknown as TTSCache;
+      const options: TTSOptions = { voiceId: 'alloy', speed: 1 };
+
+      await new OpenAIProvider('k', new FakeAudioSink(), cache).play('Hello', options);
+      await new LemonFoxProvider('k', new FakeAudioSink(), cache).play('Hello', options);
+
+      // OpenAI keeps the original key: audio already bought there still hits.
+      expect(keys).toEqual(['Hello|alloy', 'Hello|lemonfox:alloy']);
     });
   });
 });

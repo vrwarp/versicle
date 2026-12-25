@@ -9,6 +9,7 @@ import type { TTSCache } from '../TTSCache';
  */
 export class LemonFoxProvider extends BaseCloudProvider {
   id = 'lemonfox';
+  protected override readonly defaultVoiceId = 'heart';
   private apiKey: string | null = null;
 
   constructor(apiKey?: string, audioSink?: AudioSink, cache?: TTSCache) {
@@ -63,6 +64,15 @@ export class LemonFoxProvider extends BaseCloudProvider {
    */
   async init(): Promise<void> {
     // No init needed really, voices are static
+  }
+
+  /**
+   * 'alloy', 'echo', 'fable', 'nova' and 'onyx' are OpenAI voice ids too. The
+   * namespace goes on this side only, so audio already paid for at OpenAI keeps
+   * its cache key.
+   */
+  protected override cacheVoiceId(voiceId: string): string {
+    return `lemonfox:${voiceId}`;
   }
 
   /**

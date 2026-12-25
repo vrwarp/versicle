@@ -88,7 +88,8 @@ export class GoogleTTSProvider extends BaseCloudProvider {
           }
       });
       if (!response.ok) {
-          throw new Error(`Google TTS List Voices Error: ${response.statusText}`);
+          // HTTP/2 has no reason phrase, so the status is what tells the user why.
+          throw new Error(`Google TTS List Voices Error: ${response.status} ${response.statusText}`.trim());
       }
       const data = await response.json();
 
@@ -98,6 +99,11 @@ export class GoogleTTSProvider extends BaseCloudProvider {
           lang: v.languageCodes[0],
           provider: 'google'
       }));
+  }
+
+  /** The voice list is an authenticated request, so fetching it is the (free) proof. */
+  override async verifyApiKey(): Promise<void> {
+    await this.getVoices();
   }
 
   protected async fetchAudioData(text: string, options: TTSOptions, signal?: AbortSignal): Promise<SpeechSegment> {
@@ -112,7 +118,10 @@ export class GoogleTTSProvider extends BaseCloudProvider {
     // cached audio is speed-independent and never re-synthesized on a rate change.
     const requestBody = {
       input: { text },
-      voice: { name: options.voiceId, languageCode: options.voiceId.split('-').slice(0, 2).join('-') },
+      // No voice chosen ('Default'): Google picks one, given only the language.
+      voice: options.voiceId
+        ? { name: options.voiceId, languageCode: options.voiceId.split('-').slice(0, 2).join('-') }
+        : { languageCode: /[\u4e00-\u9fff]/.test(text) ? 'cmn-CN' : 'en-US' },
       audioConfig: {
         audioEncoding: 'MP3',
       },
