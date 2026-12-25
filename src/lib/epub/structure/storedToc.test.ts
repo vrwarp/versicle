@@ -253,3 +253,83 @@ describe('regression: rows a plain book would have had', () => {
     expect(outline(toc)).toEqual([['Part One', ['Rain', 'All About the Coast']], 'About the Author']);
   });
 });
+
+describe('regression: back matter of a Chinese book', () => {
+  it('keeps the afterword and the appendix out of the last part', () => {
+    const toc = buildStoredToc(
+      [],
+      spine(
+        ['p1.xhtml', '第一部 春', 30],
+        ['a.xhtml', '雨夜', 9000],
+        ['p2.xhtml', '第二部 秋', 30],
+        ['b.xhtml', '歸途', 9000],
+        ['c.xhtml', '後記', 3000],
+        ['d.xhtml', '附錄一 年表', 3000],
+      ),
+    );
+    expect(outline(toc)).toEqual([['第一部 春', ['雨夜']], ['第二部 秋', ['歸途']], '後記', '附錄一 年表']);
+  });
+});
+
+describe('regression: Chinese parts inside parts', () => {
+  it('nests 卷 under 部 and 篇 under 卷', () => {
+    const toc = buildStoredToc(
+      [],
+      spine(
+        ['b1.xhtml', '第一部 春', 30],
+        ['v1.xhtml', '卷一', 30],
+        ['s1.xhtml', '上篇', 30],
+        ['c1.xhtml', '第一章 雨夜', 9000],
+        ['v2.xhtml', '卷二', 30],
+        ['c2.xhtml', '第二章 歸途', 9000],
+        ['b2.xhtml', '第二部 秋', 30],
+        ['c3.xhtml', '第三章 遠行', 9000],
+      ),
+    );
+    expect(outline(toc)).toEqual([
+      ['第一部 春', [['卷一', [['上篇', ['第一章 雨夜']]]], ['卷二', ['第二章 歸途']]]],
+      ['第二部 秋', ['第三章 遠行']],
+    ]);
+  });
+});
+
+describe('regression: page names in a Chinese book', () => {
+  const matter = (title: string): Partial<ChapterHeading> => ({ kind: 'matter', title, name: undefined });
+
+  it('names unlabelled pages in the script of the book', () => {
+    const build = (chapter: string, next: string) =>
+      outline(buildStoredToc([], spine(
+        ['cover.xhtml', 'Cover', 0, matter('Cover')],
+        ['c.xhtml', 'Copyright', 900, matter('Copyright')],
+        ['d.xhtml', 'Dedication', 20, matter('Dedication')],
+        ['1.xhtml', chapter, 9000],
+        ['2.xhtml', next, 9000],
+      )));
+    expect(build('第一章 归来', '第二章 远行')).toEqual(['封面', '版权页', '献词', '第一章 归来', '第二章 远行']);
+    expect(build('第一章 歸來', '第二章 遠行')).toEqual(['封面', '版權頁', '獻詞', '第一章 歸來', '第二章 遠行']);
+    expect(build('第一章 はじまり', '第二章 遠行')[0]).toBe('Cover');
+    expect(build('Chapter 1: Rain', 'Chapter 2: 遠行 and I')[0]).toBe('Cover');
+  });
+
+  it('gives a junk label of the publisher the Chinese name, and keeps one that is printed', () => {
+    const items: NavigationItem[] = [
+      { id: '1', href: 'c.xhtml', label: 'c.xhtml' },
+      { id: '2', href: 'n.xhtml', label: 'n.xhtml' },
+      { id: '3', href: '1.xhtml', label: '第一章 歸來' },
+    ];
+    const toc = buildStoredToc(items, spine(
+      ['c.xhtml', 'Copyright', 900, matter('Copyright')],
+      ['n.xhtml', 'Notes', 900],
+      ['1.xhtml', '第一章 歸來', 9000],
+      ['2.xhtml', '第二章 遠行', 9000],
+    ));
+    expect(outline(toc)).toEqual(['版權頁', 'Notes', '第一章 歸來']);
+  });
+});
+
+describe('regression: a chapter whose title only begins like 跋', () => {
+  it('stays in its part', () => {
+    const toc = buildStoredToc([], spine(['p1.xhtml', '第一部 春', 30], ['a.xhtml', '雨夜', 9000], ['b.xhtml', '跋涉', 9000]));
+    expect(outline(toc)).toEqual([['第一部 春', ['雨夜', '跋涉']]]);
+  });
+});

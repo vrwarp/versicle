@@ -173,3 +173,18 @@ describe('TextScanningTrie', () => {
         });
     });
 });
+
+describe('regression: a Latin abbreviation right after Chinese text', () => {
+    const trie = new TextScanningTrie();
+    trie.insert('Dr.', true);
+
+    it.each(['我认识Dr.', '我認識Dr. ', '《Dr.', '𠮷Dr.'])('matches at the end of %s', (text) => {
+        expect(trie.hasMatchEnd(text)).toBe(true);
+        expect(trie.matchesEnd(text)).toContain('Dr.');
+    });
+
+    it('still needs a word boundary inside Latin text', () => {
+        expect(trie.hasMatchEnd('xDr.')).toBe(false);
+        expect(trie.hasMatchEnd('éDr.')).toBe(false);
+    });
+});

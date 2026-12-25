@@ -177,6 +177,129 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: a Chinese book is queued under the zh profile', () => {
+        const sentences = [
+            { text: '今天天气很好。', cfi: 'cfi_a' },
+            { text: '我们去公园玩。', cfi: 'cfi_b' },
+        ];
+
+        it.each(['zh', 'zh-CN', 'zh-TW', 'zho', 'chi'])(
+            'keeps short Chinese sentences apart when the book language is %s',
+            async (language) => {
+                const ctx = new FakeEngineContext();
+                ctx.ttsSettings = {
+                    customAbbreviations: [],
+                    alwaysMerge: [],
+                    sentenceStarters: [],
+                    isBibleLexiconEnabled: false,
+                    profiles: { zh: { voiceId: null, rate: 1.0, minSentenceLength: 6 } },
+                };
+                // The reader's choice; the import-time manifest says nothing.
+                ctx.bookLanguages['book1'] = language;
+                ctx.sections['book1'] = [{ sectionId: 'sec1', title: '第一章', characterCount: 14 }];
+                ctx.ttsContent['book1/sec1'] = { sentences };
+                const { svc } = makeEngine(ctx);
+
+                svc.setPrerollEnabled(false);
+                void svc.setBookId('book1');
+                await svc.loadSection(0, false);
+
+                expect(svc.getQueue().map((item) => item.text)).toEqual(sentences.map((s) => s.text));
+            },
+        );
+    });
+
+    describe('regression: the zh region tag still settles an ambiguous script', () => {
+        it('announces a zh-CN chapter in Simplified when its text cannot tell', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.bookLanguages['book1'] = 'zh-CN';
+            ctx.sections['book1'] = [{ sectionId: 'sec1', title: '第一章', characterCount: 300 }];
+            ctx.ttsContent['book1/sec1'] = { sentences: [{ text: '天地玄黄。', cfi: 'cfi_a' }] };
+            const { svc } = makeEngine(ctx);
+
+            svc.setPrerollEnabled(true);
+            void svc.setBookId('book1');
+            await svc.loadSection(0, false);
+
+            expect(svc.getQueue()[0].text).toContain('预计');
+        });
+    });
+
+    describe('regression: changing the book language re-segments the loaded section', () => {
+        const sentences = [
+            { text: '今天天气很好。', cfi: 'cfi_a' },
+            { text: '我们去公园玩。', cfi: 'cfi_b' },
+        ];
+
+        async function loadUnderEnglish() {
+            const ctx = new FakeEngineContext();
+            ctx.ttsSettings = {
+                customAbbreviations: [],
+                alwaysMerge: [],
+                sentenceStarters: [],
+                isBibleLexiconEnabled: false,
+                profiles: {
+                    en: { voiceId: null, rate: 1.0, minSentenceLength: 36 },
+                    zh: { voiceId: null, rate: 1.0, minSentenceLength: 6 },
+                },
+            };
+            ctx.bookLanguages['book1'] = 'en';
+            ctx.sections['book1'] = [{ sectionId: 'sec1', title: '第一章', characterCount: 14 }];
+            ctx.ttsContent['book1/sec1'] = { sentences };
+            const engine = makeEngine(ctx);
+            engine.svc.setPrerollEnabled(false);
+            void engine.svc.setBookId('book1');
+            await engine.svc.loadSection(0, false);
+            expect(engine.svc.getQueue()).toHaveLength(1);
+            return engine;
+        }
+
+        it('rebuilds the queue while stopped', async () => {
+            const { svc, ctx } = await loadUnderEnglish();
+
+            ctx.bookLanguages['book1'] = 'zh-CN';
+            ctx.emitBookChange();
+
+            await vi.waitFor(() =>
+                expect(svc.getQueue().map((item) => item.text)).toEqual(sentences.map((s) => s.text)));
+        });
+
+        it('rebuilds the queue and keeps playing', async () => {
+            const { svc, ctx, backend } = await loadUnderEnglish();
+            await svc.play();
+            await vi.waitFor(() => expect(backend.played.length).toBe(1));
+
+            ctx.bookLanguages['book1'] = 'zh';
+            ctx.emitBookChange();
+
+            await vi.waitFor(() => expect(backend.played.at(-1)?.text).toBe(sentences[0].text));
+            expect(svc.getQueue()).toHaveLength(2);
+        });
+    });
+
+    describe('regression: an audio bookmark over Chinese sentences has no stray space', () => {
+        it.each([
+            ['今天天气很好。', '我们去公园玩。', '今天天气很好。我们去公园玩。'],
+            ['他说：“走吧。”', '“好。”', '他说：“走吧。”“好。”'],
+            ['第一章', '开始', '第一章开始'],
+            ['It rained.', 'We left.', 'It rained. We left.'],
+            ['He said “go.”', '“Fine.”', 'He said “go.” “Fine.”'],
+        ])('captures %s + %s', async (first, second, expected) => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [];
+            const { svc } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.setQueue([
+                { text: first, cfi: 'epubcfi(/6/2!/4/2/1:0)' },
+                { text: second, cfi: 'epubcfi(/6/2!/4/4/1:0)' },
+            ], 1);
+
+            await svc.captureBookmark();
+
+            expect(ctx.addedAnnotations.map((a) => a.text)).toEqual([expected]);
+        });
+    });
+
     describe('regression: late provider events after pause/stop', () => {
         // A provider event that was already in flight when the user (or an
         // interruption) paused must not undo the pause. Native TTS "pause" is a

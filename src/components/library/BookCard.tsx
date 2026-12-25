@@ -66,7 +66,7 @@ export const BookCard: React.FC<BookCardProps> = React.memo(({
     }
   }, [book, onResume]);
 
-  const durationString = formatReadingTime(book.totalChars);
+  const durationString = formatReadingTime(book.totalChars, book.language);
 
   return (
     <div

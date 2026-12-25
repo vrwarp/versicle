@@ -2,7 +2,9 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AnnotationList } from '../AnnotationList';
 import { ConfirmHost } from '@components/ui/ConfirmDialog';
 import { useAnnotationStore } from '@store/useAnnotationStore';
-import type { UserAnnotation } from '~types/user-data';
+import { useBookStore } from '@store/useBookStore';
+import { usePreferencesStore } from '@store/usePreferencesStore';
+import type { UserAnnotation, UserInventoryItem } from '~types/user-data';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // Other tests here replace the store actions with spies.
@@ -99,6 +101,62 @@ describe('AnnotationList', () => {
     fireEvent.click(screen.getByText('Save'));
 
     expect(updateAnnotationMock).toHaveBeenCalledWith('1', { note: 'New Note' });
+  });
+
+  describe('regression: IME composition keys stay inside the note editor', () => {
+    it.each([
+      ['isComposing', { isComposing: true }],
+      ['keyCode 229', { keyCode: 229 }],
+    ])('ignores Enter and Escape while composing (%s)', (_label, init) => {
+      const update = vi.fn();
+      useAnnotationStore.setState({
+        annotations: {
+          '1': { id: '1', bookId: 'b1', cfiRange: 'cfi1', text: '紅樓夢', type: 'highlight', color: 'yellow', created: 0 },
+        },
+        update,
+      });
+      render(<AnnotationList onNavigate={vi.fn()} />);
+      fireEvent.click(screen.getByTitle('Add note'));
+      const input = screen.getByRole('textbox');
+      fireEvent.change(input, { target: { value: 'hao' } });
+
+      fireEvent.keyDown(input, { key: 'Enter', ...init });
+      fireEvent.keyDown(input, { key: 'Escape', ...init });
+      expect(update).not.toHaveBeenCalled();
+      expect(screen.getByRole('textbox')).toHaveValue('hao');
+
+      fireEvent.change(input, { target: { value: '好' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(update).toHaveBeenCalledWith('1', { note: '好' });
+    });
+  });
+
+  it('regression: the accessible excerpt does not split a rare Han character', () => {
+    useAnnotationStore.setState({
+      annotations: {
+        '1': { id: '1', bookId: 'b1', cfiRange: 'cfi1', text: '字'.repeat(79) + '𠮷野家的牛肉飯', type: 'highlight', color: 'yellow', created: 0 },
+      },
+    });
+    render(<AnnotationList onNavigate={vi.fn()} />);
+    expect(screen.getByLabelText(`Go to annotation: ${'字'.repeat(79)}𠮷…`)).toBeInTheDocument();
+  });
+
+  it('regression: shows a Simplified highlight in Traditional when Traditional is forced', async () => {
+    useBookStore.setState({
+      books: { b1: { bookId: 'b1', title: '红楼梦', author: '曹雪芹', language: 'zh' } as UserInventoryItem },
+    });
+    useAnnotationStore.setState({
+      annotations: {
+        '1': { id: '1', bookId: 'b1', cfiRange: 'cfi1', text: '满纸荒唐言', type: 'highlight', color: 'yellow', created: 0 },
+      },
+    });
+    usePreferencesStore.setState({ forceTraditionalChinese: true });
+    render(<AnnotationList bookId="b1" onNavigate={vi.fn()} />);
+    expect(await screen.findByText('滿紙荒唐言')).toBeInTheDocument();
+    // Converted text takes Traditional glyph forms.
+    expect(screen.getByText('滿紙荒唐言')).toHaveAttribute('lang', 'zh-Hant');
+    usePreferencesStore.setState({ forceTraditionalChinese: false });
+    useBookStore.setState({ books: {} });
   });
 
   const seed = (...list: Partial<UserAnnotation>[]) =>

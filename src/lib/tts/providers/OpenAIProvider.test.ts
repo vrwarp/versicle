@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { OpenAIProvider } from './OpenAIProvider';
+import { voicesForLanguage } from './voiceLanguage';
 import type { TTSOptions } from './types';
 
 // No module mocks (vi.mock is banned in providers/): these tests only
@@ -52,6 +53,13 @@ describe('OpenAIProvider', () => {
       expect(voices.length).toBeGreaterThan(0);
       expect(voices[0].provider).toBe('openai');
       expect(voices.find(v => v.id === 'alloy')).toBeDefined();
+    });
+  });
+
+  describe('regression: OpenAI voices are offered for Chinese books', () => {
+    it('marks every voice as reading Chinese', async () => {
+      const voices = await new OpenAIProvider('k').getVoices();
+      expect(voicesForLanguage(voices, 'zh')).toEqual(voices);
     });
   });
 

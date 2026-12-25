@@ -82,8 +82,9 @@ export const PROVIDERS = [
         kind: 'device',
         requiresApiKey: false,
         platforms: ['web'],
-        capabilities: { downloadableVoices: false, localeAware: false },
-        build: () => new WebSpeechProvider(),
+        // localeAware: with no voice chosen it speaks in the book's language.
+        capabilities: { downloadableVoices: false, localeAware: true },
+        build: (ctx) => new WebSpeechProvider(ctx.language),
     },
     {
         id: 'capacitor',

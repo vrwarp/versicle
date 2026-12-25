@@ -18,7 +18,7 @@ export const CHARS_PER_LOCATION = 1000;
  */
 const MAX_ESTIMATE = 0.98;
 
-/** Text length in characters of each section, by spine href. */
+/** Text length of each section, by spine href, in characters of which CHARS_PER_LOCATION fill a location. */
 export type SectionLengths = ReadonlyMap<string, number>;
 
 interface EstimatedPosition {

@@ -23,6 +23,7 @@ function makeAssembler(opts: {
     systemProviders?: SystemLexiconProvider[];
     globalBible?: boolean;
     citesScripture?: (bookId: string) => Promise<boolean | undefined>;
+    scriptVariants?: (text: string) => Promise<string[]>;
 } = {}) {
     const state: LexiconStateView = { rules: {}, settings: opts.settings ?? {} };
     (opts.rules ?? []).forEach(r => { state.rules[r.id] = r; });
@@ -32,6 +33,7 @@ function makeAssembler(opts: {
         subscribe: (l) => { listeners.add(l); return () => listeners.delete(l); },
         systemProviders: opts.systemProviders,
         citesScripture: opts.citesScripture,
+        scriptVariants: opts.scriptVariants,
     });
     if (opts.globalBible !== undefined) assembler.setGlobalBibleEnabled(opts.globalBible);
     return {
@@ -269,7 +271,8 @@ describe('regression: LexiconServiceBible (system-rule injection)', () => {
         const untagged = raw.filter(r => !r.language).length;
         expect(zhTagged).toBeGreaterThan(0); // the data ships zh book-name rules
         // 'zh-TW' prefix-matches rules tagged 'zh'; 'en' excludes them.
-        expect(zh.length).toBe(untagged + zhTagged);
+        // (The provider appends its own zh verse-wording rules to the data's.)
+        expect(zh.length).toBeGreaterThanOrEqual(untagged + zhTagged);
         expect(en1.length).toBe(raw.filter(r => !r.language || 'en'.startsWith(r.language.toLowerCase())).length);
     });
 });
@@ -480,6 +483,85 @@ describe('regression: LexiconService.test (applyLexicon semantics)', () => {
     it('still escapes default rules even if they look like regex', () => {
         const rules: LexiconRule[] = [{ id: '1', original: 'C++', replacement: 'C Plus Plus', created: 0 }];
         expect(lexiconApplier.applyLexicon('I love C++.', rules)).toBe('I love C Plus Plus.');
+    });
+});
+
+describe('regression: Chinese rule scopes match every Chinese language tag', () => {
+    const zhRule = (language: string): LexiconRule =>
+        ({ id: 'r', original: '重庆', replacement: '崇庆', language, created: 0 });
+
+    it.each([
+        ['zh', 'zh-CN'], ['zh', 'zh-TW'], ['zh', 'zh_HK'], ['zh', 'zho'], ['zh', 'chi'],
+        ['zh-CN', 'zh'], ['zh-TW', 'zh'],
+    ])('a %s rule applies to a %s book', async (ruleLanguage, bookLanguage) => {
+        const h = makeAssembler({ rules: [zhRule(ruleLanguage)], systemProviders: NO_SYSTEM });
+        expect((await h.assembler.getCompiled('b', bookLanguage)).rules.map(r => r.id)).toEqual(['r']);
+    });
+
+    it('does not leak into other languages', async () => {
+        const h = makeAssembler({ rules: [zhRule('zh-CN')], systemProviders: NO_SYSTEM });
+        expect((await h.assembler.getCompiled('b', 'en')).rules).toHaveLength(0);
+        expect((await h.assembler.getCompiled('b', 'ja')).rules).toHaveLength(0);
+    });
+
+    it('ships the Chinese Bible rules to a book tagged chi', async () => {
+        expect(await bibleLexiconProvider.load('chi')).toBe(await bibleLexiconProvider.load('zh'));
+    });
+});
+
+describe('regression: a rule typed in one Chinese script applies to the other', () => {
+    const scriptVariants = async (text: string) => [text.replace('庆', '慶'), text.replace('慶', '庆')];
+    const speak = async (rule: Partial<LexiconRule>, text: string) => {
+        const h = makeAssembler({
+            rules: [{ id: 'r', original: '重庆', replacement: '崇庆', created: 0, ...rule }],
+            systemProviders: NO_SYSTEM,
+            scriptVariants,
+        });
+        return lexiconApplier.applyLexicon(text, (await h.assembler.getCompiled('b', 'zh')).rules);
+    };
+
+    it('matches Traditional text from a Simplified rule and the reverse', async () => {
+        expect(await speak({}, '他在重慶')).toBe('他在崇庆');
+        expect(await speak({ original: '重慶' }, '他在重庆')).toBe('他在崇庆');
+        expect(await speak({}, '他在重庆')).toBe('他在崇庆');
+    });
+
+    it('does not convert a single character, which stands for several words', async () => {
+        // 乾 and 干 share a Simplified form: a rule for 乾 must not reword 干部.
+        const h = makeAssembler({
+            rules: [{ id: 'r', original: '乾', replacement: '钱', created: 0 }],
+            systemProviders: NO_SYSTEM,
+            scriptVariants: async (t) => [t, t.replace('乾', '干')],
+        });
+        expect(lexiconApplier.applyLexicon('干部', (await h.assembler.getCompiled('b', 'zh')).rules)).toBe('干部');
+    });
+
+    it('leaves regex and Latin rules as written', async () => {
+        expect(await speak({ matchType: 'regex' }, '他在重慶')).toBe('他在重慶');
+        const h = makeAssembler({
+            rules: [{ id: 'r', original: 'Tozer', replacement: 'x', created: 0 }],
+            systemProviders: NO_SYSTEM,
+            scriptVariants: async (t) => [`${t}!`],
+        });
+        expect((await h.assembler.getCompiled('b', 'en')).rules).toHaveLength(1);
+    });
+});
+
+describe('regression: a longer Chinese term is not shadowed by a rule for part of it', () => {
+    const rule = (original: string, replacement: string, over: Partial<LexiconRule> = {}): LexiconRule =>
+        ({ id: original, original, replacement, created: 0, ...over });
+
+    it('applies 长大 although the rule for 长 comes first', () => {
+        const rules = [rule('长', '常'), rule('长大', '掌大')];
+        expect(lexiconApplier.applyLexicon('他长大了，路很长。', rules, { initialisms: false })).toContain('他掌大了');
+        expect(lexiconApplier.applyLexicon('路很长。', rules)).toBe('路很常。');
+    });
+
+    it('keeps the user order for unrelated, regex and Latin rules', () => {
+        const chained = [rule('甲', '乙丙'), rule('乙丙', '丁')];
+        expect(lexiconApplier.applyLexicon('甲', chained)).toBe('丁');
+        const latin = [rule('New', 'Old'), rule('New York', 'NY')];
+        expect(lexiconApplier.applyLexicon('New York', latin)).toBe('Old York');
     });
 });
 

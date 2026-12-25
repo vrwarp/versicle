@@ -503,6 +503,53 @@ describe('TtsController', () => {
             expect(raw.setVoice).toHaveBeenCalledWith('v-en');
         });
 
+        describe('regression: a Chinese book gets a Mandarin voice', () => {
+            const tagged = (lang: string): TTSVoice => ({ id: lang, name: lang, lang, provider: 'google' });
+            const useChinese = (voiceId: string | null) => useTTSSettingsStore.setState({
+                activeLanguage: 'zh',
+                profiles: { zh: { voiceId, rate: 1, minSentenceLength: 6 } },
+            });
+
+            it('finds Google\'s cmn-CN voices instead of falling back to English', async () => {
+                const { engine, setVoices } = makeFakeEngine();
+                setVoices([tagged('en-US'), tagged('yue-HK'), tagged('cmn-CN')]);
+                useChinese(null);
+                await new TtsController(engine).loadVoices();
+                expect(playback().voice?.id).toBe('cmn-CN');
+            });
+
+            it('replaces the English stand-in once a Chinese voice is installed', async () => {
+                const { engine, setVoices } = makeFakeEngine();
+                const controller = new TtsController(engine);
+                useChinese(null);
+                setVoices([tagged('en-US')]);
+                await controller.loadVoices();
+                expect(playback().voice?.id).toBe('en-US');
+                expect(settings().profiles.zh.voiceId).toBeNull();
+
+                setVoices([tagged('en-US'), tagged('zh-CN')]);
+                await controller.loadVoices();
+                expect(playback().voice?.id).toBe('zh-CN');
+                expect(settings().profiles.zh.voiceId).toBe('zh-CN');
+            });
+
+            it('keeps the OpenAI voice chosen for Chinese, which has no zh tag', () => {
+                new TtsController(makeFakeEngine().engine).initialize();
+                const openai = (id: string): TTSVoice => ({ id, name: id, lang: 'en', readsChinese: true, provider: 'openai' });
+                useTTSSettingsStore.setState({ profiles: { zh: { voiceId: 'nova', rate: 1, minSentenceLength: 6 } } });
+                useTTSPlaybackStore.setState({ voices: [openai('alloy'), openai('nova')] });
+                settings().setActiveLanguage('zh');
+                expect(playback().voice?.id).toBe('nova');
+            });
+
+            it('does not pick a Cantonese voice listed before a Mandarin one', () => {
+                new TtsController(makeFakeEngine().engine).initialize();
+                useTTSPlaybackStore.setState({ voices: [tagged('zh-HK'), tagged('zh-CN')] });
+                settings().setActiveLanguage('zh');
+                expect(playback().voice?.id).toBe('zh-CN');
+            });
+        });
+
         it('loadVoices prefers the saved profile voice when it exists in the list', async () => {
             useTTSSettingsStore.setState({
                 profiles: { en: { voiceId: 'v-en', rate: 1, minSentenceLength: 36 } },

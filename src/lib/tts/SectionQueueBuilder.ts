@@ -10,7 +10,9 @@
 import { TextSegmenter } from './TextSegmenter';
 import type { SentenceNode } from '~types/tts-content';
 import type { TTSQueueItem } from '~types/tts';
+import { chineseScriptOf, chineseStandInTitle, type ChineseScript } from './chineseScript';
 import { emptySectionMessage } from './emptySectionMessages';
+import { SPEECH_UNITS_PER_MINUTE, speechLength } from './speechLength';
 import { Sanitizer } from './processors/Sanitizer';
 
 export interface QueueBuildSettings {
@@ -62,8 +64,10 @@ export function buildSectionQueue(
     settings: QueueBuildSettings,
     options: QueueBuildOptions,
 ): SectionQueue {
-    const title = options.sectionTitle || `Section ${options.sectionIndex + 1}`;
     const queue: TTSQueueItem[] = [];
+    const givenTitle = options.sectionTitle || `Section ${options.sectionIndex + 1}`;
+    const script = chineseScriptOf(settings.language, [givenTitle, ...sentences.map((s) => s.text)]);
+    const title = script ? chineseStandInTitle(givenTitle, script) : givenTitle;
 
     // "Skip URLs & Citations", applied at PLAY time as well as at import.
     // Import bakes the setting into the stored sentences, so switching it on
@@ -91,8 +95,8 @@ export function buildSectionQueue(
         );
 
         if (options.prerollEnabled) {
-            const prerollText = isChinese(settings.language)
-                ? generateChinesePreroll(title, options.characterCount, options.speed)
+            const prerollText = script
+                ? generateChinesePreroll(title, estimatedSpeechLength(sentences, options.characterCount), options.speed, script)
                 : generatePreroll(title, Math.round(options.characterCount / 5), options.speed);
             queue.push({
                 text: prerollText,
@@ -116,7 +120,7 @@ export function buildSectionQueue(
     } else {
         // Empty chapter: one deterministic, language-keyed informational item.
         queue.push({
-            text: emptySectionMessage(settings.language),
+            text: emptySectionMessage(settings.language, title),
             cfi: null,
             isPreroll: true,
             title,
@@ -144,18 +148,33 @@ export function generatePreroll(chapterTitle: string, wordCount: number, speed: 
     return `${chapterTitle}${ENDS_SENTENCE.test(chapterTitle) ? '' : '.'} Estimated reading time: ${minutes} minute${minutes === 1 ? '' : 's'}.`;
 }
 
-const isChinese = (language: string | undefined): boolean =>
-    (language || '').toLowerCase().split(/[-_]/)[0] === 'zh';
+/**
+ * The spoken length of a section of `characterCount` characters that has the
+ * same mix of Chinese and Latin text as its sentences.
+ */
+function estimatedSpeechLength(sentences: ReadonlyArray<SentenceNode>, characterCount: number): number {
+    let characters = 0;
+    let length = 0;
+    for (const { text } of sentences) {
+        characters += text.length;
+        length += speechLength(text);
+    }
+    return characters > 0 ? characterCount * (length / characters) : characterCount;
+}
 
 /**
  * The Chinese announcement. The English one was spoken by a zh voice in
  * Chinese books, and its estimate divided characters by 5 to get "words" —
  * a Chinese character is roughly a word, so the time came out several times
- * too short. 300 characters a minute matches the remaining-time estimate the
- * audio pill shows for CJK (useSectionDuration).
+ * too short. `length` is the section's spoken length, the measure behind the
+ * remaining time the audio pill shows (useSectionDuration). The wording is in the book's
+ * own script, since the queue shows it.
  */
-function generateChinesePreroll(chapterTitle: string, characterCount: number, speed: number = 1.0): string {
-    const CHARACTERS_PER_MINUTE = 300;
-    const minutes = Math.max(1, Math.round(characterCount / (CHARACTERS_PER_MINUTE * speed)));
-    return `${chapterTitle}${ENDS_SENTENCE.test(chapterTitle) ? '' : '。'}預計朗讀時間：${minutes} 分鐘。`;
+function generateChinesePreroll(chapterTitle: string, length: number, speed: number, script: ChineseScript): string {
+    const minutes = Math.max(1, Math.round(length / (SPEECH_UNITS_PER_MINUTE * speed)));
+    // A title that ends in its own stop (「他是誰？」) does not take a second one.
+    const lead = ENDS_SENTENCE.test(chapterTitle) ? chapterTitle.trimEnd() : `${chapterTitle}。`;
+    return script === 'simplified'
+        ? `${lead}预计朗读时间：${minutes} 分钟。`
+        : `${lead}預計朗讀時間：${minutes} 分鐘。`;
 }

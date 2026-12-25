@@ -44,10 +44,11 @@ import type { ContentView, ReaderEngine } from '@domains/reader/engine/ReaderEng
 import type { PinyinPosition } from '@domains/chinese/types';
 import { measureSince } from '@lib/perf';
 import {
+  collectHanTextNodes,
   ensurePinyin,
-  findHanTextNodes,
   getNodeReadings,
   measureNodePinyinPositions,
+  readingContextOf,
 } from './PinyinGeometryEngine';
 import { applyDisplayScript, ensureOpenCC, getPinyinSourceText } from './TraditionalConverter';
 
@@ -78,6 +79,14 @@ const MEASURE_SLICE_BUDGET_MS = 8;
 const STREAM_FIRST_EMIT = 200;
 
 const yieldToEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/**
+ * Append without spreading into `push`: a converted web novel can hold a whole
+ * book in one section, and its positions exceed the engine's argument limit.
+ */
+function appendAll(target: PinyinPosition[], source: PinyinPosition[]): void {
+  for (const position of source) target.push(position);
+}
 
 /** Field-wise equality of two position lists (the no-op remeasure guard). */
 function positionsEqual(a: PinyinPosition[], b: PinyinPosition[]): boolean {
@@ -311,21 +320,39 @@ export class ChineseContentProcessor {
     // whole pass forces at most one reflow instead of one per mutated node.
     // Time-sliced on the same budget as the measure loop — a cold readings
     // pass over a full chapter is real work too.
-    const annotate: Array<{ node: Text; readings: string[] }> = [];
+    const entries = collectHanTextNodes(doc);
+    const sources = new Map<Text, string>();
     let sliceStart = performance.now();
-    for (const textNode of findHanTextNodes(doc)) {
+    for (const { node: textNode } of entries) {
       // Cache the native (Simplified) source BEFORE applyDisplayScript mutates
       // the node to Traditional, then read pinyin from it — the readings line
       // up 1:1 with the displayed glyphs (cn→tw is code-point-preserving).
-      const pinyinSource = getPinyinSourceText(textNode);
-      const displayed = applyDisplayScript(textNode, prefs.forceTraditionalChinese);
-      if (prefs.showPinyin && displayed) {
-        annotate.push({ node: textNode, readings: getNodeReadings(textNode, pinyinSource) });
-      }
+      sources.set(textNode, getPinyinSourceText(textNode));
+      applyDisplayScript(textNode, prefs.forceTraditionalChinese);
       if (performance.now() - sliceStart > MEASURE_SLICE_BUDGET_MS) {
         await yieldToEventLoop();
         if (this.isStale(view, token)) return;
         sliceStart = performance.now();
+      }
+    }
+
+    // Readings wait for every source: a node is read together with the text
+    // that continues its line in the neighboring nodes.
+    const annotate: Array<{ node: Text; readings: string[] }> = [];
+    if (prefs.showPinyin) {
+      const sourceOf = (node: Text): string => sources.get(node) ?? '';
+      for (const entry of entries) {
+        if (!entry.annotate) continue;
+        const context = readingContextOf(entry, sourceOf);
+        annotate.push({
+          node: entry.node,
+          readings: getNodeReadings(entry.node, sourceOf(entry.node), context),
+        });
+        if (performance.now() - sliceStart > MEASURE_SLICE_BUDGET_MS) {
+          await yieldToEventLoop();
+          if (this.isStale(view, token)) return;
+          sliceStart = performance.now();
+        }
       }
     }
 
@@ -351,7 +378,7 @@ export class ChineseContentProcessor {
     let nextEmitAt = STREAM_FIRST_EMIT;
     sliceStart = performance.now();
     for (const { node, readings } of annotate) {
-      positions.push(...measureNodePinyinPositions(doc, node, iframeOffset, readings));
+      appendAll(positions, measureNodePinyinPositions(doc, node, iframeOffset, readings));
       if (performance.now() - sliceStart > MEASURE_SLICE_BUDGET_MS) {
         if (streaming && positions.length >= nextEmitAt) {
           emitted = positions.length;
@@ -391,7 +418,7 @@ export class ChineseContentProcessor {
   private emitMerged(): void {
     const merged: PinyinPosition[] = [];
     for (const positions of this.positionsBySection.values()) {
-      merged.push(...positions);
+      appendAll(merged, positions);
     }
     this.hooks.onPositions(merged);
   }

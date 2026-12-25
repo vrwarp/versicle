@@ -5,6 +5,7 @@ import type { Annotation } from '~types/user-data';
 import { Button } from '../ui/Button';
 import { useConfirm } from '../ui/ConfirmDialog';
 import { formatDate } from '@kernel/locale/format';
+import { useTraditionalDisplay } from './useTraditionalDisplay';
 import { useBookStore } from '@store/useBookStore';
 
 /** Stronger shades of the highlight colours, visible as a thin rule on any theme. */
@@ -40,7 +41,9 @@ interface OpenDraft {
 interface AnnotationRowProps {
   annotation: Annotation;
   index: number;
-  contentLang?: string;
+  excerptLang?: string;
+  /** Display-only script conversion; the annotation itself is never changed. */
+  toDisplay: ((text: string) => string) | null;
   isEditing: boolean;
   onEdit: (annotation: Annotation) => void;
   onDraftChange: (text: string) => void;
@@ -54,11 +57,12 @@ interface AnnotationRowProps {
  * One annotation. Memoized, and owner of its note draft, so a keystroke in the
  * inline editor re-renders this row and not the whole list.
  */
-const AnnotationRow = React.memo(({ annotation, index, contentLang, isEditing, onEdit, onDraftChange, onSave, onCancel, onDelete, onNavigate }: AnnotationRowProps) => {
+const AnnotationRow = React.memo(({ annotation, index, excerptLang, toDisplay, isEditing, onEdit, onDraftChange, onSave, onCancel, onDelete, onNavigate }: AnnotationRowProps) => {
   const [editNoteText, setEditNoteText] = React.useState('');
+  const shownText = toDisplay ? toDisplay(annotation.text) : annotation.text;
   const isAudioBookmark = annotation.type === 'audio-bookmark';
   const ruleColor = RULE_COLORS[annotation.color] ?? annotation.color;
-  const excerpt = excerptOf(annotation.text);
+  const excerpt = excerptOf(shownText);
   const editLabel = annotation.note ? 'Edit note' : 'Add note';
 
   const startEditing = () => {
@@ -92,8 +96,10 @@ const AnnotationRow = React.memo(({ annotation, index, contentLang, isEditing, o
                 placeholder="Add a note..."
                 enterKeyHint="done"
                 onKeyDown={(e) => {
-                  // Enter while composing picks a Chinese/Japanese candidate.
-                  if (e.nativeEvent.isComposing) return;
+                  // An IME uses Enter/Escape to commit or cancel its candidates
+                  // (pinyin, zhuyin). Safari ends composition before the keydown,
+                  // which then only carries keyCode 229.
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
                     onSave(annotation.id, editNoteText);
@@ -110,8 +116,8 @@ const AnnotationRow = React.memo(({ annotation, index, contentLang, isEditing, o
                 <Button data-testid="annotation-cancel-button" onClick={() => onCancel(annotation.id)} variant="secondary" size="sm" className="h-8 [@media(hover:none)]:h-11">Cancel</Button>
               </div>
               {/* The passage stays in view: it is what the note is about. */}
-              <p lang={contentLang} className="text-sm text-muted-foreground line-clamp-3 [overflow-wrap:anywhere] border-l-2 pl-2" style={{ borderColor: ruleColor }}>
-                {annotation.text}
+              <p lang={excerptLang} className="text-sm text-muted-foreground line-clamp-3 [overflow-wrap:anywhere] border-l-2 pl-2" style={{ borderColor: ruleColor }}>
+                {shownText}
               </p>
             </>
           ) : (
@@ -136,8 +142,8 @@ const AnnotationRow = React.memo(({ annotation, index, contentLang, isEditing, o
                   <span data-testid="annotation-note-text" className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{annotation.note}</span>
                 </div>
               )}
-              <p data-testid="annotation-text" lang={contentLang} className="text-sm text-foreground line-clamp-3 [overflow-wrap:anywhere] border-l-2 pl-2" style={{ borderColor: ruleColor }}>
-                {annotation.text}
+              <p data-testid="annotation-text" lang={excerptLang} className="text-sm text-foreground line-clamp-3 [overflow-wrap:anywhere] border-l-2 pl-2" style={{ borderColor: ruleColor }}>
+                {shownText}
               </p>
               <p className="text-xs text-muted-foreground mt-1">
                 {isAudioBookmark && 'Audio bookmark · '}
@@ -195,6 +201,12 @@ export const AnnotationList: React.FC<Props> = ({ onNavigate, bookId }) => {
   // Content-language attribution for book excerpts (i18n ADR §3). Selects the
   // string alone: the full useBook join also changes on every progress write.
   const contentLang = useBookStore(state => bookId ? state.books?.[bookId]?.language : undefined);
+  // A highlight keeps the script it was made in; show it in the page's.
+  const toDisplay = useTraditionalDisplay(contentLang);
+  // Converted text needs a Traditional `lang` for matching glyph forms.
+  const excerptLang = toDisplay && !/^zh[-_](tw|hk|mo|hant)/i.test(contentLang ?? '')
+    ? 'zh-Hant'
+    : contentLang;
 
   const update = useAnnotationStore(state => state.update);
 
@@ -267,7 +279,7 @@ export const AnnotationList: React.FC<Props> = ({ onNavigate, bookId }) => {
     const confirmed = await confirmDelete({
       titleKey: 'reader.annotation.delete.title',
       bodyKey: annotation.note ? 'reader.annotation.delete.withNoteBody' : 'reader.annotation.delete.excerptBody',
-      params: { excerpt: excerptOf(annotation.text) },
+      params: { excerpt: excerptOf(toDisplay ? toDisplay(annotation.text) : annotation.text) },
       danger: true,
     });
     if (!confirmed) return;
@@ -279,7 +291,7 @@ export const AnnotationList: React.FC<Props> = ({ onNavigate, bookId }) => {
       const target = rows?.length ? rows[Math.min(index, rows.length - 1)] : rootRef.current;
       target?.focus();
     }, 0);
-  }, [confirmDelete, remove]);
+  }, [confirmDelete, remove, toDisplay]);
 
   if (annotationList.length === 0) {
     return (
@@ -297,7 +309,8 @@ export const AnnotationList: React.FC<Props> = ({ onNavigate, bookId }) => {
             key={annotation.id}
             annotation={annotation}
             index={index}
-            contentLang={contentLang}
+            excerptLang={excerptLang}
+            toDisplay={toDisplay}
             isEditing={editingId === annotation.id}
             onEdit={handleEditNote}
             onDraftChange={handleDraftChange}

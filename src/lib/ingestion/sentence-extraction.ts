@@ -8,6 +8,7 @@ import { Sanitizer } from '../tts/processors/Sanitizer';
 import { createLogger } from '../logger';
 import { epubTypes } from '../epub/structure/markup';
 import { linksWithinSection } from '../epub/structure/paths';
+import { withLookbehind } from '../lookbehind';
 import type { SentenceNode, ExtractionResult, CitationMarker } from '~types/tts-content';
 
 const logger = createLogger('TTS-Utils');
@@ -30,6 +31,20 @@ const CITATION_TEXT_RE = /^\[?\(?\d{1,3}\)?\]?$|^[*†‡§¶]+$/;
  * list items, "1024" is a page or a year, "[a]" may be an interpolation.
  */
 const LINKED_LABEL_RE = /^[[(]?\d{1,4}[\])]?[.:)]?$|^\[[a-z]{1,2}\]$/i;
+
+/** Numbers in a circle: "①", "㉑", "❶". */
+const CIRCLED_NUMBER = '\\u2460-\\u2473\\u2776-\\u277f\\u24eb-\\u24f4\\u3251-\\u325f\\u32b1-\\u32bf';
+
+/**
+ * Note labels as Chinese books set them: "①", "〔1〕", "［12］", "【三】",
+ * "注1", "[注]". On the line "（一）" and "①" also open list items, so these
+ * count only where something else says note: raised, or a note's link.
+ */
+const CJK_LABEL_RE = new RegExp(
+    String.raw`^(?:[${CIRCLED_NUMBER}]|[0-9０-９]{1,3}|[[(〔［【（](?:[注註]?[0-9０-９]{1,3}|[注註]?[〇一二三四五六七八九十百]{1,4}|[注註]|[注註]?[${CIRCLED_NUMBER}])[\])〕］】）]|[注註](?:[0-9０-９]{1,3}|[〇一二三四五六七八九十百]{1,4}|[${CIRCLED_NUMBER}])?)$`, 'u',
+);
+/** Of those, the ones a link inside the section is enough for. */
+const CJK_LINKED_LABEL_RE = new RegExp(String.raw`^[${CIRCLED_NUMBER}〔［]`, 'u');
 
 /** No label is longer than this; longer text is rejected without being flattened. */
 const MAX_LABEL_LENGTH = 8;
@@ -77,13 +92,26 @@ const PLACE_ABBREVIATIONS = [
     'chaps?|chs?|secs?|sect|figs?|pp?|vv?|eqs?|vols?|nos?|pss?|paras?|pars?|arts?|kap|abb|cap|p[aá]gs?|гл|стр|рис|табл',
 ].join('|');
 
+/** The same in Chinese, written with no space before the number: "如图3所示", "见表2、3". */
+const CJK_NOTE_WORDS = '[注註]释?|[注註]釋';
+/** Each place word is also the tail of everyday words (问题, 方式, 发表, 文章), after which a number is a note's. */
+const CJK_PLACE_WORDS = [
+    '第', '(?<![意企版地蓝藍宏])[图圖]', '(?<![发發代外年钟鐘手])表', '(?<![意看偏听聽遇预預远遠])[见見]',
+    '(?<![文乐樂印勋勳徽宪憲])章', '(?<![环環细細情季礼禮关關调調])[节節]', '[页頁卷]', '(?<![信教链鏈面苗])[条條]',
+    '(?<![方形模公仪儀样樣格正])式', '(?<![比惯慣案先事范範定])例', '(?<![问問话話课課主难難专專命议議标標])[题題]',
+    '附录|附錄', CJK_NOTE_WORDS,
+].join('|');
+
 /** One of these words right before the number, or before a list the number continues: "chapters 3 and", "vv. 7,". */
-function pointerPattern(words: string, abbreviations: string): RegExp {
+function pointerPattern(words: string, abbreviations: string, cjkWords: string): RegExp {
     const listed = String.raw`\d{1,4}(?:\s?[–—-]\s?|[,;]\s+(?:and |or )?|\s+(?:and|or|to|through|und|bis|et|ou|y|o|e|и|&)\s+)`;
-    return new RegExp(String.raw`(?:(?:(?:^|[^\p{L}\p{N}])(?:(?:${words})|(?:${abbreviations})\.?)\s+|[§¶]\s*)(?:${listed}){0,40}|第\s*)[(\[]?$`, 'iu');
+    return new RegExp(String.raw`(?:(?:(?:^|[^\p{L}\p{N}])(?:(?:${words})|(?:${abbreviations})\.?)\s+|[§¶]\s*)(?:${listed}){0,40}|(?:${cjkWords})\s*(?:\d{1,4}\s?[、，和及至与與到–—-]\s?){0,40})[(\[（]?$`, 'iu');
 }
-const PLACE_POINTER_RE = pointerPattern(PLACE_WORDS, PLACE_ABBREVIATIONS);
-const NOTE_POINTER_RE = pointerPattern(NOTE_WORDS, NOTE_ABBREVIATIONS);
+const placePointer = withLookbehind(
+    () => pointerPattern(PLACE_WORDS, PLACE_ABBREVIATIONS, CJK_PLACE_WORDS),
+    pointerPattern(PLACE_WORDS, PLACE_ABBREVIATIONS, `第|${CJK_NOTE_WORDS}`),
+);
+const NOTE_POINTER_RE = pointerPattern(NOTE_WORDS, NOTE_ABBREVIATIONS, `第|${CJK_NOTE_WORDS}`);
 
 /** Nothing but the word itself, as where the number names the paragraph: "Exercise 4." */
 const ONE_WORD_RE = /^\P{L}*\p{L}+\P{L}*$/u;
@@ -225,7 +253,7 @@ function namesPlace(el: Element, href: string, label: string, lookup: TargetLook
     if (NOTE_POINTER_RE.test(before)) return true;
     const id = href.slice(href.lastIndexOf('#') + 1);
     if (NOTE_ID_RE.test(id) || FOOTNOTE_ID_RE.test(id)) return false;
-    if (!PLACE_POINTER_RE.test(before) && !CHAPTER_AND_VERSE_RE.test(before)) return false;
+    if (!placePointer().test(before) && !CHAPTER_AND_VERSE_RE.test(before)) return false;
     return ONE_WORD_RE.test(before) || !isAnswered(href, label, el, lookup);
 }
 
@@ -234,7 +262,7 @@ function isGluedToSentence(el: Element): boolean {
     const before = textBefore(el, POINTER_CONTEXT);
     const isInSentence = before.length >= MIN_SENTENCE_LENGTH && SENTENCE_WORD_RE.test(before)
         && (before.match(/\d+/g) ?? []).length <= MAX_SENTENCE_NUMBERS;
-    return (isInSentence || (SENTENCE_END_RE.test(before) && ENDED_SENTENCE_RE.test(before))) && !PLACE_POINTER_RE.test(`${before} `);
+    return (isInSentence || (SENTENCE_END_RE.test(before) && ENDED_SENTENCE_RE.test(before))) && !placePointer().test(`${before} `);
 }
 
 /** A link into a notes file ("notes.xhtml#x"), or to an id that names a note ("app2.xhtml#fn12"). */
@@ -359,7 +387,7 @@ function spokenExponent(exponent: string, locale: string | undefined): string {
         case 'zh':
             if (!negative && n === '2') return '的平方';
             if (!negative && n === '3') return '的立方';
-            return `的${negative ? '负' : ''}${n}次方`;
+            return `的${negative ? (/hant|tw|hk|mo/i.test(locale ?? '') ? '負' : '负') : ''}${n}次方`;
         case 'ja':
             return `の${negative ? 'マイナス' : ''}${n}乗`;
         case 'es':
@@ -394,13 +422,19 @@ function detectCitationMarkerElement(
     if (candidate === null) return NO_CITATION;
     const text = candidate.trim();
 
-    const isPlainLabel = CITATION_TEXT_RE.test(text);
+    // The link may be the element itself, inside it, or around it.
+    const anchor = tagName === 'A' ? el : el.querySelector('a[href]') ?? el.closest('a[href]');
+    const href = anchor?.getAttribute('href') || '';
+
+    const isCjkLabel = !CITATION_TEXT_RE.test(text) && CJK_LABEL_RE.test(text)
+        && (tagName === 'SUP' || isNoteHref(href) || (href.startsWith('#') && CJK_LINKED_LABEL_RE.test(text)) || isRaised(el, doc));
+    const isPlainLabel = isCjkLabel || CITATION_TEXT_RE.test(text);
     if (!isPlainLabel && !LINKED_LABEL_RE.test(text)) return NO_CITATION;
 
     // Guard: skip if inside MathML (superscript numbers are exponents there)
     if (el.closest && el.closest('math, [role="math"], .MathJax, .MathJax_Preview')) return NO_CITATION;
 
-    const isNumeric = /\d/.test(text);
+    const isNumeric = isCjkLabel || /\d/.test(text);
 
     // LOWERED text is never a note marker: a subscript is part of what the
     // sentence says (H₂O, x₁). Dropping it read "H2O" as "HO".
@@ -410,9 +444,6 @@ function detectCitationMarkerElement(
     // exponentOf). Dropping those read "10⁶ cells" as "10 cells".
     if (exponentOf(el) !== null) return NO_CITATION;
 
-    // The link may be the element itself, inside it, or around it.
-    const anchor = tagName === 'A' ? el : el.querySelector('a[href]') ?? el.closest('a[href]');
-    const href = anchor?.getAttribute('href') || '';
     const role = anchor?.getAttribute('role');
     // A reference to a source may be a year: "Hale (1931)" is read out, "[5]" is not.
     const isDeclaredNote = anchor?.getAttribute('epub:type') === 'noteref' || role === 'doc-noteref' || (role === 'doc-biblioref' && !/\d{4}/.test(text));
@@ -515,10 +546,55 @@ const IGNORED_TAGS = new Set([
     // Ruby annotations: the reading printed OVER the characters (pinyin,
     // furigana) and its fallback parentheses. Spoken, "漢字" came out as
     // "漢hàn字zì" — every word read twice.
-    'RT', 'RP',
+    'RT', 'RP', 'RTC',
     // MathML's machine-readable copy of an equation (usually TeX): never shown.
     'ANNOTATION', 'ANNOTATION-XML',
 ]);
+
+const HAN_RE = /\p{Script=Han}/u;
+
+/** Characters set without spaces between them: ideographs and the punctuation that goes with them. */
+const CJK_RUN = String.raw`\p{Script=Han}\u3001-\u3011\u3014-\u301f，．：；！？（）“”‘’…—`;
+/** A line break of the source file inside a run of Chinese, with the indent of the next line. */
+const CJK_LINE_BREAK_RE = new RegExp(String.raw`([${CJK_RUN}])[^\S\r\n]*[\r\n]\s*(?=[${CJK_RUN}])`, 'gu');
+
+/**
+ * Everything but what must stay as printed in a Chinese sentence: fullwidth
+ * punctuation ("," for "，" is a typing error there, and "3:20" is not
+ * "3：20"), the ellipsis, and raised digits, which would join their base
+ * ("10²" → "102").
+ */
+const NOT_KEPT_IN_CHINESE_RE = /[^，：；！？（）～…⋯¹²³⁰⁴-⁹⁻]+/gu;
+/** "（Smith，2020）": a reference in Latin script, which the sanitizer recognises by its ASCII brackets. */
+const LATIN_IN_FULLWIDTH_PARENS_RE = /（([A-Za-z][A-Za-z\s,]*\d{4})）/g;
+
+/** A title of two to four ideographs set wide with spaces: "目\u3000录", "后\u3000\u3000记". */
+const SPACED_TITLE_RE = /^\s*\p{Script=Han}(?:\s+\p{Script=Han}){1,3}\s*$/u;
+
+/**
+ * Text with nothing to say that holds a mark of Chinese typesetting: a scene
+ * break ("＊＊＊", "※", "◆◆◆") or a line of dots or dashes left alone by a
+ * line break ("……", "——"). As a sentence of its own it is a silent stop.
+ */
+const SILENT_CJK_RE = /^(?=.*[\u3001-\u3011\u3014-\u301f\u30fb，．：；！？（）＊＃～—…※●○◎■□◆◇▲△▼▽★☆])[\p{P}\s＃～●○◎■□◆◇▲△▼▽★☆]+$/su;
+
+/**
+ * The outbound text of a sentence, from its text as printed: compatibility
+ * characters (ligatures, no-break spaces, fullwidth letters) become plain ones.
+ *
+ * Punctuation in a Chinese sentence stays fullwidth.
+ *
+ * Chinese has no spaces, so a line the file breaks inside a sentence continues
+ * without one ("你\n好" is one word), except in preformatted text.
+ */
+function normalizeSentence(raw: string, isPre: boolean): string {
+    if (!HAN_RE.test(raw)) return (isPre ? raw : raw.replace(/[\n\r]/g, ' ')).normalize('NFKD');
+    if (SPACED_TITLE_RE.test(raw)) return raw.replace(/\s+/g, '').normalize('NFKD');
+    const text = isPre ? raw : raw.replace(CJK_LINE_BREAK_RE, '$1').replace(/[\n\r]/g, ' ');
+    return text
+        .replace(LATIN_IN_FULLWIDTH_PARENS_RE, '($1)')
+        .replace(NOT_KEPT_IN_CHINESE_RE, (run) => run.normalize('NFKD'));
+}
 
 /**
  * Soft hyphens, zero-width spaces, word joiners and BOMs only guide line
@@ -600,6 +676,7 @@ function createExtractionRun(
 
     // Initialize segmenter
     const segmenter = new TextSegmenter(options.locale || 'en');
+    const isChinese = /^zh(?:$|[-_])/i.test(options.locale ?? '');
 
     let textBuffer = '';
     let textNodes: { node: Node, length: number }[] = [];
@@ -656,7 +733,8 @@ function createExtractionRun(
         let startBase = 0;
 
         for (const segment of segments) {
-            let processedText = segment.text;
+            // Exponent offsets count printed characters, so splice before normalizing.
+            let processedText = textBuffer.slice(segment.index, segment.index + segment.length);
 
             // Say exponents as powers (last first, so earlier offsets hold).
             for (let i = exponents.length - 1; i >= 0; i--) {
@@ -668,6 +746,8 @@ function createExtractionRun(
 
             // Only from the spoken text: ranges still count these characters.
             processedText = processedText.replace(TYPESETTING_CHARS_RE, '');
+            if (isChinese && SILENT_CJK_RE.test(processedText)) continue;
+            processedText = normalizeSentence(processedText, isPre);
 
             if (sanitizationEnabled) {
                 processedText = Sanitizer.sanitize(processedText);

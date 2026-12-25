@@ -29,6 +29,7 @@ import { parseNcxDocument } from '@lib/epub/structure/navParser';
 import { chooseTocSource } from '@lib/epub/structure/tocLabels';
 import { resolveToc, resolveTocHref } from '@lib/epub/structure/tocResolver';
 import { collectTextBlocks } from '@lib/epub/structure/textBlocks';
+import { chineseScriptOf, chineseStandInTitle } from '@lib/tts/chineseScript';
 import { HighlightLayerManager, type AnnotatingRendition } from './HighlightLayerManager';
 import { tolerateBadFiles } from './bookFiles';
 import { markProgrammaticSelection } from './selectionBridge';
@@ -55,6 +56,18 @@ function flattenToc(items: NavigationItem[], out: NavigationItem[] = []): Naviga
   return out;
 }
 
+/**
+ * The BCP 47 tag for a book declared to be Chinese, or null for any other
+ * language. The OPF may use the three-letter codes, an underscore, or the
+ * old CHS/CHT script names, none of which a browser picks a Han font by.
+ */
+function chineseLanguageTag(declared: string | undefined): string | null {
+  const [primary, ...subtags] = (declared ?? '').trim().split(/[-_]+/);
+  if (!/^(?:zh|zho|chi|cmn)$/i.test(primary)) return null;
+  const scripts: Record<string, string> = { chs: 'Hans', cht: 'Hant' };
+  return ['zh', ...subtags.filter(Boolean).map((tag) => scripts[tag.toLowerCase()] ?? tag)].join('-');
+}
+
 /** The element a `#fragment` names, by id or by an old-style `<a name>`; the fragment may be percent-encoded. */
 function findAnchor(doc: Document, fragment: string): Element | null {
   let decoded = fragment;
@@ -72,10 +85,90 @@ function findAnchor(doc: Document, fragment: string): Element | null {
 }
 
 /**
+ * epub.js looks a target's fragment up as an id verbatim, so a link to a
+ * Chinese id, which hrefs write percent-encoded, has to be handed over
+ * decoded. ASCII fragments pass through as written.
+ */
+function decodeFragment(target: string): string {
+  const [file, fragment] = splitFragment(target);
+  if (!fragment || !fragment.includes('%')) return target;
+  try {
+    const decoded = decodeURIComponent(fragment);
+    return /[^\p{ASCII}]/u.test(decoded) ? `${file}#${decoded}` : target;
+  } catch {
+    return target;
+  }
+}
+
+/** epub.js reports a position's LEFT edge; the line it is on reaches about this far to the right. */
+const VERTICAL_LINE_PX = 32;
+
+interface WritingModeContents {
+  window: Window;
+  document: Document;
+}
+interface WritingModePrototype {
+  writingMode: ((this: WritingModeContents, mode?: string) => string) & { readsBody?: true };
+}
+
+/**
+ * epub.js pages a vertical book by the writing mode of <html> alone. Many
+ * Taiwanese books set it on <body>, which the browser lays out exactly the
+ * same, and were paged as horizontal text: one page per chapter, with the
+ * columns past it out of reach. Such a section states the mode on its root
+ * as well before epub.js picks the paging axis. Patched once.
+ */
+function installBodyWritingMode(proto: WritingModePrototype | undefined): void {
+  if (!proto || typeof proto.writingMode !== 'function' || proto.writingMode.readsBody) return;
+  const original = proto.writingMode;
+  const patched: WritingModePrototype['writingMode'] = function (mode) {
+    const declared = original.call(this, mode);
+    if (mode || declared.startsWith('vertical') || !this.document.body) return declared;
+    const ofBody = this.window.getComputedStyle(this.document.body).writingMode || '';
+    return ofBody.startsWith('vertical') ? original.call(this, ofBody) : declared;
+  };
+  patched.readsBody = true;
+  proto.writingMode = patched;
+}
+
+interface ScrollManagerPrototype {
+  moveTo: ((
+    this: {
+      isPaginated: boolean;
+      settings: { axis?: string; direction?: string };
+      scrollTo(x: number, y: number, silent: boolean): void;
+    },
+    offset: { left: number; top: number },
+    width: number,
+  ) => void) & { scrollsSideways?: true };
+}
+
+/**
+ * A scrolled chapter in vertical-rl writing runs sideways, but epub.js moves
+ * to a position by its height only and landed every jump on the chapter's
+ * END. Scroll offsets there count down from 0 at the right edge. Patched once.
+ */
+function installSidewaysMoveTo(manager: unknown): void {
+  const proto = manager ? (Object.getPrototypeOf(manager) as ScrollManagerPrototype | null) : null;
+  if (!proto || typeof proto.moveTo !== 'function' || proto.moveTo.scrollsSideways) return;
+  const original = proto.moveTo;
+  const patched: ScrollManagerPrototype['moveTo'] = function (offset, width) {
+    if (this.isPaginated || this.settings.axis !== 'horizontal' || this.settings.direction !== 'rtl') {
+      return original.call(this, offset, width);
+    }
+    this.scrollTo(Math.min(0, offset.left + VERTICAL_LINE_PX - width), 0, true);
+  };
+  patched.scrollsSideways = true;
+  proto.moveTo = patched;
+}
+
+/**
  * The ONE runtime entry into epub.js book construction. The reader lifecycle
  * hook calls this instead of importing `epubjs` itself.
  */
 export function createEpubJsBook(data: ArrayBuffer | Blob | File): Book {
+  // A static of the default export at runtime, undeclared upstream.
+  installBodyWritingMode((ePub as unknown as { Contents?: { prototype: WritingModePrototype } }).Contents?.prototype);
   // Upstream types ePub() as (string | ArrayBuffer) but the runtime openEpub
   // path accepts Blob/File equally — one documented widening.
   return tolerateBadFiles(ePub(data as ArrayBuffer));
@@ -208,7 +301,7 @@ export class EpubJsEngine implements ReaderEngine {
     // Every display() is a jump to a place (contents, search, restore, …);
     // reading moves through next()/prev() and scrolling instead.
     markNavigationJump();
-    return displayExact(this.deps.rendition, this.resolveTarget(target));
+    return displayExact(this.deps.rendition, decodeFragment(this.resolveTarget(target)));
   }
 
   next(): Promise<void> {
@@ -415,7 +508,7 @@ export class EpubJsEngine implements ReaderEngine {
     const comparator = new CfiComparator();
     let best: { fragment: string; point: ParsedCfiPoint } | null = null;
     for (const fragment of fragments) {
-      const el = contents.document.getElementById(fragment);
+      const el = findAnchor(contents.document, fragment);
       if (!el) continue;
       const point = this.anchorPoint(contents, el);
       if (!point) continue;
@@ -497,7 +590,10 @@ export class EpubJsEngine implements ReaderEngine {
       }
     }
 
-    return spinePos >= 0 ? `Chapter ${spinePos + 1}` : null;
+    if (spinePos < 0) return null;
+    const label = `Chapter ${spinePos + 1}`;
+    const script = chineseScriptOf(this.getLanguage(), flattenToc(this.getToc()).map((i) => i.label));
+    return script ? chineseStandInTitle(label, script) : label;
   }
 
   /** Asked once per session of the reading history, so the TOC is walked once per TOC instead. */
@@ -785,6 +881,8 @@ export class EpubJsEngine implements ReaderEngine {
     try {
       rendition.hooks?.content?.register?.((contents: Contents) => {
         if (!contents?.document) return;
+        // Runs before epub.js moves to the position it was asked to show.
+        installSidewaysMoveTo(internals(rendition).manager);
         try {
           const iframe = contents.window?.frameElement as HTMLIFrameElement | null;
           if (iframe && !iframe.getAttribute('title')) {
@@ -793,6 +891,14 @@ export class EpubJsEngine implements ReaderEngine {
           }
         } catch {
           /* best effort */
+        }
+        // A section that does not say what language it is in is drawn with the
+        // system locale's Han glyphs — Japanese or Simplified shapes in a
+        // Traditional book. The package knows; an attribute moves no CFI.
+        const root = contents.document.documentElement;
+        if (root && !root.getAttribute('lang') && !contents.document.body?.getAttribute('lang')) {
+          const lang = chineseLanguageTag(this.getLanguage());
+          if (lang) root.setAttribute('lang', lang);
         }
         this.emit({ type: 'contentRendered', view: this.toContentView(contents) });
       });

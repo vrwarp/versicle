@@ -41,6 +41,7 @@ import { PinyinOverlayHost } from './PinyinOverlay';
 import { SyncStatusPanel } from './SyncStatusPanel';
 import { ContentAnalysisLegend } from './ContentAnalysisLegend';
 import { ReaderHighlightsStyles } from './ReaderHighlightsStyles';
+import { useTraditionalDisplay } from './useTraditionalDisplay';
 
 /** Lets a loader that is only changing hands start again before it counts as failed. */
 const OPEN_FAILED_AFTER_MS = 300;
@@ -100,6 +101,11 @@ const ReaderFrame: React.FC<{ onRetry: () => void }> = ({ onRetry }) => {
         checkImportJumpRef.current = importJump.checkImportJump;
     }, [importJump.checkImportJump]);
 
+    // Titles follow the page's script under "Force Traditional" (display only).
+    const toDisplay = useTraditionalDisplay(controller.bookMetadata?.language);
+    const inDisplayScript = (text: string) => (toDisplay ? toDisplay(text) : text);
+    const bookTitle = controller.bookMetadata?.title;
+
     const [syncPanelOpen, setSyncPanelOpen] = useState(false);
     const closeSyncPanel = useCallback(() => setSyncPanelOpen(false), []);
     useNavigationGuard(closeSyncPanel, BackButtonPriority.MODAL, syncPanelOpen);
@@ -137,8 +143,9 @@ const ReaderFrame: React.FC<{ onRetry: () => void }> = ({ onRetry }) => {
                 <ReaderTTSController viewMode={controller.readerViewMode} />
 
                 <ReaderChrome
-                    title={sectionTitle || controller.bookMetadata?.title || 'Reading'}
-                    bookTitle={controller.bookMetadata?.title}
+                    title={inDisplayScript(sectionTitle || bookTitle || 'Reading')}
+                    titleLang={sectionTitle || bookTitle ? (toDisplay ? 'zh-Hant' : controller.bookMetadata?.language) : undefined}
+                    bookTitle={bookTitle && inDisplayScript(bookTitle)}
                     onOpenSyncPanel={openSyncPanel}
                 />
 
@@ -191,8 +198,8 @@ const ReaderFrame: React.FC<{ onRetry: () => void }> = ({ onRetry }) => {
                         >
                             <Loader2 className="h-8 w-8 animate-spin text-primary" aria-hidden="true" />
                             <p className="text-sm font-medium text-muted-foreground px-6 text-center max-w-sm line-clamp-3 break-words">
-                                {controller.bookMetadata?.title
-                                    ? `Opening “${controller.bookMetadata.title}”…`
+                                {bookTitle
+                                    ? `Opening “${inDisplayScript(bookTitle)}”…`
                                     : 'Opening book…'}
                             </p>
                         </div>

@@ -165,13 +165,14 @@ const StaticBookCover: React.FC<{
   bookId: string;
   title: string;
   author: string;
+  language?: string;
   coverPalette?: number[];
   coverUrl?: string;
   coverBlob?: Blob | null;
-}> = ({ bookId, title, author, coverPalette, coverUrl, coverBlob }) => {
+}> = ({ bookId, title, author, language, coverPalette, coverUrl, coverBlob }) => {
   const book = useMemo(
-    () => ({ id: bookId, title, author, coverPalette, coverUrl, coverBlob }),
-    [bookId, title, author, coverPalette, coverUrl, coverBlob],
+    () => ({ id: bookId, title, author, language, coverPalette, coverUrl, coverBlob }),
+    [bookId, title, author, language, coverPalette, coverUrl, coverBlob],
   );
   return <BookCover book={book} onDelete={noop} onOffload={noop} onRestore={noop} showActions={false} />;
 };
@@ -203,6 +204,7 @@ const IndexingStatusGrid = React.memo<IndexingStatusGridProps>(({ indexingStatus
             bookId={book.bookId}
             title={book.title}
             author={book.author}
+            language={book.language}
             coverPalette={book.coverPalette}
             coverUrl={book.coverUrl}
             coverBlob={book.coverBlob}
@@ -271,6 +273,7 @@ const calculateSigmoidMatch = (similarity: number): number => {
 
 interface SearchMatchCardProps {
   bookId: string;
+  language?: string;
   match: DetailedSearchResult;
   onResultClick: (bookId: string, href: string, charOffset: number, matchLength: number) => void;
   triggerHighlightFor: (bookId: string, href: string, charOffset: number, excerpt: string) => void;
@@ -278,6 +281,7 @@ interface SearchMatchCardProps {
 
 const SearchMatchCard = React.memo<SearchMatchCardProps>(({
   bookId,
+  language,
   match,
   onResultClick,
   triggerHighlightFor,
@@ -346,12 +350,13 @@ const SearchMatchCard = React.memo<SearchMatchCardProps>(({
       className="p-4 sm:p-5 hover:bg-muted/30 cursor-pointer transition-colors duration-150 group/item flex flex-col gap-2 relative focus-visible:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-xl animate-in fade-in duration-300"
     >
       <div className="flex justify-between items-center gap-4 text-xs font-semibold">
-        <span className="text-primary truncate max-w-xs" title={match.sectionTitle}>{match.sectionTitle || 'Chapter'}</span>
+        <span lang={match.sectionTitle ? language : undefined} className="text-primary truncate max-w-xs" title={match.sectionTitle}>{match.sectionTitle || 'Chapter'}</span>
         <span className="bg-primary/10 text-primary px-2.5 py-0.5 rounded-full shrink-0 flex items-center gap-1 font-bold">
           {match.similarity ? `${calculateSigmoidMatch(match.similarity)}%` : '—'} match
         </span>
       </div>
-      <p className="text-foreground/90 text-sm leading-relaxed italic border-l-2 border-primary/20 pl-3 [overflow-wrap:anywhere]">
+      {/* Han, kana and hangul fonts have no italic face: the browser would slant the glyphs itself. */}
+      <p lang={language} className={`text-foreground/90 text-sm leading-relaxed border-l-2 border-primary/20 pl-3 [overflow-wrap:anywhere] ${/^(zh|ja|ko)\b/i.test(language ?? '') ? '' : 'italic'}`}>
         {match.sentenceHighlights && match.sentenceHighlights.length > 0 ? (
           renderExcerptWithHighlights(match.excerpt, match.sentenceHighlights)
         ) : (
@@ -382,16 +387,17 @@ const SearchResultGroup = React.memo<
             bookId={group.bookId}
             title={group.bookTitle}
             author={group.author}
+            language={group.language}
             coverPalette={group.coverPalette}
             coverUrl={group.coverUrl}
             coverBlob={group.coverBlob}
           />
         </div>
         <div className="flex flex-col md:text-center select-none overflow-hidden">
-          <h4 title={group.bookTitle} className="font-bold text-sm md:text-base text-foreground line-clamp-2 leading-snug [overflow-wrap:anywhere]">
+          <h4 lang={group.language} title={group.bookTitle} className="font-bold text-sm md:text-base text-foreground line-clamp-2 leading-snug [overflow-wrap:anywhere]">
             {group.bookTitle}
           </h4>
-          <p className="text-xs text-muted-foreground line-clamp-1 mt-1">
+          <p lang={group.author ? group.language : undefined} className="text-xs text-muted-foreground line-clamp-1 mt-1">
             {group.author}
           </p>
         </div>
@@ -403,6 +409,7 @@ const SearchResultGroup = React.memo<
           <SearchMatchCard
             key={`${match.href}-${match.charOffset}-${idx}`}
             bookId={group.bookId}
+            language={group.language}
             match={match}
             onResultClick={onResultClick}
             triggerHighlightFor={triggerHighlightFor}

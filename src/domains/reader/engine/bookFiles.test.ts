@@ -212,6 +212,14 @@ describe('tolerateBadFiles', () => {
     expect(await read(book, '/unknown.xhtml')).toBe('caf\uFFFD');
   });
 
+  it('regression: a stylesheet in GBK keeps its Chinese font names, and no longer states GBK', async () => {
+    const name = 'bfaccce5'.match(/../g)!.map((byte) => parseInt(byte, 16));
+    const css = '@charset "gb2312";\np { font-family: "#" }'.split('#').map((part) => Array.from(new TextEncoder().encode(part)));
+    const book = openZip({ 'main.css': new Uint8Array([...css[0], ...name, ...css[1]]) });
+    // epub.js writes this text to a UTF-8 file, where the old rule would have it misread.
+    expect(await book.archive.getText('/main.css')).toBe('\np { font-family: "楷体" }');
+  });
+
   it('regression: a UTF-8 page is read as one, whatever it declares and however it was damaged', async () => {
     const text = 'Le caf\u00e9 est ferm\u00e9. La mar\u00e9e monte \u00e0 c\u00f4t\u00e9 du phare, \u00e0 l\u2019\u00e9t\u00e9, d\u00e9j\u00e0.';
     const old = (body: string) => new TextEncoder().encode(page('<meta http-equiv="Content-Type" content="text/html; charset=windows-1252"/>', `<p>${body}</p>`));

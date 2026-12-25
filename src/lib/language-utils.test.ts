@@ -41,3 +41,27 @@ describe('normalizeLanguageCode', () => {
         expect(normalizeLanguageCode('fin')).toBe('fin');
     });
 });
+
+describe('regression: Chinese declared by something other than a zh tag', () => {
+    it.each(['cmn', 'cmn-Hans-CN', 'yue', 'yue-Hant-HK', 'lzh', 'wuu', 'nan', 'nan-TW', 'hak'])(
+        'maps the member language %s to zh',
+        (tag) => expect(normalizeLanguageCode(tag)).toBe('zh'),
+    );
+
+    it.each(['cn', 'CHS', 'CHT', 'Chinese', 'Chinese (Traditional)', 'Simplified Chinese', '中文', '汉语', '漢語', '繁體中文', '简体', '華語', '國語'])(
+        'maps the name %s to zh',
+        (tag) => expect(normalizeLanguageCode(tag)).toBe('zh'),
+    );
+
+    it.each(['ｚｈ－ＣＮ', 'ｚｈ', '\u3000zh_TW ', 'zh CN', 'zh, en', 'zh/en', 'zh;q=1'])(
+        'reads past the typography of %j',
+        (tag) => expect(normalizeLanguageCode(tag)).toBe('zh'),
+    );
+
+    it('leaves other languages alone', () => {
+        expect(normalizeLanguageCode('日本語')).toBe('en');
+        expect(normalizeLanguageCode('ja-JP')).toBe('ja');
+        expect(normalizeLanguageCode('ch')).toBe('ch');
+        expect(normalizeLanguageCode('English')).toBe('en');
+    });
+});

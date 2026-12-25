@@ -20,6 +20,19 @@ interface CompiledLexiconRule {
     requiresDigit: boolean;
 }
 
+/** Primary subtags that all name written Chinese (ISO 639-1/-2/-3, Mandarin, Cantonese). */
+const CHINESE_PRIMARY_SUBTAGS = new Set(['zh', 'zho', 'chi', 'cmn', 'yue']);
+
+/**
+ * The language a lexicon scope is compared by. Rules and books spell Chinese
+ * many ways (`zh`, `zh-CN`, `zh_TW`, `zho`) while the editor only offers `zh`,
+ * so every Chinese tag folds to it; other tags compare as written.
+ */
+export function lexiconLanguageKey(language: string): string {
+    const primary = language.trim().toLowerCase().split(/[-_]/)[0];
+    return CHINESE_PRIMARY_SUBTAGS.has(primary) ? 'zh' : language;
+}
+
 const HAS_DIGIT_RE = /\d/;
 
 /**
@@ -113,6 +126,32 @@ interface ApplyLexiconOptions {
 /** Id prefix systemLexicon.ts gives every shipped Bible rule. */
 const BIBLE_RULE_ID_PREFIX = 'bible-';
 
+const HAN = /\p{Script=Han}/u;
+
+function isLiteralChinese(rule: LexiconRule): boolean {
+    const isRegex = rule.matchType ? rule.matchType === 'regex' : !!rule.isRegex;
+    return !isRegex && HAN.test(rule.original ?? '');
+}
+
+/**
+ * Chinese has no word boundary to keep a rule for 长 out of 长大, so once the
+ * short rule has rewritten the text a later rule for the longer term can never
+ * match. Such a longer term moves ahead of the first rule it contains; every
+ * other rule keeps its place.
+ */
+function longerChineseTermsFirst(rules: ReadonlyArray<LexiconRule>): ReadonlyArray<LexiconRule> {
+    if (rules.filter(isLiteralChinese).length < 2) return rules;
+    const ordered: LexiconRule[] = [];
+    for (const rule of rules) {
+        const shorter = isLiteralChinese(rule)
+            ? ordered.findIndex((r) => isLiteralChinese(r) && r.original.length < rule.original.length && rule.original.includes(r.original))
+            : -1;
+        if (shorter === -1) ordered.push(rule);
+        else ordered.splice(shorter, 0, rule);
+    }
+    return ordered;
+}
+
 class LexiconApplier {
     // Fast path cache for stable rule arrays (O(1) lookup).
     private compiledRulesCache = new WeakMap<ReadonlyArray<LexiconRule>, CompiledLexiconRule[]>();
@@ -165,7 +204,7 @@ class LexiconApplier {
 
         compiled = [];
 
-        for (const rule of rules) {
+        for (const rule of longerChineseTermsFirst(rules)) {
             if (!rule.original || !rule.replacement) continue;
 
             // Determine effective matchType for legacy support

@@ -931,3 +931,30 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
     });
   });
 });
+
+describe('regression: astral Han in the full-backup manifest', () => {
+  it.each(['', 'x'])('writes manifest.json as valid UTF-8 (offset %j)', async (pad) => {
+    vi.clearAllMocks();
+    vi.mocked(bookContent.getBookFile).mockResolvedValue(undefined);
+    const service = new BackupService();
+    // 𠮷 is a surrogate pair; a long run of them straddles JSZip's 16 KiB
+    // string blocks at one of the two parities.
+    const title = pad + '𠮷'.repeat(20_000);
+    vi.spyOn(service, 'generateManifest').mockResolvedValue({
+      version: 3,
+      timestamp: '2026-01-01T00:00:00.000Z',
+      yjsSnapshot: 'AAA=',
+      staticManifests: [],
+      locations: [],
+      semanticData: { title },
+    });
+
+    await service.createFullBackup();
+
+    const { data } = vi.mocked(exportFile).mock.calls[0][0];
+    const zip = await JSZip.loadAsync(data as Blob);
+    const bytes = await zip.file('manifest.json')!.async('uint8array');
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    expect((JSON.parse(text) as BackupManifestV3).semanticData).toEqual({ title });
+  });
+});

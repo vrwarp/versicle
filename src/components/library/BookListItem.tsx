@@ -85,7 +85,7 @@ export const BookListItem = React.memo(({ book, isGhostBook, onOpen, onDelete, o
         onOpen(book);
     };
 
-    const durationString = formatReadingTime(book.totalChars);
+    const durationString = formatReadingTime(book.totalChars, book.language);
     const sizeString = book.fileSize === undefined ? '' : formatBytes(book.fileSize);
 
     return (

@@ -66,13 +66,28 @@ const EM2_INSTRUCTION: Record<EmbeddingProfile, string> = {
 };
 
 /**
+ * Han characters, kana, hangul and the fullwidth/CJK punctuation around them.
+ * The tokenizer spends about one token on each, not a quarter of one.
+ */
+const CJK_CHAR =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/gu;
+
+/**
  * A coarse token estimate for the gateway's pre-flight admission check — the
- * usual ~4-chars-per-token heuristic, identical to GeminiClient.estTokens. The
- * gateway debits this estimate up front; reconciling to the real cost from the
+ * usual ~4-chars-per-token heuristic for alphabetic text, and one token per
+ * character for CJK (at a quarter each, a Chinese book would be debited a
+ * fraction of its cost and run into the per-minute token limit). The gateway
+ * debits this estimate up front; reconciling to the real cost from the
  * response is not done here.
  */
 function estTokens(text: string): number {
-  return Math.ceil(text.length / 4);
+  let cjkChars = 0;
+  let cjkUnits = 0;
+  for (const match of text.matchAll(CJK_CHAR)) {
+    cjkChars += 1;
+    cjkUnits += match[0].length;
+  }
+  return cjkChars + Math.ceil((text.length - cjkUnits) / 4);
 }
 
 interface EmbedContentResponseBody {

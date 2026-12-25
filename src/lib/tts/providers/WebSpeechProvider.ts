@@ -1,6 +1,15 @@
 import type { ITTSProvider, TTSOptions, TTSEvent, TTSVoice, Unsubscribe } from './types';
 import { isPlaybackInterruption } from './types';
+import { splitLongSentence } from './splitLongSentence';
+import { voiceSpeaksLanguage, voicesForLanguage } from './voiceLanguage';
 import { playEarconOscillators } from '../earcons';
+
+/**
+ * Chrome cuts a network voice off after about 15 seconds without firing `end`.
+ * Chinese is spoken at four to five characters a second: one ordinary long
+ * sentence reaches that.
+ */
+const MAX_NETWORK_CHINESE_CHARS = 50;
 
 /** How long an utterance may take to start; network voices can need a few seconds. */
 const START_TIMEOUT_MS = 10_000;
@@ -41,9 +50,10 @@ function interruption(): DOMException {
   return new DOMException('Speech interrupted before it started', 'AbortError');
 }
 
-/** The utterance currently owned by the provider, and how to give up on its start. */
+/** The sentence currently owned by the provider, and how to give up on its start. */
 interface ActiveSpeech {
-  readonly utterance: SpeechSynthesisUtterance;
+  /** The sentence's parts, in order: one, unless a network voice needs it cut up. */
+  readonly utterances: SpeechSynthesisUtterance[];
   /** Rejects the pending play(); a no-op once it has settled. */
   readonly interrupt: () => void;
   /** The deadline by which started speech must finish or show progress. */
@@ -70,13 +80,16 @@ export class WebSpeechProvider implements ITTSProvider {
   /** Bumped by every play/stop/dispose, so a play() waiting for voices can tell it lost. */
   private generation = 0;
   /**
-   * The utterance whose events count. Browsers report a cancelled utterance's
+   * The speech whose events count. Browsers report a cancelled utterance's
    * end/error late, and Chrome garbage-collects an unreferenced utterance and
    * then never fires its end event, so this is both the filter and the reference.
    */
   private active: ActiveSpeech | null = null;
+  /** The active book language; decides who speaks when no voice is chosen. */
+  private locale: string | null;
 
-  constructor() {
+  constructor(locale?: string) {
+    this.locale = locale || null;
     this.synth = window.speechSynthesis;
     if (!this.synth) {
       console.warn("WebSpeechProvider: window.speechSynthesis is not available");
@@ -131,6 +144,11 @@ export class WebSpeechProvider implements ITTSProvider {
     });
   }
 
+  /** LocaleAware: the active book language, used when no voice is chosen. */
+  setLocale(locale: string): void {
+    this.locale = locale || null;
+  }
+
   async getVoices(): Promise<TTSVoice[]> {
     if (!this.synth) return [];
     if (!this.voicesLoaded || this.voices.length === 0) {
@@ -148,6 +166,10 @@ export class WebSpeechProvider implements ITTSProvider {
     }
     // Plain serializable voice metadata; the live SpeechSynthesisVoice stays internal
     // (resolved from `this.voices` by id at play time).
+    return this.describeVoices();
+  }
+
+  private describeVoices(): TTSVoice[] {
     return this.voices.map(v => ({
       id: v.name,
       name: v.name,
@@ -168,7 +190,6 @@ export class WebSpeechProvider implements ITTSProvider {
     if (generation !== this.generation) throw interruption();
 
     return new Promise((resolve, reject) => {
-        const utterance = new SpeechSynthesisUtterance(text);
         // Some engines drop an utterance without any event. The engine runs playback
         // commands one at a time, so an unsettled play() would block them all.
         const startTimer = setTimeout(() => {
@@ -176,7 +197,7 @@ export class WebSpeechProvider implements ITTSProvider {
             this.cancel();
         }, START_TIMEOUT_MS);
         const speech: ActiveSpeech = {
-            utterance,
+            utterances: [],
             interrupt: () => {
                 clearTimeout(startTimer);
                 reject(interruption());
@@ -184,17 +205,14 @@ export class WebSpeechProvider implements ITTSProvider {
         };
         this.active = speech;
         const isStale = () => this.active !== speech;
-        const voice = this.findVoice(options.voiceId);
-        if (voice) {
-          utterance.voice = voice;
-        } else {
-          // Without this an English default voice reads a Chinese book.
-          const lang = scriptLanguage(text);
-          if (lang) utterance.lang = lang;
-        }
-        // Playback-time rate: local speech has no synthesized artifact (and thus no
-        // cache), so the engine legitimately speaks live at the requested rate here.
-        utterance.rate = options.speed;
+        const voice = this.resolveVoice(options.voiceId);
+        const chunks = voice?.localService === false && voiceSpeaksLanguage({ id: voice.name, name: voice.name, lang: voice.lang, provider: 'local' }, 'zh')
+            ? splitLongSentence(text, MAX_NETWORK_CHINESE_CHARS)
+            : [text];
+        // Android Chrome picks the speaker from `lang` alone and tags voices
+        // `zh_CN`; left unset, `lang` is the page's (English) language, and an
+        // English default voice reads a Chinese book.
+        const lang = voice?.lang ? voice.lang.replace(/_/g, '-') : this.locale === 'zh' ? 'zh-CN' : scriptLanguage(text);
 
         // Chrome's network voices, and Android after a screen lock, can go quiet
         // mid-sentence without another event. Nothing else would ever end the
@@ -217,64 +235,84 @@ export class WebSpeechProvider implements ITTSProvider {
             this.emit({ type: 'start' });
             resolve();
         };
-        utterance.onstart = () => {
+        let chunkEnd = 0;
+        chunks.forEach((chunk, i) => {
+            // An earlier part already failed or was cancelled.
             if (isStale()) return;
-            markStarted();
-        };
-        utterance.onend = () => {
-            if (isStale()) return;
-            // Text with nothing to pronounce can end without ever starting; report
-            // it as an instantly finished sentence so playback moves on.
-            if (!started) markStarted();
-            clearTimeout(speech.stallTimer);
-            this.active = null;
-            this.emit({ type: 'end' });
-        };
-        utterance.onerror = (e) => {
-            if (isStale()) return;
-            this.active = null;
-            clearTimeout(startTimer);
-            clearTimeout(speech.stallTimer);
-            const errorMsg = `SpeechSynthesisError: ${e.error}`;
-            if (!started) {
-                // Single-shot contract: a failure to START surfaces through the
-                // rejection ONLY — never additionally as an 'error' event (a
-                // double-signal would make the engine's fallback fire twice).
-                reject(new Error(errorMsg));
-                return;
-            }
-            // Our own cancel() detaches the utterance first, so an interruption that
-            // gets here is someone else's: another app or a browser extension took
-            // the voice. Reported under its own code, because the browser's codes
-            // mean "deliberate" upstream and playback would show 'playing' in silence.
-            if (!speech.paused && isPlaybackInterruption(e)) {
-                const message = 'Something else on this device interrupted the voice';
-                this.emit({ type: 'error', error: { error: 'taken-over', message, type: e.type } });
-                return;
-            }
-            // Mid-playback failure (after play() resolved): the event channel is
-            // the only one left; the engine normalizes interruptions upstream.
-            this.emit({
-                type: 'error',
-                error: {
-                    error: e.error,
-                    message: errorMsg,
-                    type: e.type,
+            const utterance = new SpeechSynthesisUtterance(chunk);
+            speech.utterances.push(utterance);
+            const start = text.indexOf(chunk, chunkEnd);
+            const end = chunkEnd = start + chunk.length;
+            if (voice) utterance.voice = voice;
+            if (lang) utterance.lang = lang;
+            // Playback-time rate: local speech has no synthesized artifact (and thus no
+            // cache), so the engine legitimately speaks live at the requested rate here.
+            utterance.rate = options.speed;
+            utterance.onstart = () => {
+                if (isStale()) return;
+                if (!started) markStarted();
+            };
+            utterance.onend = () => {
+                if (isStale()) return;
+                // Text with nothing to pronounce can end without ever starting; report
+                // it as an instantly finished sentence so playback moves on.
+                if (!started) markStarted();
+                if (i < chunks.length - 1) {
+                    expectProgress(text.slice(end));
+                    return;
                 }
-            });
-        };
-        utterance.onboundary = (e) => {
-            if (isStale()) return;
-            if (!this.synth.paused) expectProgress(text.slice(e.charIndex), STALL_MARGIN_WITH_BOUNDARIES_MS);
-            this.emit({ type: 'boundary', charIndex: e.charIndex });
-        };
-        // The browser or OS can pause speech by itself; that silence is no stall.
-        utterance.onpause = () => { clearTimeout(speech.stallTimer); };
-        utterance.onresume = () => {
-            if (!isStale() && started) expectProgress(text);
-        };
+                clearTimeout(speech.stallTimer);
+                this.active = null;
+                this.emit({ type: 'end' });
+            };
+            utterance.onerror = (e) => {
+                if (isStale()) return;
+                this.active = null;
+                clearTimeout(startTimer);
+                clearTimeout(speech.stallTimer);
+                // The parts queued behind the failed one are dropped with it.
+                if (chunks.length > 1) this.cancel();
+                const errorMsg = `SpeechSynthesisError: ${e.error}`;
+                if (!started) {
+                    // Single-shot contract: a failure to START surfaces through the
+                    // rejection ONLY — never additionally as an 'error' event (a
+                    // double-signal would make the engine's fallback fire twice).
+                    reject(new Error(errorMsg));
+                    return;
+                }
+                // Our own cancel() detaches the utterance first, so an interruption that
+                // gets here is someone else's: another app or a browser extension took
+                // the voice. Reported under its own code, because the browser's codes
+                // mean "deliberate" upstream and playback would show 'playing' in silence.
+                if (!speech.paused && isPlaybackInterruption(e)) {
+                    const message = 'Something else on this device interrupted the voice';
+                    this.emit({ type: 'error', error: { error: 'taken-over', message, type: e.type } });
+                    return;
+                }
+                // Mid-playback failure (after play() resolved): the event channel is
+                // the only one left; the engine normalizes interruptions upstream.
+                this.emit({
+                    type: 'error',
+                    error: {
+                        error: e.error,
+                        message: errorMsg,
+                        type: e.type,
+                    }
+                });
+            };
+            utterance.onboundary = (e) => {
+                if (isStale()) return;
+                if (!this.synth.paused) expectProgress(text.slice(start + e.charIndex), STALL_MARGIN_WITH_BOUNDARIES_MS);
+                this.emit({ type: 'boundary', charIndex: start + e.charIndex });
+            };
+            // The browser or OS can pause speech by itself; that silence is no stall.
+            utterance.onpause = () => { clearTimeout(speech.stallTimer); };
+            utterance.onresume = () => {
+                if (!isStale() && started) expectProgress(text.slice(start));
+            };
 
-        this.synth.speak(utterance);
+            this.synth.speak(utterance);
+        });
     });
   }
 
@@ -342,6 +380,18 @@ export class WebSpeechProvider implements ITTSProvider {
       if (cached || !voiceId) return cached;
       this.refreshVoices();
       return find();
+  }
+
+  /**
+   * The chosen voice. With none chosen the browser speaks in the PAGE's
+   * language, and its English voice skips every Chinese character, so a Chinese
+   * book gets the best Chinese voice there is.
+   */
+  private resolveVoice(voiceId: string): SpeechSynthesisVoice | undefined {
+      const chosen = this.findVoice(voiceId);
+      if (chosen || this.locale !== 'zh') return chosen;
+      const [best] = voicesForLanguage(this.describeVoices(), 'zh');
+      return best && this.voices.find(v => v.name === best.id && v.lang === best.lang);
   }
 
   private emit(event: TTSEvent) {

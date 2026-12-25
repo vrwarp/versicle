@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { Modal, ModalContent, ModalTitle } from './Modal';
 import { Dialog } from './Dialog';
 import {
   DropdownMenu,
@@ -56,5 +57,35 @@ describe('Modal', () => {
       fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
       await waitFor(() => expect(trigger).toHaveFocus());
     });
+  });
+});
+
+describe('regression: Escape during IME composition closing the Modal', () => {
+  const open = (onOpenChange: (next: boolean) => void) =>
+    render(
+      <Modal open onOpenChange={onOpenChange}>
+        <ModalContent aria-describedby={undefined}>
+          <ModalTitle>Edit note</ModalTitle>
+          <input aria-label="note" />
+        </ModalContent>
+      </Modal>,
+    );
+
+  it('stays open while pinyin is being composed', () => {
+    const onOpenChange = vi.fn();
+    open(onOpenChange);
+
+    fireEvent.keyDown(screen.getByLabelText('note'), { key: 'Escape', isComposing: true });
+
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('still closes on a plain Escape', () => {
+    const onOpenChange = vi.fn();
+    open(onOpenChange);
+
+    fireEvent.keyDown(screen.getByLabelText('note'), { key: 'Escape' });
+
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });

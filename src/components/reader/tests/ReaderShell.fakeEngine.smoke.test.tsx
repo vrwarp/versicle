@@ -16,6 +16,7 @@ import { useReadingStateStore } from '@store/useReadingStateStore';
 import { usePreferencesStore } from '@store/usePreferencesStore';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useAnnotationStore } from '@store/useAnnotationStore';
+import { CURRENT_BOOK_VERSION } from '@lib/constants';
 import { useSidebarStore } from '@store/useSidebarStore';
 import { useBackNavigationStore } from '@store/useBackNavigationStore';
 import { keyboardShortcutService } from '@app/shortcuts/KeyboardShortcutService';
@@ -39,6 +40,21 @@ vi.mock('@hooks/useEpubReader', () => ({
     error: null,
   }),
 }));
+
+const { bookState } = vi.hoisted(() => ({
+  bookState: { current: undefined as { id: string; title: string; language: string; version: number } | undefined },
+}));
+
+vi.mock('@store/libraryViewStore', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@store/libraryViewStore')>();
+  return {
+    ...actual,
+    useBook: (id: string | null) => {
+      const stored = actual.useBook(id);
+      return bookState.current ?? stored;
+    },
+  };
+});
 
 describe('renderer-swap smoke: ReaderView boots on FakeReaderEngine', () => {
   beforeEach(() => {
@@ -159,6 +175,25 @@ describe('renderer-swap smoke: ReaderView boots on FakeReaderEngine', () => {
       expect(screen.getByTestId('reader-loading-overlay')).toHaveTextContent('Opening book…');
       // ReaderViewport MUST remain mounted so epub.js can attach to viewerRef.
       expect(screen.getByTestId('reader-iframe-container')).toBeInTheDocument();
+    });
+  });
+
+  describe('regression: the header title follows Force Traditional on a Chinese book', () => {
+    it('shows the section title in Traditional', async () => {
+      bookState.current = { id: 'fake-book', title: '汉语', language: 'zh', version: CURRENT_BOOK_VERSION };
+      usePreferencesStore.setState({ forceTraditionalChinese: true });
+      try {
+        renderShell();
+        act(() => {
+          useReaderUIStore.setState({ currentSectionTitle: '第一章 学习' });
+        });
+        await waitFor(() =>
+          expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('第一章 學習'),
+        );
+        expect(screen.getByRole('heading', { level: 1 })).toHaveAttribute('lang', 'zh-Hant');
+      } finally {
+        bookState.current = undefined;
+      }
     });
   });
 

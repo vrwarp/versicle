@@ -232,6 +232,52 @@ describe('ReadingListDialog', () => {
         });
     });
 
+    /** Adds rows with these titles and returns the ascending title order of the Han ones. */
+    const ascendingHanTitles = (added: string[]) => {
+        const extra = mockEntries as Record<string, unknown>;
+        added.forEach((title, i) => {
+            extra[`zh${i}`] = { filename: `zh${i}`, title, author: 'A', status: 'to-read', percentage: 0, lastUpdated: 1 };
+        });
+        try {
+            const { unmount } = render(<ReadingListDialog open={true} onOpenChange={vi.fn()} />);
+            const titles = () => screen.getAllByRole('row').slice(1)
+                .map((row) => within(row).getAllByRole('cell')[1].textContent ?? '')
+                .filter((title) => added.includes(title));
+            const sort = () => fireEvent.click(screen.getByRole('button', { name: /Sort by Title/i }));
+            sort();
+            sort();
+            const ascending = titles();
+            unmount();
+            return ascending;
+        } finally {
+            added.forEach((_, i) => { delete extra[`zh${i}`]; });
+        }
+    };
+
+    describe('regression: Chinese titles under an English browser', () => {
+        it('sorts them by reading, not by code point', () => {
+            expect(ascendingHanTitles(['三体', '活着', '白鹿原', '围城'])).toEqual(['白鹿原', '活着', '三体', '围城']);
+        });
+    });
+
+    describe('regression: titles wrapped in 《》', () => {
+        it('files them under their first character, not the bracket', () => {
+            expect(ascendingHanTitles(['《白鹿原》', '三体', '活着'])).toEqual(['《白鹿原》', '活着', '三体']);
+        });
+    });
+
+    describe('regression: volumes numbered in Chinese', () => {
+        it('keeps 第一卷, 第二卷 … 第十二卷 in volume order', () => {
+            const ordered = ['史记 第一卷', '史记 第二卷', '史记 第三卷', '史记 第十卷', '史记 第十二卷'];
+            expect(ascendingHanTitles([...ordered].reverse())).toEqual(ordered);
+        });
+
+        it('keeps 上, 中, 下 in reading order', () => {
+            const ordered = ['三国（上）', '三国（中）', '三国（下）'];
+            expect(ascendingHanTitles([ordered[2], ordered[0], ordered[1]])).toEqual(ordered);
+        });
+    });
+
     it('has accessible table headers', () => {
         render(<ReadingListDialog open={true} onOpenChange={vi.fn()} />);
 

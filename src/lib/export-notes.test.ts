@@ -48,3 +48,15 @@ describe('regression: notes export goes through the shared exporter (native app 
         expect(await (data as Blob).text()).toContain('> Quote\n\n**Note:** Mine');
     });
 });
+
+describe('regression: a long Chinese title still gives a valid export filename', () => {
+    it('keeps the name within 255 bytes without splitting a surrogate pair', async () => {
+        const { notesFilename } = await import('./export-notes');
+        for (const title of ['紅'.repeat(120), 'a' + '𠮷'.repeat(120)]) {
+            const name = notesFilename(title);
+            expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(255);
+            expect(name).not.toMatch(/\p{Surrogate}/u);
+            expect(name.endsWith('_notes.md')).toBe(true);
+        }
+    });
+});

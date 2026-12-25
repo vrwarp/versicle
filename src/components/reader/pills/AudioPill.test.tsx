@@ -7,6 +7,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import { AudioPill } from './AudioPill';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
+import { usePreferencesStore } from '@store/usePreferencesStore';
 import { registerReaderCommands } from '@domains/reader/ui/ReaderCommands';
 
 // Mock the ephemeral playback store (the component's only TTS store read)
@@ -48,7 +49,7 @@ vi.mock('@store/useReaderUIStore', () => ({
 }));
 
 vi.mock('@store/useBookStore', () => ({
-    useBookStore: (selector: any) => selector({ books: {} }),
+    useBookStore: (selector: any) => selector({ books: { zh: { bookId: 'zh', title: '红楼梦', language: 'zh' } } }),
 }));
 
 // Mock useSectionDuration
@@ -274,6 +275,19 @@ describe('AudioPill', () => {
             render(<AudioPill compact />);
             expect(screen.getByTestId('audio-recenter-button')).toBeInTheDocument();
         });
+    });
+
+    it('regression: shows the chapter title in Traditional when Traditional is forced', async () => {
+        vi.mocked(useTTSPlaybackStore).mockImplementation(((selector: any) => selector({
+            isPlaying: false, status: 'stopped', queue: [], currentIndex: 0,
+        })) as any);
+        readerUIState.currentBookId = 'zh';
+        usePreferencesStore.setState({ forceTraditionalChinese: true });
+        render(<AudioPill title="红楼梦" subtitle="贾宝玉初试云雨情" />);
+        expect(await screen.findByText('賈寶玉初試雲雨情')).toBeInTheDocument();
+        expect(screen.getByText('賈寶玉初試雲雨情')).toHaveAttribute('lang', 'zh-Hant');
+        readerUIState.currentBookId = 'book-1';
+        usePreferencesStore.setState({ forceTraditionalChinese: false });
     });
 
     describe('regression: the pill only offers what it can do', () => {

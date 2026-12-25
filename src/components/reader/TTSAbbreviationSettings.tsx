@@ -3,7 +3,7 @@ import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { useShallow } from 'zustand/react/shallow';
 import { DEFAULT_ALWAYS_MERGE, DEFAULT_SENTENCE_STARTERS } from '@lib/tts/TextSegmenter';
 import { X, Plus, RotateCcw, Download, Upload } from 'lucide-react';
-import { SimpleListCSV } from '@lib/tts/CsvUtils';
+import { SimpleListCSV, decodeCsvBytes } from '@lib/tts/CsvUtils';
 import { exportFile, isExportCancelled } from '@lib/export';
 import { formatNumber } from '@kernel/locale/format';
 import { Button } from '../ui/Button';
@@ -110,10 +110,13 @@ const StringListManager: React.FC<StringListManagerProps> = ({
     };
 
     const handleDownload = async () => {
+        const csv = SimpleListCSV.generate(items, importHeader);
         try {
             await exportFile({
                 filename: exportFilename,
-                data: SimpleListCSV.generate(items, importHeader),
+                // Excel reads a BOM-less CSV in the system code page (GBK/Big5 on
+                // Chinese Windows), so non-ASCII lists need one. Import strips it.
+                data: /\P{ASCII}/u.test(csv) ? `\uFEFF${csv}` : csv,
                 mimeType: 'text/csv;charset=utf-8',
             });
         } catch (error) {
@@ -139,7 +142,9 @@ const StringListManager: React.FC<StringListManagerProps> = ({
             showToast('abbrev.import.failed', 'error');
         };
         reader.onload = async (e) => {
-            const lines = [...new Set(SimpleListCSV.parse((e.target?.result as string) || '', importHeader))];
+            // By its bytes: Excel on a Chinese Windows saves CSV as GBK, not UTF-8.
+            const data = e.target?.result as ArrayBuffer | null | undefined;
+            const lines = [...new Set(SimpleListCSV.parse(data ? decodeCsvBytes(data) : '', importHeader))];
             const validLines = validateItem ? lines.filter(item => validateItem(item) === null) : lines;
             const skipped = lines.length - validLines.length;
 
@@ -162,7 +167,7 @@ const StringListManager: React.FC<StringListManagerProps> = ({
                 );
             }
         };
-        reader.readAsText(file);
+        reader.readAsArrayBuffer(file);
     };
 
     return (
@@ -191,7 +196,12 @@ const StringListManager: React.FC<StringListManagerProps> = ({
                                 setNewItem(e.target.value);
                                 setError(null);
                             }}
-                            onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && handleAdd()}
+                            onKeyDown={(e) => {
+                                // The Enter that commits an IME candidate belongs
+                                // to the IME (Safari only marks it as keyCode 229).
+                                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                                if (e.key === 'Enter') handleAdd();
+                            }}
                             placeholder={placeholder}
                             className={`flex-1 min-w-0 text-xs p-1 pointer-coarse:p-2 pointer-coarse:text-base border rounded bg-background text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${error ? 'border-destructive' : 'border-border'}`}
                         />

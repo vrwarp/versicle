@@ -15,7 +15,8 @@ function unpackColor(packed: number): string {
 }
 
 interface BookCoverProps {
-    book: CoverBook;
+    /** `language` is the content language of the title and author. */
+    book: CoverBook & { language?: string };
     /** Whether this is a Ghost Book (metadata synced but file not present locally) */
     isGhostBook?: boolean;
     onDelete: (book: CoverBook) => void;
@@ -88,9 +89,11 @@ export const BookCover: React.FC<BookCoverProps & { showActions?: boolean }> = R
                     threshold={200}
                 />
             ) : gradientStyle ? (
-                // Stand-in artwork: every surface that shows a cover also prints the title and author
+                // Stand-in artwork: every surface that shows a cover also prints the title and author.
+                // lang: book-sourced text carries the CONTENT language (i18n ADR §3)
                 <div lang={book.language} aria-hidden="true" className="w-full h-full flex flex-col justify-between p-2">
                     <span
+                        lang={book.language}
                         className={cn(
                             "font-bold text-lg leading-tight text-center drop-shadow-md line-clamp-3 break-words",
                             textColorClass
@@ -99,6 +102,7 @@ export const BookCover: React.FC<BookCoverProps & { showActions?: boolean }> = R
                         {book.title}
                     </span>
                     <span
+                        lang={book.language}
                         className={cn(
                             "text-xs font-medium text-center drop-shadow-md line-clamp-1 opacity-90",
                             textColorClass

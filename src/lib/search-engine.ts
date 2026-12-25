@@ -1,6 +1,18 @@
 import type { SearchSection, DetailedSearchResult, SearchBatchResult } from '~types/search';
 
 /**
+ * `text.substring(start, end)` with no half of a surrogate pair at either
+ * edge. A half at the start becomes a space, not nothing: callers compute the
+ * match position inside the excerpt from `start`.
+ */
+function dropCutPairs(text: string, start: number, end: number): string {
+    const cut = (at: number): boolean =>
+        at > 0 && at < text.length && /^[\ud800-\udbff][\udc00-\udfff]$/.test(text.substring(at - 1, at + 1));
+    const cutStart = cut(start);
+    return (cutStart ? ' ' : '') + text.substring(cutStart ? start + 1 : start, cut(end) ? end - 1 : end);
+}
+
+/**
  * Build a context excerpt around a match, sliced from the ORIGINAL string with
  * the ORIGINAL match offsets (so excerpts stay aligned even when lowercasing
  * would change length — the Turkish-İ hazard). Shared by
@@ -15,8 +27,101 @@ import type { SearchSection, DetailedSearchResult, SearchBatchResult } from '~ty
 export function getExcerpt(text: string, index: number, length: number, context = 40): string {
     const start = Math.max(0, index - context);
     const end = Math.min(text.length, index + length + context);
-    return (start > 0 ? '...' : '') + text.substring(start, end) + (end < text.length ? '...' : '');
+    return (start > 0 ? '...' : '') + dropCutPairs(text, start, end) + (end < text.length ? '...' : '');
 }
+
+/**
+ * Characters typed one way and typeset another; each matches its whole group.
+ * The middle dot joining the parts of a transliterated name has many code points.
+ */
+const EQUIVALENT_FORMS = [
+    "'\u2018\u2019\u02bc\uff07",
+    '"\u201c\u201d\uff02',
+    '·‧・･•∙⋅',
+    '。｡．',
+    '、､',
+    '—―─',
+    '…⋯',
+    '~～〜',
+];
+
+/**
+ * Quotation marks across styles: a curly mark finds the corner brackets that
+ * open (or close) like it (which pair is the outer one depends on the region),
+ * never the other curly kind, so an English query
+ * still tells single from double.
+ */
+const QUOTE_FORMS: Record<string, string> = {
+    '\u2018': '「『﹁﹃｢',
+    '\u201c': '「『﹁﹃｢',
+    '\u2019': '」』﹂﹄｣',
+    '\u201d': '」』﹂﹄｣',
+    '"': '「」『』﹁﹂﹃﹄｢｣',
+    '\uff02': '「」『』﹁﹂﹃﹄｢｣',
+};
+for (const mark of '「『﹁﹃｢') QUOTE_FORMS[mark] = '\u2018\u201c"「『﹁﹃｢';
+for (const mark of '」』﹂﹄｣') QUOTE_FORMS[mark] = '\u2019\u201d"」』﹂﹄｣';
+
+/** A printable ASCII character and its fullwidth form (IMEs type either). */
+function otherWidth(char: string): string {
+    const code = char.charCodeAt(0);
+    if (char.length !== 1) return '';
+    if (code > 0x20 && code < 0x7f) return String.fromCharCode(code + 0xfee0);
+    if (code > 0xff00 && code < 0xff5f) return String.fromCharCode(code - 0xfee0);
+    return '';
+}
+
+const LOOKALIKE = /[\u2e80-\u2fd5\uf900-\ufaff\u{2f800}-\u{2fa1f}]/u;
+
+let compatibilityForms: Map<string, string> | null = null;
+
+/**
+ * Code points that render as `char` but are encoded apart from it: Kangxi and
+ * CJK radicals (converted PDFs are full of them) and compatibility ideographs.
+ */
+function lookalikesOf(char: string): string {
+    if (!compatibilityForms) {
+        compatibilityForms = new Map();
+        const blocks = [[0x2e80, 0x2fd5], [0xf900, 0xfaff], [0x2f800, 0x2fa1f]];
+        for (const [first, last] of blocks) {
+            for (let code = first; code <= last; code++) {
+                const form = String.fromCodePoint(code);
+                const unified = form.normalize('NFKC');
+                if (unified === form) continue;
+                compatibilityForms.set(unified, (compatibilityForms.get(unified) ?? '') + form);
+            }
+        }
+    }
+    return compatibilityForms.get(char) ?? '';
+}
+
+/**
+ * Scripts written without spaces, and their punctuation. Whitespace beside one
+ * is typography, not a word boundary: a wrapped source line, justified
+ * headings (第 一 章), or the thin gap set between Chinese and Latin.
+ */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff00-\uffef]/u;
+
+/** Zero-width characters and variation selectors, as regex class content. */
+const INVISIBLE = '\\u00ad\\u200b-\\u200d\\u2060\\ufe00-\\ufe0f\\u{e0100}-\\u{e01ef}';
+
+/**
+ * A gap the reader did not type: at most one line break, and none followed by
+ * an ideographic space, which starts an indented new paragraph.
+ */
+const UNTYPED_GAP = `(?:[^\\S\\n]|[${INVISIBLE}])*(?:\\n(?:[^\\S\\n\\u3000]|[${INVISIBLE}])*(?!\\u3000))?`;
+
+/**
+ * A reading printed over the character before it. The corpus is the section's
+ * `textContent`, which runs `<rt>` text in with the base text (床chuáng前qián),
+ * so a word in an annotated book is split by it. Only Bopomofo, tone-marked
+ * pinyin and the common neutral-tone syllables count: other Latin letters
+ * between two characters are text. Every repeat is bounded.
+ */
+const TONED = '\u0101\u00e1\u01ce\u00e0\u0113\u00e9\u011b\u00e8\u012b\u00ed\u01d0\u00ec\u014d\u00f3\u01d2\u00f2\u016b\u00fa\u01d4\u00f9\u01d6\u01d8\u01da\u01dc';
+const PINYIN = `(?:[a-z\u00fc]{0,3}[${TONED}][a-z]{0,3}|de|le|zi|me|men|ma|ne|ba|a|zhe|tou|li)`;
+const READING = `[(（]?(?:${PINYIN}(?: ?${PINYIN}){0,3}|[\u02ca\u02c7\u02cb\u02d9\u3105-\u312f]{1,5})[)）]?`;
+const HAN = /\p{Script=Han}/u;
 
 /**
  * In-memory full-text scan over a book's plain text (one entry per spine
@@ -97,39 +202,72 @@ export class SearchEngine {
 
     /**
      * The query as an escaped LITERAL — user input is never interpreted as a
-     * pattern — loosened in exactly two typed-vs-typeset ways:
+     * pattern — loosened only in typed-vs-typeset ways:
      *  - a straight or curly quote matches any quote of its kind (books
      *    typeset `don’t`; keyboards type `don't`);
      *  - a run of whitespace matches any run of whitespace (a phrase that
-     *    wraps across a line break in the source still matches).
-     * Neither can backtrack: a character class is one character, and `\s+`
-     * is always followed by a non-space literal or the end of the pattern.
+     *    wraps across a line break in the source still matches);
+     *  - other quotes, dashes and dots match their typeset forms, and
+     *    halfwidth matches fullwidth ({@link EQUIVALENT_FORMS});
+     *  - next to a Chinese character a space is optional on either side
+     *    ({@link UNSPACED}): one the reader typed, or one the book contains;
+     *  - the reading printed over a character ({@link READING}) is skipped;
+     *  - a character with `variants` matches any of those forms.
+     * None can backtrack: a character class is one character, and a run of
+     * whitespace is always followed by a non-space literal or the end of the
+     * pattern.
      */
-    private static literalPattern(query: string): string {
-        return query
-            .replace(/\s+/gu, ' ')
-            .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-            .replace(/['\u2018\u2019\u02bc]/g, "['\u2018\u2019\u02bc]")
-            .replace(/["\u201c\u201d]/g, '["\u201c\u201d]')
-            .replace(/ /g, '\\s+');
+    private static literalPattern(query: string, variants: Record<string, string> = {}): string {
+        const chars = Array.from(query.replace(/\s+/gu, ' '));
+        return chars
+            .map((char, i) => {
+                const next = chars[i + 1] ?? '';
+                if (char === ' ') return UNSPACED.test(chars[i - 1] + next) ? `[\\s${INVISIBLE}]*` : '\\s+';
+                let gap = next && next !== ' ' && UNSPACED.test(char + next) ? UNTYPED_GAP : '';
+                if (gap && HAN.test(char)) gap += `(?:${READING}${UNTYPED_GAP})?`;
+                return SearchEngine.charPattern(char, variants) + gap;
+            })
+            .join('');
+    }
+
+    /** One query character: itself, or a class of the forms it is typeset in. */
+    private static charPattern(char: string, variants: Record<string, string>): string {
+        const forms = new Set([char]);
+        for (const group of EQUIVALENT_FORMS) {
+            if (group.includes(char)) for (const form of group) forms.add(form);
+        }
+        for (const form of QUOTE_FORMS[char] ?? '') forms.add(form);
+        for (const form of otherWidth(char)) forms.add(form);
+        if (Object.prototype.hasOwnProperty.call(variants, char)) {
+            for (const form of variants[char]) forms.add(form);
+        }
+        // Every form so far may itself be stored as one of its lookalikes.
+        if (UNSPACED.test(char)) {
+            if (LOOKALIKE.test(char)) forms.add(char.normalize('NFKC'));
+            for (const form of Array.from(forms)) for (const other of lookalikesOf(form)) forms.add(other);
+        }
+        const escaped = Array.from(forms, (form) => form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        return escaped.length === 1 ? escaped[0] : `[${escaped.join('')}]`;
     }
 
     /**
      * Per-occurrence search: every hit carries `charOffset`, `matchLength` and
      * a per-section `occurrence` ordinal so navigation can land on the EXACT
-     * match; `truncated` reports when the result cap was hit.
+     * match; `truncated` reports when the result cap was hit. `variants` maps
+     * a query character to other forms the text may store it as (the caller
+     * supplies Simplified/Traditional pairs; this layer holds no tables).
      */
     searchDetailed(
         bookId: string,
         query: string,
-        opts: { limit?: number } = {},
+        opts: { limit?: number; variants?: Record<string, string> } = {},
     ): SearchBatchResult {
         const bookStore = this.books.get(bookId);
         const trimmed = query.trim();
         if (!bookStore || !trimmed) return { results: [], truncated: false };
 
         const limit = opts.limit ?? SearchEngine.DEFAULT_LIMIT;
-        const pattern = new RegExp(SearchEngine.literalPattern(trimmed), 'giu');
+        const pattern = new RegExp(SearchEngine.literalPattern(trimmed, opts.variants), 'giu');
 
         const results: DetailedSearchResult[] = [];
         let truncated = false;

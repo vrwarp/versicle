@@ -6,12 +6,32 @@ import { exportFile } from './export';
 const toBlockquote = (text: string): string => `> ${text.replace(/\r?\n/g, '\n> ')}`;
 
 /**
+ * Longest title part of an export filename, in UTF-8 bytes. File systems cap a
+ * name at 255 BYTES (a Han character is 3 or 4), and the browser still appends
+ * a duplicate counter or a partial-download extension to the name.
+ */
+const MAX_SLUG_BYTES = 200;
+
+/** The longest prefix that fits, cut between code points so no surrogate pair is split. */
+const truncateToBytes = (text: string, maxBytes: number): string => {
+    const encoder = new TextEncoder();
+    let bytes = 0;
+    let end = 0;
+    for (const char of text) {
+        bytes += encoder.encode(char).length;
+        if (bytes > maxBytes) break;
+        end += char.length;
+    }
+    return text.slice(0, end);
+};
+
+/**
  * `<title>_notes.md`, keeping letters and digits of ANY script: ASCII-only
  * folding named a Chinese book's export `_____notes.md`.
  */
 export const notesFilename = (bookTitle: string): string => {
     const slug = bookTitle.replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').toLowerCase();
-    return `${slug || 'book'}_notes.md`;
+    return `${truncateToBytes(slug, MAX_SLUG_BYTES) || 'book'}_notes.md`;
 };
 
 export const exportNotesToMarkdown = async (bookTitle: string, annotations: UserAnnotation[]): Promise<void> => {

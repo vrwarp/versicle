@@ -16,12 +16,13 @@
  * Every other page parses exactly as before, so stored positions stay valid.
  *
  * Files are found although the archive spells their names a little
- * differently, and text that is not UTF-8 is read in the encoding it declares.
+ * differently, and text that is not UTF-8 is read in the encoding it is in.
  * A damaged picture or font counts as an empty file, and any other damaged
  * file as an error: epub.js would wait for it before it shows the first page.
  */
 import { closeRawTextElements, parseMarkup } from '@lib/epub/structure/markup';
 import { entryFinder } from '@lib/epub/structure/paths';
+import { decodeText } from '@lib/epub/structure/textEncoding';
 import { createLogger } from '@lib/logger';
 import { AppError } from '~types/errors';
 
@@ -81,42 +82,8 @@ function isScrambled(text: string): boolean {
   return !MARKUP.test(sample) && (sample.match(NOT_TEXT)?.length ?? 0) > sample.length * SCRAMBLED_SHARE;
 }
 
-/** UTF-16 by the byte order mark, or by a `<` that takes two bytes. */
-function wideEncodingOf([first, second]: Uint8Array): string | undefined {
-  if ((first === 0xff && second === 0xfe) || (first === 0x3c && second === 0)) return 'utf-16le';
-  if ((first === 0xfe && second === 0xff) || (first === 0 && second === 0x3c)) return 'utf-16be';
-  return undefined;
-}
-
-/**
- * The text of a file. Judged by its bytes, because JSZip's own decoder does not
- * say when they are no UTF-8: it swallows what follows, or makes up characters.
- * A file that is UTF-8, but for a few bad bytes, is read as such even if it
- * declares something else, since old declarations survive a conversion. Text
- * in another encoding has more bad characters than sound ones, unless it is
- * only a few words long.
- */
-function decodeText(bytes: Uint8Array): string {
-  const wide = wideEncodingOf(bytes);
-  if (wide) return new TextDecoder(wide).decode(bytes);
-  try {
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    // Not UTF-8, or not all of it.
-  }
-  const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
-  const bad = text.match(/\uFFFD/g)?.length ?? 0;
-  const sound = (text.match(/\P{ASCII}/gu)?.length ?? 0) - bad;
-  const declared = /\b(?:encoding|charset)\s*=\s*["']?([\w-]+)/i.exec(text.slice(0, 1024))?.[1];
-  if (!declared || /^(?:utf|ucs)/i.test(declared) || sound >= bad) return text;
-  try {
-    // Its decoder would show the UTF-8 byte order mark as three letters.
-    return new TextDecoder(declared).decode(text.startsWith('\uFEFF') ? bytes.subarray(3) : bytes);
-  } catch {
-    logger.debug(`Unknown encoding: ${declared}`);
-    return text;
-  }
-}
+/** The encoding a stylesheet states. epub.js hands it to the browser as UTF-8, whatever it was before. */
+const CSS_CHARSET = /^\uFEFF?@charset\s*["'][^"']*["']\s*;/i;
 
 /** Pages shown blank, per book: 'lost' ones are missing or damaged, 'scrambled' ones encrypted. */
 const blankPages = new WeakMap<object, Map<string, 'lost' | 'scrambled'>>();
@@ -177,7 +144,10 @@ export function tolerateBadFiles<T>(book: T): T {
     if (readAhead?.url === url) return Promise.resolve(readAhead.text);
     const file = locate(url);
     if (file === undefined) return undefined;
-    return getBlob.call(archive, file)?.then(async (blob) => decodeText(new Uint8Array(await blob.arrayBuffer())));
+    return getBlob.call(archive, file)?.then(async (blob) => {
+      const text = decodeText(new Uint8Array(await blob.arrayBuffer()));
+      return /\.css$/i.test(file) ? text.replace(CSS_CHARSET, '') : text;
+    });
   };
 
   archive.getBlob = (url, mediaType) => {

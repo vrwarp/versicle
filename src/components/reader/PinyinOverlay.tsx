@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { usePreferencesStore } from '@store/usePreferencesStore';
 import { useVocabularyStore } from '@store/useVocabularyStore';
 import { ReaderOverlay } from '@domains/reader/ui/ReaderOverlay';
-import { canonicalizeChar } from '@domains/chinese/vocabulary/canonicalize';
+import { canonicalizeChar, canonicalKnownChars } from '@domains/chinese/vocabulary/canonicalize';
 import type { PinyinPosition, PinyinPositionsSource } from '@domains/chinese/types';
 
 /**
@@ -83,10 +83,10 @@ export const PinyinOverlay: React.FC<PinyinOverlayProps> = React.memo(({
   // Known-character suppression compares the CANONICAL (simplified)
   // form of the DISPLAYED char (CH-6 read path, CRDT v7): suppression
   // works identically in Simplified and Traditional display modes.
-  const spans = useMemo(
-    () => annotated.filter(({ canonical }) => !knownCharacters[canonical]).map(({ element }) => element),
-    [annotated, knownCharacters],
-  );
+  const spans = useMemo(() => {
+    const known = canonicalKnownChars(knownCharacters);
+    return annotated.filter(({ canonical }) => !known.has(canonical)).map(({ element }) => element);
+  }, [annotated, knownCharacters]);
 
   if (positions.length === 0 || !containerNode) return null;
 

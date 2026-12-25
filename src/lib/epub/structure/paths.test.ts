@@ -73,6 +73,12 @@ describe('paths', () => {
     expect(find('OEBPS/ch9.xhtml')).toBeUndefined();
   });
 
+  it('regression: a link escaped in GBK finds the file with the Chinese name', () => {
+    expect(safeDecode('%B5%DA%D2%BB%D5%C2.xhtml')).toBe('第一章.xhtml');
+    expect(entryFinder(['OEBPS/第一章.xhtml'])('OEBPS/%B5%DA%D2%BB%D5%C2.xhtml')).toBe('OEBPS/第一章.xhtml');
+    expect(safeDecode('caf%E9.xhtml')).toBe('caf%E9.xhtml');
+  });
+
   it('linksWithinSection compares file names, not directories', () => {
     const section = 'OEBPS/Text/chapter_3.xhtml';
     expect(linksWithinSection('#a', section)).toBe(true);

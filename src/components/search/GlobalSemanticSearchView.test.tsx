@@ -201,4 +201,17 @@ describe('GlobalSemanticSearchView', () => {
       expect(coverRenders).toEqual(['bk-1', 'bk-2']);
     });
   });
+
+  describe('regression: Chinese excerpts are not slanted', () => {
+    it('keeps italics for Latin-script excerpts only, Han fonts having no italic face', () => {
+      const excerptOf = (bookId: string, language: string, excerpt: string) => ({
+        ...group(bookId, 0),
+        language,
+        matches: [{ ...match(0), excerpt }],
+      });
+      renderView({ results: [excerptOf('zh', 'zh-TW', '戰爭結束後。'), excerptOf('en', 'en', 'After the war.')] });
+      expect(screen.getByText('戰爭結束後。')).not.toHaveClass('italic');
+      expect(screen.getByText('After the war.')).toHaveClass('italic');
+    });
+  });
 });

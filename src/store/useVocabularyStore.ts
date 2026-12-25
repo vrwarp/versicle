@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { canonicalizeChar } from '@domains/chinese/vocabulary/canonicalize';
+import { canonicalizeChar, canonicalKnownChars } from '@domains/chinese/vocabulary/canonicalize';
 import { defineSyncedStore, type SyncedStoreDef } from './yjs-provider';
 
 /**
@@ -34,6 +34,11 @@ export interface VocabularyState {
   clearAll: () => void;
 }
 
+/** `known` without a character, under whichever key an earlier table gave it. */
+function withoutCharacter(known: Record<string, number>, canonical: string): Record<string, number> {
+  return Object.fromEntries(Object.entries(known).filter(([key]) => canonicalizeChar(key) !== canonical));
+}
+
 export const useVocabularyStore = create<VocabularyState>()(
   defineSyncedStore(
     VOCABULARY_STORE_DEF,
@@ -42,10 +47,8 @@ export const useVocabularyStore = create<VocabularyState>()(
 
       toggleKnownCharacter: (char) => set((state) => {
         const key = canonicalizeChar(char);
-        if (state.knownCharacters[key]) {
-          const remaining = { ...state.knownCharacters };
-          delete remaining[key];
-          return { knownCharacters: remaining };
+        if (canonicalKnownChars(state.knownCharacters).has(key)) {
+          return { knownCharacters: withoutCharacter(state.knownCharacters, key) };
         } else {
           return {
             knownCharacters: {
@@ -63,11 +66,9 @@ export const useVocabularyStore = create<VocabularyState>()(
         }
       })),
 
-      markAsUnknown: (char) => set((state) => {
-        const remaining = { ...state.knownCharacters };
-        delete remaining[canonicalizeChar(char)];
-        return { knownCharacters: remaining };
-      }),
+      markAsUnknown: (char) => set((state) => ({
+        knownCharacters: withoutCharacter(state.knownCharacters, canonicalizeChar(char)),
+      })),
 
       clearAll: () => set({ knownCharacters: {} })
     })

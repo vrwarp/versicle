@@ -20,6 +20,7 @@ import { cn } from '@lib/utils';
 import type { DriveFileIndex } from '@store/useDriveStore';
 import { useBookStore } from '@store/useBookStore';
 import { formatBytes, formatDate } from '@kernel/locale/format';
+import { foldForSearch } from '../library/librarySearch';
 import { useDrivePreview, type UseDrivePreviewResult } from './useDrivePreview';
 
 interface DrivePreviewSheetProps {
@@ -76,9 +77,10 @@ function useLibraryMatch(filename?: string, title?: string): LibraryMatch | unde
     }
 
     if (!title) return undefined;
-    const normalized = title.trim().toLowerCase();
+    const normalized = foldForSearch(title);
+    if (!normalized) return undefined;
     for (const book of Object.values(books)) {
-      if (book.title?.trim().toLowerCase() === normalized) {
+      if (book.title && foldForSearch(book.title) === normalized) {
         return { bookId: book.bookId, label: describe(book.title, book.author), byFilename: false };
       }
     }

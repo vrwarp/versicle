@@ -2,14 +2,16 @@ import React, { useState, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { NotesSearchBar } from './NotesSearchBar';
 import { BookNotesBlock } from './BookNotesBlock';
-import { useGroupedAnnotations } from '@hooks/useGroupedAnnotations';
+import { useGroupedAnnotations, type BookAnnotationGroup } from '@hooks/useGroupedAnnotations';
+import { foldForSearch } from '../library/librarySearch';
 import { useDebounce } from '@hooks/useDebounce';
 import { BookOpen, Mic, Check, Trash2 } from 'lucide-react';
+import { useBookStore } from '@store/useBookStore';
 import { useLibraryStore } from '@store/useLibraryStore';
 import { useAnnotationStore, selectPendingAudioBookmarks } from '@store/useAnnotationStore';
 import { useToastStore } from '@store/useToastStore';
 import { useBook } from '@store/libraryViewStore';
-import type { UserAnnotation } from '~types/user-data';
+import type { UserAnnotation, UserInventoryItem } from '~types/user-data';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '../ui/Button';
 
@@ -24,6 +26,30 @@ interface GlobalNotesViewProps {
 function isContentMissing(bookId: string): boolean {
     const { staticMetadata, offloadedBookIds } = useLibraryStore.getState();
     return !staticMetadata[bookId] || offloadedBookIds.has(bookId);
+}
+
+/**
+ * Keeps the annotations whose text, note or book holds the folded query. Folding
+ * matters because a highlight made under forced Traditional display stores
+ * Traditional text while the reader may type Simplified (or the reverse), and
+ * IMEs and books disagree on fullwidth forms.
+ */
+function filterGroups(
+    groups: BookAnnotationGroup[],
+    foldedQuery: string,
+    books: Record<string, UserInventoryItem>,
+): BookAnnotationGroup[] {
+    const matches = (text?: string) => !!text && foldForSearch(text).includes(foldedQuery);
+    return groups
+        .map(group => {
+            const book = books[group.bookId];
+            // Searching for a book by its title or author finds every note made in it.
+            if (matches(book?.customTitle || book?.title) || matches(book?.customAuthor || book?.author)) return group;
+            const annotations = group.annotations.filter(ann => matches(ann.text) || matches(ann.note));
+            return { ...group, annotations, latestActivity: annotations.at(-1)?.created ?? 0 };
+        })
+        .filter(group => group.annotations.length > 0)
+        .sort((a, b) => b.latestActivity - a.latestActivity);
 }
 
 function discardBookmark(bookmark: UserAnnotation) {
@@ -51,7 +77,7 @@ function focusNeighbourRow(button: HTMLElement) {
 const BookmarkBookTitle: React.FC<{ bookId: string }> = ({ bookId }) => {
     const book = useBook(bookId);
     return (
-        <span className="block text-sm italic text-muted-foreground mb-1 line-clamp-1 break-words">
+        <span lang={book?.language} className="block text-sm italic text-muted-foreground mb-1 line-clamp-1 break-words">
             {book?.title || 'Unknown Book'}
         </span>
     );
@@ -60,16 +86,20 @@ const BookmarkBookTitle: React.FC<{ bookId: string }> = ({ bookId }) => {
 export const GlobalNotesView: React.FC<GlobalNotesViewProps> = ({ onContentMissing }) => {
     const [rawQuery, setRawQuery] = useState('');
     const debouncedQuery = useDebounce(rawQuery, 300).trim();
-    const matchedGroups = useGroupedAnnotations(debouncedQuery);
+    const foldedQuery = useMemo(() => foldForSearch(debouncedQuery), [debouncedQuery]);
+    const books = useBookStore(state => state.books);
+    // A query that folds to nothing (a lone 「) still searches literally.
+    const matchedGroups = useGroupedAnnotations(foldedQuery ? '' : debouncedQuery);
     // Without a search, pending audio bookmarks are listed in the inbox only.
     const groups = useMemo(() => {
+        if (foldedQuery) return filterGroups(matchedGroups, foldedQuery, books);
         if (debouncedQuery) return matchedGroups;
         return matchedGroups.flatMap(group => {
             const annotations = group.annotations.filter(a => a.type !== 'audio-bookmark');
             if (annotations.length === group.annotations.length) return [group];
             return annotations.length > 0 ? [{ ...group, annotations }] : [];
         });
-    }, [matchedGroups, debouncedQuery]);
+    }, [matchedGroups, debouncedQuery, foldedQuery, books]);
     const matchCount = groups.reduce((total, g) => total + g.annotations.length, 0);
     const navigate = useNavigate();
 
@@ -135,7 +165,7 @@ export const GlobalNotesView: React.FC<GlobalNotesViewProps> = ({ onContentMissi
                                                 onClick={() => handleNavigate(bookmark.bookId, bookmark.cfiRange)}
                                             >
                                                 <BookmarkBookTitle bookId={bookmark.bookId} />
-                                                <span className="block text-sm text-foreground line-clamp-3 break-words">
+                                                <span lang={books[bookmark.bookId]?.language} className="block text-sm text-foreground line-clamp-3 break-words">
                                                     "{bookmark.text}"
                                                 </span>
                                             </button>

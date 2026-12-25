@@ -32,6 +32,20 @@ function looksLikeBook(source: Book | CfiRangeResolver): source is Book {
 }
 
 /**
+ * A source file that hard-wraps its Chinese puts line feeds mid-sentence, and
+ * the segmenter ends a sentence at every line feed. HTML renders them as
+ * plain white space, so read them as such after a Han character or a
+ * mid-sentence mark. A blank or indented line starts a new paragraph, and
+ * Latin prose shares the dash and quote marks, so those need a Han character
+ * before them. Length-preserving: segment offsets index the DOM text.
+ */
+const HAN_HARD_WRAP = /([\p{scx=Han}，；：（]|\p{scx=Han}[—“]+)(\r\n|\r|\n)(?![\r\n\u3000])/gu;
+
+function joinWrappedHanLines(text: string): string {
+    return text.replace(HAN_HARD_WRAP, (_match, before: string, lineBreak: string) => before + ' '.repeat(lineBreak.length));
+}
+
+/**
  * Snaps a CFI to the nearest sentence boundary.
  *
  * @param source - The epub.js Book instance OR any {@link CfiRangeResolver}
@@ -74,9 +88,13 @@ export async function snapCfiToSentence(
         const text = startNode.textContent || '';
 
         // Use cached segmenter if available (locale-aware)
-        const segmenter = getCachedSegmenter(language || bookLanguage(source) || 'en');
+        // OPF languages are free text: 'zh_TW' is common and Intl rejects the
+        // underscore form, so normalize it, and fall back to the root rules
+        // (which know 。！？) when the tag is not a language tag at all.
+        const locale = (language || bookLanguage(source) || 'en').trim().replace(/_/g, '-');
+        const segmenter = getCachedSegmenter(locale) ?? getCachedSegmenter('und');
         if (segmenter) {
-            const segments = segmenter.segment(text);
+            const segments = segmenter.segment(joinWrappedHanLines(text));
             let bestStart = 0;
             for (const segment of segments) {
                 if (segment.index <= startOffset) {

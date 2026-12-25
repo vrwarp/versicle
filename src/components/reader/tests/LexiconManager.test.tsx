@@ -2,11 +2,12 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { LexiconManager } from '../LexiconManager';
 import { LexiconService } from '@lib/tts/LexiconService';
 import { useReaderUIStore } from '@store/useReaderUIStore';
+import { useBookStore } from '@store/useBookStore';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { useLexiconStore } from '@store/useLexiconStore';
-import { useBookStore } from '@store/useBookStore';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { LexiconCSV } from '@lib/tts/CsvUtils';
+import { exportFile } from '@lib/export';
 import { useToastStore } from '@store/useToastStore';
 import type { LexiconRule } from '~types/user-data';
 
@@ -102,6 +103,77 @@ describe('LexiconManager', () => {
         expect.objectContaining({ params: { oldRules: '1 rule', newRules: '2 rules' } }),
       );
       expect(service.deleteRules).toHaveBeenCalledWith(['en-1']);
+    });
+  });
+
+  describe('regression: importing a CSV saved by Excel on Chinese Windows', () => {
+    it('reads GBK bytes as Chinese', async () => {
+      useLexiconStore.setState({ rules: {} });
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      // "original,replacement\n重庆,x" with 重庆 in GBK
+      const gbk = new Uint8Array([...new TextEncoder().encode('original,replacement\n'), 0xd6, 0xd8, 0xc7, 0xec, 0x2c, 0x78]);
+      fireEvent.change(screen.getByTestId('lexicon-import-input'), {
+        target: { files: [new File([gbk], 'rules.csv', { type: 'text/csv' })] },
+      });
+      await waitFor(() => expect(vi.mocked(LexiconService.getInstance().addRules))
+        .toHaveBeenCalledWith([expect.objectContaining({ original: '重庆', replacement: 'x' })]));
+    });
+  });
+
+  describe('regression: exported Chinese rules open in Excel', () => {
+    it.each([
+      ['重庆', true],
+      ['Tozer', false],
+    ])('%s: byte-order mark %s', async (original, marked) => {
+      useLexiconStore.setState({ rules: { r: { id: 'r', original, replacement: 'x', created: 0, order: 0 } } });
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(screen.getByTestId('lexicon-export'));
+      await waitFor(() => expect(exportFile).toHaveBeenCalled());
+      const csv = vi.mocked(exportFile).mock.calls[0][0].data as string;
+      expect(csv.startsWith('\uFEFF')).toBe(marked);
+      expect(LexiconCSV.parse(csv)[0].original).toBe(original);
+      useLexiconStore.setState({ rules: {} });
+    });
+  });
+
+  describe('regression: a book tagged with a regional Chinese language', () => {
+    beforeEach(() => {
+      useReaderUIStore.setState({ currentBookId: 'zh-book' });
+      useBookStore.setState({
+        books: {
+          'zh-book': { bookId: 'zh-book', title: '紅樓夢', author: '曹雪芹', addedAt: 0, lastInteraction: 0, tags: [], status: 'reading', language: 'zh-TW' },
+        },
+      });
+      useLexiconStore.setState({
+        rules: {
+          a: { id: 'a', original: '重慶', replacement: '崇慶', created: 0, order: 0, language: 'zh' },
+          b: { id: 'b', original: 'Tozer', replacement: 'x', created: 0, order: 1, language: 'en' },
+        },
+      });
+    });
+    afterEach(() => {
+      useReaderUIStore.setState({ currentBookId: null });
+      useBookStore.setState({ books: {} });
+      useLexiconStore.setState({ rules: {} });
+    });
+
+    it('opens on the Chinese filter and lists the zh rules', async () => {
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      expect(await screen.findByLabelText('Filter by Language')).toHaveValue('zh');
+      expect(screen.getByText('重慶')).toBeInTheDocument();
+      expect(screen.queryByText('Tozer')).not.toBeInTheDocument();
+    });
+
+    it('previews with the rules of the book language, as playback does', async () => {
+      const service = LexiconService.getInstance() as unknown as {
+        getRules: ReturnType<typeof vi.fn>; applyLexiconWithTrace: ReturnType<typeof vi.fn>;
+      };
+      service.applyLexiconWithTrace = vi.fn(() => ({ final: 'x', trace: [] }));
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(await screen.findByText('This Book'));
+      fireEvent.change(screen.getByPlaceholderText(/Type a sentence/), { target: { value: '太5:3-5' } });
+      fireEvent.click(screen.getByTitle(/all/i));
+      await waitFor(() => expect(service.getRules).toHaveBeenCalledWith('zh-book', 'zh-TW'));
     });
   });
 

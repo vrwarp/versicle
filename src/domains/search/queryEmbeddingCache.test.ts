@@ -66,4 +66,34 @@ describe('QueryEmbeddingCache', () => {
       expect(Array.from(out)).toEqual([4, 5]);
     });
   });
+
+  describe('regression: fullwidth forms of one query', () => {
+    it('share a key with the halfwidth form, in memory and on disk', async () => {
+      const cache = new QueryEmbeddingCache();
+      const parts = { model: 'm', dims: 1, profile: 'query' as const, bookId: 'b' };
+      expect(cache.keyOf({ ...parts, query: '\u3000ＡＩ\u3000是什么？' })).toBe(
+        cache.keyOf({ ...parts, query: 'ai 是什么?' }),
+      );
+
+      const get = vi.spyOn(queryEmbeddingsRepo, 'get').mockResolvedValue({
+        key: 'm|1|ai 是什么?',
+        query: 'AI 是什么?',
+        model: 'm',
+        dims: 1,
+        vector: new Float32Array([7]).buffer as ArrayBuffer,
+        createdAt: 0,
+      });
+      const compute = vi.fn();
+      await cache.getOrCompute('k', compute, { query: 'ＡＩ\u3000是什么？', model: 'm', dims: 1 });
+      expect(get).toHaveBeenCalledWith('m|1|ai 是什么?');
+      expect(compute).not.toHaveBeenCalled();
+    });
+
+    it('leaves the key of Latin queries and of CJK punctuation alone', () => {
+      const cache = new QueryEmbeddingCache();
+      const parts = { model: 'm', dims: 1, profile: 'query' as const, bookId: 'b' };
+      expect(cache.keyOf({ ...parts, query: ' Foo “Bar”… ' })).toBe('m 1 query b foo “bar”…');
+      expect(cache.keyOf({ ...parts, query: '「道」。' })).toBe('m 1 query b 「道」。');
+    });
+  });
 });

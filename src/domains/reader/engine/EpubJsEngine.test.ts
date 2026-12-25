@@ -19,8 +19,30 @@ import { generateEpubCfi } from '@kernel/cfi';
 import { EpubJsEngine, createEpubJsBook , destroyEpubJsBook } from './EpubJsEngine';
 
 const ePubFactory = vi.fn(() => ({ mocked: true }));
+/** epub.js's own Contents, as far as the paging axis goes: it reads <html> only. */
+const FakeContents = vi.hoisted(
+  () =>
+    class {
+      document: Document;
+      window: Window;
+      constructor(modes: { html: string; body: string }) {
+        const doc = document.implementation.createHTMLDocument('c');
+        const computed = new Map<Element, { writingMode: string }>([
+          [doc.documentElement, { writingMode: modes.html }],
+          [doc.body, { writingMode: modes.body }],
+        ]);
+        this.document = doc;
+        this.window = { getComputedStyle: (el: Element) => computed.get(el) } as unknown as Window;
+      }
+      writingMode(mode?: string): string {
+        const root = this.window.getComputedStyle(this.document.documentElement);
+        if (mode) root.writingMode = mode;
+        return root.writingMode;
+      }
+    },
+);
 vi.mock('epubjs', () => ({
-  default: (...args: unknown[]) => ePubFactory(...(args as [])),
+  default: Object.assign((...args: unknown[]) => ePubFactory(...(args as [])), { Contents: FakeContents }),
 }));
 
 // ── fakes ──────────────────────────────────────────────────────────────────
@@ -860,6 +882,18 @@ describe('EpubJsEngine.getNavLabel — the label cascade', () => {
     expect(engine.getNavLabel('ch1.xhtml')).toBe('Chapter 3');
   });
 
+  it('regression: numbers a chapter of a Chinese book in Chinese', () => {
+    const engine = build({
+      book: {
+        spine: { get: () => ({ href: 'ch3.xhtml', index: 2 }), items: [] },
+        navigation: undefined,
+        packaging: { metadata: { language: 'zh-CN' } },
+      },
+    }).engine;
+
+    expect(engine.getNavLabel('ch3.xhtml')).toBe('第3章');
+  });
+
   it('uses the spine ITEMS position when the section carries no index', () => {
     const section = { href: 'ch2.xhtml' };
     const engine = build({
@@ -1616,6 +1650,114 @@ describe('regression: closing a book releases the blob URLs epub.js made for it'
     const destroy = vi.fn();
     expect(() => destroyEpubJsBook({ destroy } as never)).not.toThrow();
     expect(destroy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('regression: percent-encoded Chinese anchors', () => {
+  const encoded = encodeURIComponent('第一節');
+
+  it('displays the decoded id, which is what epub.js looks up', async () => {
+    const { engine, rendition } = build({
+      book: { spine: { get: (t: string) => (t.startsWith('ch1.xhtml') ? { href: 'ch1.xhtml', index: 0 } : undefined) } },
+    });
+    await engine.display(`ch1.xhtml#${encoded}`);
+    expect(rendition.display).toHaveBeenLastCalledWith('ch1.xhtml#第一節');
+    await engine.display('ch1.xhtml#a%20b');
+    expect(rendition.display).toHaveBeenLastCalledWith('ch1.xhtml#a%20b');
+  });
+
+  it('anchorAt() finds the heading a percent-encoded TOC fragment names', () => {
+    const doc = new DOMParser().parseFromString('<h2 id="第一節">第一節</h2><p>正文</p>', 'text/html');
+    const { engine } = build({
+      rendition: {
+        getContents: () => [{ document: doc, window, sectionIndex: 0, cfiFromNode: () => 'epubcfi(/6/2!/4/2)' }],
+      },
+      book: { spine: { get: () => ({ href: 'ch1.xhtml', index: 0 }) } },
+    });
+    expect(engine.anchorAt('ch1.xhtml', 'epubcfi(/6/2!/4/4/1:0)', [encoded])).toBe(encoded);
+  });
+});
+
+describe('regression: a Chinese section with no language takes the one of its book', () => {
+  const langAfterRender = (language: string, html = '<html><body><p>直角</p></body></html>') => {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const { rendition } = build({ book: { packaging: { metadata: { language } } } });
+    rendition.contentHooks[0]({ document: doc, window: {}, sectionIndex: 0 } as unknown as Contents);
+    return doc.documentElement.getAttribute('lang');
+  };
+
+  it.each([
+    ['zh-TW', 'zh-TW'],
+    ['zh_HK', 'zh-HK'],
+    ['zh-CHT', 'zh-Hant'],
+    ['zho', 'zh'],
+    ['chi', 'zh'],
+    ['cmn-Hans-CN', 'zh-Hans-CN'],
+  ])('%s → lang="%s"', (declared, expected) => {
+    expect(langAfterRender(declared)).toBe(expected);
+  });
+
+  it('leaves a declared section, and a book in another language, alone', () => {
+    expect(langAfterRender('zh-TW', '<html lang="zh-Hans"><body></body></html>')).toBe('zh-Hans');
+    expect(langAfterRender('zh-TW', '<html><body lang="ja"></body></html>')).toBeNull();
+    expect(langAfterRender('en')).toBeNull();
+  });
+});
+
+describe('regression: a vertical book that sets its writing mode on <body>', () => {
+  const pagedAs = (modes: { html: string; body: string }) => {
+    createEpubJsBook(new ArrayBuffer(8));
+    const contents = new FakeContents(modes);
+    const mode = contents.writingMode();
+    return { mode, root: contents.window.getComputedStyle(contents.document.documentElement).writingMode };
+  };
+
+  it('is paged as vertical text, like one that sets it on <html>', () => {
+    const vertical = { mode: 'vertical-rl', root: 'vertical-rl' };
+    expect(pagedAs({ html: 'horizontal-tb', body: 'vertical-rl' })).toEqual(vertical);
+    expect(pagedAs({ html: 'vertical-rl', body: 'vertical-rl' })).toEqual(vertical);
+  });
+
+  it('leaves horizontal text, and horizontal text inside a vertical root, alone', () => {
+    expect(pagedAs({ html: 'horizontal-tb', body: 'horizontal-tb' }).mode).toBe('horizontal-tb');
+    expect(pagedAs({ html: 'vertical-rl', body: 'horizontal-tb' }).mode).toBe('vertical-rl');
+  });
+});
+
+describe('regression: a jump inside a scrolled chapter in vertical writing', () => {
+  class FakeManager {
+    isPaginated = false;
+    settings: { axis: string; direction: string };
+    container = null;
+    scrolledTo: number[] = [];
+    constructor(axis: string, direction: string) {
+      this.settings = { axis, direction };
+    }
+    getContents() {
+      return [];
+    }
+    scrollTo(x: number, y: number) {
+      this.scrolledTo = [x, y];
+    }
+    // epub.js 0.3: only the height is looked at when not paginated.
+    moveTo(offset: { left: number; top: number }, width: number) {
+      this.scrollTo(this.settings.direction === 'rtl' ? 600 - width : 0, offset.top);
+    }
+  }
+  const scrolledTo = (axis: string, direction: string) => {
+    const manager = new FakeManager(axis, direction);
+    const { rendition } = build({ rendition: { manager } });
+    rendition.contentHooks[0]({ document: document.implementation.createHTMLDocument('c') } as unknown as Contents);
+    manager.moveTo({ left: 1000, top: 40 }, 1800);
+    return manager.scrolledTo;
+  };
+
+  it('scrolls sideways to the position, not to the end of the chapter', () => {
+    expect(scrolledTo('horizontal', 'rtl')).toEqual([-768, 0]);
+  });
+
+  it('leaves chapters that scroll down to epub.js', () => {
+    expect(scrolledTo('vertical', 'ltr')).toEqual([0, 40]);
   });
 });
 

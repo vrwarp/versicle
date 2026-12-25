@@ -13,7 +13,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import * as Comlink from 'comlink';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
 import { dictionary, DICT_DB_NAME, closeDictionaryConnection, type DictEntryTuple } from '@data/repos/dictionary';
+import { DICTIONARY_COMPILER_VERSION } from './edition';
 import { DictionaryService, type DictionaryProgress } from './DictionaryService';
 import {
   createInProcessDictionaryImport,
@@ -53,8 +56,8 @@ const htmlShellResponse = (): Response =>
   }) as unknown as Response;
 
 const fetchOk = async (url: string): Promise<Response> => {
-  if (url === '/dict/cedict.json') return jsonResponse(FIXTURE);
-  if (url === '/dict/cedict.meta.json') {
+  if (url.startsWith('/dict/cedict.json')) return jsonResponse(FIXTURE);
+  if (url.startsWith('/dict/cedict.meta.json')) {
     return jsonResponse({ license: 'CC-BY-SA-4.0', releaseDate: '2026-06-12' });
   }
   return jsonResponse(null, false, 404);
@@ -179,7 +182,7 @@ describe('DictionaryService', () => {
   it('a second ensureReady (same or new instance) is a no-op — no re-fetch', async () => {
     let fetches = 0;
     const counting = async (url: string) => {
-      if (url === '/dict/cedict.json') fetches += 1;
+      if (url.startsWith('/dict/cedict.json')) fetches += 1;
       return fetchOk(url);
     };
     const first = new DictionaryService({ runImport: createInProcessDictionaryImport(counting) });
@@ -197,7 +200,7 @@ describe('DictionaryService', () => {
   it('CH-13 dies: a failed import surfaces status error AND stays retryable', async () => {
     let fail = true;
     const flaky = async (url: string) => {
-      if (url === '/dict/cedict.json' && fail) return jsonResponse(null, false, 503);
+      if (url.startsWith('/dict/cedict.json') && fail) return jsonResponse(null, false, 503);
       return fetchOk(url);
     };
     const service = new DictionaryService({ runImport: createInProcessDictionaryImport(flaky) });
@@ -218,7 +221,7 @@ describe('DictionaryService', () => {
     // true so the status check passes; we must catch the HTML shell ourselves.
     let missing = true;
     const flaky = async (url: string) => {
-      if (url === '/dict/cedict.json' && missing) return htmlShellResponse();
+      if (url.startsWith('/dict/cedict.json') && missing) return htmlShellResponse();
       return fetchOk(url);
     };
     const service = new DictionaryService({ runImport: createInProcessDictionaryImport(flaky) });
@@ -259,7 +262,7 @@ describe('DictionaryService', () => {
 
       const service = new DictionaryService({
         runImport: createInProcessDictionaryImport(async (url: string) =>
-          url === '/dict/cedict.json' ? jsonResponse(counted) : jsonResponse(null, false, 404),
+          url.startsWith('/dict/cedict.json') ? jsonResponse(counted) : jsonResponse(null, false, 404),
         ),
       });
 
@@ -428,5 +431,171 @@ describe('DictionaryService', () => {
     const compounds = await service.getCompounds('我的朋友', [0, 2, 3]);
     expect(compounds.get(2)).toMatchObject({ word: '朋友', pinyin: 'péng you' });
     expect(compounds.get(0)).toBeNull();
+  });
+});
+
+describe('regression: CC-CEDICT numbered pinyin is shown with tone marks', () => {
+  const RAW: Record<string, DictEntryTuple> = {
+    银行: ['yin2 hang2', 'bank'],
+    女: ['nu:3', 'female'],
+    绿: ['lu:4 / lu4', 'green | used in 绿林'],
+    一点儿: ['yi1 dian3 r5', 'a bit'],
+    六: ['liu4', 'six'],
+    对: ['Dui4', 'right'],
+    呣: ['m2', 'interjection'],
+    嗯: ['ng4', 'interjection'],
+  };
+
+  beforeEach(async () => {
+    await closeDictionaryConnection();
+    await deleteDb();
+  });
+
+  it('formats every lookup path', async () => {
+    const service = new DictionaryService({
+      runImport: createInProcessDictionaryImport(async (url: string) =>
+        url.startsWith('/dict/cedict.json') ? jsonResponse(RAW) : jsonResponse(null, false, 404),
+      ),
+    });
+    await service.ensureReady();
+
+    const entries = await service.getEntries(Object.keys(RAW));
+    expect([...Object.keys(RAW)].map((word) => entries.get(word)?.[0])).toEqual([
+      'yín háng', 'nǚ', 'lǜ / lù', 'yī diǎn r', 'liù', 'Duì', 'ḿ', 'ǹg',
+    ]);
+    expect((await service.getEntry('银行'))?.[0]).toBe('yín háng');
+    expect((await service.getCompound('去银行', 1))?.pinyin).toBe('yín háng');
+  });
+});
+
+describe('regression: surname readings do not displace the common reading', () => {
+  beforeEach(async () => {
+    await closeDictionaryConnection();
+    await deleteDb();
+  });
+
+  it('lists 都 as dōu before the surname Dū, definitions in step', async () => {
+    const service = new DictionaryService({
+      runImport: createInProcessDictionaryImport(async (url: string) =>
+        url.startsWith('/dict/cedict.json')
+          ? jsonResponse({ 都: ['Du1 / dou1 / du1', 'surname Du | all; both | capital city'] })
+          : jsonResponse(null, false, 404),
+      ),
+    });
+    await service.ensureReady();
+
+    expect(await service.getEntry('都')).toEqual([
+      'dōu / dū / Dū',
+      'all; both | capital city | surname Du',
+    ]);
+  });
+});
+
+describe('regression: raw cross-reference notation is not shown to the reader', () => {
+  beforeEach(async () => {
+    await closeDictionaryConnection();
+    await deleteDb();
+  });
+
+  it('shows one form, matching the script of the word, with marked pinyin', async () => {
+    const service = new DictionaryService({
+      runImport: createInProcessDictionaryImport(async (url: string) =>
+        url.startsWith('/dict/cedict.json')
+          ? jsonResponse({
+              對: ['dui4', 'see also 對面|对面[dui4 mian4]'],
+              银行: ['yin2 hang2', 'bank; CL:家[jia1],個|个[ge4]; see [hang2]'],
+            })
+          : jsonResponse(null, false, 404),
+      ),
+    });
+    await service.ensureReady();
+
+    expect((await service.getEntry('對'))?.[1]).toBe('see also 對面 [duì miàn]');
+    expect((await service.getEntry('银行'))?.[1]).toBe('bank; CL:家 [jiā],个 [gè]; see [háng]');
+  });
+});
+
+describe('regression: Traditional variant forms CC-CEDICT does not key', () => {
+  beforeEach(async () => {
+    await closeDictionaryConnection();
+    await deleteDb();
+  });
+
+  it('resolves 説話 via 說話 under the written form, exact keys first', async () => {
+    const service = new DictionaryService({
+      runImport: createInProcessDictionaryImport(async (url: string) =>
+        url.startsWith('/dict/cedict.json')
+          ? jsonResponse({
+              說話: ['shuo1 hua4', 'to speak'],
+              发现: ['fa1 xian4', 'to discover'],
+              裡: ['li3', 'inside'],
+              里: ['li3', 'unit of length'],
+            })
+          : jsonResponse(null, false, 404),
+      ),
+    });
+    await service.ensureReady();
+
+    expect(await service.getEntry('説話')).toEqual(['shuō huà', 'to speak']);
+    expect((await service.getEntry('裡'))?.[1]).toBe('inside');
+    expect(await service.getCompound('他在説話', 2)).toMatchObject({ word: '説話' });
+    // 髮 (hair) and 發 share a Simplified form but are not variants.
+    expect(await service.getCompound('頭髮現在', 2)).toBeNull();
+  });
+});
+
+describe('regression: the compiler keeps Han headwords outside the basic CJK block', () => {
+  it('compiles 〇 and Extension A/B characters, and still drops non-Han lines', () => {
+    const { parse } = createRequire(resolve('package.json'))('./scripts/compile-dict.cjs') as {
+      parse(content: string): { dict: Record<string, DictEntryTuple> };
+    };
+    const { dict } = parse(
+      ['〇 〇 [ling2] /zero/', '㐄 㐄 [kua4] /component/', '𠀋 𠀋 [zhang4] /variant/', 'DNA DNA [D N A] /DNA/'].join('\n'),
+    );
+    expect(Object.keys(dict)).toEqual(['〇', '㐄', '𠀋']);
+  });
+});
+
+describe('regression: an imported dictionary follows the edition the build ships', () => {
+  beforeEach(async () => {
+    await closeDictionaryConnection();
+    await deleteDb();
+  });
+
+  it('names the edition the compiler produces', () => {
+    const { COMPILER_VERSION } = createRequire(resolve('package.json'))('./scripts/compile-dict.cjs') as { COMPILER_VERSION: number };
+    expect(DICTIONARY_COMPILER_VERSION).toBe(COMPILER_VERSION);
+  });
+
+  it('replaces an older one behind the scenes, and only once', async () => {
+    await dictionary.bulkPutEntries([['我', ['wo3', 'old']], ['廢詞', ['fei4 ci2', 'withdrawn']]]);
+    await dictionary.setMeta('importedAt', 1);
+    let cleared = false;
+    const fetchNew = vi.fn(async (url: string) => {
+      cleared ||= !(await dictionary.getEntry('我'));
+      return fetchOk(url);
+    });
+    const service = new DictionaryService({ runImport: createInProcessDictionaryImport(fetchNew) });
+    await service.ensureReady();
+    expect(service.getProgress().status).toBe('ready');
+    await vi.waitFor(async () => expect(await dictionary.getMeta('edition')).toBeDefined());
+    expect(cleared).toBe(false);
+    expect((await dictionary.getEntry('我'))?.[1]).toBe('I; me');
+    expect(await dictionary.getEntry('廢詞')).toBeUndefined();
+
+    const refetch = vi.fn(fetchOk);
+    await new DictionaryService({ runImport: createInProcessDictionaryImport(refetch) }).ensureReady();
+    expect(refetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps the old one when the update cannot be fetched', async () => {
+    await dictionary.bulkPutEntries([['我', ['wo3', 'old']]]);
+    await dictionary.setMeta('importedAt', 1);
+    const runImport = vi.fn(async () => { throw new Error('offline'); });
+    const service = new DictionaryService({ runImport });
+    await service.ensureReady();
+    await vi.waitFor(() => expect(runImport).toHaveBeenCalled());
+    expect(service.getProgress().status).toBe('ready');
+    expect((await dictionary.getEntry('我'))?.[1]).toBe('old');
   });
 });

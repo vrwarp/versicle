@@ -230,6 +230,89 @@ describe('SearchEngine', () => {
         });
     });
 
+    describe('regression: Chinese typed text matches its typeset form', () => {
+        const hit = (text: string, query: string) => {
+            engine.indexBook('zh', [{ id: '1', href: 'c.html', text }]);
+            const { results } = engine.searchDetailed('zh', query);
+            return results.map((r) => text.substring(r.charOffset, r.charOffset + r.matchLength));
+        };
+
+        it('matches punctuation, digits and letters of either width', () => {
+            expect(hit('他说：你好，世界（一）！', '他说:你好,世界(一)!')).toEqual(['他说：你好，世界（一）！']);
+            expect(hit('他说:你好,世界', '他说：你好，世界')).toEqual(['他说:你好,世界']);
+            expect(hit('在２０２４年ＡＢＣ公司', '2024年abc公司')).toEqual(['２０２４年ＡＢＣ公司']);
+            expect(hit('在2024年ABC公司', '２０２４年ａｂｃ')).toEqual(['2024年ABC']);
+        });
+
+        it('keeps a range or bracket character literal inside a class', () => {
+            expect(hit('甲-乙－丙', '-')).toEqual(['-', '－']);
+            expect(hit('甲[乙］', '[乙]')).toEqual(['[乙］']);
+            expect(hit('甲\\乙^丙', '\\乙^')).toEqual(['\\乙^']);
+        });
+
+        it('matches corner brackets with curly and straight quotes', () => {
+            expect(hit('他道：「好『極』了」', '“好‘極’了”')).toEqual(['「好『極』了」']);
+            expect(hit('他道：“好了”', '「好了」')).toEqual(['“好了”']);
+            expect(hit('他道：「好了」', '"好了"')).toEqual(['「好了」']);
+            expect(hit('“Hello” he said', '‘Hello')).toEqual([]);
+        });
+
+        it('matches a word split by a line break or spacing in the book', () => {
+            expect(hit('今天的天\n    气很好', '天气')).toEqual(['天\n    气']);
+            expect(hit('第　一　章', '第一章')).toEqual(['第　一　章']);
+            expect(hit('我用 iPhone 手机', '用iPhone手机')).toEqual(['用 iPhone 手机']);
+            expect(hit('葛\u{e0100}城', '葛城')).toEqual(['葛\u{e0100}城']);
+        });
+
+        it('ignores a space typed between Chinese characters', () => {
+            expect(hit('张三丰来了', '张 三丰')).toEqual(['张三丰']);
+            expect(hit('张三丰来了', '张　三丰')).toEqual(['张三丰']);
+            expect(hit('我用iPhone', '用 iphone')).toEqual(['用iPhone']);
+        });
+
+        it('does not join two paragraphs, or two Latin words', () => {
+            expect(hit('他来了\n　　天黑了', '了天')).toEqual([]);
+            expect(hit('他来了\n\n天黑了', '了天')).toEqual([]);
+            expect(hit('ice cream 冰', 'icecream')).toEqual([]);
+            expect(hit('icecream 冰', 'ice cream')).toEqual([]);
+        });
+
+        it('matches radicals and compatibility ideographs that look the same', () => {
+            // U+2F08 for 人 and U+2F2D for 山, as PDF conversions emit them.
+            expect(hit('\u2f08\u2f2d\u2f08海', '人山人海')).toEqual(['\u2f08\u2f2d\u2f08海']);
+            expect(hit('音\uf914', '音樂')).toEqual(['音\uf914']);
+            expect(hit('音樂', '音\uf914')).toEqual(['音樂']);
+        });
+
+        it('cuts the excerpt between characters, never through a rare one', () => {
+            const text = '𠮷'.repeat(30) + '一目标二' + '𠮷'.repeat(30);
+            engine.indexBook('cut', [{ id: '1', href: 'c.html', text }]);
+            const [r] = engine.searchDetailed('cut', '目标').results;
+            expect(r.excerpt).not.toMatch(/[\ud800-\udfff]/u); // lone halves only, under /u
+            expect(r.excerpt.substr(r.matchStartInExcerpt!, r.matchLengthInExcerpt)).toBe('目标');
+        });
+
+        it('finds a word in a book annotated with ruby readings', () => {
+            const text = (html: string) => {
+                const el = document.createElement('div');
+                el.innerHTML = html;
+                return el.textContent;
+            };
+            const pinyin = text('<ruby>床<rt>chuáng</rt></ruby><ruby>前<rt>qián</rt></ruby><ruby>明<rt>míng</rt></ruby>');
+            expect(hit(pinyin, '床前明')).toEqual(['床chuáng前qián明']);
+            expect(hit(text('<ruby>我<rp>(</rp><rt>wǒ</rt><rp>)</rp>的<rt>de</rt>书<rt>shū</rt></ruby>'), '我的书')).toHaveLength(1);
+            expect(hit(text('<ruby>明月<rt>míng yuè</rt></ruby>光'), '明月光')).toHaveLength(1);
+            expect(hit(text('<ruby>學<rt>ㄒㄩㄝˊ</rt></ruby><ruby>生<rt>ㄕㄥ</rt></ruby>'), '學生')).toHaveLength(1);
+            // Ordinary Latin text between two characters is not a reading.
+            expect(hit('他说hello她', '说她')).toEqual([]);
+        });
+
+        it('matches the name separator, dashes and ellipsis in any code point', () => {
+            expect(hit('列夫‧托尔斯泰、列夫・托尔斯泰、列夫•托尔斯泰', '列夫·托尔斯泰')).toHaveLength(3);
+            expect(hit('他说──算了⋯⋯', '——算了……')).toEqual(['──算了⋯⋯']);
+        });
+    });
+
     describe('searchDetailed (Phase 7 §F: per-occurrence offsets + honest truncation)', () => {
         it('reports charOffset/matchLength/occurrence against the ORIGINAL string', () => {
             const text = 'Apple banana apple orange Apple.';

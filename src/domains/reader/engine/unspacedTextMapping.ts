@@ -15,8 +15,8 @@
 import type { Rendition } from 'epubjs';
 import { internals } from './epubjsInternals';
 
-/** Han, kana, hangul, CJK punctuation and full-width forms. */
-const UNSPACED_SCRIPT_RE = /[\u2E80-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]/;
+/** Han (the supplementary planes included), kana, bopomofo, hangul, CJK punctuation, squared and full-width forms. */
+const UNSPACED_SCRIPT_RE = /[\u{20000}-\u{3FFFF}\u2E80-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]/u;
 const HIGH_SURROGATE_RE = /[\uD800-\uDBFF]/;
 
 type SplitFn = (this: unknown, node: Node, splitter?: string) => Range[];

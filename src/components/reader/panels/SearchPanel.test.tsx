@@ -5,10 +5,11 @@
  * the only mocks.
  */
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { SearchPanel, type SearchPanelProps } from './SearchPanel';
 import { SearchSession, type SearchEngineProtocol } from '@domains/search';
 import { SearchEngine } from '@lib/search-engine';
+import { usePreferencesStore } from '@store/usePreferencesStore';
 import type { CacheSearchTextRow } from '@data/repos/searchText';
 
 const { reprocessBook, showToast } = vi.hoisted(() => ({
@@ -25,6 +26,12 @@ vi.mock('@app/library/useImportController', () => {
 
 vi.mock('@store/useToastStore', () => ({
     useToastStore: vi.fn(() => ({ showToast })),
+}));
+
+const { bookLanguage } = vi.hoisted(() => ({ bookLanguage: { value: 'en' } }));
+
+vi.mock('@store/libraryViewStore', () => ({
+    useBook: () => ({ language: bookLanguage.value }),
 }));
 
 const BOOK_ID = 'test-book-id';
@@ -299,7 +306,7 @@ describe('SearchPanel', () => {
     });
 
     describe('regression: a Traditional query finds text stored in Simplified', () => {
-        it('retries in Simplified when the query as typed finds nothing', async () => {
+        it('finds the stored form from the displayed one', async () => {
             const zhRow: CacheSearchTextRow = {
                 bookId: BOOK_ID,
                 extractionVersion: 3,
@@ -485,6 +492,32 @@ describe('SearchPanel', () => {
             await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
             await runSearch('second', 'enter');
             expect(await screen.findByTestId('search-result-0')).toBeInTheDocument();
+        });
+    });
+
+    describe('regression: results follow Force Traditional Characters', () => {
+        afterEach(() => {
+            bookLanguage.value = 'en';
+            usePreferencesStore.setState({ forceTraditionalChinese: false });
+        });
+
+        it('shows the excerpt and section title in the script of the page', async () => {
+            bookLanguage.value = 'zh-CN';
+            usePreferencesStore.setState({ forceTraditionalChinese: true });
+            const row: CacheSearchTextRow = {
+                bookId: BOOK_ID,
+                extractionVersion: 3,
+                sections: [{ href: 'ch1.xhtml', title: '龙门', text: '他们在龙门客栈说话。' }],
+            };
+            renderPanel({ session: makeSession({ rows: { [BOOK_ID]: row } }) });
+
+            fireEvent.change(screen.getByTestId('search-input'), { target: { value: '客栈' } });
+            fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+
+            const result = await screen.findByTestId('search-result-0');
+            await waitFor(() => expect(result.textContent).toContain('他們在龍門客棧說話。'));
+            expect(result.textContent).toContain('龍門 · Result 1');
+            expect(result.querySelector('strong')?.textContent).toBe('客棧');
         });
     });
 

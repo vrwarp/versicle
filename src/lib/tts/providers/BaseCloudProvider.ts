@@ -37,9 +37,20 @@ export function setTtsQuotaGovernor(governor: TtsQuotaGovernor | null): void {
   ttsGovernor = governor;
 }
 
-/** ~4-chars-per-token estimate for the up-front budget reservation (commit corrects it). */
+/** A Chinese character or fullwidth mark is about a token by itself. */
+const ONE_TOKEN_CHARACTER = /[\p{Script=Han}\u3001-\u303F\uFF01-\uFF60]/gu;
+
+/**
+ * Token estimate for the up-front budget reservation (commit corrects it):
+ * ~4 characters per token, one per Chinese character.
+ */
 export function estTtsTokens(text: string): number {
-  return Math.ceil(text.length / 4);
+  let tokens = 0;
+  const rest = text.replace(ONE_TOKEN_CHARACTER, () => {
+    tokens++;
+    return '';
+  });
+  return tokens + Math.ceil(rest.length / 4);
 }
 
 /**

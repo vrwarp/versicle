@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Tabs, TabsList, TabsTrigger } from "../ui/Tabs"
 import { Label } from "../ui/Label"
 import { Switch } from "../ui/Switch"
+import { normalizeLanguageCode } from "@lib/language-utils"
 import { X, Minus, Plus } from "lucide-react"
 import { ThemeSelector } from "../ThemeSelector";
 
@@ -64,7 +65,10 @@ export const VisualSettings = () => {
   const currentBook = useBookStore(state => activeBookId ? state.books[activeBookId] : undefined);
   const updateBook = useBookStore(state => state.updateBook);
   const bookLang = currentBook?.language || 'en';
-  const baseLang = bookLang.split('-')[0];
+  // A synced or Drive-sourced book holds its tag as declared (`zh-TW`, `zho`).
+  // The reader looks its font profile up by the base language, so that is also
+  // the key to write.
+  const baseLang = normalizeLanguageCode(bookLang);
 
   // State derived from current language profile
   const profile = fontProfiles[baseLang] || fontProfiles[bookLang] || { fontSize: fontSize, lineHeight: lineHeight };
@@ -107,7 +111,7 @@ export const VisualSettings = () => {
         </Select>
       </div>
 
-      {bookLang === 'zh' && (
+      {baseLang === 'zh' && (
         <div className="mb-6 space-y-4 rounded-md bg-accent/50 p-3">
           <Label className="block text-sm font-medium text-foreground">Chinese Reading</Label>
 
@@ -205,7 +209,7 @@ export const VisualSettings = () => {
 
         {/* Font Size Slider Row */}
         <div className="flex items-center gap-3">
-          <Button variant="ghost" size="sm" onClick={() => setFontProfile(bookLang, { fontSize: Math.max(50, currentFontSize - 10) })} className="h-8 w-8 p-0 pointer-coarse:h-11 pointer-coarse:w-11 aria-disabled:opacity-40 aria-disabled:cursor-not-allowed" aria-label="Decrease font size" aria-disabled={currentFontSize <= 50}>
+          <Button variant="ghost" size="sm" onClick={() => setFontProfile(baseLang, { fontSize: Math.max(50, currentFontSize - 10) })} className="h-8 w-8 p-0 pointer-coarse:h-11 pointer-coarse:w-11 aria-disabled:opacity-40 aria-disabled:cursor-not-allowed" aria-label="Decrease font size" aria-disabled={currentFontSize <= 50}>
             <span className="text-xs font-medium">A</span>
           </Button>
           <Slider
@@ -213,12 +217,12 @@ export const VisualSettings = () => {
             min={50}
             max={200}
             step={10}
-            onValueChange={([val]) => setFontProfile(bookLang, { fontSize: val })}
+            onValueChange={([val]) => setFontProfile(baseLang, { fontSize: val })}
             className="flex-1"
             aria-label="Font size percentage"
             aria-valuetext={`${currentFontSize}%`}
           />
-          <Button variant="ghost" size="sm" onClick={() => setFontProfile(bookLang, { fontSize: Math.min(200, currentFontSize + 10) })} className="h-8 w-8 p-0 pointer-coarse:h-11 pointer-coarse:w-11 aria-disabled:opacity-40 aria-disabled:cursor-not-allowed" aria-label="Increase font size" aria-disabled={currentFontSize >= 200}>
+          <Button variant="ghost" size="sm" onClick={() => setFontProfile(baseLang, { fontSize: Math.min(200, currentFontSize + 10) })} className="h-8 w-8 p-0 pointer-coarse:h-11 pointer-coarse:w-11 aria-disabled:opacity-40 aria-disabled:cursor-not-allowed" aria-label="Increase font size" aria-disabled={currentFontSize >= 200}>
             <span className="text-xl font-medium">A</span>
           </Button>
         </div>
@@ -265,11 +269,11 @@ export const VisualSettings = () => {
         <div className="flex items-center justify-between pt-1">
           <span className="text-sm text-muted-foreground">Line Height</span>
           <div className="flex items-center gap-3 bg-secondary/50 rounded-md p-1">
-            <Button variant="ghost" size="icon" className="h-6 w-6 pointer-coarse:h-11 pointer-coarse:w-11 aria-disabled:opacity-40 aria-disabled:cursor-not-allowed" onClick={() => setFontProfile(bookLang, { lineHeight: Math.max(1, parseFloat((currentLineHeight - 0.1).toFixed(1))) })} aria-label="Decrease line height" aria-disabled={currentLineHeight <= 1}>
+            <Button variant="ghost" size="icon" className="h-6 w-6 pointer-coarse:h-11 pointer-coarse:w-11 aria-disabled:opacity-40 aria-disabled:cursor-not-allowed" onClick={() => setFontProfile(baseLang, { lineHeight: Math.max(1, parseFloat((currentLineHeight - 0.1).toFixed(1))) })} aria-label="Decrease line height" aria-disabled={currentLineHeight <= 1}>
               <Minus className="h-3 w-3" />
             </Button>
             <span className="w-8 text-center text-sm font-medium tabular-nums" role="status" aria-live="polite">{currentLineHeight.toFixed(1)}</span>
-            <Button variant="ghost" size="icon" className="h-6 w-6 pointer-coarse:h-11 pointer-coarse:w-11 aria-disabled:opacity-40 aria-disabled:cursor-not-allowed" onClick={() => setFontProfile(bookLang, { lineHeight: Math.min(3, parseFloat((currentLineHeight + 0.1).toFixed(1))) })} aria-label="Increase line height" aria-disabled={currentLineHeight >= 3}>
+            <Button variant="ghost" size="icon" className="h-6 w-6 pointer-coarse:h-11 pointer-coarse:w-11 aria-disabled:opacity-40 aria-disabled:cursor-not-allowed" onClick={() => setFontProfile(baseLang, { lineHeight: Math.min(3, parseFloat((currentLineHeight + 0.1).toFixed(1))) })} aria-label="Increase line height" aria-disabled={currentLineHeight >= 3}>
               <Plus className="h-3 w-3" />
             </Button>
           </div>

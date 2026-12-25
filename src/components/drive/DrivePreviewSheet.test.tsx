@@ -96,6 +96,16 @@ describe('DrivePreviewSheet', () => {
     );
   });
 
+  it('regression: hints when the library holds the other script edition of a Chinese title', () => {
+    setLibraryBooks({ b1: { bookId: 'b1', title: '红楼梦', sourceFilename: 'hlm.epub' } });
+    setPreview({ title: '《紅樓夢》' });
+    renderSheet();
+
+    expect(screen.getByTestId('drive-preview-dedup')).toHaveTextContent(
+      'Looks like “红楼梦” is already in your library — import anyway?',
+    );
+  });
+
   it('still hints on a filename match when the preview metadata never loaded', () => {
     setLibraryBooks({
       b1: { bookId: 'b1', title: 'A Heart Aflame for God', sourceFilename: FILE.name },

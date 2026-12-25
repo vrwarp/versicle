@@ -150,3 +150,19 @@ describe('regression: batched compound lookup', () => {
     expect(lonely.calls).toHaveLength(0);
   });
 });
+
+describe('regression: headwords longer than five characters', () => {
+  const entries: Record<string, DictEntryTuple> = {
+    中华: ['zhōng huá', 'China'],
+    中华人民共和国: ['Zhōng huá Rén mín Gòng hé guó', "People's Republic of China"],
+  };
+
+  it('finds the whole name from its first and last character', async () => {
+    const text = '在中华人民共和国境内';
+    for (const index of [1, 7]) {
+      expect(await findCompoundWord(text, index, dictOf(entries))).toMatchObject({
+        word: '中华人民共和国',
+      });
+    }
+  });
+});

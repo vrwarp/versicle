@@ -145,9 +145,14 @@ export async function listZipEpubEntries(
     }
 
     const { default: JSZipCtor } = await import('jszip');
+    const { decodeEntryNames } = await import('@lib/epub/structure/textEncoding');
     const zip = new JSZipCtor();
     const source = onProgress ? await readArchiveWithProgress(file, onProgress) : file;
-    const zipContent = await zip.loadAsync(source);
+    const zipContent = await zip.loadAsync(source, {
+      // Asked only for names the archive does not mark as UTF-8. JSZip's own
+      // reading swallows the dot after a GBK name, and with it the extension.
+      decodeFileName: (bytes) => decodeEntryNames([bytes as Uint8Array])[0],
+    });
     const entries: ZipEpubEntry[] = [];
 
     zipContent.forEach((_, zipEntry) => {

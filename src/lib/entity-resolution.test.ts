@@ -535,6 +535,138 @@ describe('volumesConflict', () => {
     });
 });
 
+describe('regression: Chinese titles of the same book match', () => {
+    it.each([
+        ['三体：黑暗森林', '三体:黑暗森林'],
+        ['三体：黑暗森林', '三体 黑暗森林'],
+        ['《三体》', '三体'],
+        ['三 体', '三体'],
+        ['三体　Ⅱ', '三体Ⅱ'],
+        ['活着（精装版）', '活着'],
+        ['活着【豆瓣高分】', '活着'],
+        ['ＡＩ简史', 'AI简史'],
+        ['平凡的世界（第一部）', '平凡的世界 第1部'],
+        ['资治通鉴 第十二卷', '资治通鉴（卷12）'],
+        ['红楼梦（上）', '红楼梦 上册'],
+        ['余华 - 活着', '活着'],
+    ])('%s and %s', (a, b) => {
+        expect(generateMatchKey(a, '余华')).toBe(generateMatchKey(b, '余华'));
+        expect(generateMatchKey(a, '余华')).not.toBe(generateMatchKey('许三观卖血记', '余华'));
+    });
+
+    it.each([
+        ['红楼梦（上册）', '红楼梦（下册）'],
+        ['红楼梦（上）', '红楼梦（下）'],
+        ['平凡的世界（第一部）', '平凡的世界（第二部）'],
+        ['平凡的世界（一）', '平凡的世界（二）'],
+        ['史记【卷十】', '史记【卷一】'],
+        ['活着', '活着与我'],
+    ])('but %s and %s stay two books', (a, b) => {
+        expect(generateMatchKey(a, '余华')).not.toBe(generateMatchKey(b, '余华'));
+        expect(generateWorkKey(a, '余华')).not.toBe(generateWorkKey(b, '余华'));
+    });
+});
+
+describe('regression: Chinese placeholder titles are generic', () => {
+    it.each(['未知', '未命名', '无标题', '無標題', '未知书名'])('%s', (title) => {
+        expect(isGenericTitle(title)).toBe(true);
+    });
+
+    it('does not take 无题 for one, which poems are called', () => {
+        expect(isGenericTitle('无题')).toBe(false);
+    });
+});
+
+describe('regression: Chinese author lines name the same first person', () => {
+    it.each([
+        ['[美]海明威', '海明威'],
+        ['（美）海明威 著', '海明威'],
+        ['【英】狄更斯', '狄更斯'],
+        ['鲁迅 著', '鲁迅'],
+        ['作者：余华', '余华'],
+        ['余华著', '余华'],
+        ['刘慈欣（作者）', '刘慈欣'],
+        ['刘慈欣 (Cixin Liu)', '刘慈欣'],
+        ['曹雪芹，高鹗', '曹雪芹'],
+        ['曹雪芹、高鹗 著', '曹雪芹'],
+        ['曹雪芹 著 高鹗 续', '曹雪芹'],
+        ['金庸 著；张三 译', '金庸'],
+        ['张三丰等著', '张三丰'],
+        ['余, 华', '余华'],
+        ['加西亚·马尔克斯', '加西亚 马尔克斯'],
+        ['J.K.罗琳', 'J·K·罗琳'],
+    ])('%s and %s', (a, b) => {
+        expect(primaryAuthorKey(a)).toBe(primaryAuthorKey(b));
+        expect(primaryAuthorKey(a)).not.toBe('');
+    });
+
+    it('keeps different people apart', () => {
+        expect(primaryAuthorKey('余华')).not.toBe(primaryAuthorKey('余秋雨'));
+        expect(primaryAuthorKey('张著')).not.toBe(primaryAuthorKey('张'));
+    });
+
+    it.each(['未知', '未知作者', '作者不詳'])('%s is nobody', (author) => {
+        expect(primaryAuthorKey(author)).toBe('');
+        expect(generateMatchKey('活着', author)).toBe(generateMatchKey('活着', ''));
+    });
+
+    it.each([
+        ['[美]海明威 著', '海明威'],
+        ['余华著', '余华'],
+        ['曹雪芹，高鹗', '曹雪芹、高鹗 著'],
+    ])('the match key agrees too: %s and %s', (a, b) => {
+        expect(generateMatchKey('书', a)).toBe(generateMatchKey('书', b));
+    });
+});
+
+describe('regression: Chinese file names of different volumes conflict', () => {
+    it.each([
+        ['红楼梦（上册）.epub', '红楼梦（下册）.epub'],
+        ['红楼梦_上卷.epub', '红楼梦_下卷.epub'],
+        ['红楼梦（上）.epub', '红楼梦（中）.epub'],
+        ['平凡的世界 第一部.epub', '平凡的世界 第二部.epub'],
+        ['资治通鉴 第十二卷.epub', '资治通鉴 第二十卷.epub'],
+        ['史记 卷一.epub', '史记 卷二.epub'],
+        ['史记（一）.epub', '史记（二）.epub'],
+        ['三體 第１冊.epub', '三體 第２冊.epub'],
+        ['三体2.epub', '三体3.epub'],
+        ['第一部 上册.epub', '第一部 下册.epub'],
+    ])('%s and %s', (a, b) => {
+        expect(volumesConflict(a, b)).toBe(true);
+    });
+
+    it.each([
+        ['平凡的世界 第一部.epub', '平凡的世界（第1部）.epub'],
+        ['史记 卷十二.epub', '史记 第12卷.epub'],
+        ['三体.epub', '三体(1).epub'],
+        ['三体(1).epub', '三体(2).epub'],
+        ['活着.epub', '活着（精装版）.epub'],
+        ['红楼梦 上册.epub', '红楼梦.epub'],
+    ])('%s and %s do not', (a, b) => {
+        expect(volumesConflict(a, b)).toBe(false);
+    });
+});
+
+describe('regression: an author written in both Chinese and Latin letters', () => {
+    it('shares one key whatever the order of the words', () => {
+        expect(primaryAuthorKey('Liu Cixin 刘慈欣')).toBe(primaryAuthorKey('Cixin Liu 刘慈欣'));
+        expect(primaryAuthorKey('刘慈欣 Liu Cixin')).toBe(primaryAuthorKey('Cixin Liu 刘慈欣'));
+    });
+
+    it('still closes up a Chinese name with Latin initials', () => {
+        expect(primaryAuthorKey('J.K.罗琳')).toBe(primaryAuthorKey('J·K·罗琳'));
+    });
+});
+
+describe('regression: Traditional and Simplified copies of one book', () => {
+  it('share their keys', () => {
+    expect(generateMatchKey('三體', '劉慈欣')).toBe(generateMatchKey('三体', '刘慈欣'));
+    expect(generateWorkKey('紅樓夢（上冊）', '曹雪芹、高鶚')).toBe(generateWorkKey('红楼梦（上册）', '曹雪芹'));
+    expect(primaryAuthorKey('劉慈欣 著')).toBe(primaryAuthorKey('刘慈欣'));
+    expect(generateMatchKey('三體II', '劉慈欣')).not.toBe(generateMatchKey('三体', '刘慈欣'));
+  });
+});
+
 describe('regression: match keys are not recomputed per projection pass', () => {
     it('normalizes an author once across repeated work-key lookups', () => {
         const spy = vi.spyOn(String.prototype, 'normalize');

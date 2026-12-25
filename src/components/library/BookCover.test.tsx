@@ -50,3 +50,12 @@ describe('BookCover', () => {
         expect(screen.getByText('Test Title')).toBeInTheDocument();
     });
 });
+
+describe('regression: a Chinese placeholder cover declares its language', () => {
+    it('tags title and author so Han glyphs follow the book, not the UI', () => {
+        const book = { id: 'zh', title: '紅樓夢', author: '曹雪芹', addedAt: 0, coverPalette: [0, 0, 0, 0, 0], language: 'zh-TW' };
+        render(<BookCover book={book} onDelete={vi.fn()} onOffload={vi.fn()} onRestore={vi.fn()} showActions={false} />);
+        expect(screen.getByText('紅樓夢')).toHaveAttribute('lang', 'zh-TW');
+        expect(screen.getByText('曹雪芹')).toHaveAttribute('lang', 'zh-TW');
+    });
+});

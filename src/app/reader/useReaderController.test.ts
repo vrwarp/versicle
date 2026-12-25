@@ -260,3 +260,26 @@ describe('regression: external links in a book open from the app', () => {
     expect(block.indexOf('window.open(')).toBeLessThan(block.indexOf('OUTSIDE_TAP'));
   });
 });
+
+describe('regression: a zh_TW or zho book reads at the Chinese font profile', () => {
+  it('looks both dimensions up by the normalized base language', () => {
+    const lookups = [...CONTROLLER.matchAll(/(?:fontSize|lineHeight): \(fontProfiles\[(.+?)\] \|\| \{\}\)/g)].map((m) => m[1]);
+    expect(lookups).toEqual(['getBookBaseLanguage(bookLanguage)', 'getBookBaseLanguage(bookLanguage)']);
+  });
+});
+
+describe('regression: selecting text in a book with printed pinyin', () => {
+  it('reads both the selection and its refinement without the ruby', () => {
+    expect(CONTROLLER).toContain('textWithoutRuby(range, range.toString())');
+    expect(CONTROLLER).toContain('textWithoutRuby(range, selection.toString())');
+  });
+});
+
+describe('regression: a search deep link keeps the chapter path as the spine writes it', () => {
+  it('does not decode the location parameter a second time', () => {
+    expect(CONTROLLER).not.toContain('decodeURIComponent(locationOverride)');
+    const href = 'Text/%E7%AC%AC50%25.xhtml';
+    const params = new URLSearchParams(`?location=${encodeURIComponent(href)}`);
+    expect(params.get('location')).toBe(href);
+  });
+});

@@ -262,6 +262,85 @@ describe('WebSpeechProvider', () => {
       });
   });
 
+  describe('regression: a Chinese book is not spoken in the page language', () => {
+      const voices = [{ name: 'Samantha', lang: 'en-US' }, { name: 'Sinji', lang: 'zh-HK' }, { name: 'Chinese China', lang: 'zh_CN' }];
+
+      const speak = async (voiceId: string, text = '你好') => {
+          await provider.init();
+          const started = provider.play(text, { voiceId, speed: 1 });
+          mockUtterance.onstart();
+          await started;
+      };
+
+      it('uses a Mandarin voice when none is chosen', async () => {
+          mockSynth.getVoices.mockReturnValue(voices);
+          provider.setLocale('zh');
+          await speak('');
+          expect(mockUtterance.voice).toBe(voices[2]);
+          expect(mockUtterance.lang).toBe('zh-CN');
+      });
+
+      it('sends the language of the chosen voice', async () => {
+          mockSynth.getVoices.mockReturnValue(voices);
+          await speak('Sinji');
+          expect(mockUtterance.lang).toBe('zh-HK');
+      });
+
+      it('leaves the voice to the browser for an English book', async () => {
+          mockSynth.getVoices.mockReturnValue(voices);
+          provider.setLocale('en');
+          await speak('', 'Hello');
+          expect(mockUtterance.voice).toBeNull();
+          expect(mockUtterance.lang).toBeUndefined();
+      });
+  });
+
+  describe('regression: Chrome cuts long Chinese sentences off after 15 seconds', () => {
+      const text = `${'山'.repeat(40)}，${'水'.repeat(40)}。`;
+      const playWith = async (localService: boolean) => {
+          const spoken: { text: string; onstart?: () => void; onend?: () => void; onerror?: (e: { error: string }) => void }[] = [];
+          vi.mocked(global.SpeechSynthesisUtterance).mockImplementation(function (chunk?: string) {
+              const utterance = { text: chunk ?? '' };
+              spoken.push(utterance);
+              return utterance as unknown as SpeechSynthesisUtterance;
+          });
+          mockSynth.getVoices.mockReturnValue([{ name: 'Google 普通话', lang: 'zh-CN', localService }]);
+          await provider.init();
+          const started = provider.play(text, { voiceId: 'Google 普通话', speed: 1 });
+          spoken[0].onstart?.();
+          await started;
+          return spoken;
+      };
+
+      it('queues a network voice in short chunks and ends once', async () => {
+          const events = vi.fn();
+          provider.on(events);
+          const spoken = await playWith(false);
+          expect(spoken.map((u) => u.text)).toEqual([`${'山'.repeat(40)}，`, `${'水'.repeat(40)}。`]);
+
+          spoken[0].onend?.();
+          spoken[1].onstart?.();
+          expect(events.mock.calls).toEqual([[{ type: 'start' }]]);
+          spoken[1].onend?.();
+          expect(events).toHaveBeenLastCalledWith({ type: 'end' });
+      });
+
+      it('drops the queued chunks after a failure and reports it once', async () => {
+          const events = vi.fn();
+          provider.on(events);
+          const spoken = await playWith(false);
+          mockSynth.cancel.mockClear();
+          spoken[0].onerror?.({ error: 'network' });
+          spoken[1].onerror?.({ error: 'canceled' });
+          expect(mockSynth.cancel).toHaveBeenCalledOnce();
+          expect(events.mock.calls.filter(([e]) => e.type === 'error')).toHaveLength(1);
+      });
+
+      it('speaks a local voice in one piece', async () => {
+          expect((await playWith(true)).map((u) => u.text)).toEqual([text]);
+      });
+  });
+
   describe('regression: playEarcon on a suspended context', () => {
       it('resumes once and swallows a rejected resume() (no unhandled rejection)', async () => {
           const resume = vi.fn().mockRejectedValue(new Error('InvalidStateError'));
@@ -514,6 +593,30 @@ describe('WebSpeechProvider', () => {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           (provider as any).emit({ type: 'start' });
           expect(events).toEqual([]);
+      });
+  });
+
+  describe('regression: a dropped long sentence does not cancel the next one', () => {
+      it('leaves newer speech alone when an old chunk reports interrupted', async () => {
+          mockSynth.getVoices.mockReturnValue([{ name: 'Google 普通话', lang: 'zh-CN', localService: false }]);
+          const spoken: Array<{ onstart: () => void; onerror: (e: { error: string }) => void }> = [];
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          global.SpeechSynthesisUtterance = vi.fn(function() { return { ...mockUtterance }; }) as any;
+          mockSynth.speak.mockImplementation((u: (typeof spoken)[number]) => spoken.push(u));
+          await provider.init();
+
+          const first = provider.play('他说了很多话，'.repeat(20), { voiceId: 'Google 普通话', speed: 1 });
+          await Promise.resolve();
+          const old = spoken[0];
+          old.onstart();
+          await first;
+
+          void provider.play('下一句。', { voiceId: 'Google 普通话', speed: 1 });
+          const cancels = mockSynth.cancel.mock.calls.length;
+          // Chrome reports the cancelled utterance after the new one is queued.
+          old.onerror({ error: 'interrupted' });
+
+          expect(mockSynth.cancel.mock.calls.length).toBe(cancels);
       });
   });
 

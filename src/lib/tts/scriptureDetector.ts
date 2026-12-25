@@ -24,7 +24,7 @@
  * is scanned once, so the scan stays out of the entry chunk. What the counts
  * MEAN — the version stamp and the yes/no decision — is ./scriptureProfile.
  */
-import type { BibleLexiconData } from './bible-lexicon';
+import { zhSpellings, type BibleLexiconData } from './bible-lexicon';
 import { SCRIPTURE_PROFILE_VERSION, type ScriptureProfile } from './scriptureProfile';
 
 export interface ScriptureScanner {
@@ -48,6 +48,12 @@ const EXTRA_LATIN_NAMES: Record<string, string[]> = {
     Psalms: ['Psalm'],
     'Song of Solomon': ['Song of Songs'],
     Revelation: ['Revelations'],
+};
+
+/** Other names in use for a Chinese book, keyed as {@link EXTRA_LATIN_NAMES} is. */
+const EXTRA_CJK_NAMES: Record<string, string[]> = {
+    创世记: ['创世纪', '創世紀'],
+    創世記: ['创世纪', '創世紀'],
 };
 
 /**
@@ -96,13 +102,15 @@ function buildBookTables(lexicon: BibleLexiconData): BookTables {
         if (cjkMatch) {
             // The data repeats each book per script (创 → 創世記, 创 → 创世记);
             // a shared abbreviation or name folds the variants into one id.
-            const abbreviations = cjkMatch[1].split('|');
+            const abbreviations = cjkMatch[1].split('|').flatMap(zhSpellings);
             const id =
                 abbreviations.map((a) => cjkAbbreviations.get(a)).find((v) => v !== undefined) ??
                 cjkNames.get(rule.replacement) ??
                 nextId++;
             for (const abbr of abbreviations) if (!cjkAbbreviations.has(abbr)) cjkAbbreviations.set(abbr, id);
-            if (!cjkNames.has(rule.replacement)) cjkNames.set(rule.replacement, id);
+            for (const name of [rule.replacement, ...(EXTRA_CJK_NAMES[rule.replacement] ?? [])]) {
+                if (!cjkNames.has(name)) cjkNames.set(name, id);
+            }
         }
     }
 
@@ -125,12 +133,18 @@ export function countDerivedBooks(lexicon: BibleLexiconData): { latin: number; c
 
 /**
  * A chapter-and-verse pair: "3:16" / "3：16" / "3.16", or the older
- * roman-numeral chapter "iii. 16". Not glued to a preceding word or number
+ * roman-numeral chapter "iii. 16", or "3章16节". Not glued to a preceding word or number
  * ("2023:12", "civic. 3") nor followed by more digits.
  */
-const VERSE_PAIR = /(?<![A-Za-z0-9])(?:(\d{1,3})(?:\s?[:：]\s?|\.)|([ivxlc]{1,7})\.\s?)(\d{1,3})(?!\d)/g;
+const VERSE_PAIR = /(?<![A-Za-z0-9])(?:(\d{1,3})(?:\s?[:：]\s?|\.|\s?[章篇]\s?(?=\d{1,3}\s?[节節]))|([ivxlc]{1,7})\.\s?)(\d{1,3})(?!\d)/g;
 /** "10:30 am", "9:15 p.m." — a clock time, never a verse. */
 const CLOCK_SUFFIX = /^\s?[ap]\.?\s?m\b/i;
+/**
+ * "约10:30左右", "，但3:1的比分": 约 and 但 are John and Daniel only when no
+ * word for a time or a score follows. "太5:3的教导" stays a verse.
+ */
+const CJK_CLOCK_OR_SCORE_SUFFIX =
+    /^\s?(?:分(?![享别別析])|左右|前[后後](?!文)|上下(?!文)|[许許]|[时時]|[开開]始|出[发發]|到[达達]|抵[达達]|[离離][开開]|起床|入睡|[结結]束|[领領]先|落[后後]|[获獲][胜勝]|[击擊][败敗]|[战戰][胜勝]|的?(?:比[例分率]|[优優][势勢]))/;
 /** Words of a book name inspected before the chapter ("Song of Solomon", "cf. 1 Cor"). */
 const MAX_NAME_WORDS = 4;
 const WHITESPACE = /\s/;
@@ -209,6 +223,8 @@ export function createScriptureScanner(lexicon: BibleLexiconData): ScriptureScan
                 if (chapter !== undefined && !isPlausibleNumber(chapter, MAX_CHAPTER)) continue;
                 if (!isPlausibleNumber(verse, MAX_VERSE)) continue;
                 if (CLOCK_SUFFIX.test(text.slice(m.index + whole.length, m.index + whole.length + 6))) continue;
+
+                if (CJK_CLOCK_OR_SCORE_SUFFIX.test(text.slice(m.index + whole.length, m.index + whole.length + 6))) continue;
 
                 const before = text.slice(Math.max(0, m.index - LOOKBEHIND_CHARS), m.index);
                 // Like the lexicon rules, allow one space between name and chapter.

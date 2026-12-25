@@ -392,6 +392,77 @@ describe('ChineseContentProcessor (CH-2 matrix)', () => {
     expect(onPositions).not.toHaveBeenCalled();
   });
 
+  describe('regression: Traditional display over ruby and embedded styles', () => {
+    it('converts ruby base text without annotating it, and keeps font names', async () => {
+      const engine = new StubEngine();
+      const view = makeView('ch1.xhtml', '书');
+      const block = view.document.createElement('div');
+      block.innerHTML =
+        '<style>p { font-family: "华文宋体"; }</style><ruby>汉<rt>hàn</rt></ruby>';
+      view.document.body.appendChild(block);
+      engine.views = [view];
+      prefs = { forceTraditionalChinese: true, showPinyin: true };
+      const processor = new ChineseContentProcessor(engine.asEngine(), hooks());
+      processor.start();
+      await settle();
+
+      expect(block.querySelector('ruby')!.textContent).toBe('漢hàn');
+      expect(block.querySelector('style')!.textContent).toContain('华文宋体');
+      expect(positions.map((p) => p.char)).toEqual(['書']);
+      processor.dispose();
+    });
+  });
+
+  describe('regression: a word split by inline markup', () => {
+    const readingsOf = async (html: string): Promise<string[]> => {
+      const engine = new StubEngine();
+      const view = makeView('ch1.xhtml', '');
+      view.document.body.innerHTML = html;
+      engine.views = [view];
+      const processor = new ChineseContentProcessor(engine.asEngine(), hooks());
+      processor.start();
+      await settle();
+      processor.dispose();
+      return positions.map((p) => p.pinyin);
+    };
+
+    it('reads the word whole across emphasis, a drop cap and per-character spans', async () => {
+      expect(await readingsOf('<p>去<em>银</em>行</p>')).toEqual(['qù', 'yín', 'háng']);
+      expect(await readingsOf('<p><span class="cap">重</span>庆</p>')).toEqual(['chóng', 'qìng']);
+      expect(
+        await readingsOf('<p><span>音</span><span>乐</span><span>会</span></p>'),
+      ).toEqual(['yīn', 'yuè', 'huì']);
+    });
+
+    it('reads a word on past a character the publisher set in ruby', async () => {
+      expect(await readingsOf('<p><ruby>银<rt>yín</rt></ruby>行</p>')).toEqual(['háng']);
+      expect(
+        await readingsOf('<p><ruby><rb>音</rb><rp>(</rp><rt>ㄧㄣ</rt><rp>)</rp></ruby>乐</p>'),
+      ).toEqual(['yuè']);
+    });
+
+    it('does not join text across blocks, line breaks or punctuation', async () => {
+      const alone = getPinyin('行')[0];
+      expect(alone).not.toBe('háng');
+      for (const html of ['<p>银</p><p>行</p>', '<p>银<br>行</p>', '<p>银<em>,</em>行</p>']) {
+        expect(await readingsOf(html)).toEqual(['yín', alone]);
+      }
+    });
+  });
+
+  describe('regression: a whole book in one section', () => {
+    it('annotates a section of more characters than a call takes arguments', async () => {
+      const sentences = 33_000;
+      const engine = new StubEngine();
+      const view = makeView('book.xhtml', '今天很好。'.repeat(sentences));
+      engine.views = [view];
+      const processor = new ChineseContentProcessor(engine.asEngine(), hooks());
+      processor.start();
+      await vi.waitFor(() => expect(positions.length).toBe(sentences * 4), { timeout: 20_000 });
+      processor.dispose();
+    }, 30_000);
+  });
+
   describe('regression: page turns with pinyin and Traditional off', () => {
     it('do not walk the chapter again until a preference needs it', async () => {
       prefs = { forceTraditionalChinese: false, showPinyin: false };
@@ -399,7 +470,7 @@ describe('ChineseContentProcessor (CH-2 matrix)', () => {
       const view = makeView('ch1.xhtml', '你好');
       engine.views = [view];
       const processor = new ChineseContentProcessor(engine.asEngine(), hooks());
-      const walk = vi.spyOn(view.document, 'createTreeWalker');
+      const walk = vi.spyOn(view.document.body, 'firstChild', 'get');
       processor.start();
       await settle();
       expect(walk).toHaveBeenCalledTimes(1);
@@ -428,7 +499,7 @@ describe('ChineseContentProcessor (CH-2 matrix)', () => {
       const view = makeView('ch1.xhtml', '你好');
       engine.views = [view];
       const processor = new ChineseContentProcessor(engine.asEngine(), hooks());
-      const walk = vi.spyOn(view.document, 'createTreeWalker');
+      const walk = vi.spyOn(view.document.body, 'firstChild', 'get');
       processor.start();
       await vi.waitFor(() => expect(walk).toHaveBeenCalledTimes(1));
       await settle();

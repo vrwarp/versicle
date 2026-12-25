@@ -140,3 +140,42 @@ describe('end to end: realistic passages', () => {
         expect(citesScripture(profile)).toBe(false);
     });
 });
+
+describe('regression: Chinese times and scores are not verses', () => {
+    it.each([
+        '第二天，约10:30左右，他们到了车站。', '次日，約9:15出發，中午抵達。', '主队全场压制，但3:1的比分并不稳妥。',
+        '他说：约7:45开始。', '客隊反擊，但2:1領先後就收縮防守。', '两种溶液，约3:1的比例混合。',
+    ])('%s', async (text) => {
+        expect((await scan(text)).references).toBe(0);
+    });
+
+    it('still counts the verses of the same books', async () => {
+        expect((await scan('（约10:30）、但3:16；太5:3的教导，约3:16说，約 3：16-18。')).references).toBe(5);
+    });
+});
+
+describe('regression: a verse followed by a word that starts like a time', () => {
+    it('counts 约3:16分享, 上下文 and 前后文 as citations', async () => {
+        expect((await scan('约3:16分享了神的爱；太5:3上下文；罗8:28前后文。')).references).toBe(3);
+    });
+});
+
+describe('regression: printed variants of the Chinese abbreviations are counted', () => {
+    it('counts 约壹, 約貳, 約參 and 啓, which the lexicon expands', async () => {
+        expect(await scan('约壹1:9；約貳1:5；約參1:4；啓3:20。')).toMatchObject({ references: 4, books: 4 });
+    });
+});
+
+describe('regression: Chinese citations written with 章 and 节', () => {
+    it('counts them in both scripts', async () => {
+        expect(await scan('太5章3节，約3章16節；诗23篇1节。约翰福音3章16节；林前 13 章 4 節。')).toMatchObject({ references: 5, books: 4 });
+    });
+
+    it('takes 创世纪 and 創世紀 for Genesis', async () => {
+        expect(await scan('创世纪1:1，創世紀3:15，创1:27，創世記2章7節')).toMatchObject({ references: 4, books: 1 });
+    });
+
+    it('needs both numbers and the name of a book', async () => {
+        expect((await scan('但3章之后，本书3章16节，合同5章3节，约3章的篇幅，第3章16节')).references).toBe(0);
+    });
+});

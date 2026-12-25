@@ -11,18 +11,6 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function containsCJK(text: string): boolean {
-  if (!text) return false;
-  // Matches standard CJK Unified Ideographs
-  return /[\u4E00-\u9FFF]/.test(text);
-}
-
-export function isCJKLanguageCode(code?: string): boolean {
-  if (!code) return false;
-  const lowerCode = code.toLowerCase();
-  return lowerCode.startsWith('zh') || lowerCode.startsWith('ja') || lowerCode.startsWith('ko');
-}
-
 /**
  * Best-effort right-to-left detection from a BCP-47 language code. Used to
  * mirror the paginated page-turn rails — the leading ("next page") edge sits on
@@ -46,4 +34,21 @@ export function formatToastBookTitle(fallbackFilename: string, bookTitle?: strin
   if (trimmedTitle) return trimmedTitle;
   const stripped = fallbackFilename.replace(/\.epub$/i, '').trim();
   return stripped || fallbackFilename;
+}
+
+/**
+ * The words a selection covers, without the ruby printed over them. A DOM
+ * range runs through `<rt>` and `<rp>` like any other text, so in a book with
+ * printed pinyin it reads 床chuáng前qián, which no dictionary entry or search
+ * matches. `plain` is the text as the caller reads it from a range without
+ * ruby, and stands when the selection is inside an annotation.
+ */
+export function textWithoutRuby(range: Range, plain: string): string {
+  const covered = range.cloneContents();
+  const annotations = covered.querySelectorAll('rt, rp, rtc');
+  if (annotations.length === 0) return plain;
+  annotations.forEach((annotation) => annotation.remove());
+  // The markup around ruby is often indented, one character to a line.
+  const text = (covered.textContent ?? '').replace(/(\p{Script=Han})\s*\n\s*(?=\p{Script=Han})/gu, '$1');
+  return text.trim() ? text : plain;
 }

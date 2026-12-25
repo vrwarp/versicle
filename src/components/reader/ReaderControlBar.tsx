@@ -13,6 +13,7 @@ import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useBookPercentage, useCurrentDevicePercentage } from '@store/useReadingStateStore';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useBookChrome, useLastReadBook } from '@store/libraryViewStore';
+import { useBookStore } from '@store/useBookStore';
 import { useAnnotationStore } from '@store/useAnnotationStore';
 import { AudioPill } from './pills/AudioPill';
 import { SummaryPill } from './pills/SummaryPill';
@@ -30,6 +31,7 @@ import { findTocItem, resolveSyntheticPreference } from '@lib/reader/titleResolv
 import { CURRENT_BOOK_VERSION } from '@lib/constants';
 import { cn } from '@lib/utils';
 import { readerCommandsRegistry } from '@domains/reader/ui/ReaderCommands';
+import { withBookText } from './bookTextOf';
 import { compassOwnsSelection, resolvePillVariant, type PillVariant } from '@store/compassMachine';
 
 /**
@@ -107,6 +109,7 @@ export const ReaderControlBar: React.FC = () => {
 
     // Select the most recently read book
     const lastReadBook = useLastReadBook();
+    const lastReadBookLanguage = useBookStore(state => lastReadBook ? state.books[lastReadBook.bookId]?.language : undefined);
     const lastReadBookPercentage = useCurrentDevicePercentage(lastReadBook?.bookId || null);
 
     // Select the current book if active
@@ -195,12 +198,9 @@ export const ReaderControlBar: React.FC = () => {
                     if (selection?.annotationId) {
                         update(selection.annotationId, { color: payload });
                     } else {
-                        add({
-                            type: 'highlight',
-                            color: payload,
-                            bookId: currentBookId,
-                            text: selection?.text || '',
-                            cfiRange: selection?.cfiRange || ''
+                        const cfiRange = selection?.cfiRange || '';
+                        withBookText(cfiRange, selection?.text || '', (text) => {
+                            add({ type: 'highlight', color: payload, bookId: currentBookId, text, cfiRange });
                         });
                     }
                     dispatchCompass({ type: 'ACTION_COMMITTED' });
@@ -218,13 +218,10 @@ export const ReaderControlBar: React.FC = () => {
                     if (selection?.annotationId) {
                         update(selection.annotationId, { note: payload, type: 'note' });
                     } else {
-                        add({
-                            type: 'note',
-                            note: payload,
-                            bookId: currentBookId,
-                            text: selection?.text || '',
-                            cfiRange: selection?.cfiRange || '',
-                            color: 'yellow' // Default color for notes if not specified
+                        const cfiRange = selection?.cfiRange || '';
+                        withBookText(cfiRange, selection?.text || '', (text) => {
+                            // Yellow is the default color for notes.
+                            add({ type: 'note', note: payload, bookId: currentBookId, text, cfiRange, color: 'yellow' });
                         });
                     }
                     showToast("Note saved", "success");
@@ -264,8 +261,13 @@ export const ReaderControlBar: React.FC = () => {
                 break;
             case 'pronounce':
                 if (selection?.text) {
-                    setLexiconText(selection.text);
-                    setLexiconOpen(true);
+                    const openLexicon = (term: string) => {
+                        // A drag picks up the U+3000 paragraph indent and line
+                        // breaks, which the spoken sentence does not carry.
+                        setLexiconText(term.trim());
+                        setLexiconOpen(true);
+                    };
+                    withBookText(selection.cfiRange, selection.text, openLexicon);
                     dispatchCompass({ type: 'ACTION_COMMITTED' });
                 }
                 break;
@@ -379,6 +381,7 @@ export const ReaderControlBar: React.FC = () => {
                 return (
                     <SummaryPill
                         title={title}
+                        contentLang={lastReadBookLanguage}
                         subtitle={subtitle}
                         progress={progress}
                         onClick={() => {

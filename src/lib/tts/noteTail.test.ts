@@ -546,6 +546,172 @@ describe('hasNoteTraces', () => {
     });
 });
 
+describe('regression: numbered Chinese study questions are not references', () => {
+    it('reads the fullwidth question mark', () => {
+        const rows = (tail: string[]) => section([...body(6), ...tail]).groups;
+        expect(findNumberedTail(rows([
+            '1．《红楼梦》的作者是谁？', '2．《西游记》写于哪个朝代？', '3．你最喜欢《水浒传》中的哪个人物？',
+        ]))).toBe(-1);
+    });
+});
+
+describe('regression: note numbers in Chinese typography', () => {
+    const zh = (n: number) => Array.from({ length: n }, (_, i) => `他沿着河岸慢慢地走，想起了第${i + 1}次来这里的情形。`);
+    const entries = [
+        '鲁迅：《呐喊》，北京：人民文学出版社，1979年，第12页。',
+        '钱穆：《国史大纲》，北京：商务印书馆，1996年，第34页。',
+        '陈寅恪：《柳如是别传》，上海：上海古籍出版社，1980年，第5页。',
+    ];
+
+    it.each([
+        ['circled', ['①', '②', '③']],
+        ['tortoise-shell brackets', ['〔1〕', '〔2〕', '〔3〕']],
+        ['fullwidth brackets', ['［1］', '［2］', '［3］']],
+        ['fullwidth parentheses and digits', ['（１）', '（２）', '（３）']],
+        ['lenticular brackets', ['【1】', '【2】', '【3】']],
+    ])('pairs superscripts with entries numbered in %s', (_style, labels) => {
+        const tail = locate([
+            ...zh(4),
+            ...labels.map((t): [string, Mark[]] => ['这一点学者早有论述。', [{ t }]]),
+            ...entries.map((e, i) => `${labels[i]}${e}`),
+        ]);
+        expect(tail).toEqual({ start: 7, evidence: 'paired', pairs: 3 });
+    });
+
+    it('matches a bare superscript with an entry numbered in another style', () => {
+        const tail = locate([
+            ...zh(4),
+            ...[1, 2, 3].map((n): [string, Mark[]] => ['这一点学者早有论述。', [{ t: String(n) }]]),
+            ...entries.map((e, i) => `${'①②③'[i]}${e}`),
+        ]);
+        expect(tail?.start).toBe(7);
+    });
+
+    it('finds a closing run nothing refers to', () => {
+        const run = (labels: string[], texts = entries) => section([...zh(6), ...texts.map((e, i) => `${labels[i]}${e}`)]).groups;
+        expect(findNumberedTail(run(['〔1〕', '〔2〕', '〔3〕']))).toBe(6);
+        expect(findNumberedTail(run(['①', '②', '③']))).toBe(6);
+        // Numbered points of the text itself stay.
+        expect(findNumberedTail(run(['①', '②', '③'], ['先把水烧开。', '再把茶叶放进去。', '最后静置三分钟。']))).toBe(-1);
+        expect(findNumberedTail(run(['【1】', '【2】', '【3】'], ['先把水烧开。', '再把茶叶放进去。', '最后静置三分钟。']))).toBe(-1);
+    });
+});
+
+describe('regression: Chinese headings over notes and sources', () => {
+    const text = Array.from({ length: 5 }, (_, i) => `他沿着河岸慢慢地走，想起了第${i + 1}次来这里的情形。`);
+
+    it.each([
+        '注　释', '註　釋', '尾 注', '本章注释', '本章註釋', '第三章 注释', '第12章註釋', '译注', '譯註', '译者注', '編者註',
+        '原注', '校注', '注释与参考文献', '註釋及參考書目', '【注释】',
+    ])('takes "%s" for the heading of the notes', (heading) => {
+        expect(locate([...text, heading, '1. 见《史记·项羽本纪》。', '2. 见《汉书·高帝纪》。', '3. 同上，第15页。']))
+            .toEqual({ start: 5, evidence: 'heading', pairs: 0 });
+    });
+
+    it.each([
+        '参考书目', '參考書目', '引用书目', '引用文獻', '徵引書目', '主要参考文献', '本章参考文献', '参　考　文　献', '参考资料',
+        '书目', '書目', '附录：参考文献', '附錄一 參考書目', '延伸閱讀', '资料来源',
+    ])('takes "%s" for the heading of a bibliography', (heading) => {
+        expect(locate([
+            ...text, heading,
+            '鲁迅：《呐喊》，北京：人民文学出版社，1979年第二版，平装本。',
+            '钱穆：《国史大纲》修订本，北京：商务印书馆，1996年第三版。',
+            '陈寅恪：《柳如是别传》，上海：上海古籍出版社，1980年第一版。',
+        ])).toEqual({ start: 5, evidence: 'bibliography', pairs: 0 });
+    });
+
+    it.each(['注意', '注释的历史', '书目推荐的由来', '第三章 注定', '参考'])('leaves the title "%s" alone', (heading) => {
+        expect(locate([...text, heading, '1. 见《史记·项羽本纪》。', '2. 见《汉书·高帝纪》。', '3. 同上，第15页。'])).toBeNull();
+    });
+});
+
+describe('regression: a Chinese bibliography has short entries', () => {
+    const text = Array.from({ length: 5 }, (_, i) => `他沿着河岸慢慢地走，想起了第${i + 1}次来这里的情形。`);
+    const sources = [
+        '鲁迅：《呐喊》，人民文学出版社，1979年。', '钱穆：《国史大纲》，商务印书馆，1996年。',
+        '费孝通：《乡土中国》，三联书店，1985年。', '钱锺书：《谈艺录》，中华书局，1984年。',
+    ];
+
+    it('counts them, and passes over the subheadings', () => {
+        expect(locate([...text, '参考文献', ...sources])).toEqual({ start: 5, evidence: 'bibliography', pairs: 0 });
+        expect(locate([...text, '參考文獻', '一、专著', ...sources])?.start).toBe(5);
+    });
+
+    it('sees a short closing line that is no source', () => {
+        expect(locate([...text, '参考文献', ...sources, '谨以此书献给我的父亲和母亲，愿他们安息。'])).toBeNull();
+    });
+});
+
+describe('regression: numbered Chinese points about books are text', () => {
+    const run = (tail: string[]) => findNumberedTail(section([...body(6), ...tail]).groups);
+
+    it('keeps the points of an essay that names the books it discusses', () => {
+        expect(run([
+            '1．《红楼梦》写的是一个大家族由盛转衰的过程。', '2．《西游记》借神魔故事讽刺了当时的社会。', '3．《水浒传》歌颂了梁山好汉的反抗精神。',
+        ])).toBe(-1);
+        expect(run(['一是读原著。', '1、先读《三國演義》再看電視劇。', '2、把《論語》當作床頭書來讀。'])).toBe(-1);
+    });
+
+    it('still finds the entries that cite them', () => {
+        expect(run(['1．參見《史記》卷七。', '2．司馬遷：《史記·項羽本紀》。', '3．见《汉书·高帝纪》。'])).toBe(6);
+        expect(run(['1. 《论语·为政》', '2. 《孟子》，卷三', '3. 《红楼梦》第十二回'])).toBe(6);
+    });
+});
+
+describe('regression: a Chinese part between two blocks of notes is text', () => {
+    const paragraph = '那年冬天他回到了故乡，老屋还在，院子里的枣树却已经枯死了，邻居们站在门口看着他，谁也没有先开口说话，只有风从巷子的另一头吹过来。';
+
+    it.each(['后记', '尾聲 二十年之後'])('keeps what stands under "%s"', (heading) => {
+        const tail = locate([
+            [paragraph, [ref(1)]], [paragraph, [ref(2)]], paragraph, [paragraph, [ref(3)]],
+            ['见《史记》卷七。', [head(1)]], ['见《汉书》卷一。', [head(2)]],
+            heading, paragraph,
+            ['见《后汉书》卷三。', [head(3)]],
+        ]);
+        expect(tail?.start).toBe(8);
+    });
+
+    it('does not take a point ending in a remark on a title for a citation', () => {
+        expect(findNumberedTail(section([...body(6), '1．他终于读完《论语》了。', '2．她从不谈《孟子》的。']).groups)).toBe(-1);
+    });
+});
+
+describe('regression: Chinese sources without a book title in brackets', () => {
+    const text = Array.from({ length: 6 }, (_, i) => `他沿着河岸慢慢地走，想起了第${i + 1}次来这里的情形。`);
+
+    it('reads publishers, pages in Han numerals, article titles and 同上 as sources', () => {
+        const run = (tail: string[]) => findNumberedTail(section([...text, ...tail]).groups);
+        expect(run(['1．錢穆，國史大綱，臺灣商務印書館，民國六十三年。', '2．同上，頁一二。', '3．前揭書，頁三十五。'])).toBe(6);
+        expect(run(['1. 余英時：〈反智論與中國政治傳統〉', '2. 同上书，第十二页。', '3. 参见本书第三章。'])).toBe(6);
+        // The same words in running text cite nothing.
+        expect(run(['1．他在書局裡工作了三年。', '2．她把那一頁撕了下來。', '3．兩人從此不再見面。'])).toBe(-1);
+    });
+
+    it('does not call a section free of notes when its closing lines cite', () => {
+        const closing = (line: string) => hasNoteTraces(section([...text, line]).groups, [], SECTION);
+        expect(closing('参见钱穆的国史大纲。')).toBe(true);
+        expect(closing('錢穆，國史大綱，頁一二。')).toBe(true);
+        expect(closing('魯迅，吶喊，人民文學出版社。')).toBe(true);
+        expect(closing('她合上了書，再也沒有翻開那一頁。')).toBe(false);
+    });
+});
+
+describe('regression: a Chinese link back to the text is no new part', () => {
+    const zh = Array.from({ length: 4 }, (_, i) => `他沿着河岸慢慢地走，想起了第${i + 1}次来这里的情形。`);
+    const rows = (last: string) => [
+        ...zh, ['这一点早有论述。', [ref(1)]], ['另一点也是。', [ref(2)]],
+        ['见《史记》卷七。', [head(1)]], ['见《汉书》卷一。', [head(2)]], last,
+    ] satisfies Array<string | [string, Mark[]]>;
+
+    it.each(['返回正文', '↑ 返回', '【返回目錄】', '点击返回顶部'])('%s', (last) => {
+        expect(locate(rows(last))?.start).toBe(6);
+    });
+
+    it('any other closing line stays', () => {
+        expect(locate(rows('返回故乡的路很长'))).toBeNull();
+    });
+});
+
 describe('regression: a heading per chapter does not re-read every entry below it', () => {
     /** Pattern tests run on a notes chapter whose entries are prose, so that no heading is accepted. */
     function patternTests(chapters: number): number {

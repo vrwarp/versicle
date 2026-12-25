@@ -2,8 +2,8 @@
  * compoundLookup — adjacent compound-word resolution inside a selection:
  * pure, with an injected async (batched) dictionary lookup.
  *
- * Candidate windows reach up to 4 characters left and 4 right of the focused
- * character; the LONGEST dictionary hit wins, earliest start breaking ties
+ * Candidate windows are up to MAX_WORD_LENGTH characters long and cover the
+ * focused character; the LONGEST dictionary hit wins, earliest start breaking ties
  * (the iteration order keeps the first strictly-longer hit). Windows are
  * CODE-POINT windows (`Array.from`), so a selection containing astral Han or
  * emoji is never sliced through a surrogate pair — the triage card indexes
@@ -18,14 +18,20 @@ export interface CompoundHit {
 }
 
 /**
+ * Longest headword searched for, in code points: covers 中华人民共和国 (7) and
+ * two-clause sayings such as 一波未平，一波又起 (9).
+ */
+const MAX_WORD_LENGTH = 10;
+
+/**
  * The candidate windows around `charIndex`, over an ALREADY code-point-split
  * text. Splitting is the caller's job so a whole selection splits once
  * ({@link findCompoundWords}) instead of once per focused character.
  */
 function candidatesFrom(chars: readonly string[], charIndex: number): string[] {
   const candidates: string[] = [];
-  for (let start = Math.max(0, charIndex - 4); start <= charIndex; start++) {
-    for (let end = charIndex + 1; end <= Math.min(chars.length, charIndex + 5); end++) {
+  for (let start = Math.max(0, charIndex - MAX_WORD_LENGTH + 1); start <= charIndex; start++) {
+    for (let end = charIndex + 1; end <= Math.min(chars.length, start + MAX_WORD_LENGTH); end++) {
       const substring = chars.slice(start, end).join('');
       if (Array.from(substring).length > 1) {
         candidates.push(substring);

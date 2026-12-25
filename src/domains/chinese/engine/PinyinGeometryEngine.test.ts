@@ -10,6 +10,8 @@ import {
   ensurePinyin,
   findHanTextNodes,
   getPinyin,
+  collectHanTextNodes,
+  readingContextOf,
 } from './PinyinGeometryEngine';
 
 /** Synthetic glyph advance: 10px per UTF-16 CODE UNIT (range offsets are code units). */
@@ -82,13 +84,12 @@ describe('PinyinGeometryEngine (characterization heritage: P6 entry gate)', () =
     const { doc, textNode } = makeFixtureDoc(text);
 
     const positions = collectNodePinyinPositions(doc, textNode, IFRAME_OFFSET);
-    // 𠀀 is \p{Script=Han}; pinyin-pro returns the char itself for unknown
-    // readings (the BMP behavior, uniform for Ext-B Han).
-    expect(positions.length).toBe(4);
+    // 𠀀 is \p{Script=Han} but has no dictionary reading, so it is not
+    // annotated; the characters after it keep their own readings.
+    expect(positions.length).toBe(3);
     const p = getPinyin(text); // per CODE POINT: [𠀀, zhōng, wén, hǎo]
 
     const expected = [
-      { char: '\u{20000}', pinyin: p[0], unitStart: 0, unitLen: 2 },
       { char: '中', pinyin: p[1], unitStart: 2, unitLen: 1 },
       { char: '文', pinyin: p[2], unitStart: 3, unitLen: 1 },
       { char: '好', pinyin: p[3], unitStart: 4, unitLen: 1 },
@@ -170,6 +171,89 @@ describe('PinyinGeometryEngine (characterization heritage: P6 entry gate)', () =
       expect(nodes.map((n) => n.textContent)).toEqual(['汉字']);
     });
   });
+
+  describe('regression: which text nodes are prose to annotate', () => {
+    const bodyDoc = (html: string): Document => {
+      const doc = document.implementation.createHTMLDocument('fixture');
+      doc.body.innerHTML = html;
+      return doc;
+    };
+
+    it('skips ruby content nested below the ruby element', () => {
+      const doc = bodyDoc(
+        '<p><ruby><rb>漢</rb><rt>ㄏㄢˋ</rt></ruby><ruby><span>字</span><rt><span>注</span></rt></ruby>好</p>',
+      );
+      expect(findHanTextNodes(doc).map((n) => n.nodeValue)).toEqual(['好']);
+    });
+
+    it('leaves style, script and textarea text alone', () => {
+      const doc = bodyDoc(
+        '<style>p { font-family: "宋体"; }</style><script type="text/x">"书"</script>' +
+          '<textarea>书</textarea><p>书</p>',
+      );
+      expect(findHanTextNodes(doc).map((n) => n.parentElement?.localName)).toEqual(['p']);
+    });
+
+    it('walks an SVG section, which has no body', () => {
+      const doc = new DOMParser().parseFromString(
+        '<svg xmlns="http://www.w3.org/2000/svg"><text>封面</text></svg>',
+        'image/svg+xml',
+      );
+      expect(findHanTextNodes(doc).map((n) => n.nodeValue)).toEqual(['封面']);
+    });
+  });
+
+  describe('regression: Han the dictionary does not read directly', () => {
+    const annotated = (text: string): string[] => {
+      const { doc, textNode } = makeFixtureDoc(text);
+      return collectNodePinyinPositions(doc, textNode, IFRAME_OFFSET).map((p) => p.char + p.pinyin);
+    };
+
+    it('reads Kangxi radicals and compatibility ideographs as their unified character', () => {
+      // PDF-converted books carry U+2F08, U+2F2F, U+2F8F for 人, 工, 行.
+      expect(annotated('\u2f08\u2f2f\u94f6\u2f8f')).toEqual([
+        '\u2f08rén',
+        '\u2f2fgōng',
+        '银yín',
+        '\u2f8fháng',
+      ]);
+      expect(annotated('\uf9fa')).toEqual(['\uf9fazhuàng']);
+    });
+
+    it('draws nothing over a character with no known reading', () => {
+      expect(annotated('𠮷野家')).toEqual(['野yě', '家jiā']);
+    });
+  });
+
+  describe('regression: a word interrupted by characters nobody sees', () => {
+    it('reads across a zero-width space, a soft hyphen and a variation selector', () => {
+      expect(getPinyin('银\u200b行')).toEqual(['yín', '', 'háng']);
+      expect(getPinyin('银\u00ad行')).toEqual(['yín', '', 'háng']);
+      expect(getPinyin('重\u{e0100}庆')).toEqual(['chóng', '', 'qìng']);
+    });
+
+    it('reads across a line the source file wraps, and keeps glyphs aligned', () => {
+      const { doc, textNode } = makeFixtureDoc('去银\n  行吧');
+      const positions = collectNodePinyinPositions(doc, textNode, IFRAME_OFFSET);
+      expect(positions.map((p) => p.char + p.pinyin)).toEqual(['去qù', '银yín', '行háng', '吧ba']);
+      expect(positions[2].left).toBe(5 * UNIT_PX + IFRAME_OFFSET.left + UNIT_PX / 2);
+    });
+
+    it('still splits at a space the author typed', () => {
+      expect(getPinyin('银 行')[2]).toBe(getPinyin('行')[0]);
+    });
+  });
+});
+
+describe('regression: an invisible node between the halves of a word', () => {
+  it('reads on across a span holding only a zero-width space', () => {
+    const doc = document.implementation.createHTMLDocument('fixture');
+    doc.body.innerHTML = '<p><span>银</span><span>\u200b</span><span>行</span></p>';
+    const [first, second] = collectHanTextNodes(doc);
+    expect(readingContextOf(second, (node) => node.nodeValue ?? '').before).toBe('银');
+    expect(readingContextOf(first, (node) => node.nodeValue ?? '').after).toBe('行');
+  });
+
 
   describe('regression: page-turn remeasures', () => {
     it('re-read rects only: no per-character Han test until the text changes', () => {

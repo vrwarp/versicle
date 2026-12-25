@@ -11,7 +11,6 @@
  * result to `onNavigate`, which lands on the EXACT match with a temporary
  * highlight (app/reader/searchNavigation).
  */
-import { canonicalizeChar } from '@domains/chinese/vocabulary/canonicalize';
 import React, { useState, useEffect, useCallback, useRef, useLayoutEffect, memo } from 'react';
 import { Input } from '../../ui/Input';
 import { Button } from '../../ui/Button';
@@ -21,6 +20,8 @@ import type { SearchSession } from '@domains/search';
 import type { DetailedSearchResult, EmbeddingStatus } from '~types/search';
 import { useImportController } from '@app/library/useImportController';
 import { useToastStore } from '@store/useToastStore';
+import { useBook } from '@store/libraryViewStore';
+import { useTraditionalDisplay } from '../useTraditionalDisplay';
 import { createLogger } from '@lib/logger';
 
 const logger = createLogger('SearchPanel');
@@ -51,6 +52,9 @@ export interface SearchPanelProps {
 interface SearchResultListProps {
     results: DetailedSearchResult[];
     truncated: boolean;
+    /** Display-only script conversion; the results themselves are never changed. */
+    toDisplay: ((text: string) => string) | null;
+    displayLang?: string;
     /** The match the reader last jumped to. */
     openedIndex: number | null;
     onOpen: (result: DetailedSearchResult, index: number) => void;
@@ -60,10 +64,12 @@ interface SearchResultListProps {
  * The rendered matches. Memoized: the panel re-renders on every keystroke and
  * embedding-status poll, and the list holds up to hundreds of rows.
  */
-const SearchResultList = memo(function SearchResultList({ results, truncated, openedIndex, onOpen }: SearchResultListProps) {
+const SearchResultList = memo(function SearchResultList({ results, truncated, openedIndex, toDisplay, displayLang, onOpen }: SearchResultListProps) {
+    const show = (text: string) => (toDisplay ? toDisplay(text) : text);
     return (
     <ul className="space-y-4">
         {results.map((result, idx) => {
+            const sectionTitle = result.sectionTitle && show(result.sectionTitle);
             return (
                 <li key={`${result.href}-${result.charOffset}-${idx}`} className="border-b border-border pb-2 last:border-0">
                     <Button
@@ -73,20 +79,20 @@ const SearchResultList = memo(function SearchResultList({ results, truncated, op
                         className={cn("text-left w-full h-auto p-2 block items-start justify-start font-normal overflow-hidden", idx === openedIndex && "bg-accent/50")}
                         onClick={() => onOpen(result, idx)}
                     >
-                        <p className="text-xs text-muted-foreground mb-1 truncate" title={result.sectionTitle ? `${result.sectionTitle} · Result ${idx + 1}` : `Result ${idx + 1}`}>
-                            {result.sectionTitle ? `${result.sectionTitle} · ` : ''}Result {idx + 1}
+                        <p className="text-xs text-muted-foreground mb-1 truncate" title={sectionTitle ? `${sectionTitle} · Result ${idx + 1}` : `Result ${idx + 1}`}>
+                            {sectionTitle ? `${sectionTitle} · ` : ''}Result {idx + 1}
                         </p>
-                        <p className="text-sm text-foreground line-clamp-3 whitespace-normal break-words">
+                        <p lang={displayLang} className="text-sm text-foreground line-clamp-3 whitespace-normal break-words">
                             {result.matchStartInExcerpt !== undefined && result.matchLengthInExcerpt !== undefined ? (
                                 <>
-                                    {result.excerpt.substring(0, result.matchStartInExcerpt)}
+                                    {show(result.excerpt.substring(0, result.matchStartInExcerpt))}
                                     <strong className="font-semibold text-foreground bg-primary/20 px-0.5 rounded">
-                                        {result.excerpt.substring(result.matchStartInExcerpt, result.matchStartInExcerpt + result.matchLengthInExcerpt)}
+                                        {show(result.excerpt.substring(result.matchStartInExcerpt, result.matchStartInExcerpt + result.matchLengthInExcerpt))}
                                     </strong>
-                                    {result.excerpt.substring(result.matchStartInExcerpt + result.matchLengthInExcerpt)}
+                                    {show(result.excerpt.substring(result.matchStartInExcerpt + result.matchLengthInExcerpt))}
                                 </>
                             ) : (
-                                result.excerpt
+                                show(result.excerpt)
                             )}
                         </p>
                     </Button>
@@ -141,6 +147,14 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
 
     const { showToast } = useToastStore();
     const importController = useImportController();
+
+    // Excerpts and section titles follow the page into Traditional. Each part is
+    // converted on its own, so the highlight keeps its place.
+    const contentLang = useBook(bookId ?? null)?.language;
+    const toDisplay = useTraditionalDisplay(contentLang);
+    const displayLang = toDisplay && !/^zh[-_](tw|hk|mo|hant)/i.test(contentLang ?? '')
+        ? 'zh-Hant'
+        : contentLang;
 
     // A stable handler for the memoized list: the owner passes a new
     // `onNavigate` on each of its renders.
@@ -267,17 +281,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
         setSearchFailed(false);
 
         try {
-            let batch = await session.search(bookId, capturedQuery);
-            // A book stored in Simplified can be DISPLAYED in Traditional
-            // (Force Traditional Characters), so the text a reader sees and
-            // types finds nothing. Retry in Simplified: the table is
-            // character-for-character, so offsets still line up.
-            if (batch.results.length === 0) {
-                const simplified = Array.from(capturedQuery, canonicalizeChar).join('');
-                if (simplified !== capturedQuery) {
-                    batch = await session.search(bookId, simplified);
-                }
-            }
+            const batch = await session.search(bookId, capturedQuery);
             // Re-verify after async operation
             if (currentReq === requestCounter.current) {
                 setActiveSearchQuery(capturedQuery);
@@ -433,7 +437,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                     {status}
                 </div>
                 {isSearching || waitingForIndex ? null : searchResults.length > 0 ? (
-                    <SearchResultList results={searchResults} truncated={truncated} openedIndex={openedIndex} onOpen={openResult} />
+                    <SearchResultList results={searchResults} truncated={truncated} openedIndex={openedIndex} toDisplay={toDisplay} displayLang={displayLang} onOpen={openResult} />
                 ) : noResults ? (
                     <p className="mt-1 text-center text-muted-foreground text-xs break-words">
                         Nothing matches “{activeSearchQuery}”. Check the spelling or try fewer words.

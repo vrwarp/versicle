@@ -170,6 +170,8 @@ const wordCount = (s: string): number => s.split(/\s+/).filter(Boolean).length;
 
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
+const HAN_LETTER = /\p{Script=Han}/u;
+
 /** The words of `text` for comparing: letters only, without case or accents. */
 export const foldedWords = (text: string): string[] => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/\p{L}+/gu) ?? [];
 
@@ -191,11 +193,23 @@ const EDITOR_ROLES = new Set([
 ]);
 const PUBLISHER_ROLES = new Set(['pbl', 'publisher', 'bkp', 'dst', 'isb']);
 
+/** What a Chinese credit line writes behind a name (`鲁迅 著`), or before one with a colon (`作者：余华`). */
+const CHINESE_ROLES =
+  '原著者?|原作者?|编著者?|編著者?|合著|著者|著作|作者|撰文|著|撰|主编|主編|编者|編者|选编|選編|编选|編選|编辑|編輯|编|編|编译|編譯|译注|譯注|译者|譯者|翻译|翻譯|译|譯|校注|校译|校譯|校|注释|注釋|注|绘者|繪者|绘图|繪圖|插图|插圖|插画|插畫|绘|繪|续|續|作序|序';
+const CHINESE_ROLE_WORD = new RegExp(`(?:${CHINESE_ROLES})$`, 'u');
+
+function kindOfChineseRole(role: string): CreditKind {
+  if (/^(?:编译|編譯)$/.test(role) || /[译譯校注绘繪插续續序]/.test(role)) return 'other';
+  return /[著作撰]/.test(role) ? 'author' : 'editor';
+}
+
 /** The kind a role code or word stands for; `undefined` when there is no usable role. */
 function kindOfRole(role: string): CreditKind | undefined {
   // Codes also appear as relator URIs (`…/relators/aut`) and as `marc:aut`.
   const code = role.toLowerCase().split(/[/:#]/).pop()!.replace(/[.\s]/g, '');
   if (!code) return undefined;
+  const chinese = CHINESE_ROLE_WORD.exec(code)?.[0] === code ? kindOfChineseRole(code) : undefined;
+  if (chinese) return chinese;
   if (AUTHOR_ROLES.has(code)) return 'author';
   if (EDITOR_ROLES.has(code)) return 'editor';
   if (code === 'b09' || /^serieseditors?$/.test(code)) return 'seriesEditor';
@@ -216,7 +230,12 @@ const ORGANIZATION_WORD =
 /** Words that do so only when no initial or first name says otherwise (`Ann B. House`). */
 const ORGANIZATION_OR_SURNAME = /\b(?:books?|press|house|bible|bibles|church|trust|co)\b/i;
 
+const CHINESE_ORGANIZATION = /(?:出版社|出版公司|出版集[团團]|有限公司|[书書]局|印[书書][馆館]|研究所|[编編][辑輯]部|[编編]委[会會])$/;
+/** Legal forms, which only some statements of a Chinese publisher's name include. */
+const CHINESE_LEGAL_FORM = /[（(]?(?:股份|[责責]任)?有限(?:[责責]任)?公司[)）]?$/;
+
 export function isOrganizationName(name: string): boolean {
+  if (CHINESE_ORGANIZATION.test(name)) return true;
   if (ORGANIZATION_WORD.test(name)) return true;
   return ORGANIZATION_OR_SURNAME.test(name) && !/^\p{Lu}[\p{L}.'’-]*\s+(?:\p{Lu}\.\s*)+\p{Lu}\p{L}+$/u.test(name);
 }
@@ -224,6 +243,7 @@ export function isOrganizationName(name: string): boolean {
 /** What tools write, and lists end with, where a name should be. */
 const PLACEHOLDER_NAMES = new Set([
   '', 'unknown', 'unknown author', 'author', 'author unknown', 'undefined', 'null', 'none', 'n a', 'na', 'untitled', 'et al', '未知', '作者不详',
+  '作者不詳', '不详', '不詳', '未知作者', '作者未知', '作者', '著者', '暂无', '暫無',
 ]);
 const isPlaceholderName = (name: string): boolean => PLACEHOLDER_NAMES.has((name.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(' '));
 
@@ -369,6 +389,70 @@ function readPeople(text: string): NamedPeople[] | undefined {
   return groups.length > 0 && groups.every((group): group is NamedPeople => !!group) ? groups : undefined;
 }
 
+/** `[美]`, `（清）`, `【英】`: where, or under which dynasty, the person behind it lived. */
+const CHINESE_ORIGIN = /^[([（［【〔]\s*\p{Script=Han}{1,6}\s*[)\]）］】〕]\s*/u;
+const CHINESE_LABEL = new RegExp(`^(?:${CHINESE_ROLES})\\s*[:：]\\s*`, 'u');
+const CHINESE_LABEL_START = new RegExp(`\\s+(?=(?:${CHINESE_ROLES})\\s*[:：])`, 'gu');
+/** `(作者)`, ` 著`, `著`. The bracket or the space makes sure of a word that could end a name too. */
+const CHINESE_TAIL = new RegExp(`(\\s*[(（[［【]\\s*|\\s+|)(${CHINESE_ROLES})\\s*[)）\\]］】]?$`, 'u');
+/** Between people; not inside a bracket, which may hold a name's original spelling. */
+const CHINESE_SEPARATOR = /\s*(?:[、，,；;/|]|\s[&＆]\s)\s*(?![^（(]*[）)])/u;
+/** A space ends a credit once the role is said: `曹雪芹 著 高鹗 续`. */
+const CHINESE_CREDIT_END = new RegExp(`(\\p{Script=Han}(?:\\s?(?:${CHINESE_ROLES})))\\s+(?=[\\p{L}[(（［【〔])`, 'gu');
+/** Surnames of two characters, which a comma may part from the given name (`欧阳, 修`). */
+const COMPOUND_SURNAME = /^(?:欧阳|歐陽|司马|司馬|诸葛|諸葛|上官|东方|東方|皇甫|尉迟|尉遲|公孙|公孫|慕容|令狐|夏侯|司徒|长孙|長孫|宇文|端木)$/;
+
+/**
+ * The people of a Chinese credit line, each with the role written beside the
+ * name; a name without one shares the next role (`曹雪芹、高鹗 著`).
+ * `undefined` when the line is not Chinese or a part of it may not be a name.
+ */
+function readChinesePeople(text: string): NamedPeople[] | undefined {
+  if (text.length > MAX_LINE_LENGTH || !HAN_LETTER.test(text)) return undefined;
+  const sorted = /^(\p{Script=Han}{1,2})\s*[,，]\s*(\p{Script=Han}{1,2})$/u.exec(text);
+  if (sorted && (sorted[1].length === 1 || COMPOUND_SURNAME.test(sorted[1]))) {
+    return [{ names: [sorted[1] + sorted[2]], inverted: false }];
+  }
+  const parts = text.replace(CHINESE_CREDIT_END, '$1；').replace(CHINESE_LABEL_START, '；').split(CHINESE_SEPARATOR).filter(Boolean);
+  const groups: NamedPeople[] = [];
+  let waiting: NamedPeople[] = [];
+  // `译者：甲、乙`: names behind a labelled one share its label.
+  let labelled: CreditKind | undefined;
+  const settle = (kind: CreditKind) => {
+    for (const group of waiting) group.kind = kind;
+    waiting = [];
+  };
+  for (const part of parts) {
+    // `余华/著`: a role on its own belongs to the name before it.
+    if (CHINESE_ROLE_WORD.exec(part)?.[0] === part) {
+      if (waiting.length === 0) return undefined;
+      settle(kindOfChineseRole(part));
+      continue;
+    }
+    const label = CHINESE_LABEL.exec(part)?.[0] ?? '';
+    let name = part.slice(label.length).replace(CHINESE_ORIGIN, '');
+    const tail = CHINESE_TAIL.exec(name);
+    let role = label.replace(/[\s:：]/g, '');
+    if (tail && tail.index > 0) {
+      const rest = name.slice(0, tail.index);
+      // `李嘉译` alone may be a person called so; `余华著` is not.
+      const isName = !tail[1] && ([...rest].length < 2 || (parts.length === 1 && [...rest].length === 2 && !/[著者]$|../u.test(tail[2])));
+      if (!isName) {
+        name = rest;
+        role ||= tail[2];
+      }
+    }
+    if (!name || (!role && !HAN_LETTER.test(name)) || /[:：《》]/.test(name)) return undefined;
+    const group: NamedPeople = { names: [name.trim()], inverted: false };
+    groups.push(group);
+    waiting.push(group);
+    if (label) labelled = kindOfChineseRole(role);
+    if (role) settle(kindOfChineseRole(role));
+    else if (labelled) settle(labelled);
+  }
+  return groups.length > 0 ? groups : undefined;
+}
+
 /**
  * A name exported together with its own sort form and no separator:
  * `Jane DoeDoe, Jane`. Returns the reading form, or `undefined`.
@@ -431,6 +515,7 @@ const LISTED_WHEN_CUT = 3;
 
 /** `A`, `A and B`, `A, B, and C`; CJK names keep their own separator, names with commas or an `and` of their own get `;`. */
 export function joinNames(names: readonly string[]): string {
+  if (names.length > MAX_LISTED && names.every((n) => HAN_LETTER.test(n))) return `${names.slice(0, LISTED_WHEN_CUT).join('、')}等`;
   const listed = names.length > MAX_LISTED ? [...names.slice(0, LISTED_WHEN_CUT), 'et al.'] : names;
   if (listed.length > 1 && listed.some((n) => /, | and | & /.test(n))) return listed.join('; ');
   if (listed.length > 1 && listed.every((n) => CJK.test(n))) return listed.join('、');
@@ -447,6 +532,7 @@ export function listedNames(text: string): string[] | undefined {
 
 const companyKey = (name: string): string =>
   plainText(name)
+    .replace(CHINESE_LEGAL_FORM, '')
     .toLowerCase()
     .replace(/\b(?:the|inc|llc|ltd|co|company|corp|publish\w*|publications?|press|books?|group|house|media)\b\.?/g, ' ')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
@@ -481,9 +567,13 @@ function peopleOf(credit: PackageCredit, before: readonly Person[]): Person[] {
   if (isPlaceholderName(text)) return [];
   const declared = strongestKind(credit.roles);
   // Behind an author, a creator without a role may just as well be the
-  // translator, a genre or a program, and say so in any language.
-  if (!declared && before.some(({ kind }) => kind !== 'other')) return [];
-  const groups = readPeople(text);
+  // translator, a genre or a program, and say so in any language — unless the
+  // name itself says it wrote the book (`高鹗 著`).
+  const chinese = readChinesePeople(text);
+  if (!declared && before.some(({ kind }) => kind !== 'other') && !chinese?.every(({ kind }) => kind === 'author')) return [];
+  // `王大山 译` with nobody else credited: the role says more than the name alone.
+  if (!declared && before.length === 0 && chinese?.every(({ kind }) => kind === 'other')) return [{ name: text, kind: 'other' }];
+  const groups = chinese ?? readPeople(text);
   if (groups) {
     // A role in the text narrows a missing or `aut` role, which exporters
     // stamp on every creator; it never promotes a declared translator.
@@ -552,8 +642,8 @@ export function principalAuthor(metadata: PackageMetadata): PrincipalAuthor {
 
 // ── Titles ──────────────────────────────────────────────────────────────────
 
-const OPENERS = '([（［【';
-const CLOSERS = ')]）］】';
+const OPENERS = '([（［【《〔「『';
+const CLOSERS = ')]）］】》〕」』';
 
 /** Position of the first bracket never closed, or of the first closer never opened; -1 when balanced. */
 function unbalancedAt(text: string): number {
@@ -578,9 +668,33 @@ const FORMAT_WORDS = '(?:e-?book|e-?pub|kindle)(?:\\s+(?:edition|version|format)
 /** `, eBook`, `(Kindle Edition)`, ` - ePub edition` — describes the file, not the book. */
 const FORMAT_SUFFIX = new RegExp(`(?:\\s*[,;:–—]\\s*${FORMAT_WORDS}|\\s+-\\s+${FORMAT_WORDS}|\\s*[([]\\s*${FORMAT_WORDS}\\s*[)\\]])$`, 'i');
 
+/** Where a Chinese e-book file came from, in brackets: a site, an edition of the file, a review score. Never a volume or a translator. */
+const FILE_NOTE = new RegExp(
+  '\\s*[(\\[（［【]\\s*(?:' +
+    '(?:www\\.)?[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.(?:com|org|net|cn|cc|me|info|xyz|sk)|z-?library|(?:simplified |traditional )?chinese edition|' +
+    '(?:豆瓣|亚马逊|亞馬遜|当当|京东)[^()\\[\\]（）［］【】]*|[^()\\[\\]（）［］【】]{0,8}(?:畅销书?|暢銷書?|推荐|推薦|必读|必讀)|(?:精校|全本精校|精排|电子|電子|完整|全本)版?|(?:精校|精排)[^()\\[\\]（）［］【】]{0,6}|电子书|電子書|e-?pub|mobi|azw3|txt' +
+    ')\\s*[)\\]）］】]\\s*',
+  'giu',
+);
+
+/** A note that says which volume this is names the book too, whatever else it says (`精校版下册`). */
+const VOLUME_IN_NOTE = /[上中下]\s*(?:[册冊卷篇部]|[)\]）］】])|[第卷]\s*[0-9〇零一二两兩三四五六七八九十百]+/u;
+
+/** {@link cleanTitle} for what only Chinese files carry. */
+function cleanChineseTitle(raw: string): string {
+  const title = raw
+    .replace(/\.txt$/i, '')
+    .replace(FILE_NOTE, (note) => (VOLUME_IN_NOTE.test(note) ? note : ' '))
+    .trim();
+  // `《三体》` names the book; `《三体》中的物理学` is about it.
+  const quoted = /^《([^《》]+)》$/.exec(title)?.[1].trim();
+  return quoted || title || raw;
+}
+
 /** Tidy one title without changing what it says. */
 export function cleanTitle(raw: string, language?: string): string {
   let title = plainText(raw).replace(/\.(?:epub|mobi|azw3|pdf)$/i, '');
+  if (HAN_LETTER.test(title)) title = cleanChineseTitle(title);
   // French typography puts a space before the colon; elsewhere it is an artifact.
   if (!/^fr/i.test(language ?? '')) title = title.replace(/\s+:(?=\s|$)/g, ':');
   title = title.replace(/\s+([,;])/g, '$1').replace(FORMAT_SUFFIX, '');
@@ -591,7 +705,7 @@ export function cleanTitle(raw: string, language?: string): string {
     // or edition note; a stray closer is just a stray character.
     title = OPENERS.includes(title[at]) ? title.slice(0, at) : title.slice(0, at) + title.slice(at + 1);
   }
-  title = trimEnd(title, ' ,:;/–—-');
+  title = trimEnd(title, ' ,:;/–—-，：；、');
 
   const inverted = /^([^,:]+), (The|An?)$/.exec(title);
   if (inverted) title = `${inverted[2]} ${inverted[1]}`;
@@ -637,10 +751,35 @@ export interface DisplayTitle {
   incomplete: boolean;
 }
 
+/**
+ * `余华 - 活着`, `活着_余华`, `《活着》作者：余华`: a Chinese file name used as the
+ * title. Only a name the package itself credits is taken off, so that
+ * `鲁迅传` and `鲁迅 - 胡适` (two names, one of them the title) stay whole.
+ */
+function withoutAuthor(title: string, metadata: PackageMetadata): string {
+  if (!HAN_LETTER.test(title)) return title;
+  for (const credit of metadata.credits.slice(0, MAX_CREATORS)) {
+    if (credit.element !== 'creator') continue;
+    for (const { names } of readChinesePeople(plainText(credit.name)) ?? []) {
+      const name = escapeRegExp(names[0]);
+      const byline = `(?:作者\\s*[:：]?\\s*)?${name}(?:\\s*著)?`;
+      const rest =
+        new RegExp(`^${byline}\\s*(?:[_－–—-]+\\s*|[:：]\\s*(?=《))(\\S.*)$`, 'u').exec(title)?.[1] ??
+        new RegExp(`^${byline}\\s*(《[^《》]+》)$`, 'u').exec(title)?.[1] ??
+        new RegExp(`^(.*[^\\s_－–—-])\\s*[_－–—-]+\\s*${byline}$`, 'u').exec(title)?.[1] ??
+        new RegExp(`^(.*\\S)\\s*[(（［【[]\\s*${byline}\\s*[)）］】\\]]$`, 'u').exec(title)?.[1] ??
+        new RegExp(`^(《[^《》]+》)\\s*${byline}$`, 'u').exec(title)?.[1] ??
+        new RegExp(`^(.*\\S)\\s*作者\\s*[:：]\\s*${name}$`, 'u').exec(title)?.[1];
+      if (rest) return cleanTitle(rest, metadata.language);
+    }
+  }
+  return title;
+}
+
 export function displayTitle(metadata: PackageMetadata): DisplayTitle {
   const declared = mainTitle(metadata);
   if (!declared) return { incomplete: false };
-  const title = cleanTitle(declared, metadata.language);
+  const title = withoutAuthor(cleanTitle(declared, metadata.language), metadata);
   return { declared, title, incomplete: isTruncatedTitle(plainText(declared)) || isSeriesName(title, metadata) };
 }
 
@@ -660,6 +799,11 @@ export function completeTitle(metadata: PackageMetadata, alternative: string | u
   if (!fold(longer).startsWith(fold(start))) return undefined;
   const rest = longer.slice(start.length);
   if (isTruncatedTitle(start)) return rest ? cleanTitle(longer, metadata.language) : undefined;
+  if (HAN_LETTER.test(start)) {
+    // Chinese sets the subtitle behind a fullwidth colon or a dash without spaces, and two characters make one.
+    const chinese = /^\s*(?:[:：]|[–—-]+)\s*(\S.+)$/.exec(rest)?.[1];
+    return chinese ? cleanTitle(`${start}：${chinese}`, metadata.language) : undefined;
+  }
   const subtitle = /^\s*(?::|\s[–—-]\s)\s*(\S.{2,})$/.exec(rest)?.[1];
   return subtitle ? cleanTitle(`${start}: ${subtitle}`, metadata.language) : undefined;
 }

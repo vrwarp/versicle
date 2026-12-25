@@ -8,9 +8,13 @@
  * pins the focus-survives-morph regression (variants morph by re-render,
  * with no key={variant} remount).
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { ReaderControlBar } from '../ReaderControlBar';
+import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
+import { FakeReaderEngine } from '@domains/reader/engine/FakeReaderEngine';
+import { setActiveReaderEngine } from '@domains/reader/engine/activeEngineRegistry';
+import { usePreferencesStore } from '@store/usePreferencesStore';
 
 // Hoisted mocks for selectors
 const {
@@ -99,7 +103,7 @@ vi.mock('@store/useLibraryStore', () => ({
 }));
 
 vi.mock('@store/useBookStore', () => ({
-  useBookStore: (selector: any) => selector({ books: {} }),
+  useBookStore: (selector: any) => selector({ books: { zh: { language: 'zh' } } }),
 }));
 
 vi.mock('@store/useToastStore', () => ({
@@ -353,6 +357,30 @@ describe('ReaderControlBar', () => {
       cfiRange: 'cfi'
     });
     expect(dispatchCompass).toHaveBeenCalledWith({ type: 'ACTION_COMMITTED' });
+  });
+
+  it('regression: stores a highlight as the book spells it under Force Traditional', async () => {
+    const add = vi.fn();
+    const range = document.createRange();
+    const node = document.body.appendChild(document.createElement('p'));
+    node.textContent = '银行';
+    range.selectNodeContents(node);
+    setActiveReaderEngine({ getRange: async () => range } as unknown as ReaderEngine);
+    usePreferencesStore.setState({ forceTraditionalChinese: true });
+    try {
+      mockUseAnnotationStore.mockImplementation((selector: any) => selector({ add }));
+      mockUseReaderUIStore.mockImplementation((selector: any) => selector(readerUIState({
+        currentBookId: '123',
+        compass: annotationMode({ selection: { x: 0, y: 0, cfiRange: 'cfi', text: '銀行' } }),
+      })));
+      render(<ReaderControlBar />);
+      fireEvent.click(screen.getByTestId('popover-color-yellow'));
+      await vi.waitFor(() => expect(add).toHaveBeenCalledWith(expect.objectContaining({ text: '银行', cfiRange: 'cfi' })));
+    } finally {
+      usePreferencesStore.setState({ forceTraditionalChinese: false });
+      setActiveReaderEngine(null);
+      node.remove();
+    }
   });
 
   it('opens LexiconManager when the pronounce action is triggered', () => {
@@ -629,6 +657,60 @@ describe('ReaderControlBar', () => {
 
       activeView.unmount();
       expect(setPillVisible).toHaveBeenLastCalledWith(false);
+    });
+  });
+
+  it('regression: pills tag Chinese titles with the book language', () => {
+    mockUseLastReadBook.mockReturnValue({ bookId: 'zh', id: 'zh', title: '紅樓夢' });
+    const { unmount } = render(<ReaderControlBar />);
+    expect(screen.getByText('紅樓夢')).toHaveAttribute('lang', 'zh');
+    unmount();
+
+    mockUseReaderUIStore.mockImplementation((selector: any) => selector(readerUIState({
+      currentSectionTitle: '第一回',
+      currentBookId: 'zh',
+    })));
+    mockUseBookChrome.mockReturnValue({ bookId: 'zh', title: '紅樓夢' });
+    render(<ReaderControlBar />);
+    expect(screen.getByText('第一回')).toHaveAttribute('lang', 'zh');
+  });
+
+  describe('regression: a pronunciation rule from a Chinese selection matches the spoken text', () => {
+    const pronounce = (text: string) => {
+      mockUseReaderUIStore.mockImplementation((selector: any) => selector(readerUIState({
+        currentBookId: 'zh',
+        compass: annotationMode({ selection: { x: 0, y: 0, cfiRange: 'cfi', text } }),
+      })));
+      render(<ReaderControlBar />);
+      fireEvent.click(screen.getByTestId('popover-fix-pronunciation-button'));
+    };
+
+    afterEach(() => {
+      setActiveReaderEngine(null);
+      usePreferencesStore.setState({ forceTraditionalChinese: false });
+    });
+
+    it.each([
+      ['plain text', '银行'],
+      ['printed pinyin', '<ruby>银<rt>yín</rt>行<rt>háng</rt></ruby>'],
+    ])('takes the term from the book, not from the Traditional display (%s)', async (_label, html) => {
+      const paragraph = document.createElement('p');
+      paragraph.innerHTML = html;
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      const engine = new FakeReaderEngine();
+      vi.spyOn(engine, 'getRange').mockResolvedValue(range);
+      setActiveReaderEngine(engine);
+      usePreferencesStore.setState({ forceTraditionalChinese: true });
+
+      pronounce('銀行');
+
+      expect(await screen.findByText(/Lexicon Manager Open: 银行/)).toBeInTheDocument();
+    });
+
+    it('drops the U+3000 paragraph indent', () => {
+      pronounce('\u3000\u3000重庆\n');
+      expect(screen.getByTestId('lexicon-manager-mock').textContent).toMatch(/Open: 重庆Close/);
     });
   });
 
