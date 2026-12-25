@@ -14,7 +14,7 @@
  *  - the copyright notice: `Copyright © 1984, 2008 by Author` (rejected
  *    when the holder is evidently an organization, e.g. a publisher);
  *  - the Chinese imprint page: its CIP entry (`活着 / 余华著. —北京：…`) and
- *    its labelled fields (`书　名：`, `作者／`);
+ *    its labelled fields (`书 名：`, `作者／`);
  *  - for the title only, the page's first line when the notice follows it.
  * A bare line under the title names nobody by itself: it may as well be a
  * place, an imprint, a format or a subtitle.
@@ -209,7 +209,7 @@ function isChineseImprint(text: string): boolean {
   return fields.filter((field) => field.test(text)).length >= 2;
 }
 
-/** `书　名：…`, `【作者】…`, `作者／…`, `作　　者　…`: labels are letter-spaced to one width, and may have a space for a colon. */
+/** `书 名：…`, `【作者】…`, `作者／…`, `作  者 …`: labels are letter-spaced to one width, and may have a space for a colon. */
 const imprintField = (label: string): RegExp =>
   new RegExp(`^[【\\[〔■●◎◆]?\\s?(?:${label})\\s?(?:[】\\]〕]\\s?[:：]?|[:：/／|｜丨︱]|[—─–-]{1,2}|\\s)\\s?(\\S.*)$`, 'u');
 const TITLE_FIELD = imprintField('[书書]\\s?名');
@@ -239,7 +239,7 @@ function readChinesePeople(text: string, role: 'authors' | 'editors' = 'authors'
       const isAuthor = kind ? /著|撰/.test(kind) && !/[译譯]/.test(kind) : role === 'authors';
       const isEditor = kind ? /^(?:主|[选選])?[编編]$/u.test(kind) : role === 'editors';
       const words = name.split(' ');
-      // Two people, or a name of two characters set wide: `余　华`.
+      // Two people, or a name of two characters set wide: `余 华`.
       const people = words.length > 1 && words.every((w) => /^\p{Script=Han}{2,3}$/u.test(w)) ? words : [/^[\p{Script=Han}\s]+$/u.test(name) ? words.join('') : name];
       const own = people.filter((person) => [...person].length > 1);
       if (isAuthor) authors.unshift(...own);
@@ -310,7 +310,7 @@ function noticeHolders(line: string, nextLine = '', title?: string): { holders?:
     if (coversOtherWork(parts[i - 1], title)) continue;
     const claim = trimEnd(parts[i], ' ,')
       .replace(/^[\s,:]*(?:\d{4}(?:\s?(?:,|-|–|\/|and|&)\s?\d{2,4})*\s?,?\s?)?/i, '')
-      .split(/\.?\s?all rights reserved|\s+published\b/i)[0]
+      .split(/[.。]?\s?(?:all rights reserved|(?:版|著作)\s?[权權]\s?所有|保留[^。]{0,8}[权權]利|[侵翻]\s?[权權印]\s?必究)|\s+published\b/i)[0]
       .replace(BY, '');
     const sentence = firstSentence(claim) || nextLine.replace(BY, '');
     // `Jane Doe; John Roe`, but also `Jane Doe; maps by …`.
@@ -331,7 +331,7 @@ const normalizeTitle = (s: string) => trimEnd(s.toLowerCase().replace(/\s*:\s*/g
 
 /** First lines that head the page rather than name the book. */
 const PAGE_HEADING =
-  /^(?:about the authors?|also by\b.*|credits|contents|title page|dedication|(?:permissions? )?acknowledge?ments?\b.*|permissions|imprint|.*\bedition\b.*\d{4}|by\b.*)$/i;
+  /^(?:about the authors?|also by\b.*|credits|contents|title page|dedication|(?:permissions? )?acknowledge?ments?\b.*|permissions|imprint|版\s?[权權](?:信息|資訊|页|頁|声明|聲明|所有.*)?|[扉书書][名]?[页頁]|目\s?[录錄次]|.*\bedition\b.*\d{4}|by\b.*)$/i;
 
 interface CopyrightClaims extends Cataloged {
   title?: string;

@@ -538,3 +538,24 @@ describe('regression: the Chinese imprint page names the book and its author', (
     expect(await fromPage('作者：余华', '这本书定价很高。')).toEqual({ title: undefined, author: undefined });
   });
 });
+
+describe('regression: a copyright notice in a Chinese book', () => {
+  it.each(['© 版权所有 侵权必究', 'Copyright © 2012 版權所有　翻印必究', '© 2015 保留一切权利', '© 2015 著作權所有'])(
+    'its legal phrase is nobody: %s',
+    async (notice) => expect(await authorOf(TITLE, { 'copy.xhtml': p('前言', '正文', notice) })).toBeUndefined(),
+  );
+
+  it('the phrase is no part of the name in front of it', async () => {
+    expect(await authorOf(TITLE, { 'copy.xhtml': p('© 2012 余华 版权所有 侵权必究') })).toBe('余华');
+    expect(await authorOf(TITLE, { 'copy.xhtml': p('© 2012 張愛玲。版權所有，翻印必究') })).toBe('張愛玲');
+  });
+
+  it.each(['© 2012 读客文化', '© 2012 磨铁图书', '© 2012 新經典圖書工作室'])('an imprint is no author: %s', async (notice) => {
+    expect(await authorOf(TITLE, { 'copy.xhtml': p(notice) })).toBeUndefined();
+  });
+
+  it.each(['版权信息', '版权页', '版權頁', '版权声明', '目录'])('the heading %s is not the title', async (heading) => {
+    expect((await fromPage(heading, 'Copyright © 2012 余华')).title).toBeUndefined();
+    expect((await fromPage('活着', 'Copyright © 2012 余华')).title).toBe('活着');
+  });
+});
