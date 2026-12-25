@@ -300,9 +300,10 @@ export class TextSegmenter {
         }
 
         // Chinese text takes a Chinese full stop even in a book tagged as
-        // another language (many Chinese EPUBs declare `en`).
+        // another language (many Chinese EPUBs declare `en`). Both sides must
+        // be Chinese: an English sentence may end on a Han word it quotes.
         const isCJK = locale.startsWith('zh') || locale.startsWith('ja') || locale.startsWith('ko') ||
-            RE_HAN.test(left.substring(i - 1, i + 1));
+            (RE_HAN.test(left.substring(i - 1, i + 1)) && RE_HAN.test(right));
         let separator = isCJK ? '。' : '. ';
         if (i >= 0) {
             // A sentence that ends inside a quotation or bracket carries its

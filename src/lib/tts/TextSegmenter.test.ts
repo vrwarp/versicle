@@ -1124,3 +1124,11 @@ describe('regression: a list number stays with its Chinese item', () => {
         expect(TextSegmenter.mergeByLength(nodes, 6, 'zh').map(s => s.text)).toEqual(['1. 买菜。', '2. 做饭洗衣服。']);
     });
 });
+
+describe('regression: an English segment ending on a Han word', () => {
+    it('takes an English full stop before English text', () => {
+        const merged = TextSegmenter.mergeByLength(
+            [{ text: 'The character 中', cfi: '' }, { text: 'It means middle.', cfi: '' }], 40, 'en');
+        expect(merged.map((s) => s.text)).toEqual(['The character 中. It means middle.']);
+    });
+});
