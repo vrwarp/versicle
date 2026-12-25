@@ -127,7 +127,9 @@ export class WebAudioKeepalive {
     private pauseOutput() {
         this.wanted = false;
         this.stopTimers();
-        if (this.ctx && this.ctx.state === 'running') {
+        // Not only when 'running': a pending resume() still reports 'suspended'
+        // and would otherwise start the sound after this stop.
+        if (this.ctx && this.ctx.state !== 'closed') {
             this.ctx.suspend().catch(() => {});
         }
     }

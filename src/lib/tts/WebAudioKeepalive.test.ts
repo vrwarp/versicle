@@ -152,6 +152,23 @@ describe('WebAudioKeepalive', () => {
         expect(warn.mock.calls.filter((c) => String(c[1]) === 'heartbeat').length).toBe(1);
         warn.mockRestore();
     });
+
+    describe('regression: stop while resume() is still pending', () => {
+        it('ends suspended although the context still reported suspended at the stop', async () => {
+            keepalive.play('silence');
+            keepalive.forceStop();
+            const ctx = contexts[0];
+            // A real context changes state after the call returns, in call order.
+            ctx.resume = () => Promise.resolve().then(() => ctx.setState('running'));
+            ctx.suspend = () => Promise.resolve().then(() => ctx.setState('suspended'));
+
+            keepalive.play('silence');
+            keepalive.forceStop();
+            await flush();
+
+            expect(ctx.state).toBe('suspended');
+        });
+    });
 });
 
 describe('KeepaliveSelector', () => {
