@@ -130,6 +130,18 @@ describe('wipeAllData', () => {
     expect(localStorage.getItem('some-other-app-key')).toBe('keep-me');
   });
 
+  describe('regression: speech settings and their API keys survived a full wipe', () => {
+    it('removes tts-settings together with the legacy key it would migrate back from', async () => {
+      localStorage.setItem('tts-settings', '{"state":{"apiKeys":{"openai":"sk-secret"}}}');
+      localStorage.setItem('tts-storage', '{"state":{"apiKeys":{"openai":"sk-secret"}}}');
+
+      await wipeAllData({ reload: false });
+
+      expect(localStorage.getItem('tts-settings')).toBeNull();
+      expect(localStorage.getItem('tts-storage')).toBeNull();
+    });
+  });
+
   it('clears app-created CacheStorage caches but leaves the SW precache alone', async () => {
     const cacheNames = new Set([
       'piper-voices-v1',

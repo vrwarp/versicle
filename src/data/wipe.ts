@@ -52,8 +52,14 @@ const APP_DATABASES: readonly string[] = [
   'versicle-genai-logs',
 ];
 
-/** Exact localStorage keys owned by the app (persisted zustand stores). */
+/**
+ * Exact localStorage keys owned by the app (persisted zustand stores).
+ * `tts-settings` holds the speech provider API keys; `tts-storage` is the
+ * pre-split key it was migrated from, which is never deleted by the app — a
+ * wipe has to drop both, or the next boot migrates the old one back in.
+ */
 const APP_LOCAL_STORAGE_KEYS: readonly string[] = [
+  'tts-settings',
   'tts-storage',
   'sync-storage',
   'genai-storage',
