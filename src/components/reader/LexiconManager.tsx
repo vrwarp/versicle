@@ -173,8 +173,12 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
     const [languageFilter, setLanguageFilter] = useState<string>(bookLanguage);
 
     const [testInput, setTestInput] = useState('');
-    const [testOutput, setTestOutput] = useState('');
-    const [testTrace, setTestTrace] = useState<{ rule: LexiconRule, before: string, after: string }[]>([]);
+    const [testRun, setTestRun] = useState<{
+        /** What the result was computed from. */
+        sources: readonly unknown[];
+        output: string;
+        trace: { rule: LexiconRule, before: string, after: string }[];
+    } | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     // Which test button the user pressed last, so Play re-runs the same one.
     const lastTestUsedAllRef = useRef(true);
@@ -206,6 +210,12 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
         }
         return filtered;
     }, [rulesMap, scope, currentBookId, languageFilter]);
+
+    // A result is shown (and played) only while everything it came from is unchanged.
+    const testSources = [testInput, editingRule, rulesMap, settings, scope];
+    const freshRun = testRun?.sources.every((source, i) => source === testSources[i]) ? testRun : null;
+    const testOutput = freshRun?.output ?? '';
+    const testTrace = freshRun?.trace ?? [];
 
     const biblePreference = currentBookId ? (settings[currentBookId]?.bibleLexiconEnabled || 'default') : 'default';
     const isBibleLexiconEnabled = useTTSSettingsStore(state => state.isBibleLexiconEnabled);
@@ -263,7 +273,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
         setEditingRule(null);
     };
 
-    const editRule = useCallback((rule: Partial<LexiconRule>) => {
+    const startEditing = useCallback((rule: Partial<LexiconRule>) => {
         setIsAdding(false);
         setEditingRule(rule);
     }, []);
@@ -278,16 +288,19 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
         newRules[index] = newRules[targetIndex];
         newRules[targetIndex] = temp;
 
-        // Persist order. The view can be filtered by scope and language, so
-        // hand out the order values these rules already hold: renumbering from
-        // zero would move them past rules that are currently hidden.
-        const slots = rules.map(rule => rule.order ?? 0).sort((a, b) => a - b);
-        for (let i = 1; i < slots.length; i++) {
-            if (slots[i] <= slots[i - 1]) slots[i] = slots[i - 1] + 1;
-        }
-        const updates = newRules.map((rule, idx) => ({ id: rule.id, order: slots[idx] }));
+        // Renumber the whole scope, not just the rows the language filter shows,
+        // so hidden rules keep their slots and never tie with a moved one.
+        const inScope = (r: LexiconRule) => scope === 'global'
+            ? !r.bookId || r.bookId === 'global'
+            : r.bookId === currentBookId;
+        const visible = new Set(rules.map(r => r.id));
+        let next = 0;
+        const updates = Object.values(rulesMap)
+            .filter(inScope)
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+            .map((r, idx) => ({ id: visible.has(r.id) ? newRules[next++].id : r.id, order: idx }));
         await lexiconService.reorderRules(updates);
-    }, [rules, lexiconService]);
+    }, [rules, rulesMap, scope, currentBookId, lexiconService]);
 
     const handleDelete = useCallback(async (id: string) => {
         await lexiconService.deleteRule(id);
@@ -352,8 +365,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
         }
 
         const { final, trace } = lexiconService.applyLexiconWithTrace(testInput, rulesToApply);
-        setTestOutput(final);
-        setTestTrace(trace);
+        setTestRun({ sources: testSources, output: final, trace });
         return final;
     };
 
@@ -495,6 +507,10 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                         <option value="all">All Languages</option>
                         <option value="en">English</option>
                         <option value="zh">Chinese</option>
+                        {/* The filter starts on the book's language, which needs an option to be shown. */}
+                        {bookLanguage !== 'en' && bookLanguage !== 'zh' && (
+                            <option value={bookLanguage}>This book ({bookLanguage})</option>
+                        )}
                         <option value="unscoped">Unscoped (Legacy)</option>
                     </select>
                 </div>
@@ -661,7 +677,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                                     index={index}
                                     isLast={index === rules.length - 1}
                                     onMove={moveRule}
-                                    onEdit={editRule}
+                                    onEdit={startEditing}
                                     onDelete={handleDelete}
                                 />
                             )}

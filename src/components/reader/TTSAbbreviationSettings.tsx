@@ -108,8 +108,7 @@ const StringListManager: React.FC<StringListManagerProps> = ({
         setError(null);
         const file = event.target.files?.[0];
         if (!file) return;
-        // Reset now, not after import: an early exit (empty or rejected file)
-        // must still let the user pick the same file again.
+        // Cleared up front so that every outcome lets the same file be picked again.
         event.target.value = '';
 
         const reader = new FileReader();
@@ -117,7 +116,7 @@ const StringListManager: React.FC<StringListManagerProps> = ({
             const text = e.target?.result as string;
             if (!text) return;
 
-            // The list is keyed by item, and Add already refuses duplicates.
+            // A repeated row would render twice under one key and be removed together.
             const lines = [...new Set(SimpleListCSV.parse(text, importHeader))];
 
             if (lines.length === 0) {
@@ -131,9 +130,8 @@ const StringListManager: React.FC<StringListManagerProps> = ({
                     showToast({ key: 'abbrev.import.skippedInvalid', params: { count: invalidItems.length } }, 'info');
                     // Drop the invalid items and offer to import only the valid ones
                     const validLines = lines.filter(item => validateItem(item) === null);
-                    // Nothing usable: never offer to replace the list with nothing.
-                    if (validLines.length === 0) return;
-                    if (await confirm({
+                    // With nothing valid (a wrong file), "replace" would just empty the list.
+                    if (validLines.length > 0 && await confirm({
                         titleKey: 'abbrev.import.replaceValid.title',
                         bodyKey: 'abbrev.import.replaceValid.body',
                         params: { validCount: validLines.length, invalidCount: invalidItems.length },

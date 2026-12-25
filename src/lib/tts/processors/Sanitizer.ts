@@ -7,9 +7,12 @@ export class Sanitizer {
     // Pre-compile global regexes to avoid instantiation overhead per sanitize call
     private static readonly RE_URL_GLOBAL = new RegExp(RegexPatterns.URL, 'g');
     private static readonly RE_CITATION_NUMERIC_GLOBAL = new RegExp(RegexPatterns.CITATION_NUMERIC, 'g');
+    private static readonly RE_CITATION_NUMERIC_IN_PARENTHESES_GLOBAL = new RegExp(RegexPatterns.CITATION_NUMERIC_IN_PARENTHESES, 'g');
     private static readonly RE_CITATION_AUTHOR_YEAR_GLOBAL = new RegExp(RegexPatterns.CITATION_AUTHOR_YEAR, 'g');
     private static readonly RE_MULTIPLE_SPACES_GLOBAL = new RegExp(RegexPatterns.MULTIPLE_SPACES, 'g');
-    private static readonly RE_SPACE_BEFORE_PUNCTUATION = /\s+([.,!?;:])/g;
+    // A dot that opens a word or number (".5 inches", ".NET") keeps its space: glued to
+    // the word before, it would be read as the end of a sentence.
+    private static readonly RE_SPACE_BEFORE_PUNCTUATION = /\s+(?!\.[\p{L}\p{N}])([.,!?;:])/gu;
 
     /**
      * Sanitizes the input text.
@@ -53,12 +56,15 @@ export class Sanitizer {
 
         // OPTIMIZATION: Only check for numeric citations if bracket is present.
         if (processed.includes('[')) {
-            processed = processed.replace(Sanitizer.RE_CITATION_NUMERIC_GLOBAL, '');
+            processed = processed
+                .replace(Sanitizer.RE_CITATION_NUMERIC_IN_PARENTHESES_GLOBAL, '')
+                .replace(Sanitizer.RE_CITATION_NUMERIC_GLOBAL, '');
         }
 
         // OPTIMIZATION: Only check for author-year citations if parenthesis is present.
         if (processed.includes('(')) {
-            processed = processed.replace(Sanitizer.RE_CITATION_AUTHOR_YEAR_GLOBAL, '');
+            processed = processed.replace(Sanitizer.RE_CITATION_AUTHOR_YEAR_GLOBAL,
+                (match) => RegexPatterns.PARENTHESISED_DATE.test(match) ? match : '');
         }
 
         // 4. Handle Visual Separators

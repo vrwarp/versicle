@@ -250,3 +250,17 @@ item2`;
         });
     });
 });
+
+describe('regression: hand-edited language and flag cells', () => {
+  it('reads a language tag as its lowercase ISO 639-1 code', () => {
+    const csv = 'original,replacement,isRegex,applyBeforeGlobal,language\na,b,ignore_case,false,EN\nc,d,ignore_case,false,zh-CN';
+
+    expect(LexiconCSV.parse(csv).map((r) => r.language)).toEqual(['en', 'zh']);
+  });
+
+  it('ignores spaces around the match type and priority cells', () => {
+    const [rule] = LexiconCSV.parse('original,replacement,isRegex,applyBeforeGlobal\nA+,b, regex , true ');
+
+    expect(rule).toMatchObject({ matchType: 'regex', isRegex: true, applyBeforeGlobal: true });
+  });
+});

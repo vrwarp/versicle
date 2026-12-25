@@ -214,6 +214,14 @@ class PlaybackCacheRepo {
     try {
       const db = await getConnection();
       const session = await db.get('cache_session_state', bookId);
+      const mirrored = this.sessionCache.get(bookId);
+      if (mirrored && (this.sessionDirty.has(bookId) || this.sessionWriting.has(bookId))) {
+        // A write is still pending, so the mirror is newer than the disk row —
+        // and it is that write's payload, so it must not be replaced either.
+        this.mergePersisted(bookId, mirrored, session);
+        this.touchSession(bookId, mirrored);
+        return mirrored;
+      }
       if (session) {
         this.touchSession(bookId, session);
       }

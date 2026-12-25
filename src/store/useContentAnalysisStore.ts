@@ -164,10 +164,9 @@ export const useContentAnalysisStore = create<ContentAnalysisState>()(
                             [key]: {
                                 ...existing,
                                 tableAdaptations: Array.from(existingMap.values()),
-                                generatedAt: Date.now(),
-                                status: 'success',
-                                lastAttempt: Date.now(),
-                                lastError: undefined
+                                // The status belongs to reference detection, which skips
+                                // a section marked 'success'; tables must not claim it.
+                                generatedAt: Date.now()
                             }
                         }
                     };

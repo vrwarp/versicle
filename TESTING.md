@@ -80,6 +80,14 @@ tests must not hand-roll DBService/useTTSStore mocks — extend the harness
 instead. Seeded fuzz tests use `src/test/fuzz-utils.ts` (deterministic LCG;
 `*.fuzz.test.ts` companions).
 
+#### TTS simulator
+
+`src/test/harness/ttsSim/` runs the real read-aloud engine on a simulated
+clock, speech engine, library and lock screen, with fault injection and rules
+checked after every event. Use it for anything about what the listener hears
+over time; its [README](src/test/harness/ttsSim/README.md) has a first
+scenario and says when a fake backend or a parity scenario fits better.
+
 ### The E2E test API (`window.__versicleTest`)
 
 `src/test-api.ts` installs a typed page-side API — `flushPersistence()`
@@ -451,6 +459,7 @@ follow:
 | `vitest.config.ts` | The single vitest config (discovery, jsdom, coverage settings) |
 | `src/test/setup.ts` | Global jsdom setup (fake-indexeddb, media/speech/localStorage mocks) |
 | `src/test/harness/` | Typed doubles, store seeding, `renderWithStores`, vitest-axe |
+| `src/test/harness/ttsSim/` | TTS simulator: the real read-aloud engine on simulated hardware and time ([README](src/test/harness/ttsSim/README.md)) |
 | `src/test/fuzz-utils.ts` | Seeded PRNG for `*.fuzz.test.ts` |
 | `src/test/harness/epubFixtures.ts` + `verification/fixtures/malformed/` | Malformed-EPUB corpus (bad TOC hrefs/labels, undeclared covers) with expected outcomes; the committed `.epub` files are drift-gated — regenerate with `npm run fixtures:epub` |
 | `src/test-api.ts` | `window.__versicleTest` (DEV/VITE_E2E only) |

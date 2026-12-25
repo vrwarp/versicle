@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
+import { Capacitor } from '@capacitor/core';
 import { PlatformIntegration } from './PlatformIntegration';
 
 vi.mock('./BackgroundAudio', () => ({
@@ -33,6 +34,12 @@ vi.mock('@capacitor/core', () => ({
         getPlatform: vi.fn(() => 'web')
     }
 }));
+
+/** The collaborators behind a platform instance, typed for the assertions below. */
+const internals = (platform: PlatformIntegration) => platform as unknown as {
+    mediaSessionManager: { setPlaybackState: Mock; setMetadata: Mock };
+    backgroundAudio: { element: { play: Mock; forceStop: Mock } };
+};
 
 describe('PlatformIntegration', () => {
     let platform: PlatformIntegration;
@@ -140,6 +147,68 @@ describe('PlatformIntegration', () => {
         platform.updateMetadata(m5);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         expect((platform as any).mediaSessionManager.setMetadata).toHaveBeenCalledWith(m5);
+    });
+
+    describe('regression: play() while a stop() is still in flight', () => {
+        it('does not kill the keep-alive of the new playback', async () => {
+            vi.mocked(Capacitor.isNativePlatform).mockReturnValueOnce(true);
+            const { mediaSessionManager, backgroundAudio } = internals(platform);
+            let finish = () => { };
+            mediaSessionManager.setPlaybackState.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+
+            const stopped = platform.stop();
+            platform.updatePlaybackState('playing');
+            finish();
+            await stopped;
+
+            const { play, forceStop } = backgroundAudio.element;
+            expect(forceStop.mock.invocationCallOrder[0]).toBeLessThan(play.mock.invocationCallOrder[0]);
+        });
+    });
+
+    describe('regression: the media session rejecting an update', () => {
+        it('retries the same metadata instead of swallowing it in the deadband', async () => {
+            const { setMetadata } = internals(platform).mediaSessionManager;
+            setMetadata.mockRejectedValueOnce(new Error('bridge failure'));
+            const metadata = { title: 'T', artist: 'A', album: 'B' };
+
+            platform.updateMetadata(metadata);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            platform.updateMetadata(metadata);
+
+            expect(setMetadata).toHaveBeenCalledTimes(2);
+        });
+
+        it('does not leak an unhandled rejection from a playback state update', async () => {
+            internals(platform).mediaSessionManager.setPlaybackState.mockRejectedValueOnce(new Error('bridge failure'));
+
+            platform.updatePlaybackState('playing');
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+    });
+
+    describe('regression: changing the background sound while the keep-alive is running', () => {
+        it('applies the change after the book has completed', () => {
+            const { play } = internals(platform).backgroundAudio.element;
+            platform.updatePlaybackState('completed');
+            play.mockClear();
+
+            // The engine passes isPlaying=false for a completed book.
+            platform.setBackgroundAudioMode('off', false);
+
+            expect(play).toHaveBeenCalledWith('off');
+        });
+
+        it('does not start the keep-alive when nothing is playing', () => {
+            platform.updatePlaybackState('playing');
+            platform.updatePlaybackState('stopped');
+            const { play } = internals(platform).backgroundAudio.element;
+            play.mockClear();
+
+            platform.setBackgroundAudioMode('noise', false);
+
+            expect(play).not.toHaveBeenCalled();
+        });
     });
 
     describe('OS action routing -> PlatformEvents', () => {

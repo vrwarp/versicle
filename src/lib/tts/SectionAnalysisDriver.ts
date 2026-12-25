@@ -97,7 +97,9 @@ export class SectionAnalysisDriver {
      */
     async prewarmNextSection(bookId: string, currentSectionIndex: number, playlist: SectionMetadata[]): Promise<void> {
         const genAISettings = this.ctx.genAI.getSettings();
-        if (!genAISettings.isEnabled || !genAISettings.isContentAnalysisEnabled) {
+        // The two analyses are toggled independently, as in triggerAnalysis.
+        const detectReferences = genAISettings.isContentAnalysisEnabled && genAISettings.contentFilterSkipTypes.length > 0;
+        if (!genAISettings.isEnabled || !(detectReferences || genAISettings.isTableAdaptationEnabled)) {
             return;
         }
 
@@ -113,7 +115,7 @@ export class SectionAnalysisDriver {
             try {
                 // A section whose references are already settled needs its text
                 // for table adaptation work only.
-                const needsDetection = genAISettings.contentFilterSkipTypes.length > 0
+                const needsDetection = detectReferences
                     && !await this.detector.recordedAnswer(bookId, nextSection.sectionId);
                 if (!needsDetection && !(genAISettings.isTableAdaptationEnabled
                     && await this.tableProcessor.mayHaveTableWork(bookId, nextSection.sectionId))) return;

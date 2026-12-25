@@ -6,6 +6,7 @@ import type { SentenceNode } from '~types/tts-content';
 import type { TableLocation } from '@data/repos/bookContent';
 import type { EngineContext } from './engine/EngineContext';
 import { ensureGenAIReady } from './genaiReady';
+import { findTocItem } from '../reader/titleResolver';
 
 /**
  * A table root as the adaptation cache keys it: legacy Range CFIs (e.g. from the buggy
@@ -16,8 +17,16 @@ function normalizeTableCfi(cfi: string): string {
     return (range && range.parent) ? `epubcfi(${range.parent})` : cfi;
 }
 
+/** One in-flight section analysis and everyone waiting to hear from it. */
+interface TableAnalysisRun {
+    promise: Promise<void>;
+    listeners: ((adaptations: Map<string, string>) => void)[];
+    /** What has been published so far, replayed to a caller that joins late. */
+    published?: Map<string, string>;
+}
+
 export class TableAdaptationProcessor {
-    private tableAnalysisPromises = new Map<string, Promise<void>>();
+    private tableAnalysisRuns = new Map<string, TableAnalysisRun>();
     private readonly ctx: EngineContext;
     /**
      * Single-slot memo of the open book's table locations (id/cfi/sectionId,
@@ -106,17 +115,33 @@ export class TableAdaptationProcessor {
         sentences: SentenceNode[],
         onAdaptationsFound: (adaptations: { indices: number[], text: string }[]) => void
     ): Promise<void> {
+        if (!sentences || sentences.length === 0) return;
+
+        const listener = (adaptations: Map<string, string>) => {
+            const result = this.mapSentencesToAdaptations(sentences, adaptations);
+            if (result.length > 0) {
+                onAdaptationsFound(result);
+            }
+        };
+
+        // A pre-warm passes a no-op callback, so the real load that joins it
+        // must be told separately rather than just share the promise.
         const key = `${bookId}:${sectionId}`;
-        if (this.tableAnalysisPromises.has(key)) {
-            return this.tableAnalysisPromises.get(key)!;
+        const inFlight = this.tableAnalysisRuns.get(key);
+        if (inFlight) {
+            inFlight.listeners.push(listener);
+            if (inFlight.published) listener(inFlight.published);
+            return inFlight.promise;
         }
+
+        const run: TableAnalysisRun = { promise: Promise.resolve(), listeners: [listener] };
+        const publish = (adaptations: Map<string, string>) => {
+            run.published = adaptations;
+            run.listeners.forEach(notify => notify(adaptations));
+        };
 
         const promise = (async () => {
             try {
-                // Ensure we have sentences
-                if (!sentences || sentences.length === 0) return;
-                const targetSentences = sentences;
-
             // 1. Check DB for existing adaptations
             const analysis = await this.ctx.contentAnalysis.getContentAnalysis(bookId, sectionId);
             const existingAdaptations = new Map<string, string>(
@@ -128,10 +153,7 @@ export class TableAdaptationProcessor {
 
             // Notify with cached data immediately if available
             if (existingAdaptations.size > 0) {
-                const result = this.mapSentencesToAdaptations(targetSentences, existingAdaptations);
-                if (result.length > 0) {
-                    onAdaptationsFound(result);
-                }
+                publish(existingAdaptations);
             }
 
             // 2. Identify tables that actually exist in the current section.
@@ -204,20 +226,7 @@ export class TableAdaptationProcessor {
                 const bookMetadata = await this.ctx.book.getMetadata(bookId);
                 const bookTitle = bookMetadata?.title || 'Unknown Book';
                 const structure = await this.ctx.content.getBookStructure(bookId);
-                const sectionMap = new Map<string, string>();
-                type TocLikeItem = { href: string; title?: string; subitems?: TocLikeItem[] };
-                const findSectionTitle = (items: TocLikeItem[]) => {
-                    for (const item of items) {
-                        if (item.href && item.href.split('#')[0] === sectionId) {
-                            sectionMap.set(sectionId, item.title || 'Unknown Section');
-                        }
-                        if (item.subitems) {
-                            findSectionTitle(item.subitems);
-                        }
-                    }
-                };
-                if (structure && structure.toc) findSectionTitle(structure.toc);
-                const sectionTitle = sectionMap.get(sectionId) || 'Unknown Section';
+                const sectionTitle = findTocItem(structure?.toc ?? [], sectionId)?.label || 'Unknown Section';
 
                 // bookId rides to the egress consent gate.
                 const results = await this.ctx.genAI.generateTableAdaptations(nodes, 512, { bookId, bookTitle, sectionTitle });
@@ -238,8 +247,7 @@ export class TableAdaptationProcessor {
                     updatedAnalysis?.tableAdaptations?.map(a => [a.rootCfi, a.text]) || []
                 );
 
-                const finalResult = this.mapSentencesToAdaptations(targetSentences, finalAdaptations);
-                onAdaptationsFound(finalResult);
+                publish(finalAdaptations);
             }
 
             } catch (e) {
@@ -247,11 +255,12 @@ export class TableAdaptationProcessor {
             }
         })();
 
-        this.tableAnalysisPromises.set(key, promise);
+        run.promise = promise;
+        this.tableAnalysisRuns.set(key, run);
         try {
             await promise;
         } finally {
-            this.tableAnalysisPromises.delete(key);
+            this.tableAnalysisRuns.delete(key);
         }
     }
 
@@ -268,8 +277,12 @@ export class TableAdaptationProcessor {
         if (adaptationsMap.size === 0) return result;
 
         // We only care about CFIs that are keys in our adaptations map (which come from table images)
-        // Sort by length descending to handle nested tables (match most specific first)
-        const tableRoots = Array.from(adaptationsMap.keys()).sort((a, b) => b.length - a.length);
+        // Sort by length descending to handle nested tables (match most specific first).
+        // An empty text is a persisted "not a table" verdict: it claims nothing, so a
+        // narrated table around it still covers those sentences.
+        const tableRoots = Array.from(adaptationsMap.keys())
+            .filter(root => adaptationsMap.get(root))
+            .sort((a, b) => b.length - a.length);
 
         // Create a map to collect indices for each table root
         const tableIndices = new Map<string, number[]>();
@@ -373,8 +386,7 @@ export class TableAdaptationProcessor {
             }
         }
 
-        // Construct result. An empty text is a persisted "not a table" verdict:
-        // the sentences under that root play as they are.
+        // Construct result.
         for (const [root, indices] of tableIndices.entries()) {
             const text = adaptationsMap.get(root);
             if (text) {

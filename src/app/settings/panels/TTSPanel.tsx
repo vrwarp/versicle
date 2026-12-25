@@ -47,30 +47,31 @@ const TTSPanel: React.FC = () => {
 
   // Runtime engine state (voice list, resolved voice, download progress) lives
   // in the ephemeral playback store.
-  const { voice, voices, downloadProgress, downloadStatus, isDownloading, downloadingVoiceId } = useTTSPlaybackStore(useShallow(state => ({
+  const { voice, voices, downloadProgress, downloadStatus, isDownloading, downloadingVoiceId, providerFellBack } = useTTSPlaybackStore(useShallow(state => ({
     voice: state.voice,
     voices: state.voices,
     downloadProgress: state.downloadProgress,
     downloadStatus: state.downloadStatus,
     isDownloading: state.isDownloading,
-    downloadingVoiceId: state.downloadingVoiceId
+    downloadingVoiceId: state.downloadingVoiceId,
+    providerFellBack: state.providerFellBack
   })));
 
   // Engine commands come from the TtsController facade (stable identities).
-  const { downloadVoice, deleteVoice, checkVoiceDownloaded, loadVoices } = useAudioCommands();
+  const { downloadVoice, deleteVoice, checkVoiceDownloaded, loadVoices, retryProvider } = useAudioCommands();
 
-  const [isVoiceReady, setIsVoiceReady] = useState(false);
-  // The voice whose data card is on screen: the tab can show another language's
-  // profile, whose voice is not the active one.
+  // Readiness is remembered per voice: the tab may show another profile's voice
+  // than the playing one, and one voice's answer must never label another.
   const [shownVoiceId, setShownVoiceId] = useState<string | null>(null);
+  const [readyVoiceId, setReadyVoiceId] = useState<string | null>(null);
+  const isVoiceReady = shownVoiceId !== null && readyVoiceId === shownVoiceId;
   const isShownVoiceDownloading =
     isDownloading && (downloadingVoiceId === null || downloadingVoiceId === shownVoiceId);
 
   // Voices are otherwise loaded by the reader: opened from the library after a
   // reload, this panel had none to offer.
   useEffect(() => {
-    if (useTTSPlaybackStore.getState().voices.length > 0) return;
-    loadVoices().catch((e) => logger.warn('Could not load the voice list', e));
+    if (useTTSPlaybackStore.getState().voices.length === 0) void loadVoices();
   }, [loadVoices]);
 
   /**
@@ -105,16 +106,36 @@ const TTSPanel: React.FC = () => {
     }
   };
 
+  // downloadVoice never rejects: it records the failure in the playback store,
+  // which this panel only renders while a download is running.
+  const handleDownloadVoice = async (voiceId: string) => {
+    await downloadVoice(voiceId);
+    const { downloadStatus: status, lastError } = useTTSPlaybackStore.getState();
+    if (status === 'Failed') {
+      showToast(`Voice download failed${lastError ? `: ${lastError}` : '.'}`, 'error');
+    }
+  };
+
+  const handleDeleteVoice = async (voiceId: string) => {
+    try {
+      await deleteVoice(voiceId);
+      setReadyVoiceId((id) => (id === voiceId ? null : id));
+    } catch (e) {
+      logger.warn('Voice deletion failed', e);
+      showToast(`Could not delete the voice data: ${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  };
+
   useEffect(() => {
     let ignore = false;
     if (providerId === 'piper' && shownVoiceId) {
       checkVoiceDownloaded(shownVoiceId).then(isReady => {
         if (!ignore) {
-          setIsVoiceReady(isReady);
+          setReadyVoiceId(isReady ? shownVoiceId : null);
         }
       });
     } else {
-      setIsVoiceReady(false);
+      setReadyVoiceId(null);
     }
     return () => { ignore = true; };
   }, [providerId, shownVoiceId, checkVoiceDownloaded, isDownloading]);
@@ -125,6 +146,8 @@ const TTSPanel: React.FC = () => {
       profiles={profiles}
       providerId={providerId}
       onProviderChange={setProviderId}
+      providerFellBack={providerFellBack}
+      onRetryProvider={() => void retryProvider()}
       apiKeys={apiKeys}
       onApiKeyChange={setApiKey}
       onTestApiKey={handleTestApiKey}
@@ -140,10 +163,8 @@ const TTSPanel: React.FC = () => {
       isDownloading={isShownVoiceDownloading}
       downloadProgress={downloadProgress}
       downloadStatus={downloadStatus}
-      onDownloadVoice={downloadVoice}
-      onDeleteVoice={(voiceId) => {
-        deleteVoice(voiceId).then(() => setIsVoiceReady(false));
-      }}
+      onDownloadVoice={handleDownloadVoice}
+      onDeleteVoice={handleDeleteVoice}
       onMinSentenceLengthChange={setMinSentenceLength}
     />
   );

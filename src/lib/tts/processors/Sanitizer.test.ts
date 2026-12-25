@@ -71,3 +71,44 @@ describe('Sanitizer', () => {
     expect(Sanitizer.sanitize('(Check https://site.com/foo(bar))')).toBe('(Check site.com)');
   });
 });
+
+describe('regression: parenthesised dates are prose, not citations', () => {
+  it.each([
+    'He came home (June 1944) to an empty house.',
+    'The war ended (in Europe) in spring (May 1945).',
+    'She left the city (In April 1945) for good.',
+    'They married (Summer 1920) in Rome.',
+    'The treaty (Paris, February 1763) held.',
+    'It was reprinted (Since 1984) every year.',
+  ])('keeps every word of "%s"', (text) => {
+    expect(Sanitizer.sanitize(text)).toBe(text);
+  });
+
+  it('still removes author-year citations', () => {
+    expect(Sanitizer.sanitize('It is known (Mayer, 2020) to work.')).toBe('It is known to work.');
+    expect(Sanitizer.sanitize('It is known (Marchand 1999) to work.')).toBe('It is known to work.');
+    expect(Sanitizer.sanitize('It is known (Smith and Jones, 2020).')).toBe('It is known.');
+  });
+});
+
+describe('regression: a leading decimal point keeps its space', () => {
+  it.each([
+    'It was .5 inches wide.',
+    'He drew a .45 caliber pistol.',
+    'Written for the .NET runtime.',
+  ])('leaves "%s" unchanged', (text) => {
+    expect(Sanitizer.sanitize(text)).toBe(text);
+  });
+});
+
+describe('regression: brackets around a removed citation go with it', () => {
+  it('leaves no empty brackets behind', () => {
+    expect(Sanitizer.sanitize('This is known ([1]) today.')).toBe('This is known today.');
+    expect(Sanitizer.sanitize('This is known ([1], [2]).')).toBe('This is known.');
+  });
+
+  it('keeps empty brackets the author wrote', () => {
+    expect(Sanitizer.sanitize('Call main() first.')).toBe('Call main() first.');
+    expect(Sanitizer.sanitize('Call main() first [1].')).toBe('Call main() first.');
+  });
+});

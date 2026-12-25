@@ -127,7 +127,9 @@ export class WebAudioKeepalive {
     private pauseOutput() {
         this.wanted = false;
         this.stopTimers();
-        if (this.ctx && this.ctx.state === 'running') {
+        // Not only when 'running': a pending resume() still reports 'suspended'
+        // and would otherwise start the sound after this stop.
+        if (this.ctx && this.ctx.state !== 'closed') {
             this.ctx.suspend().catch(() => {});
         }
     }
@@ -209,7 +211,8 @@ export class WebAudioKeepalive {
 
     /** Resumes a suspended context and rebuilds one whose clock stopped advancing. */
     checkHealth() {
-        if (!this.wanted) return;
+        // A rebuild goes through play(), which would cancel a pending stop.
+        if (!this.wanted || this.stopTimeout) return;
         const ctx = this.ctx;
         if (!ctx || ctx.state === 'closed') {
             this.rebuild('closed');

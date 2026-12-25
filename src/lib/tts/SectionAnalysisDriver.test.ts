@@ -267,6 +267,23 @@ describe('regression: table locations are read once per book', () => {
     });
 });
 
+describe('regression: no prewarm when only table adaptation is on', () => {
+    it('adapts the next section tables without running reference detection', async () => {
+        const { ctx, driver } = makeDriver({ ...GENAI_ALL_ON, isContentAnalysisEnabled: false });
+        ctx.ttsContent['book1/section2'] = { sentences: [{ text: 'cell', cfi: 'epubcfi(/6/4!/4/2/1:0)' }] };
+        const processSpy = vi.spyOn(driver.tableProcessor, 'processTableAdaptations').mockResolvedValue(undefined);
+
+        await driver.prewarmNextSection('book1', 0, [
+            { sectionId: 'section1' } as SectionMetadata,
+            { sectionId: 'section2' } as SectionMetadata,
+        ]);
+        await settle();
+
+        expect(processSpy).toHaveBeenCalledWith('book1', 'section2', expect.anything(), expect.any(Function));
+        expect(ctx.contentAnalysisFetchLog).toEqual([]);
+    });
+});
+
 describe('regression: a settled section is answered without reading its text', () => {
     const playlist: SectionMetadata[] = [
         { id: 'book1-s1', bookId: 'book1', sectionId: 's1', characterCount: 100, playOrder: 0 },

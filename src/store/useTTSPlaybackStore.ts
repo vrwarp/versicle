@@ -34,6 +34,9 @@ interface TTSPlaybackState {
     /** Whether the engine is ready to accept commands (worker booted + subscribed). */
     engineReady: boolean;
 
+    /** The chosen provider failed and the device voice stands in for it (engine mirror). */
+    providerFellBack: boolean;
+
     /** List of available voices (loaded by TtsController.loadVoices). */
     voices: TTSVoice[];
     /** The resolved active voice (TtsController owns the fallback selection). */
@@ -58,6 +61,7 @@ export const useTTSPlaybackStore = create<TTSPlaybackState>()((set) => ({
     lastError: null,
 
     engineReady: false,
+    providerFellBack: false,
 
     voices: [],
     voice: null,

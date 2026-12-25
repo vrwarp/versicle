@@ -6,6 +6,7 @@
 import { TextSegmenter } from '../tts/TextSegmenter';
 import { Sanitizer } from '../tts/processors/Sanitizer';
 import { createLogger } from '../logger';
+import { epubTypes } from '../epub/structure/markup';
 import { linksWithinSection } from '../epub/structure/paths';
 import type { SentenceNode, ExtractionResult, CitationMarker } from '~types/tts-content';
 
@@ -503,7 +504,8 @@ const BLOCK_TAGS = new Set([
     'LI', 'BLOCKQUOTE', 'PRE', 'SECTION', 'ARTICLE',
     'MAIN', 'ASIDE', 'HEADER', 'FOOTER', 'FIGURE', 'FIGCAPTION',
     'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'TR', 'TD', 'TH', 'DL', 'DT', 'DD',
-    'NAV', 'ADDRESS', 'HR'
+    'NAV', 'ADDRESS', 'HR',
+    'CENTER', 'DETAILS', 'SUMMARY', 'FIELDSET', 'LEGEND'
 ]);
 
 /** Tags whose subtrees never contribute spoken text. */
@@ -514,7 +516,53 @@ const IGNORED_TAGS = new Set([
     // furigana) and its fallback parentheses. Spoken, "漢字" came out as
     // "漢hàn字zì" — every word read twice.
     'RT', 'RP',
+    // MathML's machine-readable copy of an equation (usually TeX): never shown.
+    'ANNOTATION', 'ANNOTATION-XML',
 ]);
+
+/**
+ * Soft hyphens, zero-width spaces, word joiners and BOMs only guide line
+ * breaking; inside a word they split it for the voice and hide it from the
+ * pronunciation rules. The zero-width (non-)joiners stay: Persian and Indic
+ * spelling and emoji sequences need them.
+ */
+const TYPESETTING_CHARS_RE = /[\u00ad\u200b\u2060\ufeff]/g;
+
+/** True for an element the `hidden` attribute or a stylesheet hides. */
+function isHidden(el: Element): boolean {
+    try {
+        // No display is known without a window or outside the document: trust the attribute.
+        const display = el.ownerDocument.defaultView?.getComputedStyle(el).display;
+        return display ? display === 'none' : el.hasAttribute('hidden');
+    } catch {
+        return el.hasAttribute('hidden');
+    }
+}
+
+/** The number of a printed page and nothing else: "112", "xii", "Page 7", "[p. 7]". */
+const PAGE_LABEL_RE = /^[[({]?\s*(?:(?:page|pg|p)\b\.?\s*)?(?:\d{1,4}|[ivxlcdm]{1,8})\s*[\])}]?$/i;
+
+/** True for the page number of the print edition, set in the text where that page began. */
+function isPrintedPageNumber(el: Element): boolean {
+    if (el.getAttribute('role') !== 'doc-pagebreak' && !epubTypes(el).includes('pagebreak')) return false;
+    // Some books mark a wrapper around the whole page: its text is still read.
+    return PAGE_LABEL_RE.test((el.textContent ?? '').trim());
+}
+
+/** Inline tags books put on lines of their own with a stylesheet. */
+const LINE_TAGS = new Set(['SPAN', 'B', 'STRONG']);
+
+/** True when a stylesheet gives an inline element a line of its own, as the parts of a chapter title. */
+function isOwnLine(el: Element): boolean {
+    if (!LINE_TAGS.has(el.tagName.toUpperCase()) || el.closest('sup, sub')) return false;
+    try {
+        const style = el.ownerDocument.defaultView?.getComputedStyle(el);
+        // A floated drop cap also computes to `display: block`, but belongs to its word.
+        return style?.display === 'block' && (style.cssFloat || 'none') === 'none';
+    } catch {
+        return false;
+    }
+}
 
 /** Cooperative-yield seam for {@link extractSentencesFromNodeAsync}. */
 export interface ExtractionYieldControl {
@@ -562,6 +610,9 @@ function createExtractionRun(
      * highlighting and "play from here" land where they did.
      */
     let exponents: { start: number; end: number; spoken: string }[] = [];
+
+    /** Set at both edges of an inline element on a line of its own: the next text must not join the last. */
+    let startsNewLine = false;
 
     const flushBuffer = () => {
         if (!textBuffer.trim()) {
@@ -614,6 +665,9 @@ function createExtractionRun(
                 processedText =
                     processedText.slice(0, from - segment.index) + spoken + processedText.slice(to - segment.index);
             }
+
+            // Only from the spoken text: ranges still count these characters.
+            processedText = processedText.replace(TYPESETTING_CHARS_RE, '');
 
             if (sanitizationEnabled) {
                 processedText = Sanitizer.sanitize(processedText);
@@ -669,8 +723,8 @@ function createExtractionRun(
             const el = node as Element;
             const tagName = el.tagName.toUpperCase();
 
-            // Skip ignored tags
-            if (IGNORED_TAGS.has(tagName)) {
+            // Skip ignored tags, hidden elements and printed page numbers
+            if (IGNORED_TAGS.has(tagName) || (el !== rootNode && isHidden(el)) || isPrintedPageNumber(el)) {
                 return;
             }
 
@@ -707,7 +761,10 @@ function createExtractionRun(
                 flushBuffer();
                 yield;
             } else {
+                const ownLine = isOwnLine(el);
+                if (ownLine) startsNewLine = true;
                 for (const child of node.childNodes) yield* traverse(child);
+                if (ownLine) startsNewLine = true;
             }
 
             if (isBlock) {
@@ -718,6 +775,12 @@ function createExtractionRun(
         } else if (node.nodeType === Node.TEXT_NODE) {
             const val = node.textContent || '';
             if (val.length > 0) {
+                // Where the markup has a space, the segmenter decides as in any other text.
+                if (startsNewLine && /\S$/.test(textBuffer) && /^\S/.test(val)) {
+                    flushBuffer();
+                    yield;
+                }
+                startsNewLine = false;
                 textBuffer += val;
                 textNodes.push({ node, length: val.length });
             }

@@ -176,6 +176,16 @@ describe('AudioPill', () => {
         expect(screen.queryByTestId('active-play-icon')).not.toBeInTheDocument();
     });
 
+    it('offers Play again once the book has finished', () => {
+        vi.mocked(useTTSPlaybackStore).mockImplementation(((selector: any) =>
+            selector(playbackState({ isPlaying: true, status: 'completed' }))) as any);
+        render(<AudioPill />);
+
+        fireEvent.click(screen.getByRole('button', { name: /^Play / }));
+        expect(mockPlay).toHaveBeenCalled();
+        expect(mockPause).not.toHaveBeenCalled();
+    });
+
     it('nav arrows carry one stable meaning ("chapter"), enabled only with audio', () => {
         // Idle: present but disabled — the arrows are audio transport and there
         // is no audio session to skip through. The name never flips to "page"
