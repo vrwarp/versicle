@@ -14,6 +14,7 @@ import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useBookStore } from '@store/useBookStore';
 import { LEXICON_SAMPLE_CSV } from '@lib/tts/lexiconSample';
 import { LexiconCSV } from '@lib/tts/CsvUtils';
+import { lexiconLanguageKey } from '@lib/tts/LexiconApplier';
 import { exportFile } from '@lib/export';
 import { useConfirm } from '../ui/ConfirmDialog';
 
@@ -92,7 +93,7 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
     const inventory = useBookStore(state => currentBookId ? state.books[currentBookId] : undefined);
     const bookLanguage = inventory?.language || 'en';
     const [scope, setScope] = useState<'global' | 'book'>('global');
-    const [languageFilter, setLanguageFilter] = useState<string>(bookLanguage);
+    const [languageFilter, setLanguageFilter] = useState<string>(lexiconLanguageKey(bookLanguage));
 
     const [testInput, setTestInput] = useState('');
     const [testOutput, setTestOutput] = useState('');
@@ -119,7 +120,7 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
             if (languageFilter === 'unscoped') {
                 filtered = filtered.filter(r => !r.language);
             } else {
-                filtered = filtered.filter(r => r.language === languageFilter || !r.language);
+                filtered = filtered.filter(r => !r.language || lexiconLanguageKey(r.language) === languageFilter);
             }
         }
         return filtered;
@@ -226,7 +227,7 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
             if (scope === 'global') {
                 baseRules = await lexiconService.getRules();
             } else if (currentBookId) {
-                baseRules = await lexiconService.getRules(currentBookId);
+                baseRules = await lexiconService.getRules(currentBookId, bookLanguage);
             }
 
             rulesToApply = [...baseRules];

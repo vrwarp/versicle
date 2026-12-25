@@ -2,6 +2,7 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { LexiconManager } from '../LexiconManager';
 import { LexiconService } from '@lib/tts/LexiconService';
 import { useReaderUIStore } from '@store/useReaderUIStore';
+import { useBookStore } from '@store/useBookStore';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { useLexiconStore } from '@store/useLexiconStore';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
@@ -92,6 +93,47 @@ describe('LexiconManager', () => {
         expect.objectContaining({ params: { oldCount: 1, newCount: 1 } }),
       );
       expect(service.deleteRules).toHaveBeenCalledWith(['en-1']);
+    });
+  });
+
+  describe('regression: a book tagged with a regional Chinese language', () => {
+    beforeEach(() => {
+      useReaderUIStore.setState({ currentBookId: 'zh-book' });
+      useBookStore.setState({
+        books: {
+          'zh-book': { bookId: 'zh-book', title: '紅樓夢', author: '曹雪芹', addedAt: 0, lastInteraction: 0, tags: [], status: 'reading', language: 'zh-TW' },
+        },
+      });
+      useLexiconStore.setState({
+        rules: {
+          a: { id: 'a', original: '重慶', replacement: '崇慶', created: 0, order: 0, language: 'zh' },
+          b: { id: 'b', original: 'Tozer', replacement: 'x', created: 0, order: 1, language: 'en' },
+        },
+      });
+    });
+    afterEach(() => {
+      useReaderUIStore.setState({ currentBookId: null });
+      useBookStore.setState({ books: {} });
+      useLexiconStore.setState({ rules: {} });
+    });
+
+    it('opens on the Chinese filter and lists the zh rules', async () => {
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      expect(await screen.findByLabelText('Filter by Language')).toHaveValue('zh');
+      expect(screen.getByText('重慶')).toBeInTheDocument();
+      expect(screen.queryByText('Tozer')).not.toBeInTheDocument();
+    });
+
+    it('previews with the rules of the book language, as playback does', async () => {
+      const service = LexiconService.getInstance() as unknown as {
+        getRules: ReturnType<typeof vi.fn>; applyLexiconWithTrace: ReturnType<typeof vi.fn>;
+      };
+      service.applyLexiconWithTrace = vi.fn(() => ({ final: 'x', trace: [] }));
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(await screen.findByText('This Book'));
+      fireEvent.change(screen.getByPlaceholderText(/Type a sentence/), { target: { value: '太5:3-5' } });
+      fireEvent.click(screen.getByTitle(/all/i));
+      await waitFor(() => expect(service.getRules).toHaveBeenCalledWith('zh-book', 'zh-TW'));
     });
   });
 
