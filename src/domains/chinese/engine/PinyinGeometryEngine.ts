@@ -183,9 +183,12 @@ export interface HanTextNode {
  */
 const INLINE_ELEMENTS = new Set([
   'a', 'abbr', 'b', 'bdi', 'bdo', 'big', 'cite', 'code', 'del', 'dfn', 'em', 'font', 'i', 'ins',
-  'kbd', 'mark', 'q', 's', 'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'tspan',
+  'kbd', 'mark', 'q', 'rb', 'rbc', 'ruby', 's', 'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'tspan',
   'tt', 'u', 'var', 'wbr',
 ]);
+
+/** Ruby parts set beside the line: they neither continue nor end its words. */
+const RUBY_ANNOTATION_ELEMENTS = new Set(['rt', 'rtc', 'rp']);
 
 /**
  * Collect the Han text nodes of a section document (the walker half of the
@@ -195,37 +198,38 @@ const INLINE_ELEMENTS = new Set([
 export function collectHanTextNodes(doc: Document): HanTextNode[] {
   const root: Element | null = doc.body ?? doc.documentElement;
   const found: HanTextNode[] = [];
-  // The annotated Han node the walk has just left, while nothing but inline
-  // element edges has followed it.
+  // The Han node of the current line the walk has just left, while nothing
+  // but inline element edges and ruby annotations has followed it.
   let open: HanTextNode | null = null;
-  const visit = (parent: Element, annotate: boolean): void => {
+  const visit = (parent: Element, annotate: boolean, onLine: boolean): void => {
     for (let child = parent.firstChild; child; child = child.nextSibling) {
       if (child.nodeType === Node.TEXT_NODE || child.nodeType === Node.CDATA_SECTION_NODE) {
         if (!child.nodeValue) continue;
         if (!HAN_RE.test(child.nodeValue)) {
-          open = null;
+          if (onLine) open = null;
           continue;
         }
         const entry: HanTextNode = { node: child as Text, annotate, previous: null, next: null };
-        if (open && annotate) {
+        if (open && onLine) {
           entry.previous = open;
           open.next = entry;
         }
         found.push(entry);
-        open = annotate ? entry : null;
+        if (onLine) open = entry;
       } else if (child.nodeType === Node.ELEMENT_NODE) {
         const element = child as Element;
         // localName, not tagName: XHTML (XML-parsed) section documents report
         // tagName in source case ('rt'), HTML-parsed ones upper-case it.
         if (NON_PROSE_ELEMENTS.has(element.localName)) continue;
-        const inline = INLINE_ELEMENTS.has(element.localName);
+        const besideLine = !onLine || RUBY_ANNOTATION_ELEMENTS.has(element.localName);
+        const inline = besideLine || INLINE_ELEMENTS.has(element.localName);
         if (!inline) open = null;
-        visit(element, annotate && element.localName !== 'ruby');
+        visit(element, annotate && element.localName !== 'ruby', !besideLine);
         if (!inline) open = null;
       }
     }
   };
-  if (root) visit(root, true);
+  if (root) visit(root, true, true);
   return found;
 }
 

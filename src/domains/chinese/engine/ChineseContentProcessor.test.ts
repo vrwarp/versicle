@@ -434,6 +434,13 @@ describe('ChineseContentProcessor (CH-2 matrix)', () => {
       ).toEqual(['yīn', 'yuè', 'huì']);
     });
 
+    it('reads a word on past a character the publisher set in ruby', async () => {
+      expect(await readingsOf('<p><ruby>银<rt>yín</rt></ruby>行</p>')).toEqual(['háng']);
+      expect(
+        await readingsOf('<p><ruby><rb>音</rb><rp>(</rp><rt>ㄧㄣ</rt><rp>)</rp></ruby>乐</p>'),
+      ).toEqual(['yuè']);
+    });
+
     it('does not join text across blocks, line breaks or punctuation', async () => {
       const alone = getPinyin('行')[0];
       expect(alone).not.toBe('háng');
