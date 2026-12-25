@@ -90,3 +90,13 @@ describe('regression: parenthesised dates are prose, not citations', () => {
     expect(Sanitizer.sanitize('It is known (Smith and Jones, 2020).')).toBe('It is known.');
   });
 });
+
+describe('regression: a leading decimal point keeps its space', () => {
+  it.each([
+    'It was .5 inches wide.',
+    'He drew a .45 caliber pistol.',
+    'Written for the .NET runtime.',
+  ])('leaves "%s" unchanged', (text) => {
+    expect(Sanitizer.sanitize(text)).toBe(text);
+  });
+});
