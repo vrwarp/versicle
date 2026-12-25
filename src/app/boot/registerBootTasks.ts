@@ -47,8 +47,8 @@ export function registerAppBootTasks(): void {
   // task or component runs.
   wireGoogleDomain();
 
-  // Locale wiring: documentElement.lang follows the resolved UI locale
-  // (kernel/locale/uiLocale.ts) and re-syncs on change. Runs here, BEFORE the
+  // Locale wiring: documentElement.lang names the chrome-string language
+  // (kernel/locale/uiLocale.ts) and re-syncs on UI-locale change. Runs here, BEFORE the
   // boot phases, so even SafeMode/loading screens carry the correct lang —
   // index.html's static lang="en" is only the pre-boot default.
   // (`lang={book.language}` on book-content nodes is the OTHER half of the
