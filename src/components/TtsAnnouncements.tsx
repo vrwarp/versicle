@@ -34,6 +34,13 @@ export const TtsAnnouncements: React.FC = () => {
       const previous = lastStatus;
       lastStatus = state.status;
 
+      // A pending section announcement says "Playing", which would be false
+      // (and would talk over "Paused"/"Stopped") once playback has halted.
+      if (sectionTimer && state.status !== 'playing' && state.status !== 'loading') {
+        clearTimeout(sectionTimer);
+        sectionTimer = null;
+      }
+
       if (state.status === 'playing') {
         announce({ key: 'announce.tts.playing', params: { section: sectionLabel() } });
       } else if (state.status === 'paused') {

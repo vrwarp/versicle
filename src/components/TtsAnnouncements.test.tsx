@@ -129,4 +129,22 @@ describe('TtsAnnouncements (adapter: playback transitions → announcements)', (
     flushAnnouncementFrame();
     expect(screen.getByTestId('live-announcer-polite')).toHaveTextContent('');
   });
+
+  describe('regression: section announcement pending when playback halts', () => {
+    it.each([
+      ['paused', 'Paused'],
+      ['stopped', 'Stopped'],
+    ] as const)('does not say Playing after %s', (status, expected) => {
+      renderAdapter();
+      act(() => { useTTSPlaybackStore.setState({ status: 'playing' }); });
+      flushAnnouncementFrame();
+      act(() => { useReaderUIStore.setState({ currentSectionTitle: 'Chapter 2' }); });
+      act(() => { useTTSPlaybackStore.setState({ status }); });
+      flushAnnouncementFrame();
+
+      act(() => { vi.advanceTimersByTime(1100); });
+      flushAnnouncementFrame();
+      expect(screen.getByTestId('live-announcer-polite')).toHaveTextContent(expected);
+    });
+  });
 });
