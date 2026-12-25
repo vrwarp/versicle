@@ -80,7 +80,10 @@ export const RE_SENTENCE_FALLBACK = /([^.!?。！？]+[.!?。！？]+)/g;
 
 // Matches a single letter (a-z, A-Z) or Roman numeral (1-9) followed by a period and optional whitespace.
 // Used to identify abbreviations that should not trigger a sentence break unless followed by a starter.
-export const RE_SINGLE_LETTER_OR_ROMAN_NUMERAL = /\b(?:[a-zA-Z]|I{1,3}|IV|V|VI{1,3}|IX|i{1,3}|iv|v|vi{1,3}|ix)\.\s*$/;
+// The letter must stand alone. `\b` is not enough: it also matches inside "didn't." and, because
+// segment text is NFKD (accents are separate characters), before the last letters of "canción."
+// A capital after an apostrophe is still an initial ("d'A. Dumas").
+export const RE_SINGLE_LETTER_OR_ROMAN_NUMERAL = /(?:^|[^\p{L}\p{M}\p{N}_'’]|(?:^|[^\p{L}\p{M}])['’]|['’](?=[A-Z]))(?:[a-zA-Z]|I{1,3}|IV|V|VI{1,3}|IX|i{1,3}|iv|v|vi{1,3}|ix)\.\s*$/u;
 
 /**
  * Robust text segmentation utility using Intl.Segmenter with fallback and post-processing.

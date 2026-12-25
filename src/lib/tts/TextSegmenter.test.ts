@@ -979,3 +979,33 @@ describe('regression: TextSegmenter.regression', () => {
         });
     });
 });
+
+describe('regression: a word with an apostrophe or accent is not a single-letter initial', () => {
+    const refine = (first: string, second: string) => {
+        const nodes: SentenceNode[] = [first, second].map((text, i) => ({
+            text: text.normalize('NFKD'),
+            cfi: `epubcfi(/6/2!/4/2/1,:${i * 100},:${i * 100 + 50})`,
+        }));
+        return TextSegmenter.refineSegments(nodes, [], DEFAULT_ALWAYS_MERGE, DEFAULT_SENTENCE_STARTERS);
+    };
+
+    it.each([
+        ["Alice said she didn't.", 'Bob did.'],
+        ['The coat was Marcus’s.', 'Bob took his own.'],
+        ['Cantaron una canción.', 'Luego se fueron.'],
+        ['Das war schön.', 'Dann ging er.'],
+        ['Il pleut après.', 'Marie rentre.'],
+    ])('keeps "%s" apart from the next sentence', (first, second) => {
+        expect(refine(first, second)).toHaveLength(2);
+    });
+
+    it.each([
+        ['It was written by J.', 'Austen.'],
+        ["The novels of 'J.", "Austen' sold well."],
+        ["Les romans d'A.", 'Dumas.'],
+        ['He lives in Washington D.C.', 'Bob does not.'],
+        ['He read chapter IV.', 'Section two.'],
+    ])('still joins an initial or numeral: "%s"', (first, second) => {
+        expect(refine(first, second)).toHaveLength(1);
+    });
+});
