@@ -251,8 +251,16 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
     return activeHandleRef.current;
   }, []);
 
+  // The badge grid is shown only on the idle page. While results cover it, a
+  // library change (a progress write, a sync tick) does not re-read a job row
+  // per book; the list catches up when the page returns to idle.
+  const badgesVisible = status === 'idle';
+  const badgedBooksRef = useRef<LibraryBook[] | null>(null);
+
   // Load books indexing status
   useEffect(() => {
+    const badged = badgedBooksRef.current;
+    if (badged === books || (badged !== null && !badgesVisible)) return;
     let active = true;
     async function loadStatuses() {
       const { embeddingsRepo: embeddings, searchTextRepo: searchText } = depsRef.current;
@@ -310,6 +318,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
         setBadge(index, badgeFor(embed.sections.length, total));
       });
       if (active) {
+        badgedBooksRef.current = books;
         setIndexingStatuses(list);
       }
     }
@@ -317,7 +326,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
     return () => {
       active = false;
     };
-  }, [books]);
+  }, [books, badgesVisible]);
 
   const executeSearch = useCallback(async (queryText: string) => {
     const trimmed = queryText.trim();

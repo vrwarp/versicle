@@ -560,6 +560,33 @@ describe('useGlobalSearch', () => {
       expect(peak).toBe(3);
     });
 
+    it('defers the reload while results cover the grid, and catches up on return', async () => {
+      seedBooks('bk-1');
+      const { deps, spies } = makeDeps({
+        corpora: new Map([['bk-1', corpusRow('bk-1', 1)]]),
+        embeddings: new Map([['bk-1', embeddedRow('bk-1', 1)]]),
+        jobs: new Map([['bk-1', jobRow('bk-1', 1, 1)], ['bk-2', jobRow('bk-2', 1, 1)]]),
+      });
+      const { result } = renderHook(() => useGlobalSearch(deps));
+      await waitFor(() => expect(result.current.indexingStatuses).toHaveLength(1));
+      await act(async () => {
+        await result.current.executeSearch('whale');
+      });
+      expect(result.current.status).toBe('success');
+      const reads = spies.embeddingsGetJob.mock.calls.length;
+
+      await act(async () => {
+        seedBooks('bk-1', 'bk-2');
+      });
+      await waitFor(() => expect(result.current.status).toBe('success'));
+      expect(spies.embeddingsGetJob.mock.calls.length).toBe(reads);
+
+      await act(async () => {
+        await result.current.executeSearch('');
+      });
+      await waitFor(() => expect(result.current.indexingStatuses).toHaveLength(2));
+    });
+
     it('reports an unindexed book with no rows at all', async () => {
       seedBooks('bk-empty');
       const { deps } = makeDeps();
