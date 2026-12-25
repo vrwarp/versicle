@@ -130,7 +130,12 @@ export const bibleLexiconProvider: SystemLexiconProvider = {
         const key = language ? lexiconLanguageKey(language).toLowerCase() : '';
         let promise = compiledByLanguage.get(key);
         if (!promise) {
-            promise = compileBibleRules(key);
+            // A failed load must not stay memoized: every later lexicon
+            // assembly for this language would reject, user rules included.
+            promise = compileBibleRules(key).catch((e) => {
+                compiledByLanguage.delete(key);
+                throw e;
+            });
             compiledByLanguage.set(key, promise);
         }
         return promise;

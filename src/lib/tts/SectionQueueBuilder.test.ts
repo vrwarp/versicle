@@ -352,3 +352,47 @@ describe('resolveSectionTitle (host-side priority chain)', () => {
         expect(p.contentAnalysis.getContentAnalysis).not.toHaveBeenCalled();
     });
 });
+
+describe('regression: sentences with nothing to say are not queued', () => {
+    const node = (text: string, i: number) => ({
+        text,
+        cfi: `epubcfi(/6/2!/4/${(i + 1) * 2}/1,:0,:${text.length})`,
+        sourceIndices: [i],
+    });
+
+    it('drops scene breaks and stray punctuation, and keeps the other source indices', () => {
+        const sentences = ['He slept.', '* * *', '—', '”', 'Morning came.', '1984', '我来了。', '😀', '√'].map(node);
+        const { queue } = buildSectionQueue(sentences, SETTINGS, OPTIONS);
+        expect(queue.map((q) => q.text)).toEqual(['He slept.', 'Morning came.', '1984', '我来了。', '😀', '√']);
+        expect(queue.map((q) => q.sourceIndices)).toEqual([[0], [4], [5], [6], [7], [8]]);
+    });
+
+    it('drops a sentence that was only a citation', () => {
+        const { queue } = buildSectionQueue(
+            ['It is known.', '[1].', 'It works.'].map(node), { ...SETTINGS, sanitize: true }, OPTIONS);
+        expect(queue.map((q) => q.text)).toEqual(['It is known.', 'It works.']);
+    });
+
+    it('announces a section of nothing but ornaments as empty', () => {
+        const { queue } = buildSectionQueue(['***'].map(node), SETTINGS, OPTIONS);
+        expect(queue).toEqual([expect.objectContaining({ text: emptySectionMessage('en'), isPreroll: true })]);
+    });
+});
+
+describe('regression: preroll after a title that has its own end punctuation', () => {
+    it('adds no second full stop', () => {
+        expect(generatePreroll('Who Goes There?', 180)).toBe('Who Goes There? Estimated reading time: 1 minute.');
+        expect(generatePreroll('“Halt!”', 180)).toBe('“Halt!” Estimated reading time: 1 minute.');
+        expect(generatePreroll('Chapter 1.', 180)).toBe('Chapter 1. Estimated reading time: 1 minute.');
+        expect(generatePreroll('Chapter 1', 180)).toBe('Chapter 1. Estimated reading time: 1 minute.');
+    });
+
+    it('does the same for the Chinese announcement', () => {
+        const { queue } = buildSectionQueue(
+            [{ text: '我来了。', cfi: 'cfi1' }],
+            { ...SETTINGS, language: 'zh' },
+            { ...OPTIONS, sectionTitle: '你是誰？', prerollEnabled: true, characterCount: 300 },
+        );
+        expect(queue[0].text).toBe('你是誰？預計朗讀時間：1 分鐘。');
+    });
+});

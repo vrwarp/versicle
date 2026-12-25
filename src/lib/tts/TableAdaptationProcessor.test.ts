@@ -6,6 +6,7 @@ import { bookContent } from '@data/repos/bookContent';
 import { contentAnalysisRepository } from '@app/repositories/ContentAnalysisRepository';
 import { useGenAIStore } from '@store/useGenAIStore';
 import type { SentenceNode } from '~types/tts-content';
+import type { ContentAnalysis } from '~types/book';
 
 vi.mock('@data/repos/bookContent', () => ({
     bookContent: {
@@ -279,6 +280,96 @@ describe('regression: a table the reprocess moved to another section still heals
         }
 
         expect(imageReads).not.toHaveBeenCalled();
+    });
+});
+
+// The next section is pre-warmed with a no-op callback. When playback reaches it
+// while that run is still waiting on the model, the real load joins the run.
+describe('regression: a caller joining an in-flight analysis still hears from it', () => {
+    const SENTENCES: SentenceNode[] = [
+        { text: 'Cached cell', cfi: 'epubcfi(/6/14!/4/2/1:0)' },
+        { text: 'New cell', cfi: 'epubcfi(/6/14!/4/4/1:0)' },
+    ];
+
+    function setup() {
+        const ctx = new FakeEngineContext();
+        ctx.genAISettings = { isEnabled: true, isTableAdaptationEnabled: true, apiKey: 'test-key' };
+        ctx.genAIConfigured = true;
+        ctx.contentAnalyses['book1/section1'] = {
+            tableAdaptations: [{ rootCfi: 'epubcfi(/6/14!/4/2)', text: 'First table.' }],
+        } as ContentAnalysis;
+        ctx.tableLocations['book1'] = [
+            { id: 't1', cfi: 'epubcfi(/6/14!/4/2)', sectionId: 'section1' },
+            { id: 't2', cfi: 'epubcfi(/6/14!/4/4)', sectionId: 'section1' },
+        ];
+        let answer!: () => void;
+        const answered = new Promise<void>(resolve => { answer = resolve; });
+        let asked!: () => void;
+        const modelAsked = new Promise<void>(resolve => { asked = resolve; });
+        vi.spyOn(ctx.genAI, 'generateTableAdaptations').mockImplementation(async () => {
+            asked();
+            await answered;
+            ctx.contentAnalyses['book1/section1'] = {
+                tableAdaptations: [
+                    { rootCfi: 'epubcfi(/6/14!/4/2)', text: 'First table.' },
+                    { rootCfi: 'epubcfi(/6/14!/4/4)', text: 'Second table.' },
+                ],
+            } as ContentAnalysis;
+            return [{ cfi: 'epubcfi(/6/14!/4/4)', adaptation: 'Second table.' }];
+        });
+        return { processor: new TableAdaptationProcessor(ctx), modelAsked, answer };
+    }
+
+    it('gets the cached adaptations at once and the model results when they land', async () => {
+        const { processor, modelAsked, answer } = setup();
+        const prewarm = processor.processTableAdaptations('book1', 'section1', SENTENCES, () => {});
+        await modelAsked;
+
+        const onAdaptationsFound = vi.fn();
+        const load = processor.processTableAdaptations('book1', 'section1', SENTENCES, onAdaptationsFound);
+
+        expect(onAdaptationsFound).toHaveBeenLastCalledWith([{ indices: [0], text: 'First table.' }]);
+        answer();
+        await Promise.all([prewarm, load]);
+        expect(onAdaptationsFound).toHaveBeenLastCalledWith([
+            { indices: [0], text: 'First table.' },
+            { indices: [1], text: 'Second table.' },
+        ]);
+    });
+});
+
+describe('regression: a nested image judged "not a table" is not read after its table', () => {
+    it('leaves the inner sentences to the narrated table around them', () => {
+        const processor = new TableAdaptationProcessor(new FakeEngineContext());
+        const sentences: SentenceNode[] = [
+            { text: 'Outer cell', cfi: 'epubcfi(/6/14!/4/2/2/2/1:0)' },
+            { text: 'Nested layout cell', cfi: 'epubcfi(/6/14!/4/2/4/2/2/2/1:0)' },
+        ];
+
+        const result = processor.mapSentencesToAdaptations(sentences, new Map([
+            ['epubcfi(/6/14!/4/2)', 'The table, in words.'],
+            ['epubcfi(/6/14!/4/2/4/2)', ''],
+        ]));
+
+        expect(result).toEqual([{ indices: [0, 1], text: 'The table, in words.' }]);
+    });
+});
+
+describe('regression: the model is told which chapter the table is in', () => {
+    it('reads the chapter name from the TOC entry label', async () => {
+        const ctx = new FakeEngineContext();
+        ctx.genAISettings = { isEnabled: true, isTableAdaptationEnabled: true, apiKey: 'test-key' };
+        ctx.genAIConfigured = true;
+        ctx.tableLocations['book1'] = [{ id: 't1', cfi: 'epubcfi(/6/14!/4/2)', sectionId: 'ch3.xhtml' }];
+        vi.spyOn(ctx.content, 'getBookStructure').mockResolvedValue({
+            toc: [{ id: '3', href: 'ch3.xhtml', label: 'Trade Routes' }],
+        } as Awaited<ReturnType<typeof ctx.content.getBookStructure>>);
+        const generate = vi.spyOn(ctx.genAI, 'generateTableAdaptations');
+
+        await new TableAdaptationProcessor(ctx).processTableAdaptations(
+            'book1', 'ch3.xhtml', [{ text: 'Cell', cfi: 'epubcfi(/6/14!/4/2/1:0)' }], () => {});
+
+        expect(generate.mock.calls[0]).toContainEqual(expect.objectContaining({ sectionTitle: 'Trade Routes' }));
     });
 });
 

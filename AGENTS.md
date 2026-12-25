@@ -128,7 +128,8 @@ From `plan/overhaul/README.md` §4 (all of §4 is binding):
    `src/test-api.ts` (`window.__versicleTest`), not new `window.__*`
    globals. Unit-test doubles come from `src/test/harness/` — do not
    hand-roll `vi.mock` piles for repos/stores (`vi.mock` is lint-banned
-   in the engine/provider/data directories).
+   in the engine/provider/data directories). For read-aloud behaviour, write
+   a scenario with the TTS simulator (`src/test/harness/ttsSim/README.md`).
 5. **Commit style:** Conventional Commits — `type(scope): imperative
    subject` ≤72 chars; body explains *why*. One logical change per commit.
 6. **Cross-root imports use path aliases.** Importing across the top-level

@@ -52,6 +52,8 @@ export interface PlaybackSnapshot {
     readonly index: number;
     readonly sectionIndex: number;
     readonly activeCfi: string | null;
+    /** True while the local voice stands in for a provider that failed. */
+    readonly providerFellBack: boolean;
     /** Non-null exactly on the publish that surfaces a failure. */
     readonly error: PlaybackError | null;
     /** Non-null exactly on download-progress publishes. */
@@ -71,6 +73,14 @@ export type SnapshotListener = (snapshot: PlaybackSnapshot) => void;
  */
 export function isAudiblePlayback(status: TTSStatus): boolean {
     return status === 'playing' || status === 'loading' || status === 'completed';
+}
+
+/**
+ * Whether the play/pause button should offer Pause. A finished book keeps the
+ * audio UI up ({@link isAudiblePlayback}) but has nothing left to pause.
+ */
+export function offersPause({ isPlaying, status }: { isPlaying: boolean; status: TTSStatus }): boolean {
+    return isPlaying && status !== 'completed';
 }
 
 /**

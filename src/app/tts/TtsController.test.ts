@@ -12,7 +12,7 @@
  *   3. the engine command sequences (loadVoices/downloadVoice/…),
  *   4. the voice-fallback algorithm (the voice-recall regression).
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import type { PlaybackSnapshot, SnapshotListener, TtsEngine } from '@lib/tts/engine/TtsEngine';
 import type { TTSVoice } from '@lib/tts/providers/types';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
@@ -75,6 +75,7 @@ function makeFakeEngine() {
             index: 0,
             sectionIndex: -1,
             activeCfi: null,
+            providerFellBack: false,
             error: null,
             download: null,
             ...partial,
@@ -96,8 +97,24 @@ const settings = () => useTTSSettingsStore.getState();
 const playback = () => useTTSPlaybackStore.getState();
 
 describe('TtsController', () => {
+    // initialize() subscribes to the settings store for the app's lifetime. Left
+    // over controllers from earlier tests re-notify each other and hide ordering
+    // bugs a lone (production) controller has, so every test drops its own.
+    const settingsUnsubs: (() => void)[] = [];
+    const realSubscribe = useTTSSettingsStore.subscribe;
+
+    afterEach(() => {
+        settingsUnsubs.splice(0).forEach((unsub) => unsub());
+        useTTSSettingsStore.subscribe = realSubscribe;
+    });
+
     beforeEach(() => {
         vi.clearAllMocks();
+        useTTSSettingsStore.subscribe = (listener) => {
+            const unsub = realSubscribe(listener);
+            settingsUnsubs.push(unsub);
+            return unsub;
+        };
         useTTSSettingsStore.setState({
             activeLanguage: 'en',
             profiles: { en: { voiceId: null, rate: 1, minSentenceLength: 36 } },
@@ -204,6 +221,19 @@ describe('TtsController', () => {
 
             fire({ download: { voiceId: 'v1', percent: 100, status: 'Ready' } });
             expect(playback().isDownloading).toBe(false);
+        });
+
+        describe('regression: a failed or deleted voice download is not "downloading"', () => {
+            it.each(['Failed', 'Not Downloaded'])('treats "%s" as finished', (status) => {
+                const { engine, fire } = makeFakeEngine();
+                new TtsController(engine).initialize();
+                fire({ download: { voiceId: 'v1', percent: 0, status: 'Starting download...' } });
+                expect(playback().isDownloading).toBe(true);
+
+                fire({ download: { voiceId: 'v1', percent: 0, status } });
+
+                expect(playback()).toMatchObject({ isDownloading: false, downloadStatus: status });
+            });
         });
 
         it('the mirror never touches the persisted settings store (echo-loop guard)', () => {
@@ -401,6 +431,53 @@ describe('TtsController', () => {
         });
     });
 
+    describe('regression: a language switch leaves the engine on the resolved voice', () => {
+        it('does not overwrite the freshly resolved voice with the unresolved profile id', () => {
+            useTTSSettingsStore.setState({
+                profiles: { en: { voiceId: 'v-en', rate: 1, minSentenceLength: 36 } },
+            });
+            useTTSPlaybackStore.setState({ voices: [VOICE_EN, VOICE_ZH], voice: VOICE_EN });
+            const { engine, raw } = makeFakeEngine();
+            new TtsController(engine).initialize();
+
+            settings().setActiveLanguage('zh'); // first Chinese book: no saved voice yet
+
+            expect(raw.setVoice).toHaveBeenLastCalledWith('v-zh');
+            expect(playback().voice).toEqual(VOICE_ZH);
+            expect(settings().profiles['zh'].voiceId).toBe('v-zh');
+        });
+
+        it('falls back to a voice the provider has when none speaks the language', () => {
+            useTTSSettingsStore.setState({
+                profiles: { en: { voiceId: 'v-en', rate: 1, minSentenceLength: 36 } },
+            });
+            useTTSPlaybackStore.setState({ voices: [VOICE_EN], voice: VOICE_EN });
+            const { engine, raw } = makeFakeEngine();
+            new TtsController(engine).initialize();
+            raw.setVoice.mockClear();
+
+            settings().setActiveLanguage('zh');
+
+            expect(raw.setVoice).toHaveBeenLastCalledWith('v-en');
+            expect(playback().voice).toEqual(VOICE_EN);
+        });
+
+        it('pushes the saved voice id when the voice list is not loaded yet', () => {
+            useTTSSettingsStore.setState({
+                profiles: {
+                    en: { voiceId: 'v-en', rate: 1, minSentenceLength: 36 },
+                    zh: { voiceId: 'v-zh', rate: 1, minSentenceLength: 6 },
+                },
+            });
+            const { engine, raw } = makeFakeEngine();
+            new TtsController(engine).initialize();
+
+            settings().setActiveLanguage('zh');
+
+            expect(raw.setVoice).toHaveBeenLastCalledWith('v-zh');
+        });
+    });
+
     describe('voice management commands', () => {
         it('loadVoices re-applies the current providerId, inits, and stores the voice list', async () => {
             const { engine, raw, setVoices } = makeFakeEngine();
@@ -441,13 +518,14 @@ describe('TtsController', () => {
                 expect(playback().voice?.id).toBe('cmn-CN');
             });
 
-            it('replaces the saved English stand-in once a Chinese voice is installed', async () => {
+            it('replaces the English stand-in once a Chinese voice is installed', async () => {
                 const { engine, setVoices } = makeFakeEngine();
                 const controller = new TtsController(engine);
                 useChinese(null);
                 setVoices([tagged('en-US')]);
                 await controller.loadVoices();
-                expect(settings().profiles.zh.voiceId).toBe('en-US');
+                expect(playback().voice?.id).toBe('en-US');
+                expect(settings().profiles.zh.voiceId).toBeNull();
 
                 setVoices([tagged('en-US'), tagged('zh-CN')]);
                 await controller.loadVoices();
@@ -523,6 +601,39 @@ describe('TtsController', () => {
             expect(raw.getVoices).toHaveBeenCalledTimes(2);
         });
 
+        describe('regression: a failed cloud provider stayed replaced for the whole session', () => {
+            const fallBack = async (status: PlaybackSnapshot['status']) => {
+                useTTSSettingsStore.setState({ providerId: 'google' });
+                const { engine, raw, fire } = makeFakeEngine();
+                const controller = new TtsController(engine);
+                controller.initialize();
+                await controller.loadVoices();
+                raw.setProviderById.mockClear();
+                fire({ status, providerFellBack: true });
+                return { controller, raw };
+            };
+
+            it('puts it back on the next load once playback is at rest', async () => {
+                const { controller, raw } = await fallBack('stopped');
+                expect(useTTSPlaybackStore.getState().providerFellBack).toBe(true);
+                await controller.loadVoices();
+                expect(raw.setProviderById).toHaveBeenCalledExactlyOnceWith('google');
+                expect(useTTSPlaybackStore.getState().providerFellBack).toBe(false);
+            });
+
+            it.each(['playing', 'loading', 'paused'] as const)('leaves the device voice alone while %s', async (status) => {
+                const { controller, raw } = await fallBack(status);
+                await controller.loadVoices();
+                expect(raw.setProviderById).not.toHaveBeenCalled();
+            });
+
+            it('tries again at once when asked to', async () => {
+                const { controller, raw } = await fallBack('playing');
+                await controller.retryProvider();
+                expect(raw.setProviderById).toHaveBeenCalledExactlyOnceWith('google');
+            });
+        });
+
         it('an API-key commit still forces the swap a later loadVoices would skip', async () => {
             useTTSSettingsStore.setState({ providerId: 'google' });
             const { engine, raw } = makeFakeEngine();
@@ -566,6 +677,195 @@ describe('TtsController', () => {
                 downloadStatus: 'Not Downloaded',
                 downloadingVoiceId: null,
             });
+        });
+    });
+
+    describe('regression: a stand-in voice never becomes the saved choice', () => {
+        it('keeps the saved voice while the provider has none for the language, then uses the language voice', async () => {
+            useTTSSettingsStore.setState({
+                activeLanguage: 'zh',
+                profiles: { zh: { voiceId: 'v-zh', rate: 1, minSentenceLength: 6 } },
+            });
+            const { engine, raw, setVoices } = makeFakeEngine();
+            const controller = new TtsController(engine);
+            controller.initialize();
+
+            setVoices([VOICE_EN]);
+            await controller.loadVoices();
+            expect(raw.setVoice).toHaveBeenLastCalledWith('v-en');
+            expect(settings().profiles['zh'].voiceId).toBe('v-zh');
+
+            const otherZh = { ...VOICE_ZH, id: 'v-zh-0' };
+            setVoices([VOICE_EN, otherZh, VOICE_ZH]);
+            await controller.loadVoices();
+            expect(raw.setVoice).toHaveBeenLastCalledWith('v-zh');
+            expect(playback().voice).toEqual(VOICE_ZH);
+        });
+
+        it('prefers a voice of the language over a saved voice of another one', async () => {
+            useTTSSettingsStore.setState({
+                activeLanguage: 'zh',
+                profiles: { zh: { voiceId: 'v-en', rate: 1, minSentenceLength: 6 } },
+            });
+            const { engine, setVoices } = makeFakeEngine();
+            setVoices([VOICE_EN, VOICE_ZH]);
+
+            await new TtsController(engine).loadVoices();
+
+            expect(playback().voice).toEqual(VOICE_ZH);
+        });
+    });
+
+    describe('regression: overlapping voice loads', () => {
+        it('drops the voice list of a provider the user already switched away from', async () => {
+            const googleVoice = { ...VOICE_EN, id: 'g-en' };
+            const openaiVoice = { ...VOICE_EN, id: 'o-en' };
+            const { engine, raw } = makeFakeEngine();
+            const controller = new TtsController(engine);
+            controller.initialize();
+            let deliverGoogle: (v: TTSVoice[]) => void = () => {};
+            raw.getVoices
+                .mockImplementationOnce(() => new Promise((resolve) => { deliverGoogle = resolve; }))
+                .mockImplementationOnce(async () => [openaiVoice]);
+
+            settings().setProviderId('google');
+            await vi.waitFor(() => expect(raw.getVoices).toHaveBeenCalledTimes(1));
+            settings().setProviderId('openai');
+            await vi.waitFor(() => expect(playback().voice).toEqual(openaiVoice));
+
+            deliverGoogle([googleVoice]);
+            await new Promise((r) => setTimeout(r, 0));
+
+            expect(playback().voices).toEqual([openaiVoice]);
+            expect(settings().profiles['en'].voiceId).toBe('o-en');
+            expect(raw.setVoice).toHaveBeenLastCalledWith('o-en');
+        });
+
+        it('swaps the provider once when two loads start together', async () => {
+            const { engine, raw } = makeFakeEngine();
+            const controller = new TtsController(engine);
+
+            await Promise.all([controller.loadVoices(), controller.loadVoices()]);
+
+            expect(raw.setProviderById).toHaveBeenCalledTimes(1);
+        });
+
+        it('retries the swap after the engine refused it', async () => {
+            const { engine, raw } = makeFakeEngine();
+            const controller = new TtsController(engine);
+            raw.setProviderById.mockRejectedValueOnce(new Error('worker busy'));
+
+            await controller.loadVoices().catch(() => {});
+            await controller.loadVoices();
+
+            expect(raw.setProviderById).toHaveBeenCalledTimes(2);
+        });
+    });
+
+    describe('regression: browser voices announced after the first load gave up', () => {
+        const realSpeech = window.speechSynthesis;
+        let speech: EventTarget;
+
+        beforeEach(() => {
+            speech = new EventTarget();
+            Object.assign(window, { speechSynthesis: speech });
+        });
+        afterEach(() => {
+            Object.assign(window, { speechSynthesis: realSpeech });
+        });
+
+        it('fills the empty voice list, and leaves a filled one alone', async () => {
+            const { engine, raw } = makeFakeEngine();
+            const controller = new TtsController(engine);
+            controller.initialize();
+
+            // Nothing asked for voices yet: an announcement must not start the provider.
+            speech.dispatchEvent(new Event('voiceschanged'));
+            expect(raw.setProviderById).not.toHaveBeenCalled();
+
+            await controller.loadVoices();
+            expect(playback().voices).toEqual([]);
+
+            raw.getVoices.mockResolvedValue([VOICE_EN]);
+            speech.dispatchEvent(new Event('voiceschanged'));
+            await vi.waitFor(() => expect(playback().voices).toEqual([VOICE_EN]));
+            expect(playback().voice).toEqual(VOICE_EN);
+
+            raw.getVoices.mockClear();
+            speech.dispatchEvent(new Event('voiceschanged'));
+            expect(raw.getVoices).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('regression: failures of un-awaited engine calls', () => {
+        it('loadVoices settles and reports the reason when the voice list cannot be fetched', async () => {
+            const { engine, raw } = makeFakeEngine();
+            raw.getVoices.mockRejectedValueOnce(new Error('Google TTS List Voices Error: Forbidden'));
+
+            await expect(new TtsController(engine).loadVoices()).resolves.toBeUndefined();
+
+            expect(playback().lastError).toBe('Google TTS List Voices Error: Forbidden');
+        });
+
+        it('an engine that fails to boot is not an unhandled rejection', async () => {
+            const { engine, raw } = makeFakeEngine();
+            raw.whenReady.mockRejectedValueOnce(new Error('worker failed to load'));
+            const unhandled = vi.fn();
+            process.on('unhandledRejection', unhandled);
+            try {
+                new TtsController(engine).initialize();
+                await new Promise((r) => setTimeout(r, 10));
+            } finally {
+                process.off('unhandledRejection', unhandled);
+            }
+
+            expect(unhandled).not.toHaveBeenCalled();
+            expect(playback().engineReady).toBe(false);
+        });
+    });
+
+    describe('regression: a play waiting on the consent prompt', () => {
+        const openPrompt = () => {
+            let answer: () => void = () => {};
+            vi.mocked(ensureAiConsentForBook).mockImplementationOnce(
+                () => new Promise<void>((resolve) => { answer = resolve; }),
+            );
+            return () => answer();
+        };
+
+        it.each([
+            ['the user opened another book', (c: TtsController) => c.setBookId('book-2')],
+            ['playback was stopped', (c: TtsController) => c.stop()],
+            ['playback was paused', (c: TtsController) => c.pause()],
+        ])('is dropped once %s', async (_why, interrupt) => {
+            const { engine, raw } = makeFakeEngine();
+            const c = new TtsController(engine);
+            c.setBookId('book-1');
+
+            const answerPlay = openPrompt();
+            c.play();
+            const answerLoad = openPrompt();
+            c.loadSectionBySectionId('sec-1', true);
+            interrupt(c);
+            answerPlay();
+            answerLoad();
+            await new Promise((r) => setTimeout(r, 0));
+
+            expect(raw.play).not.toHaveBeenCalled();
+            expect(raw.loadSectionBySectionId).not.toHaveBeenCalled();
+        });
+
+        it('survives a repeated setBookId for the same book', async () => {
+            const { engine, raw } = makeFakeEngine();
+            const c = new TtsController(engine);
+            c.setBookId('book-1');
+
+            const answer = openPrompt();
+            c.play();
+            c.setBookId('book-1');
+            answer();
+
+            await vi.waitFor(() => expect(raw.play).toHaveBeenCalled());
         });
     });
 

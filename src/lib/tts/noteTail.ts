@@ -95,10 +95,11 @@ function plainLabel(text: string): string {
 
 /**
  * A number opening a group's text: `12. Smith`, `[12] Smith`, `(12) Smith`,
- * `12 Smith`. A number followed by a colon is a verse ("3:16").
+ * `12 Smith`. A number followed by a colon is a verse ("3:16"), and one whose
+ * period runs into more digits is a decimal or a section number ("3.5").
  */
 const TEXT_LABEL_RE = new RegExp(
-    String.raw`^\s*(?:\[(\d{1,4})\]|\((\d{1,4})\)|(\d{1,4})(?:[.)。、．]|\s+(?=[^\s\d])(?!${NUMBERED_BOOK})))`,
+    String.raw`^\s*(?:\[(\d{1,4})\]|\((\d{1,4})\)|(\d{1,4})(?:\.(?!\d)|[)。、．]|\s+(?=[^\s\d])(?!${NUMBERED_BOOK})))`,
     'i',
 );
 
@@ -127,6 +128,8 @@ const NOTES_HEADING_RE = new RegExp(
 );
 
 const NOTES_ON_RE = /\s(?:to|for|on)\s/i;
+/** "Notes to Chapter 2": one division of a longer set of notes. */
+const NOTES_DIVISION_RE = /\s(?:to|for)\s/i;
 
 /** Lists of sources that carry no note numbers. */
 const BIBLIOGRAPHY_HEADING_RE = new RegExp(
@@ -727,11 +730,14 @@ function findPairedTail(
  * A "Notes" heading whose entries count up from 1 and run to the end of the
  * section, or a heading that opens a section made mostly of entries (the notes
  * chapter at the back of a book, whose numbering restarts for every chapter).
+ * Where that chapter is divided by "Notes to …" subheadings, the opening heading
+ * wins over the last division.
  */
 function findHeadedTail(
     groups: ReadonlyArray<NoteGroup>,
     heads: ReadonlyArray<NoteHead>,
 ): NoteTail | null {
+    let division: NoteTail | null = null;
     // An entry runs to the next one whichever heading is tried, so whether it
     // cites is the same for all of them: a book's notes chapter repeats the
     // heading for every chapter.
@@ -739,6 +745,9 @@ function findHeadedTail(
     const sourcedEntries = new Map<NoteHead, boolean>();
     for (let i = groups.length - 2; i >= 0; i--) {
         if (!isNotesHeading(groups[i].fullText)) continue;
+        // Above a division, only a heading that opens the section can widen it,
+        // and an essay "on" something is not that heading.
+        if (division && (i > 1 || /\son\s/i.test(groups[i].fullText))) continue;
         const entries = heads.filter(h => h.group > i);
         // "Notes to Chapter 3" and "Notes for Leaders" look alike, and the
         // second kind of list points to passages and times of day.
@@ -757,12 +766,15 @@ function findHeadedTail(
             return { start: 0, evidence: 'heading', pairs: 0 };
         }
         const first = entries[0];
-        if (first?.group !== i + 1 || first.label !== '1') continue;
+        if (division || first?.group !== i + 1 || first.label !== '1') continue;
         let last = first;
         for (let h = neighbour(heads, last, 1); h; h = neighbour(heads, h, 1)) last = h;
-        if (closesSection(groups, heads, first, last)) return { start: i, evidence: 'heading', pairs: 0 };
+        if (!closesSection(groups, heads, first, last)) continue;
+        const tail: NoteTail = { start: i, evidence: 'heading', pairs: 0 };
+        if (!NOTES_DIVISION_RE.test(groups[i].fullText)) return tail;
+        division = tail;
     }
-    return null;
+    return division;
 }
 
 /** The unbroken run of groups opening with a back-link that ends the section. */

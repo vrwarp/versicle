@@ -18,6 +18,7 @@ vi.mock('@lib/tts/LexiconService', () => {
     addRules: vi.fn().mockResolvedValue(undefined),
     deleteRule: vi.fn().mockResolvedValue(undefined),
     deleteRules: vi.fn().mockResolvedValue(undefined),
+    reorderRules: vi.fn().mockResolvedValue(undefined),
      
     applyLexicon: vi.fn((text, _rules) => text),
     setBibleLexiconPreference: vi.fn().mockResolvedValue(undefined),
@@ -173,6 +174,83 @@ describe('LexiconManager', () => {
       await waitFor(() => expect(service.getRules).toHaveBeenCalledWith('zh-book', 'zh-TW'));
     });
   });
+
+  describe('regression: a test result must not outlive what it was computed from', () => {
+    afterEach(() => {
+      useLexiconStore.setState({ rules: {} });
+    });
+
+    it('drops the processed text once the test sentence changes, so Play cannot read the old one', async () => {
+      Object.assign(LexiconService.getInstance(), {
+        applyLexiconWithTrace: vi.fn((text: string) => ({ final: `spoken ${text}`, trace: [] })),
+      });
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      const input = screen.getByTestId('lexicon-test-input');
+      fireEvent.change(input, { target: { value: 'first' } });
+      fireEvent.click(screen.getByTestId('lexicon-test-all-btn'));
+      expect(await screen.findByText('spoken first')).toBeInTheDocument();
+
+      fireEvent.change(input, { target: { value: 'second' } });
+
+      expect(screen.queryByText('spoken first')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('lexicon-play-btn'));
+      expect(await screen.findByText('spoken second')).toBeInTheDocument();
+    });
+  });
+
+  describe('regression: a regex that cannot compile must not be saved silently', () => {
+    it('keeps the form open and says why the rule was not saved', async () => {
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(screen.getByTestId('lexicon-add-rule-btn'));
+      fireEvent.change(screen.getByTestId('lexicon-input-original'), { target: { value: '(unclosed' } });
+      fireEvent.change(screen.getByTestId('lexicon-input-replacement'), { target: { value: 'x' } });
+      fireEvent.change(screen.getByTestId('lexicon-match-type-select'), { target: { value: 'regex' } });
+
+      fireEvent.click(screen.getByTestId('lexicon-save-rule-btn'));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('not a valid regular expression');
+      expect(LexiconService.getInstance().saveRule).not.toHaveBeenCalled();
+      expect(screen.getByTestId('lexicon-input-original')).toHaveValue('(unclosed');
+    });
+  });
+
+  describe('regression: editing a rule while the add form is open', () => {
+    afterEach(() => {
+      useLexiconStore.setState({ rules: {} });
+    });
+
+    it('closes the add form instead of showing the rule in two places', () => {
+      useLexiconStore.setState({
+        rules: { r1: { id: 'r1', original: 'foo', replacement: 'bar', created: 0, order: 0 } },
+      });
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(screen.getByTestId('lexicon-add-rule-btn'));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit rule' }));
+
+      expect(screen.getAllByTestId('lexicon-input-original')).toHaveLength(1);
+      expect(screen.getByTestId('lexicon-add-rule-btn')).toBeInTheDocument();
+    });
+  });
+
+  describe('regression: the language filter of a book that is neither English nor Chinese', () => {
+    afterEach(() => {
+      useBookStore.setState({ books: {} });
+      useReaderUIStore.setState({ currentBookId: null });
+    });
+
+    it('names the language the list is filtered by instead of claiming All Languages', () => {
+      useReaderUIStore.setState({ currentBookId: 'book1' });
+      useBookStore.setState({
+        books: { book1: { bookId: 'book1', language: 'fr' } },
+      } as unknown as Partial<ReturnType<typeof useBookStore.getState>>);
+
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+
+      expect(screen.getByLabelText('Filter by Language')).toHaveValue('fr');
+    });
+  });
+
 
   describe('regression: typing does not re-render the saved rule rows', () => {
     afterEach(() => {
@@ -475,6 +553,26 @@ describe('LexiconManager', () => {
       render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
       await screen.findByRole('tab', { name: 'This Book' });
       expect(getScriptureProfile).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('regression: reordering under a language filter ties hidden rules', () => {
+    it('renumbers the whole scope, leaving the hidden rule in its slot', async () => {
+      const rule = (id: string, language: string, order: number): LexiconRule => ({
+        id, original: id, replacement: 'x', created: 0, order, language,
+      });
+      useLexiconStore.setState({
+        rules: { a: rule('a', 'en', 0), z: rule('z', 'zh', 1), b: rule('b', 'en', 2) },
+      });
+
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(await screen.findByTestId('lexicon-move-up-1'));
+
+      expect(LexiconService.getInstance().reorderRules).toHaveBeenCalledWith([
+        { id: 'b', order: 0 },
+        { id: 'z', order: 1 },
+        { id: 'a', order: 2 },
+      ]);
     });
   });
 

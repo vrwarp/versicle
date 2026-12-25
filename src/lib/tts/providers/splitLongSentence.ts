@@ -1,8 +1,8 @@
 /** Han in any plane; rare characters live outside the basic block. */
 export const HAN = /\p{Script=Han}/u;
 
-/** Clause marks for non-Chinese text. */
-const CLAUSE_MARK = /[,;:—–，；：、。！？]/g;
+/** Clause marks for non-Chinese text. A comma or colon between digits belongs to a number or a time ("12,500", "10:30"). */
+const CLAUSE_MARK = /(?<!\d)[,:]|[,:](?!\d)|[;—–，；：、。！？]/g;
 /**
  * Clause marks for Chinese text. A closing quote or bracket belongs to the
  * clause it closes (alone in a chunk it has no sound to synthesize), and an

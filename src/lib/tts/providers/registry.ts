@@ -96,9 +96,10 @@ export const PROVIDERS = [
         capabilities: { downloadableVoices: false, localeAware: true },
         build: (ctx) => {
             const provider = new CapacitorTTSProvider();
-            // The engine announces the language only when it CHANGES, so a
-            // provider built with a Chinese book open has to start out with it.
-            if (ctx.language === 'zh') provider.setLocale(ctx.language);
+            // setLocale is only pushed when the language changes, so a provider built
+            // later (a swap or a cloud fallback) needs it now. English keeps the
+            // provider's own regional default.
+            if (ctx.language && ctx.language !== 'en') provider.setLocale(ctx.language);
             return provider;
         },
     },
@@ -182,8 +183,8 @@ export function resolveDescriptor(providerId: string, platform: Platform = curre
 
 /**
  * Descriptor lookup for a LIVE provider instance (capability guards). Both device
- * provider instances report `id === 'local'`, so the alias resolves per platform —
- * harmless for guards because the device pair's capabilities are identical.
+ * provider instances report `id === 'local'`, so the alias resolves per platform
+ * and each platform's own device capabilities apply.
  */
 function descriptorForInstance(provider: ITTSProvider): ProviderDescriptor | undefined {
     if (provider.id === 'local') return deviceDescriptor(currentPlatform());

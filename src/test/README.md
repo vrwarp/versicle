@@ -11,4 +11,6 @@ This directory contains configuration and helper files for the unit testing envi
     fixtures, and `renderWithStores`). New tests should consume these instead
     of hand-rolling `vi.mock` blocks for data repos/stores — see
     `harness/index.ts` for the full surface and the rules of thumb.
+*   **`harness/ttsSim/`**: The TTS simulator (real read-aloud engine, simulated
+    browser speech, clock and lock screen). See its `README.md`.
 *   **`fuzz-utils.ts`**: Seeded PRNG infrastructure for the `*.fuzz.test.ts` suites.

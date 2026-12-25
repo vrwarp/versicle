@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { WebSpeechProvider } from './WebSpeechProvider';
+import { isPlaybackInterruption } from './types';
 
 describe('WebSpeechProvider', () => {
   let provider: WebSpeechProvider;
@@ -95,6 +96,32 @@ describe('WebSpeechProvider', () => {
     });
   });
 
+  describe('regression: voiceschanged listeners pile up', () => {
+      const countCalls = (fn: { mock: { calls: unknown[][] } }) => fn.mock.calls.length;
+
+      it('detaches the listener when voice loading times out', async () => {
+          vi.useFakeTimers();
+          vi.spyOn(console, 'warn').mockImplementation(() => {});
+          try {
+              const init = provider.init();
+              await vi.advanceTimersByTimeAsync(1000);
+              await init;
+              expect(countCalls(mockSynth.addEventListener)).toBe(1);
+              expect(countCalls(mockSynth.removeEventListener)).toBe(1);
+          } finally {
+              vi.useRealTimers();
+          }
+      });
+
+      it('shares one wait between concurrent init() calls', async () => {
+          const both = Promise.all([provider.init(), provider.init()]);
+          expect(countCalls(mockSynth.addEventListener)).toBe(1);
+          mockSynth.dispatchEvent('voiceschanged');
+          await both;
+      });
+  });
+
+
   describe('regression: a device with no voices does not collect listeners', () => {
     it('detaches the voiceschanged listener when the wait times out', async () => {
       vi.useFakeTimers();
@@ -117,6 +144,8 @@ describe('WebSpeechProvider', () => {
       const first = provider.play('one', { voiceId: 'Late', speed: 1 });
       await vi.runAllTimersAsync();
       await first;
+      // Speaking keeps a watchdog timer; a sentence that ends leaves none.
+      mockSynth.speak.mockImplementation(() => { mockUtterance.onstart(); mockUtterance.onend(); });
 
       // No timer is advanced here: a second wait would never settle.
       await provider.play('two', { voiceId: 'Late', speed: 1 });
@@ -236,9 +265,9 @@ describe('WebSpeechProvider', () => {
   describe('regression: a Chinese book is not spoken in the page language', () => {
       const voices = [{ name: 'Samantha', lang: 'en-US' }, { name: 'Sinji', lang: 'zh-HK' }, { name: 'Chinese China', lang: 'zh_CN' }];
 
-      const speak = async (voiceId: string) => {
+      const speak = async (voiceId: string, text = '你好') => {
           await provider.init();
-          const started = provider.play('你好', { voiceId, speed: 1 });
+          const started = provider.play(text, { voiceId, speed: 1 });
           mockUtterance.onstart();
           await started;
       };
@@ -260,7 +289,7 @@ describe('WebSpeechProvider', () => {
       it('leaves the voice to the browser for an English book', async () => {
           mockSynth.getVoices.mockReturnValue(voices);
           provider.setLocale('en');
-          await speak('');
+          await speak('', 'Hello');
           expect(mockUtterance.voice).toBeNull();
           expect(mockUtterance.lang).toBeUndefined();
       });
@@ -353,6 +382,191 @@ describe('WebSpeechProvider', () => {
       });
   });
 
+  describe('utterance lifecycle regressions', () => {
+      const VOICE = { name: 'Voice 1', lang: 'en-US' };
+      const OPTIONS = { voiceId: 'Voice 1', speed: 1 };
+      let spoken: SpeechSynthesisUtterance[];
+      let events: string[];
+
+      const fireStart = (u: SpeechSynthesisUtterance) => u.onstart?.({} as SpeechSynthesisEvent);
+      const fireEnd = (u: SpeechSynthesisUtterance) => u.onend?.({} as SpeechSynthesisEvent);
+      const fireBoundary = (u: SpeechSynthesisUtterance) => u.onboundary?.({ charIndex: 3 } as SpeechSynthesisEvent);
+      const fireError = (u: SpeechSynthesisUtterance, error: SpeechSynthesisErrorCode) =>
+          u.onerror?.({ error, type: 'error' } as SpeechSynthesisErrorEvent);
+      /** What play() settled with; 'pending' if it has not settled yet. */
+      const outcome = (p: Promise<void>): Promise<unknown> => Promise.race([
+          p.then(() => 'resolved', (e: unknown) => e),
+          new Promise((r) => setTimeout(() => r('pending'), 0)),
+      ]);
+
+      beforeEach(() => {
+          spoken = [];
+          events = [];
+          // Unlike the shared stub above, every utterance is its own object here.
+          vi.mocked(global.SpeechSynthesisUtterance).mockImplementation(function (text?: string) {
+              return { text } as SpeechSynthesisUtterance;
+          });
+          mockSynth.getVoices.mockReturnValue([VOICE]);
+          mockSynth.speak.mockImplementation((u: SpeechSynthesisUtterance) => { spoken.push(u); });
+          provider.on((e) => events.push(e.type));
+      });
+
+      describe('regression: late events from a cancelled utterance', () => {
+          it('do not end, fail or move the sentence that replaced it', async () => {
+              const first = provider.play('one', OPTIONS);
+              await vi.waitFor(() => expect(spoken).toHaveLength(1));
+              fireStart(spoken[0]);
+              await first;
+              const second = provider.play('two', OPTIONS);
+              fireStart(spoken[1]);
+              await second;
+              events.length = 0;
+
+              fireBoundary(spoken[0]);
+              fireEnd(spoken[0]);
+              fireError(spoken[0], 'interrupted');
+              expect(events).toEqual([]);
+
+              fireEnd(spoken[1]);
+              expect(events).toEqual(['end']);
+          });
+
+          it('are ignored after stop()', async () => {
+              const play = provider.play('one', OPTIONS);
+              await vi.waitFor(() => expect(spoken).toHaveLength(1));
+              fireStart(spoken[0]);
+              await play;
+              provider.stop();
+              events.length = 0;
+              fireEnd(spoken[0]);
+              expect(events).toEqual([]);
+          });
+      });
+
+      describe('regression: play() stopped or superseded before it starts', () => {
+          it('rejects as an interruption when the engine reports "canceled"', async () => {
+              await provider.init();
+              const play = provider.play('one', OPTIONS);
+              mockSynth.cancel.mockImplementation(() => fireError(spoken[0], 'canceled'));
+              provider.stop();
+              expect(isPlaybackInterruption(await outcome(play))).toBe(true);
+          });
+
+          it('rejects as an interruption when the engine fires no event at all', async () => {
+              await provider.init();
+              const first = provider.play('one', OPTIONS);
+              const second = provider.play('two', OPTIONS);
+              expect(isPlaybackInterruption(await outcome(first))).toBe(true);
+              fireStart(spoken[1]);
+              expect(await outcome(second)).toBe('resolved');
+          });
+
+          it('never speaks a sentence stopped while voices were loading', async () => {
+              mockSynth.getVoices.mockReturnValue([]);
+              const play = provider.play('one', OPTIONS);
+              provider.stop();
+              mockSynth.getVoices.mockReturnValue([VOICE]);
+              mockSynth.dispatchEvent('voiceschanged');
+              expect(isPlaybackInterruption(await outcome(play))).toBe(true);
+              expect(spoken).toEqual([]);
+          });
+      });
+
+      describe('regression: play() after pause()', () => {
+          it('starts on a synthesizer whose cancel() leaves it paused', async () => {
+              await provider.init();
+              mockSynth.speaking = true;
+              mockSynth.pause.mockImplementation(() => { mockSynth.paused = true; });
+              mockSynth.resume.mockImplementation(() => { mockSynth.paused = false; });
+              mockSynth.speak.mockImplementation((u: SpeechSynthesisUtterance) => {
+                  if (!mockSynth.paused) queueMicrotask(() => fireStart(u));
+              });
+
+              provider.pause();
+              expect(await outcome(provider.play('one', OPTIONS))).toBe('resolved');
+          });
+      });
+
+      describe('regression: an utterance that never fires start', () => {
+          it('counts as an instantly finished sentence when it ends', async () => {
+              await provider.init();
+              const play = provider.play('***', OPTIONS);
+              fireEnd(spoken[0]);
+              expect(await outcome(play)).toBe('resolved');
+              expect(events).toEqual(['start', 'end']);
+          });
+
+          it('fails, and is cancelled, when the engine stays silent', async () => {
+              await provider.init();
+              vi.useFakeTimers();
+              try {
+                  let settled: unknown = 'pending';
+                  provider.play('one', OPTIONS).catch((e: unknown) => { settled = e; });
+                  mockSynth.cancel.mockClear();
+                  await vi.advanceTimersByTimeAsync(60_000);
+
+                  expect(settled).toBeInstanceOf(Error);
+                  expect(isPlaybackInterruption(settled)).toBe(false);
+                  expect(mockSynth.cancel).toHaveBeenCalledTimes(1);
+                  fireStart(spoken[0]);
+                  expect(events).toEqual([]);
+              } finally {
+                  vi.useRealTimers();
+              }
+          });
+
+          it('does not time out a sentence that started and is still being read', async () => {
+              await provider.init();
+              vi.useFakeTimers();
+              try {
+                  const play = provider.play('a long sentence', OPTIONS);
+                  fireStart(spoken[0]);
+                  await play;
+                  mockSynth.cancel.mockClear();
+                  await vi.advanceTimersByTimeAsync(60_000);
+                  expect(mockSynth.cancel).not.toHaveBeenCalled();
+              } finally {
+                  vi.useRealTimers();
+              }
+          });
+      });
+
+      describe('regression: a voice the browser announces late', () => {
+          it('is used once chosen, instead of the default voice', async () => {
+              await provider.init();
+              const late = { name: 'Google US English', lang: 'en-US' };
+              mockSynth.getVoices.mockReturnValue([VOICE, late]);
+
+              const play = provider.play('one', { voiceId: late.name, speed: 1 });
+              expect(spoken[0].voice).toBe(late);
+              fireStart(spoken[0]);
+              await play;
+          });
+      });
+
+      describe('regression: a browser that lists no voices', () => {
+          it('waits for voices once, not before every sentence', async () => {
+              vi.useFakeTimers();
+              vi.spyOn(console, 'warn').mockImplementation(() => {});
+              mockSynth.getVoices.mockReturnValue([]);
+              try {
+                  const first = provider.play('one', OPTIONS);
+                  await vi.advanceTimersByTimeAsync(1000);
+                  fireStart(spoken[0]);
+                  await first;
+
+                  const second = provider.play('two', OPTIONS);
+                  await vi.advanceTimersByTimeAsync(0);
+                  expect(spoken).toHaveLength(2);
+                  fireStart(spoken[1]);
+                  await second;
+              } finally {
+                  vi.useRealTimers();
+              }
+          });
+      });
+  });
+
   describe('playback controls', () => {
       it('stop should cancel synthesis', () => {
           provider.stop();
@@ -404,5 +618,21 @@ describe('WebSpeechProvider', () => {
 
           expect(mockSynth.cancel.mock.calls.length).toBe(cancels);
       });
+  });
+
+  describe('regression: text with no matching voice keeps its language', () => {
+    it.each([
+      ['他走进了房间。', 'zh-CN'],
+      ['彼は部屋に入った。', 'ja-JP'],
+      ['그는 방에 들어갔다.', 'ko-KR'],
+      ['He walked into the room.', undefined],
+    ])('asks the browser for %s as %s', async (text, lang) => {
+      mockSynth.getVoices.mockReturnValue([{ name: 'English', lang: 'en-US' }]);
+      mockSynth.speak.mockImplementation(() => mockUtterance.onstart());
+
+      await provider.play(text, { voiceId: '', speed: 1 });
+
+      expect(mockUtterance.lang).toBe(lang);
+    });
   });
 });

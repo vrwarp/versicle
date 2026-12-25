@@ -23,12 +23,18 @@ import type { CompiledLexicon, ContentAnalysis, BookMetadata, GenAIPort, BookCon
 import type { MediaSessionMetadata } from '../MediaSessionManager';
 import type { BackgroundAudioMode } from '../BackgroundAudio';
 
-/** Backend (provider) events the main-thread host forwards into the worker. */
+/**
+ * Backend (provider) events the main-thread host forwards into the worker.
+ *
+ * `command` is the number of the last play/stop the host had received when the provider
+ * emitted the event. The engine and the provider run on different threads, so an event can
+ * cross a newer play or stop on the way; the number is how the worker tells it is late.
+ */
 export type BackendEvent =
-    | { type: 'start' }
-    | { type: 'end' }
-    | { type: 'error'; error: unknown }
-    | { type: 'timeupdate'; currentTime: number }
+    | { type: 'start'; command?: number }
+    | { type: 'end'; command?: number }
+    | { type: 'error'; error: unknown; command?: number }
+    | { type: 'timeupdate'; currentTime: number; command?: number }
     | { type: 'downloadProgress'; voiceId: string; percent: number; status: string };
 
 /**
@@ -39,11 +45,12 @@ export interface EngineHost {
     platformName(): string;
 
     // Playback backend (the real TTSProviderManager + providers + AudioSink).
+    // `command` numbers each play/stop; the host echoes it on events (see BackendEvent).
     backendInit(): Promise<void>;
-    backendPlay(text: string, options: { voiceId: string; speed: number }): Promise<void>;
+    backendPlay(text: string, options: { voiceId: string; speed: number }, command?: number): Promise<void>;
     backendPreload(text: string, options: { voiceId: string; speed: number }): Promise<void>;
     backendPause(): Promise<void>;
-    backendStop(): Promise<void>;
+    backendStop(command?: number): Promise<void>;
     backendGetVoices(): Promise<TTSVoice[]>;
     backendSetLocale(locale: string): Promise<void>;
     backendPlayEarcon(type: 'bookmark_captured' | 'bookmark_failed'): Promise<void>;
@@ -84,6 +91,8 @@ export class WorkerTtsEngine {
     private ctx: WorkerEngineContext | null = null;
     private backendEvents: TTSProviderEvents | null = null;
     private backgroundAudioMode: BackgroundAudioMode = 'silence';
+    /** The number of the newest play/stop sent to the host. */
+    private lastCommand = 0;
 
     /**
      * @param ports Optional storage-port injection (tests). Production (the
@@ -94,7 +103,8 @@ export class WorkerTtsEngine {
 
     /** Wire the engine to the main-thread host. Must be called once before any other method. */
     async connect(host: EngineHost): Promise<void> {
-        const platformName = host.platformName();
+        // `host` is a Comlink proxy in production, so even this plain getter answers with a promise.
+        const platformName = await host.platformName();
 
         this.ctx = new WorkerEngineContext({
             content: this.ports.content,
@@ -117,10 +127,10 @@ export class WorkerTtsEngine {
             this.backendEvents = events;
             return {
                 init: () => host.backendInit(),
-                play: (text, options) => host.backendPlay(text, options),
+                play: (text, options) => host.backendPlay(text, options, ++this.lastCommand),
                 preload: (text, options) => { void host.backendPreload(text, options); },
                 pause: () => { void host.backendPause(); },
-                stop: () => { void host.backendStop(); },
+                stop: () => { void host.backendStop(++this.lastCommand); },
                 getVoices: () => host.backendGetVoices(),
                 // The provider id is plain data, so the swap crosses the boundary unchanged;
                 // the host's backend constructs the live provider via the shared factory.
@@ -169,6 +179,10 @@ export class WorkerTtsEngine {
     dispatchBackendEvent(event: BackendEvent): void {
         const ev = this.backendEvents;
         if (!ev) return;
+        // About an utterance the engine has already stopped or replaced. Acting on it would
+        // end (or fail) the sentence that is playing now.
+        if (event.type !== 'downloadProgress' && event.command !== undefined
+            && event.command < this.lastCommand) return;
         switch (event.type) {
             case 'start': ev.onStart(); break;
             case 'end': ev.onEnd(); break;

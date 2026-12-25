@@ -79,6 +79,7 @@ export class PlatformIntegration implements MediaPlatform {
     private backgroundAudioMode: BackgroundAudioMode = 'silence';
     private mediaSessionManager: MediaSessionManager;
     private lastMetadata: MediaSessionMetadata | null = null;
+    private keepaliveRunning = false;
 
     /**
      * Creates a new PlatformIntegration instance.
@@ -113,7 +114,8 @@ export class PlatformIntegration implements MediaPlatform {
      */
     setBackgroundAudioMode(mode: BackgroundAudioMode, isPlaying: boolean) {
         this.backgroundAudioMode = mode;
-        if (isPlaying) {
+        // The keep-alive also runs while loading or completed, when isPlaying can be false.
+        if (isPlaying || this.keepaliveRunning) {
             this.backgroundAudio.play(mode);
         }
     }
@@ -156,9 +158,10 @@ export class PlatformIntegration implements MediaPlatform {
         // On web it is the cosmetic navigator.mediaSession.playbackState enum (no
         // timeline/foreground gate); scrubber motion is driven by setPositionState, not
         // this line. 'none' is reserved for a genuine stop.
-        this.mediaSessionManager.setPlaybackState(mediaState);
+        void this.forwardPlaybackState(mediaState);
 
-        if (status === 'playing' || status === 'loading' || status === 'completed') {
+        this.keepaliveRunning = status === 'playing' || status === 'loading' || status === 'completed';
+        if (this.keepaliveRunning) {
             this.backgroundAudio.play(this.backgroundAudioMode);
         } else if (status === 'paused') {
             this.backgroundAudio.stopWithDebounce(500);
@@ -203,8 +206,26 @@ export class PlatformIntegration implements MediaPlatform {
         }
 
         logger.info('updateMetadata: forwarding', { title: metadata.title, section: metadata.sectionIndex, progress: metadata.progress });
-        this.mediaSessionManager.setMetadata(metadata);
         this.lastMetadata = metadata;
+        void this.forwardMetadata(metadata);
+    }
+
+    private async forwardMetadata(metadata: MediaSessionMetadata) {
+        try {
+            await this.mediaSessionManager.setMetadata(metadata);
+        } catch (e) {
+            logger.warn('Failed to set media session metadata:', e);
+            // Forget the rejected update so the deadband lets an identical one retry.
+            if (this.lastMetadata === metadata) this.lastMetadata = null;
+        }
+    }
+
+    private async forwardPlaybackState(state: 'playing' | 'paused' | 'none') {
+        try {
+            await this.mediaSessionManager.setPlaybackState(state);
+        } catch (e) {
+            logger.warn('Failed to set media session playback state:', e);
+        }
     }
 
     /**
@@ -225,11 +246,13 @@ export class PlatformIntegration implements MediaPlatform {
      */
     async stop() {
         logger.info('stop: clearing media session + forcing background audio stop');
+        // Before the await: a play() may start a new keep-alive while the native call is pending.
+        this.keepaliveRunning = false;
+        this.backgroundAudio.forceStop();
         if (Capacitor.isNativePlatform()) {
             try {
                 await this.mediaSessionManager.setPlaybackState('none');
             } catch (e) { logger.warn('Error stopping media session:', e); }
         }
-        this.backgroundAudio.forceStop();
     }
 }

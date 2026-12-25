@@ -24,6 +24,9 @@ import { lexiconLanguageKey } from './LexiconApplier';
 import { effectiveBiblePreference, type BiblePreference } from './biblePreference';
 import type { SystemLexiconProvider } from './systemLexicon';
 import { bibleLexiconProvider } from './systemLexicon';
+import { createLogger } from '../logger';
+
+const logger = createLogger('LexiconEngine');
 
 export interface CompiledLexicon {
     /** Frozen, stable-identity rule array (the applier's WeakMap key). */
@@ -118,16 +121,17 @@ export class LexiconAssembler {
         }
 
         const versionAtBuild = this.version;
-        const compiled = await this.assemble(bookId, language, versionAtBuild);
+        const { compiled, complete } = await this.assemble(bookId, language, versionAtBuild);
+        // Rules that failed to load are asked for again on the next request.
+        if (!complete) return compiled;
 
-        // Memo write happens for EVERY return path (single exit). A version
-        // bump during the async assembly invalidates the entry immediately
-        // (version mismatch on the next read).
+        // A version bump during the async assembly invalidates the entry
+        // immediately (version mismatch on the next read).
         this.cache.set(key, { version: versionAtBuild, compiled });
         return compiled;
     }
 
-    private async assemble(bookId: string | undefined, language: string | undefined, version: number): Promise<CompiledLexicon> {
+    private async assemble(bookId: string | undefined, language: string | undefined, version: number): Promise<{ compiled: CompiledLexicon; complete: boolean }> {
         const state = this.deps.getState();
         const allRules = Object.values(state.rules);
 
@@ -153,9 +157,17 @@ export class LexiconAssembler {
         // detection folded in, resolved against the global flag.
         const pref = await this.biblePreferenceFor(bookId, state);
         const systemRules: LexiconRule[] = [];
+        let complete = true;
         for (const provider of this.providers) {
             if (provider.appliesTo(pref, this.globalBibleEnabled)) {
-                systemRules.push(...await provider.load(language));
+                try {
+                    systemRules.push(...await provider.load(language));
+                } catch (e) {
+                    // A lazy chunk that is unreachable (offline, stale deploy)
+                    // must not take the user's own rules and playback with it.
+                    logger.warn(`System lexicon '${provider.id}' unavailable`, e);
+                    complete = false;
+                }
             }
         }
 
@@ -166,7 +178,7 @@ export class LexiconAssembler {
         // Assembly order: high-priority book → global → system → standard book.
         const rules = Object.freeze([...high, ...global, ...systemRules, ...low]);
 
-        return { rules, version, language };
+        return { compiled: { rules, version, language }, complete };
     }
 
     /**

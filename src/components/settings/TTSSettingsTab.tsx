@@ -19,6 +19,15 @@ import { getDefaultMinSentenceLength } from '@store/useTTSSettingsStore';
 
 type BackgroundAudioMode = 'silence' | 'noise' | 'off';
 
+/** `code` comes from book metadata, and a malformed tag makes DisplayNames throw. */
+const languageName = (code: string): string => {
+    try {
+        return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
+    } catch {
+        return code;
+    }
+};
+
 export interface TTSSettingsTabProps {
     /** Currently active language profile (from store, driven by book context) */
     activeLanguage: string;
@@ -27,6 +36,9 @@ export interface TTSSettingsTabProps {
     // Provider
     providerId: TTSProviderId;
     onProviderChange: (providerId: TTSProviderId) => void;
+    /** The provider failed and the device voice is reading instead. */
+    providerFellBack?: boolean;
+    onRetryProvider?: () => void;
     // API Keys — buffered edits: committed on blur / "Test Key", never per keystroke
     apiKeys: Record<string, string>;
     onApiKeyChange: (provider: TTSApiKeyProviderId, key: string) => void;
@@ -41,10 +53,10 @@ export interface TTSSettingsTabProps {
     voice: TTSVoice | null;
     voices: TTSVoice[];
     onVoiceChange: (voice: TTSVoice | null, lang?: string) => void;
-    /** Whether the voice last reported through `onViewedVoiceChange` is downloaded. */
+    /** Whether the voice last reported through `onShownVoiceChange` is downloaded. */
     isVoiceReady: boolean;
-    /** The voice of the language profile on screen, which need not be the open book's. */
-    onViewedVoiceChange?: (voiceId: string | null) => void;
+    /** Reports the voice the Voice Data block describes; it follows the profile being viewed. */
+    onShownVoiceChange?: (voiceId: string | null) => void;
     isDownloading: boolean;
     downloadProgress: number;
     downloadStatus: string | null;
@@ -68,10 +80,14 @@ const ApiKeyField: React.FC<{
 }> = ({ option, value, onCommit, onTest }) => {
     const [draft, setDraft] = useState(value);
 
-    const commit = () => {
-        if (draft !== value) {
-            onCommit(option.id, draft);
+    // Pasted keys often carry stray spaces, which the providers reject.
+    const commit = (): string => {
+        const key = draft.trim();
+        setDraft(key);
+        if (key !== value) {
+            onCommit(option.id, key);
         }
+        return key;
     };
 
     return (
@@ -90,10 +106,7 @@ const ApiKeyField: React.FC<{
                     variant="outline"
                     size="sm"
                     data-testid={`tts-${option.id}-test-key`}
-                    onClick={() => {
-                        commit();
-                        onTest?.(option.id, draft);
-                    }}
+                    onClick={() => onTest?.(option.id, commit())}
                 >
                     Test Key
                 </Button>
@@ -107,6 +120,8 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
     profiles = {},
     providerId,
     onProviderChange,
+    providerFellBack = false,
+    onRetryProvider,
     apiKeys,
     onApiKeyChange,
     onTestApiKey,
@@ -118,7 +133,7 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
     voices,
     onVoiceChange,
     isVoiceReady,
-    onViewedVoiceChange,
+    onShownVoiceChange,
     isDownloading,
     downloadProgress,
     downloadStatus,
@@ -141,11 +156,10 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
     const configProfile = profiles?.[configLanguage];
     const configVoiceId = configProfile?.voiceId || (configLanguage === activeLanguage ? _voice?.id : null);
     const configVoice = configVoiceId ? voices.find(v => v.id === configVoiceId) || null : null;
-
-    const viewedVoiceId = configVoice?.id ?? null;
+    const shownVoiceId = configVoice?.id ?? null;
     useEffect(() => {
-        onViewedVoiceChange?.(viewedVoiceId);
-    }, [viewedVoiceId, onViewedVoiceChange]);
+        onShownVoiceChange?.(shownVoiceId);
+    }, [shownVoiceId, onShownVoiceChange]);
 
     const currentMinSentenceLength = configProfile?.minSentenceLength ?? getDefaultMinSentenceLength(configLanguage);
 
@@ -173,6 +187,10 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
                     <SelectContent>
                         <SelectItem value="en">English</SelectItem>
                         <SelectItem value="zh">Chinese (Mandarin)</SelectItem>
+                        {/* The open book's language must be listed, or the selector renders blank. */}
+                        {activeLanguage !== 'en' && activeLanguage !== 'zh' && (
+                            <SelectItem value={activeLanguage}>{languageName(activeLanguage)}</SelectItem>
+                        )}
                     </SelectContent>
                 </Select>
             </div>
@@ -190,6 +208,12 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
                                 ))}
                             </SelectContent>
                         </Select>
+                        {providerFellBack && (
+                            <div role="status" data-testid="tts-provider-fallback" className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                                <span>{activeOption?.displayName ?? 'This provider'} did not respond, so your device&apos;s voice is reading instead.</span>
+                                <Button variant="outline" size="sm" onClick={onRetryProvider}>Try again</Button>
+                            </div>
+                        )}
                     </div>
 
                     <div className="space-y-4 pt-4 border-t">

@@ -4,6 +4,7 @@ import { ReaderTTSController } from '../ReaderTTSController';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useReaderUIStore } from '@store/useReaderUIStore';
+import { arrivedByJump, markNavigationJump, resetNavigationIntentForTests } from '@domains/reader/session/navigationIntent';
 import { autoResetStores, makeTTSQueue, seedStore } from '@test/harness';
 import { HighlightLayerManager, type AnnotatingRendition } from '@domains/reader/engine/HighlightLayerManager';
 import type { ReaderEngine, ReaderEngineEvent } from '@domains/reader/engine/ReaderEngine';
@@ -548,6 +549,49 @@ describe('ReaderTTSController', () => {
 
             fireEvent.keyDown(document.body, { key: 'ArrowLeft', bubbles: true });
             expect(mockJumpTo).toHaveBeenCalledWith(0); // index - 1
+        });
+    });
+
+    describe('regression: re-centering on the spoken sentence counted as a jump', () => {
+        // Like EpubJsEngine: every display() marks a jump.
+        const makeJumpMarkingEngine = () => {
+            const listeners = new Set<(e: ReaderEngineEvent) => void>();
+            const engine = {
+                display: vi.fn(() => {
+                    markNavigationJump();
+                    return Promise.resolve();
+                }),
+                highlights: { add: vi.fn(), remove: vi.fn() },
+                getContentViews: () => [],
+                subscribe: (listener: (e: ReaderEngineEvent) => void) => {
+                    listeners.add(listener);
+                    return () => listeners.delete(listener);
+                },
+            };
+            const emitResized = () => listeners.forEach((listener) => listener({ type: 'resized' }));
+            return { engine: engine as unknown as ReaderEngine, display: engine.display, emitResized };
+        };
+
+        beforeEach(() => {
+            resetNavigationIntentForTests();
+            Object.defineProperty(document, 'visibilityState', { value: 'visible', writable: true, configurable: true });
+            seedStore(useTTSPlaybackStore, {
+                activeCfi: 'cfi-A', currentIndex: 0, status: 'playing', isPlaying: true, queue: makeTTSQueue(3),
+            });
+        });
+
+        it.each(['unlock', 'resize'] as const)('counts as reading after an %s while playing', async (trigger) => {
+            const reader = makeJumpMarkingEngine();
+            render(withEngine(reader.engine, <ReaderTTSController viewMode="paginated" />));
+            reader.display.mockClear();
+
+            await act(async () => {
+                if (trigger === 'unlock') fireEvent(document, new Event('visibilitychange'));
+                else reader.emitResized();
+            });
+
+            expect(reader.display).toHaveBeenCalledWith('cfi-A');
+            expect(arrivedByJump()).toBe(false);
         });
     });
 });

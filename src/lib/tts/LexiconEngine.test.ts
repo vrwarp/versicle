@@ -9,6 +9,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { LexiconAssembler, type LexiconStateView } from './LexiconEngine';
 import { bibleLexiconProvider, type SystemLexiconProvider } from './systemLexicon';
 import { lexiconApplier, processInitialisms, INITIALISMS_SYSTEM_RULE } from './LexiconApplier';
+import * as bibleLexicon from './bible-lexicon';
 import { loadBibleLexicon } from './bible-lexicon';
 import { LexiconService } from './LexiconService';
 import { useLexiconStore } from '@store/useLexiconStore';
@@ -561,6 +562,81 @@ describe('regression: a longer Chinese term is not shadowed by a rule for part o
         expect(lexiconApplier.applyLexicon('甲', chained)).toBe('丁');
         const latin = [rule('New', 'Old'), rule('New York', 'NY')];
         expect(lexiconApplier.applyLexicon('New York', latin)).toBe('Old York');
+    });
+});
+
+describe('regression: "$" in a plain-text replacement is spoken literally', () => {
+    it.each(['US$$', 'A$AP', '$& and $1', "$'"])('keeps %j as typed', (replacement) => {
+        const rules: LexiconRule[] = [{ id: '1', original: 'money', replacement, created: 0 }];
+        expect(lexiconApplier.applyLexicon('the money here', rules)).toBe(`the ${replacement} here`);
+    });
+
+    it('still expands capture groups for regex rules', () => {
+        const rules: LexiconRule[] = [{ id: '1', original: '(\\d+)km', replacement: '$1 kilometres', isRegex: true, created: 0 }];
+        expect(lexiconApplier.applyLexicon('run 5km', rules)).toBe('run 5 kilometres');
+    });
+});
+
+describe('regression: a failed Bible lexicon load is retried', () => {
+    it('loads the rules on the next request after a failure', async () => {
+        const spy = vi.spyOn(bibleLexicon, 'loadBibleLexicon').mockRejectedValueOnce(new Error('chunk load failed'));
+        try {
+            // A language key no other test has populated.
+            await expect(bibleLexiconProvider.load('en-x-retry')).rejects.toThrow('chunk load failed');
+            const rules = await bibleLexiconProvider.load('en-x-retry');
+            expect(rules.length).toBeGreaterThan(0);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+});
+
+describe('regression: the user rules apply when the Bible rules cannot load', () => {
+    it('assembles without them, and with them once they load', async () => {
+        const provider = fakeBibleProvider([{ original: 'Gen.', replacement: 'Genesis' }]);
+        vi.spyOn(provider, 'load').mockRejectedValueOnce(new Error('chunk load failed'));
+        const h = makeAssembler({
+            rules: [{ id: '1', original: 'a', replacement: 'b', order: 0, created: 0 }],
+            systemProviders: [provider],
+            globalBible: true,
+        });
+        expect((await h.assembler.getCompiled('book1', 'en')).rules.map(r => r.id)).toEqual(['1']);
+        expect((await h.assembler.getCompiled('book1', 'en')).rules.map(r => r.id)).toEqual(['1', 'bible-0']);
+    });
+});
+
+describe('regression: word boundaries for non-ASCII letters', () => {
+    const apply = (original: string, text: string) =>
+        lexiconApplier.applyLexicon(text, [{ id: '1', original, replacement: 'X', created: 0 }]);
+
+    it('does not rewrite the inside of a Cyrillic or Greek word', () => {
+        expect(apply('он', 'он и она, балкон')).toBe('X и она, балкон');
+        expect(apply('και', 'και καιρός')).toBe('X καιρός'.normalize('NFKD'));
+    });
+
+    it('does not match a prefix of an accented word', () => {
+        expect(apply('Jose', 'Jose and José')).toBe('X and José'.normalize('NFKD'));
+        expect(apply('José', 'José met Joséphine')).toBe('X met Joséphine'.normalize('NFKD'));
+        expect(apply('tre', 'être tre')).toBe('être X'.normalize('NFKD'));
+    });
+
+    it('still matches inside unspaced scripts and next to them', () => {
+        expect(apply('iPhone', '用iPhone手机')).toBe('用X手机'.normalize('NFKD'));
+        expect(apply('行', '银行里')).toBe('银X里');
+        expect(apply('cat', 'がcat')).toBe('がX'.normalize('NFKD'));
+    });
+});
+
+describe('regression: straight and curly apostrophes match each other', () => {
+    const apply = (original: string, text: string) =>
+        lexiconApplier.applyLexicon(text, [{ id: '1', original, replacement: 'X', created: 0 }]);
+
+    it('matches typographic book text with a typed straight apostrophe', () => {
+        expect(apply("O'Brien", 'Ask O’Brien.')).toBe('Ask X.');
+    });
+
+    it('matches straight book text with a smart-punctuation apostrophe', () => {
+        expect(apply('ma’am', "Yes, ma'am.")).toBe('Yes, X.');
     });
 });
 

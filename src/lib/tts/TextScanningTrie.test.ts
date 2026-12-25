@@ -150,6 +150,28 @@ describe('TextScanningTrie', () => {
             expect(trie.matchesStart('He\u2026')).toBe(true);
         });
     });
+
+    describe('regression: a sentence starter inside a quotation or brackets', () => {
+        const trie = new TextScanningTrie();
+        trie.insert('The');
+        trie.insert("'Tis");
+
+        it.each(['“The dog ran.”', '"The dog ran."', ' (The list goes on.)', '‘The end,’', '«The end»', '[The end]', '“‘The end’”'])(
+            'matches %s',
+            (text) => {
+                expect(trie.matchesStart(text)).toBe(true);
+            },
+        );
+
+        it('still matches a starter that itself begins with a mark', () => {
+            expect(trie.matchesStart("'Tis the season")).toBe(true);
+        });
+
+        it('does not match other words behind a mark', () => {
+            expect(trie.matchesStart('“Theodore')).toBe(false);
+            expect(trie.matchesStart('“')).toBe(false);
+        });
+    });
 });
 
 describe('regression: a Latin abbreviation right after Chinese text', () => {

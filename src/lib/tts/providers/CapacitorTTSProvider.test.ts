@@ -470,4 +470,224 @@ describe('CapacitorTTSProvider', () => {
     const added = vi.mocked(TextToSpeech.addListener).mock.calls.length;
     expect(added - removeSpy.mock.calls.length).toBe(1);
   });
+
+  describe('regression: nothing is spoken after a stop', () => {
+    const OPTIONS = { voiceId: '', speed: 1 };
+    let releaseNativeStop: () => void;
+
+    beforeEach(() => {
+      vi.mocked(TextToSpeech.speak).mockReset().mockReturnValue(new Promise(() => {}));
+      vi.mocked(TextToSpeech.stop).mockReset().mockResolvedValue(undefined);
+      vi.mocked(TextToSpeech.stop).mockImplementationOnce(
+        () => new Promise<void>(resolve => { releaseNativeStop = resolve; }));
+    });
+
+    it.each(['stop', 'pause', 'dispose'] as const)('%s() while play() waits for the native stop wins', async (halt) => {
+      const events = vi.fn();
+      provider.on(events);
+
+      const outcome = expect(provider.play('hello', OPTIONS)).rejects.toMatchObject({ name: 'AbortError' });
+      provider[halt]();
+      releaseNativeStop();
+      await outcome;
+
+      expect(TextToSpeech.speak).not.toHaveBeenCalled();
+      expect(events).not.toHaveBeenCalled();
+    });
+
+    it('a newer play() wins over one still waiting for the native stop', async () => {
+      const outcome = expect(provider.play('old', OPTIONS)).rejects.toMatchObject({ name: 'AbortError' });
+      await provider.play('new', OPTIONS);
+      releaseNativeStop();
+      await outcome;
+
+      expect(vi.mocked(TextToSpeech.speak).mock.calls.map(([o]) => o.text)).toEqual(['new']);
+    });
+
+    it.each(['stop', 'pause', 'dispose'] as const)('a preload arriving after %s() is not queued', async (halt) => {
+      const playing = provider.play('hello', OPTIONS);
+      releaseNativeStop();
+      await playing;
+      provider[halt]();
+      vi.mocked(TextToSpeech.speak).mockClear();
+
+      await provider.preload('next', OPTIONS);
+
+      expect(TextToSpeech.speak).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('regression: a queued sentence that fails or goes stale is not adopted', () => {
+    const settle = () => new Promise(r => setTimeout(r, 0));
+    let finishFirst: () => void;
+
+    beforeEach(async () => {
+      vi.mocked(TextToSpeech.stop).mockReset().mockResolvedValue(undefined);
+      vi.mocked(TextToSpeech.getSupportedVoices).mockResolvedValue({
+        voices: ['a', 'b'].map(id => ({
+          voiceURI: id, name: id, lang: 'en-US', default: false, localService: true,
+        })),
+      });
+      vi.mocked(TextToSpeech.speak).mockReset().mockReturnValue(new Promise(() => {}))
+        .mockImplementationOnce(() => new Promise<void>(resolve => { finishFirst = resolve; }));
+      await provider.init();
+      await provider.play('First.', { voiceId: 'a', speed: 1 });
+    });
+
+    it('speaks the sentence afresh when queueing it was refused', async () => {
+      const events: string[] = [];
+      provider.on(e => events.push(e.type));
+      vi.mocked(TextToSpeech.speak).mockRejectedValueOnce(new Error('Failed to read text.'));
+      await provider.preload('Second.', { voiceId: 'a', speed: 1 });
+
+      finishFirst();
+      await settle();
+      await provider.play('Second.', { voiceId: 'a', speed: 1 });
+      await settle();
+
+      expect(TextToSpeech.speak).toHaveBeenLastCalledWith(
+        expect.objectContaining({ text: 'Second.', queueStrategy: 0 }));
+      expect(events).toEqual(['end', 'start']);
+    });
+
+    it.each([
+      ['speed', { voiceId: 'a', speed: 2 }, null, { rate: 2 }],
+      ['voice', { voiceId: 'b', speed: 1 }, null, { voice: 1 }],
+      ['book language', { voiceId: '', speed: 1 }, 'fr', { lang: 'fr' }],
+    ] as const)('speaks the sentence afresh when the %s changed since it was queued', async (_what, options, locale, spoken) => {
+      const queuedWith = locale ? options : { voiceId: 'a', speed: 1 };
+      await provider.preload('Second.', queuedWith);
+      finishFirst();
+      await settle();
+      if (locale) provider.setLocale(locale);
+
+      await provider.play('Second.', options);
+
+      expect(TextToSpeech.speak).toHaveBeenLastCalledWith(
+        expect.objectContaining({ text: 'Second.', queueStrategy: 0, ...spoken }));
+    });
+  });
+
+  describe('regression: at most one native range listener stays registered', () => {
+    let live: number;
+
+    beforeEach(() => {
+      live = 0;
+      vi.mocked(TextToSpeech.addListener).mockReset().mockImplementation(async () => {
+        live++;
+        return { remove: async () => { live--; } };
+      });
+    });
+
+    it('when init() runs twice at once', async () => {
+      await Promise.all([provider.init(), provider.init()]);
+      expect(live).toBe(1);
+
+      provider.dispose();
+      expect(live).toBe(0);
+    });
+
+    it('when dispose() lands while init() is still running', async () => {
+      const initialized = provider.init();
+      provider.dispose();
+      await initialized;
+
+      expect(live).toBe(0);
+    });
+  });
+
+  describe('regression: a sentence longer than the native engine accepts', () => {
+    // android.speech.tts.TextToSpeech.getMaxSpeechInputLength()
+    const NATIVE_LIMIT = 4000;
+    const OPTIONS = { voiceId: '', speed: 1 };
+    const settle = () => new Promise(r => setTimeout(r, 0));
+    const long = 'yes I said yes '.repeat(600).trim();
+    const spokenPieces = () => vi.mocked(TextToSpeech.speak).mock.calls.map(([o]) => o);
+    let finish: (() => void)[];
+
+    beforeEach(() => {
+      finish = [];
+      vi.mocked(TextToSpeech.stop).mockReset().mockResolvedValue(undefined);
+      vi.mocked(TextToSpeech.speak).mockReset().mockImplementation(({ text }) =>
+        text.length > NATIVE_LIMIT
+          ? Promise.reject(new Error('Failed to read text.'))
+          : new Promise<void>(resolve => { finish.push(resolve); }));
+    });
+
+    it('is spoken whole, in pieces cut between words, and ends once', async () => {
+      const events: string[] = [];
+      provider.on(e => events.push(e.type));
+
+      await provider.play(long, OPTIONS);
+      await settle();
+
+      const pieces = spokenPieces();
+      expect(pieces.length).toBeGreaterThan(1);
+      expect(pieces.map(p => p.text).join('')).toBe(long);
+      expect(pieces.slice(1).every(p => p.text.startsWith(' ') || p.text.startsWith('yes') || /^(I|said) /.test(p.text))).toBe(true);
+      expect(pieces.map(p => p.queueStrategy)).toEqual([0, ...pieces.slice(1).map(() => 1)]);
+      expect(events).toEqual(['start']);
+
+      finish.slice(0, -1).forEach(f => f());
+      await settle();
+      expect(events).toEqual(['start']);
+
+      finish.at(-1)!();
+      await settle();
+      expect(events).toEqual(['start', 'end']);
+    });
+
+    it('never cuts a character in half when there is no space to cut at', async () => {
+      const emoji = 'a' + '\u{20BB7}'.repeat(3000);
+      await provider.play(emoji, OPTIONS);
+
+      const texts = spokenPieces().map(p => p.text);
+      expect(texts.join('')).toBe(emoji);
+      expect(texts.every(t => t.length <= NATIVE_LIMIT && !/^[\uDC00-\uDFFF]/.test(t))).toBe(true);
+    });
+
+    it('is queued ahead in pieces and handed over gaplessly', async () => {
+      await provider.play('Short.', OPTIONS);
+      await provider.preload(long, OPTIONS);
+      finish[0]();
+      await settle();
+      const queued = spokenPieces().length;
+
+      await provider.play(long, OPTIONS);
+
+      expect(queued).toBeGreaterThan(2);
+      expect(spokenPieces()).toHaveLength(queued);
+    });
+  });
+
+  describe('regression: a failed sentence silences what was queued behind it', () => {
+    const OPTIONS = { voiceId: '', speed: 1 };
+    const settle = () => new Promise(r => setTimeout(r, 0));
+
+    it('drops the queued sentence, and refuses new ones until the next play()', async () => {
+      let fail!: (e: Error) => void;
+      vi.mocked(TextToSpeech.stop).mockReset().mockResolvedValue(undefined);
+      vi.mocked(TextToSpeech.speak).mockReset().mockReturnValue(new Promise(() => {}))
+        .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
+      const events: string[] = [];
+      provider.on(e => events.push(e.type));
+
+      await provider.play('First.', OPTIONS);
+      await provider.preload('Second.', OPTIONS);
+      vi.mocked(TextToSpeech.stop).mockClear();
+      vi.mocked(TextToSpeech.speak).mockClear();
+
+      fail(new Error('Failed to read text.'));
+      await settle();
+      expect(events).toEqual(['start', 'error']);
+      expect(TextToSpeech.stop).toHaveBeenCalledTimes(1);
+
+      await provider.preload('Second.', OPTIONS);
+      expect(TextToSpeech.speak).not.toHaveBeenCalled();
+
+      await provider.play('Second.', OPTIONS);
+      expect(TextToSpeech.speak).toHaveBeenLastCalledWith(
+        expect.objectContaining({ text: 'Second.', queueStrategy: 0 }));
+    });
+  });
 });

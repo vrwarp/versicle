@@ -543,8 +543,9 @@ describe('extraction v3 — raw at rest (5c-PR4; phase5-tts-strangler.md §5c.1)
 
   it('pins the version constant (rows written from here on are unrefined)', () => {
     // v4: exponents/subscripts spoken, ruby annotations skipped. v5: powers worded.
-    // v6: Chinese punctuation, line joins and note marks.
-    expect(TTS_EXTRACTION_VERSION).toBe(6);
+    // v6: hidden text, page numbers and TeX copies left out.
+    // v7: Chinese punctuation, line joins and note marks.
+    expect(TTS_EXTRACTION_VERSION).toBe(7);
   });
 
   it.each([
@@ -579,7 +580,7 @@ describe('extraction v3 — raw at rest (5c-PR4; phase5-tts-strangler.md §5c.1)
     const v1Row = { id: 'b-s', bookId: 'b', sectionId: 's', sentences: [] } as CacheTtsPreparation;
     const v3Row = { ...v1Row, extractionVersion: TTS_EXTRACTION_VERSION } as CacheTtsPreparation;
     expect(v1Row.extractionVersion).toBeUndefined();
-    expect(v3Row.extractionVersion).toBe(6);
+    expect(v3Row.extractionVersion).toBe(7);
   });
 });
 
@@ -783,6 +784,130 @@ describe('regression: Chinese page furniture', () => {
   it('says a negative power in the script of the book', () => {
     expect(chineseTexts('<p>約10<sup>-6</sup>米。</p>', 'zh-Hant')).toEqual(['約10的負6次方米。']);
     expect(chineseTexts('<p>约10<sup>-6</sup>米。</p>', 'zh-CN')).toEqual(['约10的负6次方米。']);
+  });
+});
+
+describe('regression: the source notation of an equation was read aloud', () => {
+  it('speaks the equation but not its annotations', () => {
+    const div = document.createElement('div');
+    div.innerHTML = '<p>Let <math><semantics><mi>x</mi>'
+      + '<annotation encoding="application/x-tex">\\mathbf{x}</annotation>'
+      + '</semantics></math> be given.</p>';
+    const { sentences } = extractSentencesFromNode(div, () => 'cfi');
+    expect(sentences.map(s => s.text)).toEqual(['Let x be given.']);
+  });
+});
+
+describe('regression: neighbouring block elements were glued into one word', () => {
+  it.each([
+    ['center', '<center>Chapter One</center><center>The Road</center>', ['Chapter One', 'The Road']],
+    ['summary', '<details><summary>Hint</summary>Look closer</details>After', ['Hint', 'Look closer', 'After']],
+    ['legend', '<fieldset><legend>Quiz</legend>Name a river</fieldset>After', ['Quiz', 'Name a river', 'After']],
+  ])('separates the text of <%s> from what follows', (_tag, html, expected) => {
+    const div = document.createElement('div');
+    div.innerHTML = html;
+    const { sentences } = extractSentencesFromNode(div, () => 'cfi');
+    expect(sentences.map(s => s.text)).toEqual(expected);
+  });
+});
+
+describe('regression: invisible typesetting characters reached the voice', () => {
+  const extract = (html: string) => {
+    const div = document.createElement('div');
+    div.innerHTML = html;
+    const cfiGenerator = (range: Range) => range.toString();
+    return extractSentencesFromNode(div, cfiGenerator).sentences;
+  };
+
+  it('drops soft hyphens and zero-width breaks from the text but not from the range', () => {
+    const [first, second] = extract('<p>Gan\u00addalf came\u200b.\u2060 He left.</p>');
+    expect(first.text).toBe('Gandalf came.');
+    expect(first.cfi).toContain('Gan\u00addalf came\u200b.');
+    expect(second.cfi).toBe('He left.');
+  });
+
+  it('makes no sentence of a spacer paragraph', () => {
+    expect(extract('<p>One.</p><p>\u200b</p><p>\u00ad</p><p>Two.</p>').map(s => s.text)).toEqual(['One.', 'Two.']);
+  });
+
+  it('keeps the joiners that spelling and emoji depend on', () => {
+    expect(extract('<p>می\u200cخواهم 👩\u200d🚀</p>')[0].text).toBe('می\u200cخواهم 👩\u200d🚀');
+  });
+});
+
+describe('regression: text the page hides was read aloud', () => {
+  const extract = (html: string) => {
+    const div = document.createElement('div');
+    div.innerHTML = html;
+    document.body.appendChild(div);
+    try {
+      return extractSentencesFromNode(div, () => 'cfi').sentences.map(s => s.text);
+    } finally {
+      div.remove();
+    }
+  };
+
+  it('skips an element with the hidden attribute, such as the landmarks of a contents page', () => {
+    expect(extract('<nav><ol><li>Chapter 1</li></ol></nav><nav hidden=""><ol><li>Start of Content</li></ol></nav>'))
+      .toEqual(['Chapter 1']);
+  });
+
+  it('reads an element that the book shows in spite of the attribute', () => {
+    expect(extract('<p hidden="" style="display: block">Shown after all.</p>')).toEqual(['Shown after all.']);
+  });
+
+  it('skips an element that a stylesheet hides', () => {
+    expect(extract('<p>Yes<span style="display: none">secret</span> no.</p>')).toEqual(['Yes no.']);
+  });
+
+  it('reads a chapter whose own root is hidden while it is prepared', () => {
+    const div = document.createElement('div');
+    div.style.display = 'none';
+    div.innerHTML = '<p>Still a chapter.</p>';
+    expect(extractSentencesFromNode(div, () => 'cfi').sentences.map(x => x.text)).toEqual(['Still a chapter.']);
+  });
+});
+
+describe('regression: printed page numbers were read in the middle of a sentence', () => {
+  const extract = (html: string) => {
+    const div = document.createElement('div');
+    div.innerHTML = html;
+    return extractSentencesFromNode(div, () => 'cfi').sentences.map(s => s.text);
+  };
+
+  it.each([
+    ['epub:type', '<span epub:type="pagebreak" id="p112">112</span>'],
+    ['role', '<span role="doc-pagebreak">Page xii</span>'],
+    ['brackets', '<a epub:type="pagebreak" id="p7">[p. 7]</a>'],
+  ])('skips a number marked as a page break by %s', (_label, marker) => {
+    expect(extract(`<p>She opened the ${marker}door and left.</p>`)).toEqual(['She opened the door and left.']);
+  });
+
+  it('reads anything else inside such an element, and unmarked numbers', () => {
+    expect(extract('<div epub:type="pagebreak">A whole page of text.</div><p>It was <span>112</span> feet.</p>'))
+      .toEqual(['A whole page of text.', 'It was 112 feet.']);
+  });
+});
+
+describe('regression: heading lines set as block spans were read as one word', () => {
+  const extract = (html: string) => {
+    const div = document.createElement('div');
+    div.innerHTML = html;
+    document.body.appendChild(div);
+    try {
+      return extractSentencesFromNode(div, () => 'cfi').sentences.map(s => s.text);
+    } finally {
+      div.remove();
+    }
+  };
+
+  it('separates a number and a title on lines of their own', () => {
+    expect(extract('<h1><span style="display: block">Seven</span><span style="display: block">The Road</span></h1>'))
+      .toEqual(['Seven', 'The Road']);
+  });
+
+  it('keeps a floated drop cap and inline spans in their word', () => {
+    expect(extract('<p><span style="display: block; float: left">T</span>he <span>r</span>oad.</p>')).toEqual(['The road.']);
   });
 });
 

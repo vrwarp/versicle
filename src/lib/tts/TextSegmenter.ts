@@ -82,7 +82,31 @@ export const RE_SENTENCE_FALLBACK = /([^.!?。！？｡]+(?:[.!?]*[。！？｡]
 
 // Matches a single letter (a-z, A-Z) or Roman numeral (1-9) followed by a period and optional whitespace.
 // Used to identify abbreviations that should not trigger a sentence break unless followed by a starter.
-export const RE_SINGLE_LETTER_OR_ROMAN_NUMERAL = /\b(?:[a-zA-Z]|I{1,3}|IV|V|VI{1,3}|IX|i{1,3}|iv|v|vi{1,3}|ix)\.\s*$/;
+// The letter must stand alone. `\b` is not enough: it also matches inside "didn't." and, because
+// segment text is NFKD (accents are separate characters), before the last letters of "canción."
+// A capital after an apostrophe is still an initial ("d'A. Dumas").
+export const RE_SINGLE_LETTER_OR_ROMAN_NUMERAL = /(?:^|[^\p{L}\p{M}\p{N}_'’]|(?:^|[^\p{L}\p{M}])['’]|['’](?=[A-Z]))(?:[a-zA-Z]|I{1,3}|IV|V|VI{1,3}|IX|i{1,3}|iv|v|vi{1,3}|ix)\.\s*$/u;
+
+const RE_WEB_ADDRESS = /https?:\/\/|www\./i;
+/** Text that stops in the middle of a web address, at the "?" or "!" the segmenter takes for the end of a sentence. */
+const RE_ENDS_IN_WEB_ADDRESS = /(?:https?:\/\/|www\.)[\x21-\x7e]*[?!]$/i;
+
+/**
+ * Puts web addresses cut at their query back together. Left in two, the query
+ * is no longer recognised as part of an address and is read out on its own.
+ */
+function joinWebAddresses(segments: { segment: string; index: number }[]): { segment: string; index: number }[] {
+    const joined: { segment: string; index: number }[] = [];
+    for (const current of segments) {
+        const last = joined.at(-1);
+        if (last && RE_ENDS_IN_WEB_ADDRESS.test(last.segment) && /^[a-z0-9_%&=/#]/i.test(current.segment)) {
+            last.segment += current.segment;
+        } else {
+            joined.push({ ...current });
+        }
+    }
+    return joined;
+}
 
 /** Quotes and brackets that only ever open, as printed in Chinese books. */
 const CJK_OPENING_MARKS = '“‘「『〝﹁﹃（【《〈〔〖［([';
@@ -144,7 +168,8 @@ export class TextSegmenter {
         if (!text) return [];
 
         if (this.segmenter) {
-            const starts = Array.from(this.segmenter.segment(text), s => s.index);
+            const segments = Array.from(this.segmenter.segment(text), (s) => ({ segment: s.segment, index: s.index }));
+            const starts = (RE_WEB_ADDRESS.test(text) ? joinWebAddresses(segments) : segments).map(s => s.index);
             const pairedQuotes = TextSegmenter.countStraightQuotes(text) % 2 === 0;
             let quotesBefore = 0;
             for (let i = 1; i < starts.length; i++) {
@@ -194,12 +219,14 @@ export class TextSegmenter {
 
     /**
      * Closing quotes/brackets that may follow a sentence's terminal punctuation:
-     * " ' ) ] } and ’ ” » plus the CJK closers 」 』 】 》 ） 〉 〕 〗 〞 〟.
+     * " ' ) ] } and ’ ” » plus the CJK closers 」 』 】 》 ） 〉 〕 〗 〞 〟, and the marks
+     * that close a quotation in other languages: „…“ ‚…‘ »…« ›…‹ ‹…›.
      */
     private static isClosingMark(code: number): boolean {
         return (
             code === 34 || code === 39 || code === 41 || code === 93 || code === 125 ||
             code === 0x2019 || code === 0x201d || code === 0xbb ||
+            code === 0x2018 || code === 0x201c || code === 0xab || code === 0x2039 || code === 0x203a ||
             code === 0x300d || code === 0x300f || code === 0x3011 || code === 0x300b || code === 0xff09 ||
             code === 0x3009 || code === 0x3015 || code === 0x3017 || code === 0x301e || code === 0x301f
         );
@@ -313,10 +340,13 @@ export class TextSegmenter {
             let p = i;
             while (p > 0 && TextSegmenter.isClosingMark(left.charCodeAt(p))) p--;
             const code = left.charCodeAt(p);
-            // Check for punctuation: . , ! ? ; : AND CJK equivalents 。 ， ！ ？ ； ：
+            // Check for punctuation: . , ! ? ; : AND CJK equivalents 。 ， ！ ？ ； ：,
+            // the Indic । ॥, the Arabic-script ؟ ؛ ، ۔, and the dash of speech cut off (“But I—”)
             if (
                 code === 46 || code === 44 || code === 33 || code === 63 || code === 59 || code === 58 ||
-                code === 12290 || code === 65292 || code === 65281 || code === 65311 || code === 65307 || code === 65306
+                code === 12290 || code === 65292 || code === 65281 || code === 65311 || code === 65307 || code === 65306 ||
+                code === 0x964 || code === 0x965 || code === 0x61f || code === 0x61b || code === 0x60c || code === 0x6d4 ||
+                code === 0x2014
             ) {
                 separator = ' ';
             } else if (isCJK && (code === 0x3001 || code === 0x2014 || code === 0x2015 || code === 0x2026)) {

@@ -4,6 +4,8 @@ interface TrieNode {
     _end?: boolean;
 }
 
+const OPENING_MARKS = new Set(Array.from('"\'“”‘’„‚«»‹›([{「『【《（', (mark) => mark.charCodeAt(0)));
+
 /**
  * A specialized Trie implementation for fast string matching without allocations.
  * Optimized for case-insensitive matching and specific text segmentation needs.
@@ -293,8 +295,11 @@ export class TextScanningTrie {
     matchesStart(text: string): boolean {
         let i = 0;
         const len = text.length;
-        // Skip leading whitespace
-        while (i < len && TextScanningTrie.isWhitespace(text.charCodeAt(i))) {
+        // Skip leading whitespace, and the quotes or brackets a sentence can open with
+        // (unless an inserted string begins with that mark itself).
+        while (i < len) {
+            const code = text.charCodeAt(i);
+            if (!TextScanningTrie.isWhitespace(code) && (this.root[code] || !OPENING_MARKS.has(code))) break;
             i++;
         }
         if (i >= len) return false;

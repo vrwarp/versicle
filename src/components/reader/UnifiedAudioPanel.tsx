@@ -4,6 +4,7 @@ import { isDeviceProviderId } from '@lib/tts/providers/registry';
 import { voicesForLanguage } from '@lib/tts/providers/voiceLanguage';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
+import { offersPause } from '@lib/tts/engine/TtsEngine';
 import { useShallow } from 'zustand/react/shallow';
 import { SheetContent, SheetHeader, SheetTitle, SheetDescription } from '../ui/Sheet';
 import { Button } from '../ui/Button';
@@ -45,8 +46,8 @@ export const UnifiedAudioPanel = () => {
     activeLanguage: state.activeLanguage
   })));
 
-  const { isPlaying, engineReady, voice, voices } = useTTSPlaybackStore(useShallow(state => ({
-    isPlaying: state.isPlaying,
+  const { showPause, engineReady, voice, voices } = useTTSPlaybackStore(useShallow(state => ({
+    showPause: offersPause(state),
     engineReady: state.engineReady,
     voice: state.voice,
     voices: state.voices
@@ -109,8 +110,8 @@ export const UnifiedAudioPanel = () => {
              <Button data-testid="tts-rewind-button" variant="ghost" size="icon" onClick={() => seek(-15)} aria-label={isDeviceProviderId(providerId) ? "Previous Sentence" : "Rewind 15s"}>
                 <RotateCcw className="h-6 w-6" />
              </Button>
-             <Button data-testid="tts-play-pause-button" size="icon" className="h-12 w-12 rounded-full" disabled={!engineReady} onClick={isPlaying ? pause : play} aria-label={isPlaying ? "Pause" : "Play"}>
-                {isPlaying ? <Pause className="h-6 w-6" /> : <Play className="h-6 w-6" />}
+             <Button data-testid="tts-play-pause-button" size="icon" className="h-12 w-12 rounded-full" disabled={!engineReady} onClick={showPause ? pause : play} aria-label={showPause ? "Pause" : "Play"}>
+                {showPause ? <Pause className="h-6 w-6" /> : <Play className="h-6 w-6" />}
              </Button>
              <Button data-testid="tts-forward-button" variant="ghost" size="icon" onClick={() => seek(15)} aria-label={isDeviceProviderId(providerId) ? "Next Sentence" : "Forward 15s"}>
                 <RotateCw className="h-6 w-6" />

@@ -17,6 +17,9 @@ import { createLogger } from '@lib/logger';
 
 const logger = createLogger('TTSPanel');
 
+/** These ship a hardcoded voice list, so listing voices proves nothing about the key. */
+const UNVERIFIABLE_KEY_PROVIDERS: ReadonlySet<TTSApiKeyProviderId> = new Set(['openai', 'lemonfox']);
+
 const TTSPanel: React.FC = () => {
   const showToast = useToastStore((state) => state.showToast);
 
@@ -47,21 +50,23 @@ const TTSPanel: React.FC = () => {
 
   // Runtime engine state (voice list, resolved voice, download progress) lives
   // in the ephemeral playback store.
-  const { voice, voices, downloadProgress, downloadStatus, isDownloading } = useTTSPlaybackStore(useShallow(state => ({
+  const { voice, voices, downloadProgress, downloadStatus, isDownloading, providerFellBack } = useTTSPlaybackStore(useShallow(state => ({
     voice: state.voice,
     voices: state.voices,
     downloadProgress: state.downloadProgress,
     downloadStatus: state.downloadStatus,
-    isDownloading: state.isDownloading
+    isDownloading: state.isDownloading,
+    providerFellBack: state.providerFellBack
   })));
 
   // Engine commands come from the TtsController facade (stable identities).
-  const { downloadVoice, deleteVoice, checkVoiceDownloaded } = useAudioCommands();
+  const { downloadVoice, deleteVoice, checkVoiceDownloaded, retryProvider } = useAudioCommands();
 
-  const [isVoiceReady, setIsVoiceReady] = useState(false);
-  // The panel can show the Chinese profile while an English book is open, so
-  // readiness follows the voice on screen, not the one that is speaking.
-  const [viewedVoiceId, setViewedVoiceId] = useState<string | null>(null);
+  // Readiness is remembered per voice: the tab may show another profile's voice
+  // than the playing one, and one voice's answer must never label another.
+  const [shownVoiceId, setShownVoiceId] = useState<string | null>(null);
+  const [readyVoiceId, setReadyVoiceId] = useState<string | null>(null);
+  const isVoiceReady = shownVoiceId !== null && readyVoiceId === shownVoiceId;
 
   /**
    * Explicit "Test Key" action (API-key edits are buffered): the commit
@@ -79,7 +84,9 @@ const TTSPanel: React.FC = () => {
       }
       await probe.init();
       const probeVoices = await probe.getVoices();
-      if (probeVoices.length > 0) {
+      if (UNVERIFIABLE_KEY_PROVIDERS.has(provider)) {
+        showToast(`${descriptor.displayName}: the key cannot be checked here; it is verified on first playback.`, 'info');
+      } else if (probeVoices.length > 0) {
         showToast(`${descriptor.displayName}: key OK (${probeVoices.length} voices available).`, 'success');
       } else {
         showToast(`${descriptor.displayName}: key accepted, but no voices were returned.`, 'info');
@@ -92,19 +99,39 @@ const TTSPanel: React.FC = () => {
     }
   };
 
+  // downloadVoice never rejects: it records the failure in the playback store,
+  // which this panel only renders while a download is running.
+  const handleDownloadVoice = async (voiceId: string) => {
+    await downloadVoice(voiceId);
+    const { downloadStatus: status, lastError } = useTTSPlaybackStore.getState();
+    if (status === 'Failed') {
+      showToast(`Voice download failed${lastError ? `: ${lastError}` : '.'}`, 'error');
+    }
+  };
+
+  const handleDeleteVoice = async (voiceId: string) => {
+    try {
+      await deleteVoice(voiceId);
+      setReadyVoiceId((id) => (id === voiceId ? null : id));
+    } catch (e) {
+      logger.warn('Voice deletion failed', e);
+      showToast(`Could not delete the voice data: ${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  };
+
   useEffect(() => {
     let ignore = false;
-    if (providerId === 'piper' && viewedVoiceId) {
-      checkVoiceDownloaded(viewedVoiceId).then(isReady => {
+    if (providerId === 'piper' && shownVoiceId) {
+      checkVoiceDownloaded(shownVoiceId).then(isReady => {
         if (!ignore) {
-          setIsVoiceReady(isReady);
+          setReadyVoiceId(isReady ? shownVoiceId : null);
         }
       });
     } else {
-      setIsVoiceReady(false);
+      setReadyVoiceId(null);
     }
     return () => { ignore = true; };
-  }, [providerId, viewedVoiceId, checkVoiceDownloaded, isDownloading]);
+  }, [providerId, shownVoiceId, checkVoiceDownloaded, isDownloading]);
 
   return (
     <TTSSettingsTab
@@ -112,6 +139,8 @@ const TTSPanel: React.FC = () => {
       profiles={profiles}
       providerId={providerId}
       onProviderChange={setProviderId}
+      providerFellBack={providerFellBack}
+      onRetryProvider={() => void retryProvider()}
       apiKeys={apiKeys}
       onApiKeyChange={setApiKey}
       onTestApiKey={handleTestApiKey}
@@ -123,14 +152,12 @@ const TTSPanel: React.FC = () => {
       voices={voices}
       onVoiceChange={(v, lang) => setVoiceId(v?.id ?? null, lang)}
       isVoiceReady={isVoiceReady}
-      onViewedVoiceChange={setViewedVoiceId}
+      onShownVoiceChange={setShownVoiceId}
       isDownloading={isDownloading}
       downloadProgress={downloadProgress}
       downloadStatus={downloadStatus}
-      onDownloadVoice={downloadVoice}
-      onDeleteVoice={(voiceId) => {
-        deleteVoice(voiceId).then(() => setIsVoiceReady(false));
-      }}
+      onDownloadVoice={handleDownloadVoice}
+      onDeleteVoice={handleDeleteVoice}
       onMinSentenceLengthChange={setMinSentenceLength}
     />
   );

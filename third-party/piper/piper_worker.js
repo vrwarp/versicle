@@ -1,5 +1,5 @@
 // worker_blob_cache.js
-var getBlob = async (url, blobs) => new Promise((resolve) => {
+var getBlob = async (url, blobs) => new Promise((resolve, reject) => {
   const cached = blobs[url];
   if (cached)
     return resolve(cached);
@@ -19,6 +19,10 @@ var getBlob = async (url, blobs) => new Promise((resolve) => {
     if (xhr.readyState >= xhr.HEADERS_RECEIVED && xContentLength === undefined && xhr.getAllResponseHeaders().includes("x-content-length"))
       xContentLength = Number(xhr.getResponseHeader("x-content-length"));
     if (xhr.readyState === xhr.DONE) {
+      // Versicle patch 9: an error page is not the asset. Handing it back would make the
+      // main thread supply it for every later sentence, long after the server recovered.
+      if (xhr.status < 200 || xhr.status >= 300)
+        return reject(new Error(`Failed to fetch ${url} (HTTP ${xhr.status})`));
       self.postMessage({ kind: "fetch", id, url, blob: xhr.response });
       resolve(xhr.response);
     }

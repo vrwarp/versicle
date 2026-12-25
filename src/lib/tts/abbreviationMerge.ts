@@ -4,10 +4,15 @@
  * can skip rebuilding its internal trie caches.
  */
 import { loadBibleLexicon } from './bible-lexicon';
+import { createLogger } from '../logger';
+
+const logger = createLogger('AbbreviationMerger');
 
 export class AbbreviationMerger {
     private lastInputs: { custom: string[]; bible: boolean } | null = null;
     private lastResult: string[] | null = null;
+
+    constructor(private readonly loadBible: typeof loadBibleLexicon = loadBibleLexicon) {}
 
     /** Async because the Bible list is lazy-loaded JSON (one fetch, cached). */
     async merge(customAbbreviations: string[], includeBible: boolean): Promise<string[]> {
@@ -21,8 +26,15 @@ export class AbbreviationMerger {
 
         let merged = customAbbreviations;
         if (includeBible) {
-            const { abbreviations } = await loadBibleLexicon();
-            merged = [...customAbbreviations, ...abbreviations];
+            try {
+                const { abbreviations } = await this.loadBible();
+                merged = [...customAbbreviations, ...abbreviations];
+            } catch (e) {
+                // The list only refines sentence breaks, so read the chapter without
+                // it. Not memoized: the next chapter tries the download again.
+                logger.warn('Bible abbreviations unavailable', e);
+                return customAbbreviations;
+            }
         }
 
         this.lastInputs = { custom: customAbbreviations, bible: includeBible };

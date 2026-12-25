@@ -39,6 +39,9 @@ export const RegexPatterns = {
     NOTE_GLYPH_IS_CONTENT: /^[图圖表式例第题題选選由见見和与與或及是为為即在从從把将將对對按如以到至号號项項点點步骤驟有括填]$/,
     LENGTH_UNIT_CHINESE: /^[米尺寸里吋]$/,
 
+    // The same inside parentheses, "([1])" or "([1], [2])", which go with it
+    CITATION_NUMERIC_IN_PARENTHESES: /\(\s*\[\s*\d+(?:\s*,\s*\d+)*\s*\](?:\s*[,;]?\s*\[\s*\d+(?:\s*,\s*\d+)*\s*\])*\s*\)/,
+
     // Parenthetical citations are harder to distinguish from normal text.
     // We'll target specific common patterns like (Name, Year) or (Name Year)
     // careful not to match "(He said hello)"
@@ -53,6 +56,10 @@ export const RegexPatterns = {
     CITED_CHINESE_NAME: /^[赵趙钱錢孙孫李周吴吳郑鄭王冯馮陈陳褚卫衛蒋蔣沈韩韓杨楊朱秦尤许許何吕呂施张張孔曹严嚴华華魏陶姜戚谢謝邹鄒窦竇苏蘇潘葛范彭郎鲁魯韦韋马馬苗方俞任袁柳史唐费費薛雷贺賀倪汤湯罗羅郝邬安常乐樂于傅齐齊康伍余顾顧孟黄黃穆萧蕭肖尹姚邵汪毛狄戴宋庞龐熊纪紀舒屈项項祝董梁杜阮季贾賈江郭梅林钟鍾徐邱骆駱高夏蔡田樊胡凌霍万萬柯卢盧莫房解丁邓鄧洪左石崔龚龔程邢裴陆陸翁段侯武刘劉龙龍叶葉白蒲乔喬闻聞翟谭譚温溫庄莊晏瞿阎閻习易廖耿文欧歐聂聶曾关關游权權丘老巴][\u3400-\u9fff]{1,2}$/,
     // ...that is not a place, an era, a season, a term, a book or a publisher.
     NOT_A_CHINESE_NAME: /(?:[州县縣市省城镇鎮村年间間代朝版刊社印馆館报報局月日初末春夏秋冬季期书書]$|^(?:武[汉漢昌]|成都|江[西苏蘇南]|安[徽庆慶阳陽]|黄[山河石海]|黃[山河石海]|石家|马来|馬來|高雄|华[北东東南中盛]|華[北東南中盛]|康熙|乐山|樂山|温哥|溫哥|文革|白[宫宮]|巴[黎西]|李庄|李莊|万[历隆]|萬[曆隆]|秦皇|林肯$|常[熟德]|余姚|齐齐|齊齊|方志|高[考等中]|文[学化献獻]|史[学料]|解放|关[东中]|關[東中]))/,
+
+    // Dates have the same shape as (Name Year) but belong to the story:
+    // "(June 1944)", "(Summer 1920)", "(In April 1945)", "(Born 1903)"
+    PARENTHESISED_DATE: /^\((?:In|On|At|By|From|Since|Until|Till|Before|After|During|Around|About|Circa|Early|Late|Born|Died|Founded|Published|Written)\s|\b(?:January|February|March|April|May|June|July|August|September|October|November|December|Spring|Summer|Autumn|Fall|Winter),?\s+\d{4}/,
 
     // Visual separators like ***, ---, ___
     SEPARATOR: /^\s*[-*_]{3,}\s*$/,

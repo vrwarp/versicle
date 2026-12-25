@@ -255,9 +255,9 @@ describe('regression: CSV files made by Chinese software', () => {
   const bytes = (...parts: Array<string | number[]>): ArrayBuffer =>
     new Uint8Array(parts.flatMap(p => (typeof p === 'string' ? [...new TextEncoder().encode(p)] : p))).buffer;
 
-  it('folds regional Chinese language values to zh and keeps other tags', () => {
+  it('folds every spelling of Chinese to zh and other tags to their base code', () => {
     const csv = 'original,replacement,isRegex,applyBeforeGlobal,language\n重庆,崇庆,,,zh-CN\n臺北,台北,,,zho\na,b,,,en-US';
-    expect(LexiconCSV.parse(csv).map(r => r.language)).toEqual(['zh', 'zh', 'en-US']);
+    expect(LexiconCSV.parse(csv).map(r => r.language)).toEqual(['zh', 'zh', 'en']);
   });
 
   it('reads a file delimited with fullwidth commas', () => {
@@ -285,4 +285,18 @@ describe('regression: a Windows-1252 CSV is not decoded as Chinese', () => {
         const bytes = new Uint8Array([0x64, 0x6f, 0x6e, 0x92, 0x74, 0x2c, 0xe9, 0x74, 0xe9, 0x73]);
         expect(decodeCsvBytes(bytes.buffer)).toBe('don\ufffdt,\ufffdt\ufffds');
     });
+});
+
+describe('regression: hand-edited language and flag cells', () => {
+  it('reads a language tag as its lowercase ISO 639-1 code', () => {
+    const csv = 'original,replacement,isRegex,applyBeforeGlobal,language\na,b,ignore_case,false,EN\nc,d,ignore_case,false,zh-CN';
+
+    expect(LexiconCSV.parse(csv).map((r) => r.language)).toEqual(['en', 'zh']);
+  });
+
+  it('ignores spaces around the match type and priority cells', () => {
+    const [rule] = LexiconCSV.parse('original,replacement,isRegex,applyBeforeGlobal\nA+,b, regex , true ');
+
+    expect(rule).toMatchObject({ matchType: 'regex', isRegex: true, applyBeforeGlobal: true });
+  });
 });
