@@ -201,6 +201,20 @@ function sourceText(node: CachedTextNode): string {
 }
 
 /**
+ * Traditional and Hong Kong spellings tw→cn passes through although
+ * Simplified writes them differently. pinyin-pro then reads the rare glyph on
+ * its own (妳 → nǎi, 祇是 → qí shì) or misses the word (砲弹 → tán). One
+ * character for one character, so readings stay aligned. 祇 keeps its own
+ * reading qí in 神祇 and in names (祇园, 祇洹).
+ */
+const PINYIN_SPELLINGS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/妳/g, '你'],
+  [/砲/g, '炮'],
+  [/甚(?=[么麼麽])/g, '什'],
+  [/衹|(?<![神地灵靈])祇(?![园園洹陀树樹])/g, '只'],
+];
+
+/**
  * The Simplified pinyin source for a node. pinyin-pro's dictionary is
  * Simplified-centric, so it mis-reads Traditional glyphs wholesale (樂→lè not
  * yuè, 難→nán, 應→yīng, 間→jiàn, 乾淨's 乾→qián not gān…). Computing readings
@@ -221,7 +235,10 @@ function sourceText(node: CachedTextNode): string {
 export function getPinyinSourceText(textNode: Text): string {
   const original = sourceText(textNode);
   if (!simplifier) return original;
-  const simplified = alignCodeUnits(original, simplifier(original));
+  let simplified = alignCodeUnits(original, simplifier(original));
+  for (const [spelling, standard] of PINYIN_SPELLINGS) {
+    simplified = simplified.replace(spelling, standard);
+  }
   return simplified.length === original.length ? simplified : original;
 }
 

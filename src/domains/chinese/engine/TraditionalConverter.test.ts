@@ -162,4 +162,13 @@ describe('TraditionalConverter', () => {
     await ensureOpenCC();
     expect(toTraditional(simplified)).toBe(traditional);
   });
+
+  it.each([
+    ['妳祇是在等甚麼？', '你只是在等什么？'],
+    ['砲彈衹有一枚', '炮弹只有一枚'],
+    ['天神地祇，祇園精舍', '天神地祇，祇园精舍'],
+  ])('regression: pinyin source normalizes spellings tw→cn keeps: %s', async (text, source) => {
+    await ensureOpenCC();
+    expect(getPinyinSourceText(makeTextNode(text))).toBe(source);
+  });
 });
