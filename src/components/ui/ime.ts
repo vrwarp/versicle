@@ -7,3 +7,13 @@
 export function isImeComposing(event: KeyboardEvent): boolean {
   return event.isComposing || event.keyCode === 229;
 }
+
+/** `onEscapeKeyDown` for Radix overlays: a composing Escape does not dismiss. */
+export function keepOpenWhileComposing(
+  onEscapeKeyDown?: (event: KeyboardEvent) => void,
+): (event: KeyboardEvent) => void {
+  return (event) => {
+    if (isImeComposing(event)) event.preventDefault();
+    else onEscapeKeyDown?.(event);
+  };
+}
