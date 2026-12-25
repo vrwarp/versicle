@@ -70,7 +70,11 @@ test.describe('Devices panel', () => {
         await page.getByRole('button', { name: 'Cancel editing' }).click();
         await page.getByRole('button', { name: 'Rename device' }).click();
         await expect(input).toHaveValue('Kitchen tablet');
-        await page.getByRole('button', { name: 'Cancel editing' }).click();
+        // Escape cancels the rename, not the whole Settings dialog.
+        await input.fill('another draft');
+        await input.press('Escape');
+        await expect(input).toBeHidden();
+        await expect(heading(page, 'Kitchen tablet')).toBeVisible();
 
         await reload(page);
         await openTab(page, 'devices');

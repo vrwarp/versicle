@@ -1,5 +1,6 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { DeviceList } from './DeviceList';
+import { Modal, ModalContent, ModalTitle } from '../ui/Modal';
 import { describe, it, expect, vi } from 'vitest';
 import type { DeviceInfo } from '~types/device';
 
@@ -156,6 +157,27 @@ describe('DeviceList', () => {
             const { container } = renderList([{ ...mockDevices[0], name: 'Phone stand desktop', platform: 'Windows' }]);
             expect(container.querySelector('.lucide-monitor')).toBeInTheDocument();
             expect(container.querySelector('.lucide-smartphone')).not.toBeInTheDocument();
+        });
+    });
+
+    describe('regression: Escape while renaming closed the whole Settings dialog', () => {
+        it('cancels the rename and leaves the dialog open', () => {
+            const onOpenChange = vi.fn();
+            render(
+                <Modal open onOpenChange={onOpenChange}>
+                    <ModalContent aria-describedby={undefined}>
+                        <ModalTitle>Settings</ModalTitle>
+                        <DeviceList devices={[mockDevices[0]]} currentDeviceId="device-1" onRename={mockOnRename} onDelete={mockOnDelete} onClone={mockOnClone} />
+                    </ModalContent>
+                </Modal>,
+            );
+            fireEvent.click(screen.getByLabelText('Rename device'));
+            fireEvent.keyDown(screen.getByLabelText('Device name'), { key: 'Escape' });
+            expect(screen.queryByLabelText('Device name')).not.toBeInTheDocument();
+            expect(onOpenChange).not.toHaveBeenCalled();
+
+            fireEvent.keyDown(screen.getByLabelText('Rename device'), { key: 'Escape' });
+            expect(onOpenChange).toHaveBeenCalledWith(false);
         });
     });
 });

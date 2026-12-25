@@ -103,7 +103,11 @@ const DeviceItem = ({ device, isCurrent, onRename, onDelete, onClone }: DeviceIt
                                     onChange={(e) => setEditName(e.target.value)}
                                     className="h-7 w-[150px]"
                                     autoFocus
-                                    onKeyDown={(e) => e.key === 'Enter' && handleSave()}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') handleSave();
+                                        if (e.key === 'Escape') setIsEditing(false);
+                                    }}
+                                    data-escape-local
                                     aria-label="Device name"
                                 />
                                 <Button size="icon" variant="ghost" className="h-7 w-7" onClick={handleSave} aria-label="Save name">

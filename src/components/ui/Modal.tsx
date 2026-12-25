@@ -68,11 +68,19 @@ interface ModalContentProps
 const ModalContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   ModalContentProps
->(({ className, children, hideCloseButton, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => (
+>(({ className, children, hideCloseButton, onOpenAutoFocus, onCloseAutoFocus, onEscapeKeyDown, ...props }, ref) => (
   <ModalPortal>
     <ModalOverlay />
     <DialogPrimitive.Content
       ref={ref}
+      onEscapeKeyDown={(event) => {
+        // A field that handles Escape itself (cancel an inline edit) marks
+        // itself `data-escape-local`; the dialog stays open for that press.
+        if (event.target instanceof Element && event.target.hasAttribute('data-escape-local')) {
+          event.preventDefault();
+        }
+        onEscapeKeyDown?.(event);
+      }}
       onOpenAutoFocus={(event) => {
         if (event.target instanceof HTMLElement) rememberFocus(event.target);
         onOpenAutoFocus?.(event);
