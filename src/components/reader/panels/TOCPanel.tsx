@@ -14,6 +14,13 @@ import { useToastStore } from '@store/useToastStore';
 /** Shown for a TOC entry whose link does not land in the book (greyed out). */
 export const BROKEN_TOC_LINK_MESSAGE = 'This chapter link is broken in the book file.';
 
+/**
+ * A translated title shows the Chinese after the English, "Forgotten Ruins
+ * (被遺忘的廢墟)", and one line of the sidebar ends before it. Labels with Han
+ * text wrap onto a second line instead.
+ */
+const HAN_TEXT = /\p{Script=Han}/u;
+
 /** Deeper TOC levels still render, flush with this level's indentation. */
 const MAX_TOC_INDENT_LEVEL = 4;
 
@@ -101,7 +108,12 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
                     style={{ paddingLeft: `${Math.min(level, MAX_TOC_INDENT_LEVEL) * 1.0 + 0.5}rem` }}
                     onClick={() => (isBroken ? showToast(BROKEN_TOC_LINK_MESSAGE, 'info') : onNavigate(item.href))}
                 >
-                    <span className="truncate" lang={contentLang}>{item.label.trim()}</span>
+                    <span
+                        className={HAN_TEXT.test(item.label) ? 'line-clamp-2 whitespace-normal break-words' : 'truncate'}
+                        lang={contentLang}
+                    >
+                        {item.label.trim()}
+                    </span>
                     {markers && markers.length > 0 && (
                         <div className="flex -space-x-1 ml-2 flex-shrink-0" title={`Read by: ${markers.map(m => m.name).join(', ')}`}>
                             {markers.map(m => (

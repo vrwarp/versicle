@@ -192,4 +192,20 @@ describe('TOCPanel', () => {
             expect(deepest).toHaveStyle({ paddingLeft: '4.5rem' });
         });
     });
+
+    describe('regression: long titles with Chinese text', () => {
+        const long = 'The Expedition Finds the Forgotten Ruins (探險隊發現被遺忘的廢墟)';
+
+        it('wraps them, so that the Chinese after a translation is not cut off', () => {
+            render(<TOCPanel {...defaultProps} toc={[{ id: 'a', href: 'a.xhtml', label: long }]} contentLang="zh-TW" />);
+            const label = screen.getByText(long);
+            expect(label).toHaveClass('line-clamp-2', 'whitespace-normal');
+            expect(label).not.toHaveClass('truncate');
+        });
+
+        it('keeps a Latin title on one line', () => {
+            render(<TOCPanel {...defaultProps} />);
+            expect(screen.getByText('Chapter 1')).toHaveClass('truncate');
+        });
+    });
 });
