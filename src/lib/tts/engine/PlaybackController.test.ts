@@ -350,6 +350,26 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: a sentence picked before the first play is not undone by the restore', () => {
+        it.each<[string, (svc: PlaybackController) => unknown]>([
+            ['seek(-1)', (svc) => svc.seek(-1)],
+            ['jumpTo(0)', (svc) => svc.jumpTo(0)],
+            ['a drag to 0', (svc) => { svc.seekTo(0); return svc.play(); }],
+        ])('%s plays sentence 1, not the last played one', async (_name, command) => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [];
+            ctx.bookMetadata['book1'] = { lastPlayedCfi: 'b' } as never;
+            const { svc, backend } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.setQueue([{ text: 'One', cfi: 'a' }, { text: 'Two', cfi: 'b' }], 1);
+
+            await command(svc);
+
+            expect(svc.snapshot().index).toBe(0);
+            expect(backend.played.map((p) => p.text)).toEqual(['One']);
+        });
+    });
+
     describe('regression: a restored queue index from another device is kept in range', () => {
         it('starts at the first item instead of pointing past the end of the local queue', async () => {
             const ctx = new FakeEngineContext();

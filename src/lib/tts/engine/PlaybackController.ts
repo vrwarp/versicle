@@ -741,6 +741,9 @@ export class PlaybackController implements TtsEngine {
         return this.enqueue('jumpTo', async (ctx) => {
             ctx.checkpoint();
             if (this.stateManager.jumpTo(index)) {
+                // The listener chose the position: the first play must not move
+                // it back to the last played sentence.
+                this.sessionRestored = true;
                 if (this.status === 'playing' || this.status === 'loading') {
                     // Hop sentences inside the live session (like prev() and
                     // setSpeed()): a transient 'stopped' would hand the arrow
@@ -1042,6 +1045,7 @@ export class PlaybackController implements TtsEngine {
      * just resume the last item (the play() takeover).
      */
     private seekIndexTo(time: number): boolean {
+        this.sessionRestored = true; // the listener chose the position (see jumpTo)
         if (this.stateManager.seekToTime(time)) return true;
         if (time <= this.stateManager.getCurrentPosition(0)) return true;
         if (this.stateManager.hasNext()) {
@@ -1075,6 +1079,7 @@ export class PlaybackController implements TtsEngine {
     seek(offset: number) {
         return this.enqueue('seek', async (ctx) => {
             ctx.checkpoint();
+            this.sessionRestored = true; // the listener chose the position (see jumpTo)
             if (offset > 0) {
                 if (this.stateManager.hasNext()) {
                     this.stateManager.next();
