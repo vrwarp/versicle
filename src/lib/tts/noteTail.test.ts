@@ -602,3 +602,19 @@ describe('regression: a Chinese bibliography has short entries', () => {
         expect(locate([...text, '参考文献', ...sources, '谨以此书献给我的父亲和母亲，愿他们安息。'])).toBeNull();
     });
 });
+
+describe('regression: numbered Chinese points about books are text', () => {
+    const run = (tail: string[]) => findNumberedTail(section([...body(6), ...tail]).groups);
+
+    it('keeps the points of an essay that names the books it discusses', () => {
+        expect(run([
+            '1．《红楼梦》写的是一个大家族由盛转衰的过程。', '2．《西游记》借神魔故事讽刺了当时的社会。', '3．《水浒传》歌颂了梁山好汉的反抗精神。',
+        ])).toBe(-1);
+        expect(run(['一是读原著。', '1、先读《三國演義》再看電視劇。', '2、把《論語》當作床頭書來讀。'])).toBe(-1);
+    });
+
+    it('still finds the entries that cite them', () => {
+        expect(run(['1．參見《史記》卷七。', '2．司馬遷：《史記·項羽本紀》。', '3．见《汉书·高帝纪》。'])).toBe(6);
+        expect(run(['1. 《论语·为政》', '2. 《孟子》，卷三', '3. 《红楼梦》第十二回'])).toBe(6);
+    });
+});

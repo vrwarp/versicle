@@ -191,11 +191,23 @@ const DATE_RE = new RegExp(
 /** What marks a source in Chinese and Japanese, where years are written alike in lists and sentences. */
 const CJK_SOURCE_RE = /《[^》]{1,60}》|『[^』]{1,60}』|出版社|\d\s?[页頁]/u;
 
+/**
+ * A book title alone is also what an essay on that book is made of. In a citation
+ * the author, a pointer, a volume or the end of the entry stands next to it.
+ */
+const CITED_TITLE_RE =
+    /(?:[:：,，]\s?|(?:参[见見阅閱看]|參[見閱看]|[详詳][见見]|[^\p{L}][见見]|[引载載]自))[《『]|[》』]\s?(?:[,，(（·]|第[\d〇零一二三四五六七八九十百]+[卷页頁期章回]|卷)|[》』]\W{0,3}$/u;
+
 /** Pointers as notes print them: "Mark 4:35", "cf. Lowe", "See Hale", a closing page number. */
 const PRINTED_POINTER_RE = /\b\d{1,3}:\d|\b[Cc]f\b|\b[Ss]ee\s+(?:also\s+)?\p{Lu}|,\s*\d{1,6}(?:[–-]\d{1,6})?[^\p{L}\p{N}]{0,8}$/u;
 
 function namesSource(fullText: string): boolean {
     return PRINTED_SOURCE_RE.test(fullText.replace(DATE_RE, '')) || CJK_SOURCE_RE.test(fullText);
+}
+
+/** {@link namesSource} for a list nothing else identifies: a title in brackets must be cited, not discussed. */
+function printsSource(fullText: string): boolean {
+    return namesSource(CITED_TITLE_RE.test(fullText) ? fullText : fullText.replace(/[《》『』]/g, ''));
 }
 
 function cites(fullText: string): boolean {
@@ -823,7 +835,7 @@ export function findNumberedTail(joined: ReadonlyArray<NoteGroup>): number {
     if (run.length < 2 || start < groups.length * 0.6) return -1;
     if (share(run, g => /[?？]/.test(g.fullText)) >= 0.5) return -1;
     const bracketed = run.every(g => /^\s*[[［〔]/.test(g.fullText));
-    return bracketed || share(run, g => namesSource(g.fullText)) >= MIN_UNLINKED_SOURCES ? start : -1;
+    return bracketed || share(run, g => printsSource(g.fullText)) >= MIN_UNLINKED_SOURCES ? start : -1;
 }
 
 /** A plain-text symbol label: "* See above", "*1 Smith". Not "* * *", which separates scenes. */
