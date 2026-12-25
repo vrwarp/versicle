@@ -83,6 +83,8 @@ export interface EmbeddingBackfillDeps {
   /** The device mesh + this device id, for the heartbeat-active gate. */
   getDevices(): Record<string, DeviceInfo>;
   selfId: string;
+  /** False only when the browser knows there is no network. */
+  isOnline(): boolean;
   /** Wall clock (injected for the active-device window math; testability). */
   now(): number;
   /** Candidate book ids (useBookStore.books keys). */
@@ -134,7 +136,8 @@ function isSelfActive(deps: EmbeddingBackfillDeps): boolean {
  * trickles EVERY book present on this device through the background-lane
  * indexer until this device's share of the daily request budget is exhausted
  * or shouldContinue() goes false. Returns `'retry'` when the pass stopped on
- * an error (NetRateLimitedError backpressure, or any book failing to embed)
+ * an error (NetRateLimitedError backpressure, any book failing to embed, or
+ * the network being gone)
  * so the caller re-runs it after {@link ERROR_RETRY_DELAY_MS}; `'complete'`
  * otherwise.
  */
@@ -149,6 +152,10 @@ export async function runEmbeddingBackfill(
 
   for (const bookId of deps.listBooks()) {
     if (!deps.shouldContinue()) return { outcome: 'complete' };
+
+    // Offline, every remaining book would load its text, chunk it and fail to
+    // embed, and the retry would do it all again 90 s later.
+    if (!deps.isOnline()) return { outcome: 'retry' };
 
     // Every book whose binary is present locally is a candidate — the
     // background lane covers the WHOLE on-device library (the foreground
@@ -283,6 +290,7 @@ export const embeddingBackfillTask: BootTask = {
         isClientConfigured: () => getEmbeddingClient().isConfigured(),
         getDevices: () => useDeviceStore.getState().devices,
         selfId: getDeviceId(),
+        isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
         now: () => Date.now(),
         listBooks: () => Object.keys(useBookStore.getState().books),
         hasLocalBinary: async (bookId) => {

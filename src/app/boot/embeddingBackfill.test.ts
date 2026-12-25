@@ -76,6 +76,7 @@ function makeDeps(overrides: Partial<EmbeddingBackfillDeps> = {}) {
     isClientConfigured: () => true,
     getDevices: () => ({ self: selfDevice(NOW) }),
     selfId: 'self',
+    isOnline: () => true,
     now: () => NOW,
     listBooks: () => ['b1', 'b2'],
     hasLocalBinary: async (bookId) => local[bookId] ?? false,
@@ -279,6 +280,16 @@ describe('runEmbeddingBackfill shared-AI-cache consult (Artifact Lane H-1)', () 
     await runEmbeddingBackfill(deps);
     // b1 was filtered out (no local binary) BEFORE the consult; only b2 is probed.
     expect(probed).toEqual(['b2']);
+  });
+});
+
+describe('regression: a pass without network does not walk the library', () => {
+  it('stops at the first book, touches nothing, and asks for a retry', async () => {
+    const hasLocalBinary = vi.fn(async () => true);
+    const { deps, enqueued } = makeDeps({ isOnline: () => false, hasLocalBinary });
+    await expect(runEmbeddingBackfill(deps)).resolves.toMatchObject({ outcome: 'retry' });
+    expect(hasLocalBinary).not.toHaveBeenCalled();
+    expect(enqueued).toHaveLength(0);
   });
 });
 
