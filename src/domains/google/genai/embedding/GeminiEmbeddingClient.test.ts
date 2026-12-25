@@ -171,6 +171,29 @@ describe('GeminiEmbeddingClient', () => {
     );
   });
 
+  describe('regression: a reply without a vector is an error, not an empty vector', () => {
+    it.each([
+      ['no embedding', {}],
+      ['no values', { embedding: {} }],
+      ['empty values', { embedding: { values: [] } }],
+    ])('rejects a 200 with %s', async (_label, body) => {
+      const { client } = makeClient([new Response(JSON.stringify(body), { status: 200 })]);
+      await expect(client.embed(['x'], { profile: 'query' })).rejects.toMatchObject({
+        code: 'GENAI_INVALID_RESPONSE',
+      });
+    });
+
+    it('rejects a batch in which one text came back without values', async () => {
+      const body = { embeddings: [{ values: [1, 0] }, {}] };
+      const { client } = makeClient([new Response(JSON.stringify(body), { status: 200 })], {
+        useBatchEmbedding: true,
+      });
+      await expect(client.embed(['a', 'b'], { profile: 'document' })).rejects.toMatchObject({
+        code: 'GENAI_INVALID_RESPONSE',
+      });
+    });
+  });
+
   it('isConfigured() is false without an API key', () => {
     const { client } = makeClient([], { apiKey: '' });
     expect(client.isConfigured()).toBe(false);

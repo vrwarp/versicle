@@ -49,6 +49,26 @@ describe('QueryEmbeddingCache', () => {
       expect(Array.from(new Float32Array(row.vector))).toEqual([1, 2, 3]);
     });
 
+    it('recomputes a persisted vector that is empty', async () => {
+      vi.spyOn(queryEmbeddingsRepo, 'get').mockResolvedValue({
+        key: 'm|2|bar',
+        query: 'bar',
+        model: 'm',
+        dims: 2,
+        vector: new ArrayBuffer(0),
+        createdAt: 0,
+      });
+      const put = vi.spyOn(queryEmbeddingsRepo, 'put').mockResolvedValue(undefined);
+      const cache = new QueryEmbeddingCache();
+      const out = await cache.getOrCompute('k', async () => new Float32Array([1, 2]), {
+        query: 'bar',
+        model: 'm',
+        dims: 2,
+      });
+      expect(Array.from(out)).toEqual([1, 2]);
+      expect(put).toHaveBeenCalledTimes(1);
+    });
+
     it('serves a persisted vector without calling compute', async () => {
       const stored = new Float32Array([4, 5]);
       vi.spyOn(queryEmbeddingsRepo, 'get').mockResolvedValue({

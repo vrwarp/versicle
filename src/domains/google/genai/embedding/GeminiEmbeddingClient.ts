@@ -75,6 +75,20 @@ function estTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
+/**
+ * The vector out of one embedding, or a typed error when the reply has none. A
+ * 200 without values must never pass for a vector: callers PERSIST what they
+ * get (the query cache, the book index), so an empty one would be served from
+ * then on as "no matches" instead of being asked for again.
+ */
+function vectorOf(embedding: { values?: number[] } | undefined, method: string): Float32Array {
+  const values = embedding?.values;
+  if (!values || values.length === 0) {
+    throw new GenAIInvalidResponseError('Embedding reply carried no vector', { method });
+  }
+  return Float32Array.from(values);
+}
+
 interface EmbedContentResponseBody {
   embedding?: { values?: number[] };
   error?: { code?: number; message?: string; status?: string };
@@ -264,7 +278,7 @@ export class GeminiEmbeddingClient implements EmbeddingClient {
         { method: 'embedBatch', expected: texts.length, received: embeddings.length },
       );
     }
-    return embeddings.map((e) => Float32Array.from(e.values ?? []));
+    return embeddings.map((e) => vectorOf(e, 'embedBatch'));
   }
 
   private async embedOne(text: string, opts: EmbedOptions): Promise<Float32Array> {
@@ -307,8 +321,7 @@ export class GeminiEmbeddingClient implements EmbeddingClient {
     }
 
     const body = (await response.json()) as EmbedContentResponseBody;
-    const values = body.embedding?.values ?? [];
-    return Float32Array.from(values);
+    return vectorOf(body.embedding, 'embedOne');
   }
 
   /**
