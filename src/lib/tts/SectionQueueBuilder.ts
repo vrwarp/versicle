@@ -53,9 +53,10 @@ export function buildSectionQueue(
     settings: QueueBuildSettings,
     options: QueueBuildOptions,
 ): SectionQueue {
-    const title = options.sectionTitle || `Section ${options.sectionIndex + 1}`;
     const queue: TTSQueueItem[] = [];
-    const script = chineseScriptOf(settings.language, [title, ...sentences.map((s) => s.text)]);
+    const givenTitle = options.sectionTitle || `Section ${options.sectionIndex + 1}`;
+    const script = chineseScriptOf(settings.language, [givenTitle, ...sentences.map((s) => s.text)]);
+    const title = script ? chineseTitle(givenTitle, script) : givenTitle;
 
     // "Skip URLs & Citations", applied at PLAY time as well as at import.
     // Import bakes the setting into the stored sentences, so switching it on
@@ -134,6 +135,17 @@ export function generatePreroll(chapterTitle: string, wordCount: number, speed: 
 }
 
 /**
+ * The stand-in names the app itself gives untitled files (`Section 4` here,
+ * `Chapter 4` from the importer and the reader), in the language of the book.
+ */
+function chineseTitle(title: string, script: ChineseScript): string {
+    const [, kind, number] = /^(Section|Chapter) (\d+)$/.exec(title.trim()) ?? [];
+    if (!kind) return title;
+    if (kind === 'Chapter') return `第${number}章`;
+    return script === 'simplified' ? `第${number}节` : `第${number}節`;
+}
+
+/**
  * The Chinese announcement. The English one was spoken by a zh voice in
  * Chinese books, and its estimate divided characters by 5 to get "words" —
  * a Chinese character is roughly a word, so the time came out several times
@@ -144,7 +156,9 @@ export function generatePreroll(chapterTitle: string, wordCount: number, speed: 
 function generateChinesePreroll(chapterTitle: string, characterCount: number, speed: number, script: ChineseScript): string {
     const CHARACTERS_PER_MINUTE = 300;
     const minutes = Math.max(1, Math.round(characterCount / (CHARACTERS_PER_MINUTE * speed)));
+    // A title that ends in its own stop (「他是誰？」) does not take a second one.
+    const lead = /[。！？…!?.][」』”’）》]?\s*$/.test(chapterTitle) ? chapterTitle.trimEnd() : `${chapterTitle}。`;
     return script === 'simplified'
-        ? `${chapterTitle}。预计朗读时间：${minutes} 分钟。`
-        : `${chapterTitle}。預計朗讀時間：${minutes} 分鐘。`;
+        ? `${lead}预计朗读时间：${minutes} 分钟。`
+        : `${lead}預計朗讀時間：${minutes} 分鐘。`;
 }
