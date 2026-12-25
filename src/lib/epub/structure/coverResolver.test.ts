@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { CoverSearch, chooseCover, isPlausibleCoverSize, type CoverCandidate, type CoverPick } from './coverResolver';
 import { readBookStructure, resolveStructureCover } from './bookStructure';
 import { PackageIndex } from './packageIndex';
@@ -554,6 +554,24 @@ describe('regression: hostile sizes take linear time', () => {
     expect(await found(book(files))).toEqual([]);
     expect(await guessed(book(files))).toEqual([]);
     expect(performance.now() - started).toBeLessThan(4000);
+  });
+});
+
+describe('regression: names of the reading order are read when a page asks for them', () => {
+  it('opens a book of many chapters without looking at each of them', async () => {
+    const b = book(Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`ch${i}.xhtml`, page(PROSE)])));
+    const find = vi.spyOn(b.index, 'find');
+    expect(await search(b).openingCover()).toEqual([]);
+    expect(find.mock.calls.length).toBeLessThan(10);
+  });
+
+  it('reads the name of a file once for all stages', async () => {
+    const files = { ...Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`ch${i}.xhtml`, page(PROSE)])), 'plate.jpg': '' };
+    const b = book(files);
+    const find = vi.spyOn(b.index, 'find');
+    await found(b);
+    // Once for the text and once for the page of each leading document, besides its name.
+    expect(find.mock.calls.filter(([path]) => path === 'ch0.xhtml').length).toBeLessThanOrEqual(3);
   });
 });
 

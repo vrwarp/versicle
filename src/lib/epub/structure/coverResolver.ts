@@ -579,6 +579,7 @@ export class CoverSearch {
   private readonly leading: readonly string[];
   private readonly texts = new Map<string, Promise<string | undefined>>();
   private readonly pages = new Map<string, Promise<PageReading | undefined>>();
+  private readonly names = new Map<string, NameReading>();
   private readonly seen = new Set<string>();
   private use?: Promise<ImageUse>;
   private allImages?: ReadonlyArray<{ href: string; name: NameReading }>;
@@ -624,7 +625,7 @@ export class CoverSearch {
   /** The page the book opens with, when it says that it is the cover. In a boxed set it may be that of the first volume. */
   async openingCover(): Promise<CoverCandidate[]> {
     const opening = await this.openingPage();
-    if (opening) await this.addCoverPage(opening.href, saysCover, this.namedPages.length > 1);
+    if (opening) await this.addCoverPage(opening.href, saysCover, () => this.namedPages.length > 1);
     return this.take();
   }
 
@@ -733,7 +734,14 @@ export class CoverSearch {
   private get images(): ReadonlyArray<{ href: string; name: NameReading }> {
     return (this.allImages ??= this.index.model.manifest
       .filter((m) => imageType(m.href, m.mediaType))
-      .map(({ href }) => ({ href, name: readEntry(this.index, href) })));
+      .map(({ href }) => ({ href, name: this.readName(href) })));
+  }
+
+  /** What a file's name says; the stages ask about the same files over and over. */
+  private readName(href: string): NameReading {
+    let name = this.names.get(href);
+    if (!name) this.names.set(href, (name = readEntry(this.index, href)));
+    return name;
   }
 
   /** Those no earlier stage offered in vain. */
@@ -743,11 +751,11 @@ export class CoverSearch {
 
   /** The pages, anywhere in the book, whose name says that they are the cover. */
   private get namedPages(): readonly string[] {
-    return (this.allNamedPages ??= this.index.spine.filter((href) => isCoverName(readEntry(this.index, href))));
+    return (this.allNamedPages ??= this.index.spine.filter((href) => isCoverName(this.readName(href))));
   }
 
   private isTitlePage(href: string, page: PageReading): boolean {
-    return page.isTitle || isTitleName(readEntry(this.index, href));
+    return page.isTitle || isTitleName(this.readName(href));
   }
 
   private isNamedByIsbn(href: string): boolean {
@@ -841,10 +849,10 @@ export class CoverSearch {
   }
 
   /** Add what a page shows when its markup or its name says that it is the cover. */
-  private async addCoverPage(href: string, isTrusted = saysCover, isDoubtful = false): Promise<void> {
+  private async addCoverPage(href: string, isTrusted = saysCover, isDoubtful = () => false): Promise<void> {
     const page = await this.page(href);
-    if (page && (page.isCover || isTrusted(readEntry(this.index, href)))) {
-      await this.addPage(href, page, 'cover-document', isDoubtful);
+    if (page && (page.isCover || isTrusted(this.readName(href)))) {
+      await this.addPage(href, page, 'cover-document', isDoubtful());
     }
   }
 
@@ -895,7 +903,7 @@ export class CoverSearch {
   }
 
   private nameOf(ref: string): NameReading {
-    return ref.startsWith('data:') ? readName('') : readEntry(this.index, ref);
+    return ref.startsWith('data:') ? readName('') : this.readName(ref);
   }
 
   private typeOf(ref: string): string {
