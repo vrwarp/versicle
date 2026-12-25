@@ -116,6 +116,17 @@ describe('KeyboardShortcutService', () => {
       });
     });
 
+    describe('regression: Space that picks a menu item does not also toggle audio', () => {
+      it.each(['menuitem', 'menuitemradio', 'option'])('role=%s', (role) => {
+        const handler = vi.fn();
+        service.register({ id: 'play', key: ' ', scope: 'tts-active', handler });
+        const item = document.createElement('div');
+        item.setAttribute('role', role);
+        service.handleKeyEvent(makeKeyEvent(' ', { target: item }));
+        expect(handler).not.toHaveBeenCalled();
+      });
+    });
+
     it('ignores key auto-repeat', () => {
       const handler = vi.fn();
       service.register({ id: 'rep', key: 'ArrowRight', scope: 'reader', handler });

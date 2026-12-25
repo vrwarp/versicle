@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { RouterProvider } from 'react-router-dom';
 import { router } from './app/routes';
 import { useBootSequence } from './app/boot/useBootSequence';
@@ -33,6 +34,7 @@ const logger = createLogger('App');
 function App() {
   const boot = useBootSequence();
   const { swInitialized } = useServiceWorkerGate();
+  const [resetting, setResetting] = useState(false);
 
   const handleReset = async () => {
     const confirmed = await confirmDialog({
@@ -42,6 +44,7 @@ function App() {
       danger: true,
     });
     if (!confirmed) return;
+    setResetting(true);
     try {
       // Single owner of the wipe: stops sync + Yjs persistence, deletes both
       // IndexedDB databases (EpubLibraryDB + versicle-yjs), clears Versicle
@@ -50,6 +53,7 @@ function App() {
     } catch (err) {
       logger.error('Failed to wipe data:', err);
       useToastStore.getState().showToast('app.resetAll.failed', 'error', 8000);
+      setResetting(false);
     }
   };
 
@@ -64,13 +68,13 @@ function App() {
       // has the same card, but Settings is behind the boot that just failed.
       if (boot.error instanceof MigrationError) {
         return (
-          <CriticalMigrationFailureView backupId={boot.error.checkpointId}>
+          <CriticalMigrationFailureView cause="upgrade" backupId={boot.error.checkpointId}>
             <DownloadedBuildCard />
           </CriticalMigrationFailureView>
         );
       }
       return (
-        <SafeModeView error={boot.error} onReset={handleReset} onRetry={() => window.location.reload()}>
+        <SafeModeView error={boot.error} onReset={() => void handleReset()} resetting={resetting} onRetry={() => window.location.reload()}>
           <DownloadedBuildCard className="mt-8 max-w-md" />
         </SafeModeView>
       );
@@ -82,8 +86,8 @@ function App() {
       const message = boot.status === 'ready' ? 'Starting...' : boot.message;
       return (
         <div className="min-h-screen flex items-center justify-center bg-background text-foreground">
-          <div className="flex flex-col items-center gap-4">
-            <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+          <div role="status" className="flex flex-col items-center gap-4 px-4 text-center">
+            <div aria-hidden="true" className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
             <p className="text-sm font-medium text-muted-foreground animate-pulse">
               {message}
             </p>

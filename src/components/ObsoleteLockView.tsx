@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Capacitor } from '@capacitor/core';
 import { useUIStore } from '@store/useUIStore';
 import { CURRENT_SCHEMA_VERSION } from '@store/yjs-provider';
@@ -51,12 +52,12 @@ const STATUS_TEXT: Partial<Record<UpdateState, string>> = {
  * This prevents a stale client from overwriting migrated data.
  * The user must update the app to continue — and the button here does the
  * update itself, because this overlay sits above everything else that could.
+ * It is a real modal dialog: an open dialog underneath (settings, say) would
+ * otherwise keep the focus and swallow clicks meant for the button.
  */
 export const ObsoleteLockView: React.FC = () => {
     const obsoleteLock = useUIStore(state => state.obsoleteLock);
     const [updateState, setUpdateState] = useState<UpdateState>('idle');
-    const titleId = React.useId();
-    const descriptionId = React.useId();
 
     if (!obsoleteLock) return null;
 
@@ -64,52 +65,46 @@ export const ObsoleteLockView: React.FC = () => {
     const status = STATUS_TEXT[updateState];
 
     return (
-        <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby={titleId}
-            aria-describedby={descriptionId}
-            style={{
-                position: 'fixed',
-                inset: 0,
-                zIndex: 99999,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: 'var(--background, #111)',
-                color: 'var(--foreground, #eee)',
-                padding: '2rem',
-            }}
-        >
-            <div style={{ maxWidth: '28rem', textAlign: 'center' }}>
-                <div aria-hidden="true" style={{ fontSize: '3rem', marginBottom: '1rem' }}>⚠️</div>
-                <h1 id={titleId} style={{ fontSize: '1.5rem', fontWeight: 700, marginBottom: '0.75rem' }}>
-                    Update Required
-                </h1>
-                <p id={descriptionId} style={{ fontSize: '1rem', opacity: 0.8, marginBottom: '1.5rem', lineHeight: 1.5 }}>
-                    Your data has been upgraded to a newer format by another device.
-                    This version of Versicle (schema v{CURRENT_SCHEMA_VERSION}) cannot safely
-                    read or write the new format.
-                </p>
-                <p style={{ fontSize: '0.875rem', opacity: 0.6, lineHeight: 1.5 }}>
-                    Update to the latest version to continue.
-                    Your data is safe — this lock prevents any accidental overwrites.
-                </p>
-                <Button
-                    onClick={() => void updateNow(setUpdateState)}
-                    disabled={busy}
-                    className="mt-8"
-                    size="lg"
-                    data-testid="obsolete-lock-update-button"
+        <DialogPrimitive.Root open>
+            <DialogPrimitive.Portal>
+                <DialogPrimitive.Content
+                    role="alertdialog"
+                    aria-modal="true"
+                    className="fixed inset-0 z-[99999] flex overflow-y-auto bg-background text-foreground p-8 outline-none"
                 >
-                    Update Now
-                </Button>
-                {status && (
-                    <p role="status" style={{ fontSize: '0.875rem', marginTop: '1rem', lineHeight: 1.5 }}>
-                        {status}
-                    </p>
-                )}
-            </div>
-        </div>
+                    <div className="m-auto max-w-md text-center">
+                        <div aria-hidden="true" className="text-5xl mb-4">⚠️</div>
+                        <DialogPrimitive.Title className="text-2xl font-bold mb-3">
+                            Update Required
+                        </DialogPrimitive.Title>
+                        <DialogPrimitive.Description className="mb-6 leading-normal text-muted-foreground">
+                            Another of your devices runs a newer version of Versicle and has upgraded
+                            your library. This version is too old to open it safely.
+                        </DialogPrimitive.Description>
+                        <p className="text-sm leading-normal text-muted-foreground">
+                            Update to the latest version to continue.
+                            Your data is safe — this lock prevents any accidental overwrites.
+                        </p>
+                        <Button
+                            onClick={() => void updateNow(setUpdateState)}
+                            disabled={busy}
+                            className="mt-8"
+                            size="lg"
+                            data-testid="obsolete-lock-update-button"
+                        >
+                            Update Now
+                        </Button>
+                        {status && (
+                            <p role="status" className="mt-4 text-sm leading-normal">
+                                {status}
+                            </p>
+                        )}
+                        <p className="mt-8 text-xs text-muted-foreground">
+                            Library format this version supports: {CURRENT_SCHEMA_VERSION}
+                        </p>
+                    </div>
+                </DialogPrimitive.Content>
+            </DialogPrimitive.Portal>
+        </DialogPrimitive.Root>
     );
 };

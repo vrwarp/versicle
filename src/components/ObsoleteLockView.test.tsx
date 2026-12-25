@@ -27,6 +27,15 @@ describe('ObsoleteLockView', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  describe('regression: the lock is usable from the keyboard and over another dialog', () => {
+    it('is a modal that takes the focus', () => {
+      render(<ObsoleteLockView />);
+      const lock = screen.getByRole('alertdialog', { name: 'Update Required' });
+      expect(lock).toContainElement(document.activeElement as HTMLElement);
+      expect(lock).toHaveStyle({ pointerEvents: 'auto' });
+    });
+  });
+
   describe('regression: the lock carries its own working update button', () => {
     it('on the web, switches to the newer service worker instead of plainly reloading', async () => {
       mocks.updateServiceWorkerNow.mockResolvedValue('reloading');

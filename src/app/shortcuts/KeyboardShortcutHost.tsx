@@ -24,7 +24,7 @@ export const KeyboardShortcutHost: React.FC = () => {
     key: '?',
     scope: 'global',
     descriptionKey: 'shortcuts.help.open',
-    handler: () => setHelpOpen(true),
+    handler: () => setHelpOpen((open) => !open),
   });
 
   return <ShortcutHelpSheet open={helpOpen} onOpenChange={setHelpOpen} />;

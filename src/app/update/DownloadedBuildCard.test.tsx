@@ -67,6 +67,15 @@ describe('DownloadedBuildCard', () => {
     expect(h.goBackToInstalledBuild).not.toHaveBeenCalled();
   });
 
+  describe('regression: going back shows that it is working', () => {
+    it('changes the button while the app is reloading', async () => {
+      h.goBackToInstalledBuild.mockReturnValue(new Promise(() => {}));
+      render(<DownloadedBuildCard />);
+      fireEvent.click(await goBackButton());
+      expect(await screen.findByRole('button', { name: 'Going back…' })).toBeDisabled();
+    });
+  });
+
   it('says so and stays usable when going back fails', async () => {
     h.goBackToInstalledBuild.mockRejectedValue(new Error('plugin error'));
     render(<DownloadedBuildCard />);

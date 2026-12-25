@@ -71,7 +71,7 @@ export const DownloadedBuildCard: FC<{ className?: string }> = ({ className }) =
         {built ? `, built ${built}` : ''}. If it is misbehaving, you can go back to the installed version.
       </p>
       <Button variant="outline" onClick={() => void handleGoBack()} disabled={leaving}>
-        Go back to the installed version
+        {leaving ? 'Going back…' : 'Go back to the installed version'}
       </Button>
     </section>
   );
