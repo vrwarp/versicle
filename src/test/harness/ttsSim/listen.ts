@@ -62,7 +62,7 @@ export async function listenTo(xhtml: string, options: ListenOptions = {}): Prom
         alwaysMerge: DEFAULT_ALWAYS_MERGE,
         sentenceStarters: DEFAULT_SENTENCE_STARTERS,
         sanitizationEnabled: skipUrls,
-        profiles: { [language]: { voiceId: null, rate: 1, pitch: 1, volume: 1, minSentenceLength } },
+        profiles: { [language]: { voiceId: null, rate: 1, minSentenceLength } },
     };
     const rig = await TtsRig.create({
         books: [{ id: 'book', title: 'The book', language, sections: [{ id: HREF, title: 'Chapter', sentences: sentences.map((s) => s.text) }] }],

@@ -124,7 +124,7 @@ export class AppRig {
 
     /** The voice of the utterance begun last. */
     get heardVoice(): string | null {
-        return this.rig.speech.records.findLast((record) => record.startedAt !== null)?.voice ?? null;
+        return this.rig.speech.records.filter((record) => record.startedAt !== null).at(-1)?.voice ?? null;
     }
 
     /** Open a book the way the reader does: name the book, load the voices. */

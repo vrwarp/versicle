@@ -154,7 +154,7 @@ function connectWorker({ host, backend: makeBackend, media: makeMedia }: RigPart
         platformUpdateMetadata: (metadata) => media.updateMetadata(metadata),
         platformUpdatePlaybackState: (status) => media.updatePlaybackState(status),
         platformSetPositionState: (state) => media.setPositionState(state),
-        platformSetBackgroundAudioMode: (mode) => media.setBackgroundAudioMode(mode),
+        platformSetBackgroundAudioMode: (mode, isPlaying) => media.setBackgroundAudioMode(mode, isPlaying),
         platformSetBackgroundVolume: (volume) => media.setBackgroundVolume(volume),
         platformStop: () => media.stop(),
         lexiconGetCompiled: (bookId, language) => ctx.lexicon.getCompiled(bookId, language),

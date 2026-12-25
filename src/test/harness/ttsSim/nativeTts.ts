@@ -74,7 +74,7 @@ function systemVoice(lang: string): SpeechSynthesisVoice | undefined {
 
 class SimNativeTts implements SimSpeaker {
     /** Every speak() the device accepted, oldest first. */
-    readonly records: NativeRecord[] = [];
+    readonly utterances: NativeRecord[] = [];
     timeline: SimTimeline | null = null;
 
     private readonly profile: NativeTtsProfile;
@@ -95,12 +95,12 @@ class SimNativeTts implements SimSpeaker {
 
     /** Sentences the device read to the end, in order. */
     get heard(): string[] {
-        return this.records.filter((record) => record.outcome === 'finished').map((record) => record.text);
+        return this.utterances.filter((record) => record.outcome === 'finished').map((record) => record.text);
     }
 
     /** Sentences the device was asked to read, in order, heard or not. */
     get asked(): string[] {
-        return this.records.map((record) => record.text);
+        return this.utterances.map((record) => record.text);
     }
 
     /** Make the next utterance to reach the front of the queue fail after `afterWords` words. */
@@ -122,7 +122,7 @@ class SimNativeTts implements SimSpeaker {
             const record: NativeRecord = {
                 text, lang, voice: (VOICES[voice] ?? fallback).voiceURI, rate, begun: false, outcome: 'queued',
             };
-            this.records.push(record);
+            this.utterances.push(record);
             const words = [...text.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
             this.queue.push({ record, words, resolve, reject, timer: null });
             this.pump();

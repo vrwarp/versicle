@@ -100,7 +100,7 @@ describe.each(['android', 'ios'] as const)('listening on %s', (platform) => {
         await rig.setVoice('en-us-x-sim-b');
         await rig.until('chapter 2', () => rig.audible === line(2, 1));
         expect(phone.heard).toEqual(chapter(1));
-        const read = phone.records.filter((record) => record.outcome === 'finished');
+        const read = phone.utterances.filter((record) => record.outcome === 'finished');
         expect(read.map(({ rate, voice }) => [rate, voice])).toEqual(chapter(1).map(() => [2, 'en-us-x-sim-b']));
         await rig.close();
     });
@@ -154,7 +154,7 @@ describe('when Android speech goes wrong', () => {
         await rig.advance(5_000);
         await rig.loadChapter(0);
         await rig.until('chapter 2', () => rig.audible === line(2, 1));
-        expect(new Set(phone.records.map((record) => record.voice))).toEqual(new Set(['en-us-x-sim-b']));
+        expect(new Set(phone.utterances.map((record) => record.voice))).toEqual(new Set(['en-us-x-sim-b']));
         expect(phone.asked.slice(0, 5)).toEqual([...chapter(1), line(2, 1)]);
         await rig.close();
     });
