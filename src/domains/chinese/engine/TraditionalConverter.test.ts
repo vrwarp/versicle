@@ -79,4 +79,41 @@ describe('TraditionalConverter', () => {
     expect(restored).toBe(text);
     expect(node.nodeValue).toBe(text);
   });
+
+  describe('regression: books that are already Traditional', () => {
+    const makeNodes = (lang: string, ...paragraphs: string[]): Text[] => {
+      const doc = document.implementation.createHTMLDocument('fixture');
+      doc.documentElement.lang = lang;
+      return paragraphs.map((text) => {
+        const p = doc.createElement('p');
+        p.textContent = text;
+        doc.body.appendChild(p);
+        return p.firstChild as Text;
+      });
+    };
+
+    it('leaves surnames and Hong Kong forms alone when the preference is on', async () => {
+      await ensureOpenCC();
+      const texts = ['余先生', '他看着窗外，聽見皇后說話', '范先生在裏面等了很久'];
+      const nodes = makeNodes('zh', ...texts);
+      expect(nodes.map((node) => applyDisplayScript(node, true))).toEqual(texts);
+      expect(nodes.map((node) => node.nodeValue)).toEqual(texts);
+    });
+
+    it('trusts a Traditional lang tag when the text has no evidence of its own', async () => {
+      await ensureOpenCC();
+      const [node] = makeNodes('zh-Hant-TW', '余先生');
+      expect(applyDisplayScript(node, true)).toBe('余先生');
+    });
+
+    it('still converts Simplified books, and a Simplified quote in a Traditional one', async () => {
+      await ensureOpenCC();
+      const [title, body] = makeNodes('zh', '皇后在里面', '她们说话的时候，乾隆来了');
+      expect(applyDisplayScript(title, true)).toBe('皇后在裡面');
+      expect(applyDisplayScript(body, true)).toBe('她們說話的時候，乾隆來了');
+
+      const [, quote] = makeNodes('zh', '這本書記錄了許多歷史資料與傳說故事', '这个问题');
+      expect(applyDisplayScript(quote, true)).toBe('這個問題');
+    });
+  });
 });

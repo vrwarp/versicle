@@ -46,6 +46,79 @@ export function toTraditional(text: string): string {
   return converter(text);
 }
 
+/**
+ * Characters cn→tw rewrites although they are ordinary Traditional text in
+ * their own right: distinct words Simplified merged (皇后, 公里, 余先生, 干涉)
+ * and forms Hong Kong or looser Taiwan typesetting keeps (着, 裏, 温, 户).
+ * Their presence says nothing about which script a text is written in.
+ */
+const SCRIPT_NEUTRAL = new Set(
+  '后里余干云征于松系占台制卷升咸吁周范沈郁仆朴舍游丰佣伙冲准几凶划厘布志愿折杆杰涂症筑累致谷辟采表须饥岩朱秋弦雇挂栖沉捆奸晒' +
+    '踪迹污册群强温户内恒黄决奥吴兑卧叁啓喫囱媪嫺嬀峯幺悦愠捝揾擡敚棁棱榅檐氲泄涚潙潨煴爲牀痹癡皁着睾祕税竈糉緼繮纔羣脣脱腽葱蒀蔘蔿藴蜕衆裏覈踊輼醖鉢鍼鮎麪齶' +
+    // Traditional-side glyphs that are also correct Simplified in some words
+    // (著名, 乾坤, 角徵羽, 慰藉).
+    '著乾么於夥徵藉',
+);
+
+/** Longest text prefix weighed when classifying a document's script. */
+const SCRIPT_SAMPLE_LENGTH = 20_000;
+
+interface ScriptEvidence {
+  simplified: number;
+  traditional: number;
+}
+
+/** Count the characters only Simplified, respectively only Traditional, text uses. */
+function weighScript(text: string): ScriptEvidence {
+  const evidence = { simplified: 0, traditional: 0 };
+  if (!converter || !simplifier) return evidence;
+  const source = Array.from(text);
+  const asTraditional = Array.from(converter(text));
+  const asSimplified = Array.from(simplifier(text));
+  source.forEach((char, i) => {
+    if (SCRIPT_NEUTRAL.has(char)) return;
+    if (asTraditional.length === source.length && asTraditional[i] !== char) evidence.simplified++;
+    if (asSimplified.length === source.length && asSimplified[i] !== char) evidence.traditional++;
+  });
+  return evidence;
+}
+
+/**
+ * Per-document verdict. Taken on the first forced pass, before any node of
+ * the document has been mutated, so it always describes the source text.
+ */
+const nativeTraditionalDocuments = new WeakMap<Document, boolean>();
+
+function isNativeTraditionalDocument(doc: Document): boolean {
+  const known = nativeTraditionalDocuments.get(doc);
+  if (known !== undefined) return known;
+  const text = (doc.body ?? doc.documentElement)?.textContent ?? '';
+  const { simplified, traditional } = weighScript(text.slice(0, SCRIPT_SAMPLE_LENGTH));
+  const verdict =
+    simplified === traditional
+      ? /^zh-(?:hant|tw|hk|mo)\b/i.test(doc.documentElement?.lang ?? '')
+      : traditional > simplified;
+  nativeTraditionalDocuments.set(doc, verdict);
+  return verdict;
+}
+
+/**
+ * True when the node already holds Traditional text. cn→tw is only defined
+ * on Simplified input: on Traditional it corrupts words (余先生 → 餘先生,
+ * 看着 → 看著). The document decides; a passage in the other script overrides
+ * it only on unanimous evidence, so a stray variant glyph does not.
+ */
+function isNativeTraditional(textNode: CachedTextNode, text: string): boolean {
+  if (textNode._nativeTraditional === undefined) {
+    const native = isNativeTraditionalDocument(textNode.ownerDocument);
+    const { simplified, traditional } = weighScript(text);
+    textNode._nativeTraditional = native
+      ? !(simplified >= 2 && traditional === 0)
+      : traditional >= 2 && simplified === 0;
+  }
+  return textNode._nativeTraditional;
+}
+
 /** Test seam: reset the lazy module cache. */
 export function __resetOpenCCForTests(): void {
   converter = null;
@@ -61,6 +134,8 @@ export function __setOpenCCForTests(stub: OpenCCConverter, simpStub?: OpenCCConv
 /** The `_originalText` cache rides on the text node itself. */
 interface CachedTextNode extends Text {
   _originalText?: string | null;
+  /** Script verdict for `_originalText`; the pass re-runs on every page turn. */
+  _nativeTraditional?: boolean;
 }
 
 /**
@@ -106,7 +181,7 @@ export function applyDisplayScript(textNode: Text, forceTraditional: boolean): s
   const originalText = cached._originalText || '';
 
   // 2. In-place string mutation (structure untouched)
-  if (forceTraditional) {
+  if (forceTraditional && !isNativeTraditional(cached, originalText)) {
     const translated = toTraditional(originalText);
     // CH-7 guard: a length-changing conversion would desync every
     // code-unit offset computed against the displayed text. Skip + record.
