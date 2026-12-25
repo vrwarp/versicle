@@ -43,7 +43,7 @@ export function toTraditional(text: string): string {
   if (!converter) {
     throw new Error('OpenCC module not loaded. Call ensureOpenCC() first.');
   }
-  return restoreSurnames(text, alignCodeUnits(text, converter(text)));
+  return repairPhrases(text, alignCodeUnits(text, converter(text)));
 }
 
 /**
@@ -79,10 +79,32 @@ const SURNAME = new RegExp(
   'gu',
 );
 
-/** Put the surnames cn→tw mistook for the merged word back. */
-function restoreSurnames(source: string, translated: string): string {
+/**
+ * Common words OpenCC's longest-match segmentation cuts in the wrong place
+ * (有面|包 for 有|面包) or has no phrase for (衣服干了): character → form.
+ */
+const PHRASE_REPAIRS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/(?<=有)面(?=包(?![含括围裹容抄])|[条粉馆])/g, '麵'],
+  [/(?<=好几)只/g, '隻'],
+  [
+    /(?<=(?:头发|衣服|嘴唇|眼泪|泪水|汗水|喉咙|墨迹|油漆)(?:都|也|就|快|已经|还没)?)干(?=了|透|得(?:快|很))/g,
+    '乾',
+  ],
+];
+
+/**
+ * Correct what the phrase table gets wrong in context: surnames mistaken for
+ * the merged word go back to the source character, {@link PHRASE_REPAIRS}
+ * get the form the word needs. Every repair is one code unit for one.
+ */
+function repairPhrases(source: string, translated: string): string {
   if (translated.length !== source.length) return translated;
   let result = translated;
+  for (const [pattern, form] of PHRASE_REPAIRS) {
+    for (const { index } of source.matchAll(pattern)) {
+      result = result.slice(0, index) + form + result.slice(index + 1);
+    }
+  }
   for (const { index } of source.matchAll(SURNAME)) {
     result = result.slice(0, index) + source[index] + result.slice(index + 1);
   }

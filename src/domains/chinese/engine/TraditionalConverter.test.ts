@@ -187,4 +187,14 @@ describe('TraditionalConverter', () => {
     while (walker.nextNode()) applyDisplayScript(walker.currentNode as Text, true);
     expect(p.textContent).toBe(expected);
   });
+
+  it.each([
+    ['桌上有面包，没有面条', '桌上有麵包，沒有麵條'],
+    ['里面有面包含了字', '裡面有面包含了字'],
+    ['好几只鸡，她头发干了，衣服还没干透', '好幾隻雞，她頭髮乾了，衣服還沒乾透'],
+    ['他只有一件衣服，干了三年活', '他只有一件衣服，幹了三年活'],
+  ])('regression: words the phrase table segments wrongly: %s', async (simplified, traditional) => {
+    await ensureOpenCC();
+    expect(toTraditional(simplified)).toBe(traditional);
+  });
 });
