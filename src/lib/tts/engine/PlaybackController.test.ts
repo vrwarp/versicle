@@ -688,6 +688,16 @@ describe('PlaybackController', () => {
             expect((svc as any).stateManager.currentIndex).toBe(0); // guard bailed (would be 3)
             expect(backend.played.length).toBe(playedBefore); // no stale re-synthesis
         });
+
+        it('regression: dragging to the start of the current sentence replays it instead of skipping ahead', async () => {
+            const { svc, backend } = await startPlaying();
+
+            svc.seekTo(0);
+            await vi.waitFor(() => expect(backend.played.length).toBe(2));
+
+            expect(svc.snapshot().index).toBe(0);
+            expect(backend.played.at(-1)!.text).toBe('A'.repeat(30));
+        });
     });
 
     describe('regression: the reader moves on while a section is still loading', () => {

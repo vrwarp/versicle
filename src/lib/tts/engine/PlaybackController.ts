@@ -1027,12 +1027,14 @@ export class PlaybackController implements TtsEngine {
     /**
      * Move the queue index to the seek `time`; if that maps to the SAME item,
      * step forward one (a seek that doesn't move snaps to the next
-     * sentence). Returns false only at the end of the queue — the
+     * sentence) — unless it targets the item's start, which replays it.
+     * Returns false only at the end of the queue — the
      * caller decides whether to advance a chapter ({@link applySettledSeek}) or
      * just resume the last item (the play() takeover).
      */
     private seekIndexTo(time: number): boolean {
         if (this.stateManager.seekToTime(time)) return true;
+        if (time <= this.stateManager.getCurrentPosition(0)) return true;
         if (this.stateManager.hasNext()) {
             this.stateManager.next();
             return true;
