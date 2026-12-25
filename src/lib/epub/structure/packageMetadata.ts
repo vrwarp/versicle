@@ -738,10 +738,35 @@ export interface DisplayTitle {
   incomplete: boolean;
 }
 
+/**
+ * `余华 - 活着`, `活着_余华`, `《活着》作者：余华`: a Chinese file name used as the
+ * title. Only a name the package itself credits is taken off, so that
+ * `鲁迅传` and `鲁迅 - 胡适` (two names, one of them the title) stay whole.
+ */
+function withoutAuthor(title: string, metadata: PackageMetadata): string {
+  if (!HAN_LETTER.test(title)) return title;
+  for (const credit of metadata.credits.slice(0, MAX_CREATORS)) {
+    if (credit.element !== 'creator') continue;
+    for (const { names } of readChinesePeople(plainText(credit.name)) ?? []) {
+      const name = escapeRegExp(names[0]);
+      const byline = `(?:作者\\s*[:：]?\\s*)?${name}(?:\\s*著)?`;
+      const rest =
+        new RegExp(`^${byline}\\s*(?:[_－–—-]+\\s*|[:：]\\s*(?=《))(\\S.*)$`, 'u').exec(title)?.[1] ??
+        new RegExp(`^${byline}\\s*(《[^《》]+》)$`, 'u').exec(title)?.[1] ??
+        new RegExp(`^(.*[^\\s_－–—-])\\s*[_－–—-]+\\s*${byline}$`, 'u').exec(title)?.[1] ??
+        new RegExp(`^(.*\\S)\\s*[(（［【[]\\s*${byline}\\s*[)）］】\\]]$`, 'u').exec(title)?.[1] ??
+        new RegExp(`^(《[^《》]+》)\\s*${byline}$`, 'u').exec(title)?.[1] ??
+        new RegExp(`^(.*\\S)\\s*作者\\s*[:：]\\s*${name}$`, 'u').exec(title)?.[1];
+      if (rest) return cleanTitle(rest, metadata.language);
+    }
+  }
+  return title;
+}
+
 export function displayTitle(metadata: PackageMetadata): DisplayTitle {
   const declared = mainTitle(metadata);
   if (!declared) return { incomplete: false };
-  const title = cleanTitle(declared, metadata.language);
+  const title = withoutAuthor(cleanTitle(declared, metadata.language), metadata);
   return { declared, title, incomplete: isTruncatedTitle(plainText(declared)) || isSeriesName(title, metadata) };
 }
 
@@ -761,6 +786,11 @@ export function completeTitle(metadata: PackageMetadata, alternative: string | u
   if (!fold(longer).startsWith(fold(start))) return undefined;
   const rest = longer.slice(start.length);
   if (isTruncatedTitle(start)) return rest ? cleanTitle(longer, metadata.language) : undefined;
+  if (HAN_LETTER.test(start)) {
+    // Chinese sets the subtitle behind a fullwidth colon or a dash without spaces, and two characters make one.
+    const chinese = /^\s*(?:[:：]|[–—-]+)\s*(\S.+)$/.exec(rest)?.[1];
+    return chinese ? cleanTitle(`${start}：${chinese}`, metadata.language) : undefined;
+  }
   const subtitle = /^\s*(?::|\s[–—-]\s)\s*(\S.{2,})$/.exec(rest)?.[1];
   return subtitle ? cleanTitle(`${start}: ${subtitle}`, metadata.language) : undefined;
 }

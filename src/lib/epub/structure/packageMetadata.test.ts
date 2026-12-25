@@ -510,6 +510,48 @@ describe('regression: Chinese title clutter', () => {
   });
 });
 
+describe('regression: the author inside a Chinese title', () => {
+  const titleOf = (title: string, author: string) =>
+    displayTitle(metadata(`<dc:title>${title}</dc:title>` + creator(author))).title;
+
+  it.each([
+    ['余华 - 活着', '余华'],
+    ['活着 - 余华', '余华'],
+    ['活着_余华', '余华'],
+    ['活着－余华 著', '余华 著'],
+    ['《活着》余华', '余华'],
+    ['《活着》作者：余华', '余华'],
+    ['余华：《活着》', '余华'],
+    ['活着（余华著）', '余华'],
+    ['活着 作者：余华', '余华'],
+  ])('%s by %s is 活着', (title, author) => {
+    expect(titleOf(title, author)).toBe('活着');
+  });
+
+  it.each([
+    ['鲁迅传', '鲁迅'],
+    ['鲁迅', '鲁迅'],
+    ['活着 - 莫言', '余华'],
+    ['鲁迅《野草》研究', '鲁迅'],
+    ['我与余华', '余华'],
+    ['鲁迅：一生', '鲁迅'],
+  ])('keeps %s by %s', (title, author) => {
+    expect(titleOf(title, author)).toBe(title);
+  });
+});
+
+describe('regression: a Chinese series name is completed by the NCX title', () => {
+  const series = metadata('<dc:title>三体</dc:title><meta name="calibre:series" content="三体"/>');
+  it.each([
+    ['三体：黑暗森林', '三体：黑暗森林'],
+    ['三体——死神永生', '三体：死神永生'],
+    ['三体', undefined],
+    ['三体人', undefined],
+  ])('%s', (ncx, title) => {
+    expect(completeTitle(series, ncx)).toBe(title);
+  });
+});
+
 describe('regression: a hostile title is read in no time', () => {
   it.each([' ,', '(', ')', '(a', '<', '&amp;', ': ', ' - eBook', 'a, The '])('%j repeated', (part) => {
     const text = part.repeat(8_000);
