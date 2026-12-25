@@ -461,3 +461,46 @@ describe('regression: ids with fullwidth characters echoed in ASCII', () => {
     ]);
   });
 });
+
+describe('regression: prompts about Chinese text', () => {
+  /** The prompt `ask` sends, whatever it is answered. */
+  async function promptOf(ask: (client: GenAIClient) => Promise<unknown>, answer: unknown): Promise<string> {
+    let sent = '';
+    await ask({
+      isConfigured: () => true,
+      generateText: async () => '',
+      generateStructured: async <T,>(request: GenAIRequest<T>) => {
+        sent = String(request.prompt);
+        return request.validate(answer);
+      },
+    });
+    return sent;
+  }
+  const tocPrompt = (text: string, language?: string) =>
+    promptOf((client) => generateTocTitles(client, [{ id: 'a', label: '7', text }], { language }), []);
+
+  it('asks for titles in Chinese when a Chinese book is tagged English or not tagged', async () => {
+    for (const language of [undefined, 'en']) {
+      const prompt = await tocPrompt('当探险队踏入这片荒芜的土地时', language);
+      expect(prompt).toContain('in the language of its section');
+      expect(prompt).toContain('at most 12 characters');
+    }
+    expect(await tocPrompt('When the expedition arrived', 'en')).not.toContain('Chinese');
+  });
+
+  it('asks a translation to keep the original in the characters of the book', async () => {
+    expect(await tocPrompt('被遗忘的废墟', 'zh-CN')).toContain('Simplified stays Simplified');
+    expect(await tocPrompt('Les ruines', 'fr')).not.toContain('Simplified');
+  });
+
+  it('tells the library mapping that Simplified and Traditional name one book', async () => {
+    const prompt = (title: string, author: string) =>
+      promptOf(
+        (client) =>
+          mapReadingListToLibrary(client, [{ filename: 'a.epub', title, author }], [{ bookId: 'b', title, author }]),
+        { mappings: [] },
+      );
+    expect(await prompt('三体', '刘慈欣')).toContain('三体 = 三體');
+    expect(await prompt('Dune', 'Frank Herbert')).not.toContain('Chinese');
+  });
+});

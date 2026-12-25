@@ -53,7 +53,14 @@ const responseSchema = {
   required: ['mappings'],
 };
 
+const HAN_TEXT = /\p{Script=Han}/u;
+
+/** The ways one Chinese book is written down, which a model told to be confident takes for different books. */
+const HAN_NOTE = `Chinese titles and authors are the same when they differ only in Simplified and Traditional characters (三体 = 三體), in fullwidth and ASCII characters, in book-title marks (《活着》 = 活着), or when one is in pinyin (Liu Cixin = 刘慈欣).
+`;
+
 function buildPrompt(entries: UnmappedEntry[], books: UnmappedBook[]): string {
+  const named = [...entries, ...books].map(({ title, author }) => title + author).join('');
   return `
 You are a helpful assistant that maps orphan reading list entries to unmapped library books based on their titles and authors.
 
@@ -65,7 +72,7 @@ ${books.map((b) => `- ID: ${b.bookId}, Title: "${b.title}", Author: "${b.author}
 
 Find all pairs where the reading list entry matches the library book. Return a JSON object with a 'mappings' array containing the pairs.
 Only include matches you are highly confident about.
-`;
+${HAN_TEXT.test(named) ? HAN_NOTE : ''}`;
 }
 
 export function validateLibraryMappings(
