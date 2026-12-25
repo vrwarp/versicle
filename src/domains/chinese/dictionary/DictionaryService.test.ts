@@ -511,3 +511,29 @@ describe('regression: raw cross-reference notation is not shown to the reader', 
     expect((await service.getEntry('银行'))?.[1]).toBe('bank; CL:家 [jiā],个 [gè]; see [háng]');
   });
 });
+
+describe('regression: Traditional variant forms CC-CEDICT does not key', () => {
+  beforeEach(async () => {
+    await closeDictionaryConnection();
+    await deleteDb();
+  });
+
+  it('resolves 説話 via 说话 under the written form, exact keys first', async () => {
+    const service = new DictionaryService({
+      runImport: createInProcessDictionaryImport(async (url: string) =>
+        url === '/dict/cedict.json'
+          ? jsonResponse({
+              说话: ['shuo1 hua4', 'to speak'],
+              裡: ['li3', 'inside'],
+              里: ['li3', 'unit of length'],
+            })
+          : jsonResponse(null, false, 404),
+      ),
+    });
+    await service.ensureReady();
+
+    expect(await service.getEntry('説話')).toEqual(['shuō huà', 'to speak']);
+    expect((await service.getEntry('裡'))?.[1]).toBe('inside');
+    expect(await service.getCompound('他在説話', 2)).toMatchObject({ word: '説話' });
+  });
+});
