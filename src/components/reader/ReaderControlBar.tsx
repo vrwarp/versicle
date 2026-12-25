@@ -28,6 +28,7 @@ import { LexiconManager } from './LexiconManager';
 
 import { useRemoteProgress } from '@hooks/useRemoteProgress';
 import { findTocItem, resolveSyntheticPreference } from '@lib/reader/titleResolver';
+import { textWithoutRuby } from '@lib/utils';
 import { CURRENT_BOOK_VERSION } from '@lib/constants';
 import { readerCommandsRegistry } from '@domains/reader/ui/ReaderCommands';
 import { getActiveReaderEngine } from '@domains/reader/engine/activeEngineRegistry';
@@ -64,7 +65,9 @@ function readerIframeHasActiveSelection(): boolean {
  * means the range is not the same passage and the displayed text stands.
  */
 async function bookTextOf(cfiRange: string, displayed: string): Promise<string> {
-    const source = (await getActiveReaderEngine()?.getRange(cfiRange))?.toString();
+    const range = await getActiveReaderEngine()?.getRange(cfiRange);
+    // The selection came without its printed ruby, so read the source alike.
+    const source = range ? textWithoutRuby(range, range.toString()) : undefined;
     return source?.length === displayed.length ? source : displayed;
 }
 

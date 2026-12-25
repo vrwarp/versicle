@@ -652,9 +652,16 @@ describe('ReaderControlBar', () => {
       usePreferencesStore.setState({ forceTraditionalChinese: false });
     });
 
-    it('takes the term from the book, not from the Traditional display', async () => {
+    it.each([
+      ['plain text', '银行'],
+      ['printed pinyin', '<ruby>银<rt>yín</rt>行<rt>háng</rt></ruby>'],
+    ])('takes the term from the book, not from the Traditional display (%s)', async (_label, html) => {
+      const paragraph = document.createElement('p');
+      paragraph.innerHTML = html;
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
       const engine = new FakeReaderEngine();
-      vi.spyOn(engine, 'getRange').mockResolvedValue({ toString: () => '银行' } as Range);
+      vi.spyOn(engine, 'getRange').mockResolvedValue(range);
       setActiveReaderEngine(engine);
       usePreferencesStore.setState({ forceTraditionalChinese: true });
 
