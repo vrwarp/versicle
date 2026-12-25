@@ -18,7 +18,7 @@ function makeGesture(items: TTSQueueItem[], index: number) {
     const ctx = new FakeEngineContext();
     const queue = new QueueModel();
     queue.setQueue(items, index, 0);
-    const backend = new FakePlaybackBackend();
+    const backend = new FakePlaybackBackend({ onStart: () => {}, onEnd: () => {}, onError: () => {}, onTimeUpdate: () => {}, onDownloadProgress: () => {} });
     const gesture = new DragnetGesture({
         queue,
         annotations: ctx.annotations,
