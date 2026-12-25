@@ -93,7 +93,14 @@ export const PROVIDERS = [
         platforms: ['native'],
         // localeAware: with no voice chosen it speaks in the book's language.
         capabilities: { downloadableVoices: false, localeAware: true },
-        build: () => new CapacitorTTSProvider(),
+        build: (ctx) => {
+            const provider = new CapacitorTTSProvider();
+            // setLocale is only pushed when the language changes, so a provider built
+            // later (a swap or a cloud fallback) needs it now. English keeps the
+            // provider's own regional default.
+            if (ctx.language && ctx.language !== 'en') provider.setLocale(ctx.language);
+            return provider;
+        },
     },
     {
         id: 'piper',

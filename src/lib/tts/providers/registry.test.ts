@@ -6,11 +6,11 @@
  * of the app depends on (store union, settings options, descriptor-driven guards,
  * and the 'local' alias that resolves to the platform's webspeech/capacitor provider).
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
 // No module mocks (vi.mock is banned in providers/): jsdom IS the web
-// platform for Capacitor, every alias test passes its platform explicitly, and no
-// live provider is ever built here — capability guards run against plain fakes.
+// platform for Capacitor, every alias test passes its platform explicitly, and the
+// capability guards run against plain fakes. Only the inert Capacitor constructor runs live.
 import {
     PROVIDERS,
     resolveDescriptor,
@@ -18,6 +18,7 @@ import {
     asVoiceDownloadable,
     asLocaleAware,
 } from './registry';
+import { CapacitorTTSProvider } from './CapacitorTTSProvider';
 import type { ITTSProvider } from './types';
 
 const PROVIDER_IDS = PROVIDERS.map((d) => d.id);
@@ -92,6 +93,21 @@ describe('provider registry', () => {
             for (const platform of ['web', 'native'] as const) {
                 const ids = selectableProviders(platform).map((o) => o.id) as string[];
                 expect(ids).not.toContain('local');
+            }
+        });
+    });
+
+    describe('regression: a rebuilt system-speech provider forgets the book language', () => {
+        it('starts in the active language, and keeps its own default for English', () => {
+            const setLocale = vi.spyOn(CapacitorTTSProvider.prototype, 'setLocale');
+            try {
+                const descriptor = resolveDescriptor('local', 'native');
+                descriptor.build({ language: 'en' });
+                expect(setLocale).not.toHaveBeenCalled();
+                descriptor.build({ language: 'zh' });
+                expect(setLocale).toHaveBeenCalledWith('zh');
+            } finally {
+                setLocale.mockRestore();
             }
         });
     });
