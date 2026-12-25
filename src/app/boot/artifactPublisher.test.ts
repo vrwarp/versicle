@@ -196,4 +196,21 @@ describe('runArtifactPublish (Phase C)', () => {
     vi.spyOn(backend, 'putArtifact').mockRejectedValue(new Error('transient'));
     await expect(runArtifactPublish(deps)).resolves.toBeUndefined();
   });
+
+  describe('regression: a pass with nothing to upload does not load or copy vectors', () => {
+    it('reads no embedding row while no backend is connected', async () => {
+      const getRow = vi.fn(async (bookId: string) => row(bookId));
+      const { deps } = makeDeps({ listBooks: () => ['b1', 'b2'], getRow, getBackend: () => null });
+      await runArtifactPublish(deps);
+      expect(getRow).not.toHaveBeenCalled();
+    });
+
+    it('does not serialize a book whose blob is already published', async () => {
+      const { deps, backend } = makeDeps();
+      await runArtifactPublish(deps);
+      const put = vi.spyOn(backend, 'putArtifact');
+      await runArtifactPublish(deps);
+      expect(put).not.toHaveBeenCalled();
+    });
+  });
 });
