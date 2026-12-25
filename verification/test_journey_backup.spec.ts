@@ -108,8 +108,8 @@ test('Journey Backup & Restore (Light JSON)', async ({ page }) => {
   await page.locator("[data-testid=\"backup-file-input\"]").waitFor({ state: "attached", timeout: 15000 });
   await page.setInputFiles("data-testid=backup-file-input", backupPath);
 
-  // The restore uses an in-app ConfirmDialog; confirm the "merge data" prompt
-  // before the restore proceeds.
+  // The restore uses an in-app ConfirmDialog; confirm that it replaces the
+  // library before the restore proceeds.
   await utils.acceptConfirm(page);
 
   // Wait for reload
