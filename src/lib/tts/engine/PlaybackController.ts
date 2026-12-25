@@ -925,7 +925,8 @@ export class PlaybackController implements TtsEngine {
 
         const initialBookId = this.currentBookId;
 
-        if (this.status === 'stopped' && initialBookId && !this.sessionRestored) {
+        // A voice sample sets the status, but it is not a first play of the book.
+        if ((this.status === 'stopped' || this.isPreviewing) && initialBookId && !this.sessionRestored) {
             this.sessionRestored = true;
             try {
                 const book = await this.ctx.book.getMetadata(initialBookId);

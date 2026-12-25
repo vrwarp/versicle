@@ -649,6 +649,20 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: a voice sample does not use up the first-play restore', () => {
+        it('play() during a preview resumes at the last played sentence', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [];
+            ctx.bookMetadata['book1'] = { lastPlayedCfi: 'b' } as never;
+            const { svc, backend } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.setQueue([{ text: 'One', cfi: 'a' }, { text: 'Two', cfi: 'b' }]);
+            await svc.preview('Sample');
+            await svc.play();
+            expect(backend.played.map((p) => p.text)).toEqual(['Sample', 'Two']);
+        });
+    });
+
     describe('regression: a restored queue index from another device is kept in range', () => {
         it('starts at the first item instead of pointing past the end of the local queue', async () => {
             const ctx = new FakeEngineContext();
