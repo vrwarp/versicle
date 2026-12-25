@@ -85,7 +85,7 @@ export const RE_SENTENCE_FALLBACK = /([^.!?。！？｡]+(?:[.!?]*[。！？｡]
 export const RE_SINGLE_LETTER_OR_ROMAN_NUMERAL = /\b(?:[a-zA-Z]|I{1,3}|IV|V|VI{1,3}|IX|i{1,3}|iv|v|vi{1,3}|ix)\.\s*$/;
 
 /** Quotes and brackets that only ever open, as printed in Chinese books. */
-const CJK_OPENING_MARKS = '“‘「『〝﹁﹃（【《〈〔〖［';
+const CJK_OPENING_MARKS = '“‘「『〝﹁﹃（【《〈〔〖［([';
 
 /** Something a voice can say: `“……”` and `※※※` have none. */
 const RE_SPEAKABLE = /[\p{L}\p{N}]/u;
@@ -141,8 +141,21 @@ export class TextSegmenter {
 
         if (this.segmenter) {
             const starts = Array.from(this.segmenter.segment(text), s => s.index);
+            const pairedQuotes = TextSegmenter.countStraightQuotes(text) % 2 === 0;
+            let quotesBefore = 0;
             for (let i = 1; i < starts.length; i++) {
-                starts[i] = TextSegmenter.beforeOpeningMarks(text, starts[i - 1], starts[i]);
+                const previous = starts[i - 1];
+                starts[i] = TextSegmenter.beforeOpeningMarks(text, previous, starts[i]);
+                quotesBefore += TextSegmenter.countStraightQuotes(text.slice(previous, starts[i]));
+                // `他说。"走吧。"`: a straight quote opens or closes by its turn.
+                // With an odd total the turns cannot be told apart.
+                if (
+                    pairedQuotes && quotesBefore % 2 === 1 && text[starts[i] - 1] === '"' &&
+                    starts[i] - 1 > previous && RE_HAN.test(text.slice(previous, starts[i]))
+                ) {
+                    starts[i]--;
+                    quotesBefore--;
+                }
             }
             const bounded = starts.flatMap((start, i) =>
                 TextSegmenter.splitLongHan(text, start, starts[i + 1] ?? text.length));
@@ -182,6 +195,12 @@ export class TextSegmenter {
             code === 0x300d || code === 0x300f || code === 0x3011 || code === 0x300b || code === 0xff09 ||
             code === 0x3009 || code === 0x3015 || code === 0x3017 || code === 0x301e || code === 0x301f
         );
+    }
+
+    private static countStraightQuotes(text: string): number {
+        let count = 0;
+        for (let i = text.indexOf('"'); i !== -1; i = text.indexOf('"', i + 1)) count++;
+        return count;
     }
 
     /**

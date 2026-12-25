@@ -993,10 +993,21 @@ describe('regression: Chinese sentence breaks', () => {
         ['「你好！」他說。「走吧。」', ['「你好！」', '他說。', '「走吧。」']],
         ['他说完了！『「真的？」他问。』', ['他说完了！', '『「真的？」', '他问。』']],
         ['他走了。（完）', ['他走了。', '（完）']],
+        ['他走了。(完)', ['他走了。', '(完)']],
         ['天黑了。《红楼梦》还没读完。', ['天黑了。', '《红楼梦》还没读完。']],
     ])('keeps an opening mark with the sentence it opens: %s', (text, expected) => {
         expect(split(text)).toEqual(expected);
         expect(split(text, 'en')).toEqual(expected);
+    });
+
+    it.each([
+        ['"你好！"他说。"走吧。"', ['"你好！"', '他说。', '"走吧。"']],
+        ['他说："你好！"然后走了。', ['他说："你好！"', '然后走了。']],
+        // A quotation that continues in the next paragraph: the turns are unknown.
+        ['"你好！"他说。"走吧。', ['"你好！"', '他说。"', '走吧。']],
+        ['He left. "Go!" she said.', ['He left. ', '"Go!" ', 'she said.']],
+    ])('tells an opening straight quote from a closing one: %s', (text, expected) => {
+        expect(split(text)).toEqual(expected);
     });
 });
 
