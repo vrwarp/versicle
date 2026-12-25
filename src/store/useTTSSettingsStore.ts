@@ -12,6 +12,7 @@ import { normalizeLanguageCode } from '@lib/language-utils';
  * `pitch`/`volume`: nothing applies them.
  */
 export interface TTSProfile {
+    /** null until a voice was picked for the language; '' when the listener picked "Default". */
     voiceId: string | null;
     rate: number;
     minSentenceLength?: number;

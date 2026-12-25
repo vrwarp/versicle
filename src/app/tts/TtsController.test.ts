@@ -291,6 +291,38 @@ describe('TtsController', () => {
             });
         });
 
+        describe('regression: the Default voice was replaced by the next voice load', () => {
+            const pickDefault = async (providerId: 'webspeech' | 'openai' | 'piper') => {
+                useTTSSettingsStore.setState({ providerId });
+                const { engine, raw, setVoices } = makeFakeEngine();
+                const provider = providerId === 'webspeech' ? 'local' : providerId;
+                setVoices([VOICE_EN, VOICE_ZH].map((v) => ({ ...v, provider }) as TTSVoice));
+                const controller = new TtsController(engine);
+                controller.initialize();
+                await controller.loadVoices();
+                settings().setVoiceId('');
+                await controller.loadVoices();
+                return { raw, controller };
+            };
+
+            it.each(['webspeech', 'openai'] as const)('keeps Default across a reload and a language round trip on %s', async (provider) => {
+                const { raw } = await pickDefault(provider);
+                expect(settings().profiles['en'].voiceId).toBe('');
+                expect(playback().voice).toBeNull();
+                expect(raw.setVoice).toHaveBeenLastCalledWith('');
+                settings().setActiveLanguage('zh');
+                settings().setActiveLanguage('en');
+                expect(settings().profiles['en'].voiceId).toBe('');
+                expect(raw.setVoice).toHaveBeenLastCalledWith('');
+            });
+
+            it('speaks with a listed voice on Piper, which has no default, and still remembers the choice', async () => {
+                const { raw } = await pickDefault('piper');
+                expect(raw.setVoice).toHaveBeenLastCalledWith('v-en');
+                expect(settings().profiles['en'].voiceId).toBe('');
+            });
+        });
+
         it('pushes language + profile rate/voice when the active language switches', () => {
             useTTSSettingsStore.setState({
                 profiles: {

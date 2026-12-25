@@ -154,4 +154,16 @@ describe.each(engines)('the player on a %s speech engine', (speech) => {
         expect(app.screen.button).toBe('pause');
         await app.close();
     });
+
+    it('keeps speaking with Default after the reader is opened again', async () => {
+        app = await AppRig.create({ speech });
+        await app.openBook('A');
+        await app.change('the voice to Default', (s) => s.setVoiceId(''));
+        await app.openBook('A');
+        await app.openChapter('A-ch1.xhtml');
+        await app.rig.until('sentence 1', hearing('Book A chapter 1 sentence 1.'));
+        expect(app.screen.voice).toBeNull();
+        expect(app.settings.profiles['en'].voiceId).toBe('');
+        await app.close();
+    });
 });

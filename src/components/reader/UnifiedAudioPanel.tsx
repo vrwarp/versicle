@@ -104,7 +104,7 @@ export const UnifiedAudioPanel = () => {
   // the change to the engine and resolves the playback-store voice object)
   const handleVoiceChange = (voiceId: string) => {
       if (voiceId === 'default') {
-          setVoiceId(null);
+          setVoiceId('');
           return;
       }
       const selected = voices.find(v => v.id === voiceId);
