@@ -18,6 +18,15 @@ import { getDefaultMinSentenceLength } from '@store/useTTSSettingsStore';
 
 type BackgroundAudioMode = 'silence' | 'noise' | 'off';
 
+/** `code` comes from book metadata, and a malformed tag makes DisplayNames throw. */
+const languageName = (code: string): string => {
+    try {
+        return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
+    } catch {
+        return code;
+    }
+};
+
 export interface TTSSettingsTabProps {
     /** Currently active language profile (from store, driven by book context) */
     activeLanguage: string;
@@ -171,6 +180,10 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
                     <SelectContent>
                         <SelectItem value="en">English</SelectItem>
                         <SelectItem value="zh">Chinese (Mandarin)</SelectItem>
+                        {/* The open book's language must be listed, or the selector renders blank. */}
+                        {activeLanguage !== 'en' && activeLanguage !== 'zh' && (
+                            <SelectItem value={activeLanguage}>{languageName(activeLanguage)}</SelectItem>
+                        )}
                     </SelectContent>
                 </Select>
             </div>

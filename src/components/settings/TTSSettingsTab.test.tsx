@@ -237,3 +237,46 @@ describe('TTSSettingsTab', () => {
         expect(screen.getByTestId('select-item-lemonfox')).toHaveTextContent('LemonFox.ai');
     });
 });
+
+describe('regression: reading a book in a language other than English or Chinese', () => {
+    it('offers that language profile so the selector is not blank', () => {
+        render(<TTSSettingsTab
+            activeLanguage="fr"
+            profiles={{}}
+            providerId="webspeech"
+            onProviderChange={vi.fn()}
+            apiKeys={{}}
+            onApiKeyChange={vi.fn()}
+            backgroundAudioMode="silence"
+            onBackgroundAudioModeChange={vi.fn()}
+            whiteNoiseVolume={0.1}
+            onWhiteNoiseVolumeChange={vi.fn()}
+            voice={null}
+            voices={[]}
+            onVoiceChange={vi.fn()}
+            isVoiceReady={false}
+            isDownloading={false}
+            downloadProgress={0}
+            downloadStatus={null}
+            onDownloadVoice={vi.fn()}
+            onDeleteVoice={vi.fn()}
+            onMinSentenceLengthChange={vi.fn()}
+        />);
+
+        expect(screen.getByTestId('select-item-fr')).toHaveTextContent('French');
+    });
+
+    it('lists a malformed book language by its code instead of crashing', () => {
+        const props = {
+            activeLanguage: 'x', profiles: {}, providerId: 'webspeech' as const, apiKeys: {},
+            backgroundAudioMode: 'silence' as const, whiteNoiseVolume: 0.1, voice: null, voices: [],
+            isVoiceReady: false, isDownloading: false, downloadProgress: 0, downloadStatus: null,
+            onProviderChange: vi.fn(), onApiKeyChange: vi.fn(), onBackgroundAudioModeChange: vi.fn(),
+            onWhiteNoiseVolumeChange: vi.fn(), onVoiceChange: vi.fn(), onDownloadVoice: vi.fn(),
+            onDeleteVoice: vi.fn(), onMinSentenceLengthChange: vi.fn(),
+        };
+        render(<TTSSettingsTab {...props} />);
+
+        expect(screen.getByTestId('select-item-x')).toHaveTextContent('x');
+    });
+});
