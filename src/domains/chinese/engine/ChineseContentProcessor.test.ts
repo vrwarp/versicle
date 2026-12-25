@@ -412,4 +412,34 @@ describe('ChineseContentProcessor (CH-2 matrix)', () => {
       processor.dispose();
     });
   });
+
+  describe('regression: a word split by inline markup', () => {
+    const readingsOf = async (html: string): Promise<string[]> => {
+      const engine = new StubEngine();
+      const view = makeView('ch1.xhtml', '');
+      view.document.body.innerHTML = html;
+      engine.views = [view];
+      const processor = new ChineseContentProcessor(engine.asEngine(), hooks());
+      processor.start();
+      await settle();
+      processor.dispose();
+      return positions.map((p) => p.pinyin);
+    };
+
+    it('reads the word whole across emphasis, a drop cap and per-character spans', async () => {
+      expect(await readingsOf('<p>去<em>银</em>行</p>')).toEqual(['qù', 'yín', 'háng']);
+      expect(await readingsOf('<p><span class="cap">重</span>庆</p>')).toEqual(['chóng', 'qìng']);
+      expect(
+        await readingsOf('<p><span>音</span><span>乐</span><span>会</span></p>'),
+      ).toEqual(['yīn', 'yuè', 'huì']);
+    });
+
+    it('does not join text across blocks, line breaks or punctuation', async () => {
+      const alone = getPinyin('行')[0];
+      expect(alone).not.toBe('háng');
+      for (const html of ['<p>银</p><p>行</p>', '<p>银<br>行</p>', '<p>银<em>,</em>行</p>']) {
+        expect(await readingsOf(html)).toEqual(['yín', alone]);
+      }
+    });
+  });
 });

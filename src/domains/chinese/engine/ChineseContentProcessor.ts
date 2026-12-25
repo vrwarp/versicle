@@ -48,6 +48,7 @@ import {
   ensurePinyin,
   getNodeReadings,
   measureNodePinyinPositions,
+  readingContextOf,
 } from './PinyinGeometryEngine';
 import { applyDisplayScript, ensureOpenCC, getPinyinSourceText } from './TraditionalConverter';
 
@@ -289,21 +290,39 @@ export class ChineseContentProcessor {
     // whole pass forces at most one reflow instead of one per mutated node.
     // Time-sliced on the same budget as the measure loop — a cold readings
     // pass over a full chapter is real work too.
-    const annotate: Array<{ node: Text; readings: string[] }> = [];
+    const entries = collectHanTextNodes(doc);
+    const sources = new Map<Text, string>();
     let sliceStart = performance.now();
-    for (const { node: textNode, annotate: annotated } of collectHanTextNodes(doc)) {
+    for (const { node: textNode } of entries) {
       // Cache the native (Simplified) source BEFORE applyDisplayScript mutates
       // the node to Traditional, then read pinyin from it — the readings line
       // up 1:1 with the displayed glyphs (cn→tw is code-point-preserving).
-      const pinyinSource = getPinyinSourceText(textNode);
-      const displayed = applyDisplayScript(textNode, prefs.forceTraditionalChinese);
-      if (prefs.showPinyin && annotated && displayed) {
-        annotate.push({ node: textNode, readings: getNodeReadings(textNode, pinyinSource) });
-      }
+      sources.set(textNode, getPinyinSourceText(textNode));
+      applyDisplayScript(textNode, prefs.forceTraditionalChinese);
       if (performance.now() - sliceStart > MEASURE_SLICE_BUDGET_MS) {
         await yieldToEventLoop();
         if (this.isStale(view, token)) return;
         sliceStart = performance.now();
+      }
+    }
+
+    // Readings wait for every source: a node is read together with the text
+    // that continues its line in the neighboring nodes.
+    const annotate: Array<{ node: Text; readings: string[] }> = [];
+    if (prefs.showPinyin) {
+      const sourceOf = (node: Text): string => sources.get(node) ?? '';
+      for (const entry of entries) {
+        if (!entry.annotate) continue;
+        const context = readingContextOf(entry, sourceOf);
+        annotate.push({
+          node: entry.node,
+          readings: getNodeReadings(entry.node, sourceOf(entry.node), context),
+        });
+        if (performance.now() - sliceStart > MEASURE_SLICE_BUDGET_MS) {
+          await yieldToEventLoop();
+          if (this.isStale(view, token)) return;
+          sliceStart = performance.now();
+        }
       }
     }
 

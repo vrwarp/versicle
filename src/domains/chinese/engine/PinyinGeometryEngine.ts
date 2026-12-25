@@ -84,26 +84,41 @@ function unifyHan(text: string): string {
  */
 const readingsCache = new WeakMap<Text, { key: string; readings: string[] }>();
 
+/** Text that continues a node's text on the same line, across inline markup. */
+export interface ReadingContext {
+  before: string;
+  after: string;
+}
+
+const NO_CONTEXT: ReadingContext = { before: '', after: '' };
+
 /**
  * The aligned per-code-point readings for a node's CURRENT displayed text,
  * cached (see {@link readingsCache}). `pinyinSourceText` carries the
  * Simplified original when the displayed text is Traditional (pinyin-pro is
  * far stronger on Simplified); if the source ever disagrees in code-point
  * count, the displayed text is read instead so the array can never
- * misalign with the rects.
+ * misalign with the rects. `context` is read along with the text, so a word
+ * split by inline markup (`<em>银</em>行`) is still disambiguated as a word;
+ * only the node's own readings are returned.
  */
-export function getNodeReadings(textNode: Text, pinyinSourceText?: string): string[] {
+export function getNodeReadings(
+  textNode: Text,
+  pinyinSourceText?: string,
+  context: ReadingContext = NO_CONTEXT,
+): string[] {
   const displayedText = textNode.nodeValue || '';
   const sourceText = pinyinSourceText ?? displayedText;
-  const aligned =
-    sourceText === displayedText ||
-    Array.from(sourceText).length === Array.from(displayedText).length;
-  const key = aligned ? sourceText : displayedText;
+  const length = Array.from(displayedText).length;
+  const aligned = sourceText === displayedText || Array.from(sourceText).length === length;
+  const own = aligned ? sourceText : displayedText;
+  const key = `${context.before}\u0000${own}\u0000${context.after}`;
 
   const cached = readingsCache.get(textNode);
   if (cached && cached.key === key) return cached.readings;
 
-  const readings = getPinyin(key);
+  const start = Array.from(context.before).length;
+  const readings = getPinyin(context.before + own + context.after).slice(start, start + length);
   readingsCache.set(textNode, { key, readings });
   return readings;
 }
@@ -116,14 +131,27 @@ export function getNodeReadings(textNode: Text, pinyinSourceText?: string): stri
 const NON_PROSE_ELEMENTS = new Set(['script', 'style', 'noscript', 'template', 'textarea']);
 
 /** A Han text node of a section, and whether the overlay annotates it. */
-interface HanTextNode {
+export interface HanTextNode {
   node: Text;
   /**
    * False inside `<ruby>`, at any depth: the publisher already set readings
    * there, so the text takes the display script but no second annotation.
    */
   annotate: boolean;
+  /** The Han node this one directly continues / is continued by, if any. */
+  previous: HanTextNode | null;
+  next: HanTextNode | null;
 }
+
+/**
+ * Elements that do not interrupt a line of text: a word may run through
+ * their edges. Every other element edge, `<br>` included, ends the word.
+ */
+const INLINE_ELEMENTS = new Set([
+  'a', 'abbr', 'b', 'bdi', 'bdo', 'big', 'cite', 'code', 'del', 'dfn', 'em', 'font', 'i', 'ins',
+  'kbd', 'mark', 'q', 's', 'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'tspan',
+  'tt', 'u', 'var', 'wbr',
+]);
 
 /**
  * Collect the Han text nodes of a section document (the walker half of the
@@ -133,21 +161,63 @@ interface HanTextNode {
 export function collectHanTextNodes(doc: Document): HanTextNode[] {
   const root: Element | null = doc.body ?? doc.documentElement;
   const found: HanTextNode[] = [];
+  // The annotated Han node the walk has just left, while nothing but inline
+  // element edges has followed it.
+  let open: HanTextNode | null = null;
   const visit = (parent: Element, annotate: boolean): void => {
     for (let child = parent.firstChild; child; child = child.nextSibling) {
       if (child.nodeType === Node.TEXT_NODE || child.nodeType === Node.CDATA_SECTION_NODE) {
-        if (HAN_RE.test(child.nodeValue ?? '')) found.push({ node: child as Text, annotate });
+        if (!child.nodeValue) continue;
+        if (!HAN_RE.test(child.nodeValue)) {
+          open = null;
+          continue;
+        }
+        const entry: HanTextNode = { node: child as Text, annotate, previous: null, next: null };
+        if (open && annotate) {
+          entry.previous = open;
+          open.next = entry;
+        }
+        found.push(entry);
+        open = annotate ? entry : null;
       } else if (child.nodeType === Node.ELEMENT_NODE) {
         const element = child as Element;
         // localName, not tagName: XHTML (XML-parsed) section documents report
         // tagName in source case ('rt'), HTML-parsed ones upper-case it.
         if (NON_PROSE_ELEMENTS.has(element.localName)) continue;
+        const inline = INLINE_ELEMENTS.has(element.localName);
+        if (!inline) open = null;
         visit(element, annotate && element.localName !== 'ruby');
+        if (!inline) open = null;
       }
     }
   };
   if (root) visit(root, true);
   return found;
+}
+
+/**
+ * Code points of neighboring text read with a node: longer than any phrase
+ * in the pinyin dictionary that a split could cut.
+ */
+const CONTEXT_CODE_POINTS = 8;
+
+/** The text around `entry` on its line, as `sourceOf` gives each node's. */
+export function readingContextOf(
+  entry: HanTextNode,
+  sourceOf: (node: Text) => string,
+): ReadingContext {
+  let before: string[] = [];
+  for (let at = entry.previous; at && before.length < CONTEXT_CODE_POINTS; at = at.previous) {
+    before = [...Array.from(sourceOf(at.node)).slice(-CONTEXT_CODE_POINTS), ...before];
+  }
+  let after: string[] = [];
+  for (let at = entry.next; at && after.length < CONTEXT_CODE_POINTS; at = at.next) {
+    after = [...after, ...Array.from(sourceOf(at.node)).slice(0, CONTEXT_CODE_POINTS)];
+  }
+  return {
+    before: before.slice(-CONTEXT_CODE_POINTS).join(''),
+    after: after.slice(0, CONTEXT_CODE_POINTS).join(''),
+  };
 }
 
 /** The Han text nodes the overlay annotates (no `<ruby>` content). */
