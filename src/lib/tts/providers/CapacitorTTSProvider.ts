@@ -22,6 +22,8 @@ export class CapacitorTTSProvider implements ITTSProvider {
   // State for Smart Handoff
   private nextText: string | null = null;
   private nextUtterancePromise: Promise<void> | null = null;
+  /** The voice, language and rate the queued utterance was submitted with. */
+  private nextSettings: string | null = null;
   private currentUtteranceFinished = false;
 
   private lastText: string | null = null;
@@ -70,6 +72,12 @@ export class CapacitorTTSProvider implements ITTSProvider {
     return { lang: this.locale ?? 'en-US' };
   }
 
+  /** Identity of everything besides the text that shapes how an utterance sounds. */
+  private settingsKey(options: TTSOptions): string {
+    const { lang, voice } = this.speechTarget(options.voiceId);
+    return JSON.stringify([lang, voice, options.speed]);
+  }
+
   async getVoices(): Promise<TTSVoice[]> {
     try {
       const { voices } = await TextToSpeech.getSupportedVoices();
@@ -100,7 +108,7 @@ export class CapacitorTTSProvider implements ITTSProvider {
     this.halted = false;
 
     // Check for Smart Handoff eligibility
-    const isContentMatch = text === this.nextText;
+    const isContentMatch = text === this.nextText && this.nextSettings === this.settingsKey(options);
     const isNaturalFlow = this.currentUtteranceFinished;
 
     this.lastText = text;
@@ -200,6 +208,7 @@ export class CapacitorTTSProvider implements ITTSProvider {
       if (this.disposed || this.halted) return;
 
       this.nextText = text;
+      this.nextSettings = this.settingsKey(options);
 
       flightRecorder.record('CAP', 'preload', {
           uttId: this.activeUtteranceId + 1,

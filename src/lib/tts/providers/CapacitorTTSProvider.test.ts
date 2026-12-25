@@ -498,5 +498,22 @@ describe('CapacitorTTSProvider', () => {
         expect.objectContaining({ text: 'Second.', queueStrategy: 0 }));
       expect(events).toEqual(['end', 'start']);
     });
+
+    it.each([
+      ['speed', { voiceId: 'a', speed: 2 }, null, { rate: 2 }],
+      ['voice', { voiceId: 'b', speed: 1 }, null, { voice: 1 }],
+      ['book language', { voiceId: '', speed: 1 }, 'fr', { lang: 'fr' }],
+    ] as const)('speaks the sentence afresh when the %s changed since it was queued', async (_what, options, locale, spoken) => {
+      const queuedWith = locale ? options : { voiceId: 'a', speed: 1 };
+      await provider.preload('Second.', queuedWith);
+      finishFirst();
+      await settle();
+      if (locale) provider.setLocale(locale);
+
+      await provider.play('Second.', options);
+
+      expect(TextToSpeech.speak).toHaveBeenLastCalledWith(
+        expect.objectContaining({ text: 'Second.', queueStrategy: 0, ...spoken }));
+    });
   });
 });
