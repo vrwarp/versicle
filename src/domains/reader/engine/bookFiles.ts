@@ -160,7 +160,11 @@ export function tolerateBadFiles<T>(book: T): T {
   archive.handleResponse = (response, type) =>
     handleResponse.call(archive, /^html?$/i.test(type) && typeof response === 'string' ? closeRawTextElements(response) : response, type);
 
+  /** The text of the file `request` has just read, for the read epub.js then starts itself. */
+  let readAhead: { url: string; text: string } | undefined;
+
   archive.getText = (url) => {
+    if (readAhead?.url === url) return Promise.resolve(readAhead.text);
     const file = locate(url);
     if (file === undefined) return undefined;
     return getBlob.call(archive, file)?.then(async (blob) => decodeText(new Uint8Array(await blob.arrayBuffer())));
@@ -178,8 +182,14 @@ export function tolerateBadFiles<T>(book: T): T {
   archive.request = async (url, type) => {
     if (type || !isPage(url)) {
       // Read ahead of epub.js, which does not notice when inflating fails.
-      if (type !== 'blob') await archive.getText?.(url);
-      return request.call(archive, url, type);
+      const text = type === 'blob' ? undefined : await archive.getText?.(url);
+      if (text !== undefined) readAhead = { url, text };
+      try {
+        // Asks for the text before it returns, so the file is inflated once.
+        return request.call(archive, url, type);
+      } finally {
+        readAhead = undefined;
+      }
     }
     if (IMAGE_FILE.test(url)) return imagePage(url);
     try {

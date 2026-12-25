@@ -60,6 +60,33 @@ describe('tolerateBadFiles', () => {
     expect(tolerateBadFiles({ archive: undefined })).toEqual({ archive: undefined });
   });
 
+  it('regression: a file that is no page is inflated once, not twice', async () => {
+    const inflated: string[] = [];
+    const book = tolerateBadFiles({
+      archive: {
+        getText: (url: string): Promise<string> | undefined => Promise.resolve(url),
+        getBlob: (url: string): Promise<Blob> | undefined => {
+          inflated.push(url);
+          return url === '/gone.ncx' ? undefined : Promise.resolve(new Blob([`text of ${url}`]));
+        },
+        handleResponse: (response: unknown): unknown => response,
+        request(url: string): Promise<unknown> {
+          return this.getText(url)?.then((text) => this.handleResponse(text)) ?? Promise.reject(new Error('File not found'));
+        },
+      },
+    }).archive;
+
+    // Files are read side by side, and one read again is read afresh.
+    await expect(Promise.all(['/book.opf', '/toc.ncx'].map((url) => book.request(url)))).resolves.toEqual([
+      'text of /book.opf',
+      'text of /toc.ncx',
+    ]);
+    expect(inflated).toEqual(['/book.opf', '/toc.ncx']);
+    await book.getText('/book.opf');
+    expect(inflated).toHaveLength(3);
+    await expect(book.request('/gone.ncx')).rejects.toThrow('File not found');
+  });
+
   it('regression: a missing or damaged page is blank instead of blocking the book', async () => {
     for (const url of ['/a.xhtml', '/a.html', '/a.xml']) {
       const gone = (await openBook({}, [url]).request(url)) as Document;
