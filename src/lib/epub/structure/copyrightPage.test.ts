@@ -608,3 +608,17 @@ describe('regression: a Chinese title page credits the author behind the name', 
     }
   });
 });
+
+describe('regression: whom a Chinese copyright notice names', () => {
+  const holder = (...lines: string[]) => authorOf('<dc:title>活着</dc:title>', { 'copy.xhtml': p('前言', ...lines) });
+
+  it.each([['©余华，2012'], ['© 余华 2012'], ['Copyright © 余华, 2012 版权所有'], ['© 2012 余华著'], ['文字版权 © 2012 余华'], ['文字及插图 © 2012 余华']])(
+    'the author, wherever the year stands: %s',
+    async (notice) => expect(await holder(notice)).toBe('余华'),
+  );
+
+  it.each([['封面设计 © 2012 王小明'], ['中文译文 © 2012 范晔'], ['譯文 © 2012 范曄'], ['插图 © 2012 王小明']])('not whoever did something else: %s', async (notice) => {
+    expect(await holder(notice)).toBeUndefined();
+    expect(await holder(notice, '© 2012 余华')).toBe('余华');
+  });
+});

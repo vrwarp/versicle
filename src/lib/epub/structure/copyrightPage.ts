@@ -286,6 +286,7 @@ const NOTICE = /(?:copyright|©|\(c\))/i;
 /** What a notice covers when it is not the book's text. */
 const OTHER_WORK =
   /\b(?:cover|jacket|art|artwork|illustrations?|photographs?|photos?|images?|maps?|design|translation|foreword|introduction|afterword|preface|excerpt|scripture|quotations?|bible|recordings?)\b/i;
+const CHINESE_OTHER_WORK = /封面|[设設][计計]|插[图圖画畫]|[图圖]片|[摄攝]影|[译譯]|序言|前言|[导導][读讀]/u;
 /** "Text and illustrations copyright ©": the book's text is among what it covers. "Scripture text" and "text design" are something else. */
 const COVERS_TEXT = /\b(?:text|story|words)\s*(?:,|&|and\b)|(?:,|&|\band)\s*(?:text|story|words)\b(?!\s+design)/i;
 
@@ -299,7 +300,8 @@ function coversOtherWork(before: string, title = ''): boolean {
   const covered = before.slice(before.lastIndexOf('.') + 1);
   const words = foldedWords(covered);
   const name = [title, title.split(':')[0]].map(foldedWords).find((n) => n.length > 0 && n.every((word, i) => words[i] === word));
-  return OTHER_WORK.test(name ? words.slice(name.length).join(' ') : covered) && !COVERS_TEXT.test(covered);
+  const own = name ? words.slice(name.length).join(' ') : covered;
+  return (OTHER_WORK.test(own) || (CHINESE_OTHER_WORK.test(own) && !/文字|文本|正文/u.test(own))) && !COVERS_TEXT.test(covered);
 }
 
 /** Up to the first period that ends a word, as opposed to an initial. */
@@ -314,7 +316,9 @@ function noticeHolders(line: string, nextLine = '', title?: string): { holders?:
     const claim = trimEnd(parts[i], ' ,')
       .replace(/^[\s,:]*(?:\d{4}(?:\s?(?:,|-|–|\/|and|&)\s?\d{2,4})*\s?,?\s?)?/i, '')
       .split(/[.。]?\s?(?:all rights reserved|(?:版|著作)\s?[权權]\s?所有|保留[^。]{0,8}[权權]利|[侵翻]\s?[权權印]\s?必究)|\s+published\b/i)[0]
-      .replace(BY, '');
+      .replace(BY, '')
+      // `© 余华，2012`, `© 2012 余华著`
+      .replace(/(\p{Script=Han})(?:\s?[,，]?\s?\d{4}\s?年?|\s?著)$/u, '$1');
     const sentence = firstSentence(claim) || nextLine.replace(BY, '');
     // `Jane Doe; John Roe`, but also `Jane Doe; maps by …`.
     const holders = peopleIn(sentence) ?? peopleIn(sentence.split(/\s?;/)[0]);
