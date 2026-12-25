@@ -8,6 +8,7 @@ import { Switch } from '../ui/Switch';
 import { isWebAudioKeepaliveEnabled, setWebAudioKeepaliveEnabled } from '@lib/tts/keepaliveFlags';
 import { formatBytes, formatDateTime, formatTime } from '@kernel/locale/format';
 import { useConfirm } from '../ui/ConfirmDialog';
+import { useToastStore } from '@store/useToastStore';
 import {
     Activity, 
     Download, 
@@ -30,6 +31,7 @@ export const DiagnosticsTab: React.FC = () => {
     // listed through the same command facade.
     const audio = useAudioCommands();
     const confirm = useConfirm();
+    const showToast = useToastStore(state => state.showToast);
     const [snapshots, setSnapshots] = useState<Omit<FlightSnapshot, 'eventsJSON'>[]>([]);
     const [stats, setStats] = useState<{ eventCount: number; capacity: number; oldestWall: number | null }>(
         { eventCount: 0, capacity: 0, oldestWall: null });
@@ -91,7 +93,13 @@ export const DiagnosticsTab: React.FC = () => {
     };
 
     const handleShare = async (id: string) => {
-        await audio.shareDiagnosticSnapshot(id);
+        try {
+            await audio.shareDiagnosticSnapshot(id);
+        } catch (error) {
+            // Native export rejects (failed write, dismissed share sheet).
+            console.error('Failed to export diagnostics snapshot:', error);
+            showToast('Could not export the recording.', 'error');
+        }
     };
 
     return (

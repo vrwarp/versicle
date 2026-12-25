@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { DiagnosticsTab } from './DiagnosticsTab';
+import { useToastStore } from '@store/useToastStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
 import { isWebAudioKeepaliveEnabled, setWebAudioKeepaliveEnabled } from '@lib/tts/keepaliveFlags';
 
@@ -129,6 +130,17 @@ describe('DiagnosticsTab (worker data via the engine handle)', () => {
             await waitFor(() => {
                 expect(screen.getByRole('button', { name: /Capture Snapshot/i })).not.toBeDisabled();
             });
+            errorSpy.mockRestore();
+        });
+    });
+
+    describe('regression: failed export', () => {
+        it('reports a rejected share instead of leaving it unhandled', async () => {
+            const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            commands.shareDiagnosticSnapshot.mockRejectedValue(new Error('Failed to export file on device'));
+            render(<DiagnosticsTab />);
+            fireEvent.click(await screen.findByRole('button', { name: 'Share or Export JSON' }));
+            await waitFor(() => expect(useToastStore.getState().toasts.map((t) => t.message)).toContain('Could not export the recording.'));
             errorSpy.mockRestore();
         });
     });
