@@ -6,6 +6,7 @@
  */
 export {
   SearchSession,
+  type IndexOutcome,
   type SearchEngineProtocol,
   type SearchEngineHandle,
 } from './SearchSession';

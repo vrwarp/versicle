@@ -10,7 +10,8 @@
  * Failure semantics (a dead worker must not leave `isIndexed:true` or
  * promises that never settle):
  *  - an engine error RESETS the session: caches cleared, handle disposed,
- *    pending index promises rejected, `onError` notified (UI maps it);
+ *    pending index and search promises rejected, `onError` notified (UI maps
+ *    it);
  *  - `dispose()` invalidates in-flight indexing via a generation counter and
  *    rejects pending promises, and clears caches unconditionally.
  */
@@ -64,6 +65,12 @@ const CORPUS_CACHE_MAX = 8;
 
 export class SearchSession {
   private handle: SearchEngineHandle | null = null;
+  /**
+   * Rejects the calls the current engine still owes an answer to. A terminated
+   * worker never settles them, so {@link settle} races every call against it.
+   */
+  private rejectOwed: ((reason: unknown) => void) | null = null;
+  private engineGone: Promise<never> | null = null;
   private unsubscribeError: (() => void) | null = null;
   private indexedBooks = new Set<string>();
   private pendingIndexes = new Map<string, Promise<IndexOutcome>>();
@@ -124,8 +131,18 @@ export class SearchSession {
     if (!this.handle) {
       this.handle = this.opts.engineFactory();
       this.unsubscribeError = this.handle.onError?.((error) => this.handleEngineFailure(error)) ?? null;
+      this.engineGone = new Promise<never>((_, reject) => {
+        this.rejectOwed = reject;
+      });
+      // Usually nobody is waiting when an engine goes away.
+      this.engineGone.catch(() => {});
     }
     return this.handle.engine;
+  }
+
+  /** An engine call's result, or a rejection as soon as that engine is gone. */
+  private settle<T>(call: T | Promise<T>): Promise<T> {
+    return this.engineGone ? Promise.race([call, this.engineGone]) : Promise.resolve(call);
   }
 
   /**
@@ -197,11 +214,11 @@ export class SearchSession {
     }
 
     const engine = this.engine();
-    await engine.initIndex(bookId);
+    await this.settle(engine.initIndex(bookId));
     this.assertLive(generation);
 
     for (let i = 0; i < docs.length; i += BATCH_SIZE) {
-      await engine.addDocuments(bookId, docs.slice(i, i + BATCH_SIZE));
+      await this.settle(engine.addDocuments(bookId, docs.slice(i, i + BATCH_SIZE)));
       this.assertLive(generation);
     }
 
@@ -224,7 +241,7 @@ export class SearchSession {
    */
   async search(bookId: string, query: string, opts?: { limit?: number }): Promise<SearchBatchResult> {
     const engine = this.engine();
-    const regex = await engine.searchDetailed(bookId, query, opts);
+    const regex = await this.settle(engine.searchDetailed(bookId, query, opts));
 
     const { embeddingClient, embeddingsSource, quantize, getSemanticConfig, textSource } = this.opts;
     if (!embeddingClient || !embeddingsSource || !quantize || !getSemanticConfig || !textSource) {
@@ -237,20 +254,22 @@ export class SearchSession {
     if (trimmed.length === 0) return regex;
 
     try {
-      const semantic = await semanticRank({
-        engine,
-        embeddingClient,
-        embeddingsSource,
-        // Memoize the full-corpus read per book for this session: repeated
-        // queries reuse the loaded corpus instead of re-reading it.
-        textSource: this.memoizingTextSource(textSource),
-        quantize,
-        queryCache: this.queryEmbeddingCache,
-        config: { model: semanticConfig.model, dims: semanticConfig.dims },
-        bookId,
-        query: trimmed,
-        limit: opts?.limit ?? SEMANTIC_SECTION_LIMIT,
-      });
+      const semantic = await this.settle(
+        semanticRank({
+          engine,
+          embeddingClient,
+          embeddingsSource,
+          // Memoize the full-corpus read per book for this session: repeated
+          // queries reuse the loaded corpus instead of re-reading it.
+          textSource: this.memoizingTextSource(textSource),
+          quantize,
+          queryCache: this.queryEmbeddingCache,
+          config: { model: semanticConfig.model, dims: semanticConfig.dims },
+          bookId,
+          query: trimmed,
+          limit: opts?.limit ?? SEMANTIC_SECTION_LIMIT,
+        }),
+      );
       // Not embedded / stamp-mismatch / no hits → keep the pure regex result.
       if (semantic.length === 0) return regex;
       return fuseRrf(regex.results, byDescendingSimilarity(semantic), {
@@ -351,8 +370,8 @@ export class SearchSession {
   }
 
   /**
-   * Release everything. Idempotent. In-flight `index()` calls reject with
-   * SEARCH_SESSION_DISPOSED; caches are cleared unconditionally.
+   * Release everything. Idempotent. In-flight `index()` and `search()` calls
+   * reject with SEARCH_SESSION_DISPOSED; caches are cleared unconditionally.
    */
   dispose(): void {
     this.reset();
@@ -369,6 +388,13 @@ export class SearchSession {
     this.unsubscribeError = null;
     this.handle?.dispose();
     this.handle = null;
+    this.rejectOwed?.(
+      new AppError('Search engine went away before it answered', {
+        code: 'SEARCH_SESSION_DISPOSED',
+      }),
+    );
+    this.rejectOwed = null;
+    this.engineGone = null;
     this.indexedBooks.clear();
     this.pendingIndexes.clear();
     // Drop the per-session corpus cache so a disposed/failed session re-loads
