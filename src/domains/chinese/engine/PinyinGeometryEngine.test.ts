@@ -222,4 +222,23 @@ describe('PinyinGeometryEngine (characterization heritage: P6 entry gate)', () =
       expect(annotated('𠮷野家')).toEqual(['野yě', '家jiā']);
     });
   });
+
+  describe('regression: a word interrupted by characters nobody sees', () => {
+    it('reads across a zero-width space, a soft hyphen and a variation selector', () => {
+      expect(getPinyin('银\u200b行')).toEqual(['yín', '', 'háng']);
+      expect(getPinyin('银\u00ad行')).toEqual(['yín', '', 'háng']);
+      expect(getPinyin('重\u{e0100}庆')).toEqual(['chóng', '', 'qìng']);
+    });
+
+    it('reads across a line the source file wraps, and keeps glyphs aligned', () => {
+      const { doc, textNode } = makeFixtureDoc('去银\n  行吧');
+      const positions = collectNodePinyinPositions(doc, textNode, IFRAME_OFFSET);
+      expect(positions.map((p) => p.char + p.pinyin)).toEqual(['去qù', '银yín', '行háng', '吧ba']);
+      expect(positions[2].left).toBe(5 * UNIT_PX + IFRAME_OFFSET.left + UNIT_PX / 2);
+    });
+
+    it('still splits at a space the author typed', () => {
+      expect(getPinyin('银 行')[2]).toBe(getPinyin('行')[0]);
+    });
+  });
 });

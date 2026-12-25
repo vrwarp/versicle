@@ -49,9 +49,43 @@ export function getPinyin(text: string): string[] {
   if (!pinyinFn) {
     throw new Error('Pinyin module not loaded. Call ensurePinyin() first.');
   }
-  const unified = unifyHan(text);
-  const base = pinyinFn(unified, { type: 'array', toneType: 'symbol' });
-  return applyPolyphonicOverrides(unified, base);
+  const codePoints = Array.from(unifyHan(text));
+  const seams = findWordSeams(codePoints);
+  const joined = codePoints.filter((_, i) => !seams.has(i)).join('');
+  const base = pinyinFn(joined, { type: 'array', toneType: 'symbol' });
+  const readings = applyPolyphonicOverrides(joined, base);
+  if (seams.size === 0) return readings;
+  let next = 0;
+  return codePoints.map((_, i) => (seams.has(i) ? '' : readings[next++]));
+}
+
+const IGNORABLE_RE = /\p{Default_Ignorable_Code_Point}/u;
+const SOURCE_SPACE_RE = /[ \t\r\n]/;
+
+/**
+ * Indices of the code points that sit inside a Chinese word without being
+ * part of it: invisible characters (zero-width space, soft hyphen, variation
+ * selector) and the whitespace of a line the source file wraps between two
+ * Han characters. Left in, they cut 银行 into 银 and 行.
+ */
+function findWordSeams(codePoints: string[]): Set<number> {
+  const seams = new Set<number>();
+  for (let i = 0; i < codePoints.length; i++) {
+    if (IGNORABLE_RE.test(codePoints[i])) {
+      seams.add(i);
+      continue;
+    }
+    if (!SOURCE_SPACE_RE.test(codePoints[i])) continue;
+    let end = i;
+    while (end < codePoints.length && SOURCE_SPACE_RE.test(codePoints[end])) end++;
+    const wrapped =
+      codePoints.slice(i, end).includes('\n') &&
+      HAN_RE.test(codePoints[i - 1] ?? '') &&
+      HAN_RE.test(codePoints[end] ?? '');
+    if (wrapped) for (let at = i; at < end; at++) seams.add(at);
+    i = end - 1;
+  }
+  return seams;
 }
 
 /**
