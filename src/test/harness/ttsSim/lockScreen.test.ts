@@ -89,6 +89,17 @@ async function pressOn(lockScreen: SimLockScreen, action: MediaSessionAction): P
     await rig.clock.settle();
 }
 
+describe('regression: play pressed while already playing', () => {
+    it('does not start the sentence over', async () => {
+        const lockScreen = await onARealMediaSession();
+        await rig.advance(700);
+        await pressOn(lockScreen, 'play');
+        await rig.until('sentence 2', () => rig.audible === sentence(2));
+        expect(rig.begun).toEqual([sentence(1), sentence(2)]);
+        await rig.close();
+    });
+});
+
 describe('the real media session', () => {
     it('agrees with what is heard from the first sentence to the next chapter', async () => {
         const lockScreen = await onARealMediaSession();

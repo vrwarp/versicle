@@ -855,6 +855,10 @@ export class PlaybackController implements TtsEngine {
             const dropped = this.seekCoalescer.flush();
             if (dropped && this.isSeekStillValid(dropped)) {
                 this.seekIndexTo(dropped.time);
+            } else if (this.status === 'playing' && !this.isPreviewing) {
+                // Headsets and car kits repeat 'play'; starting again would
+                // make the listener hear the sentence from the top.
+                return;
             }
             await this.dragnet.maybeCapture();
             return this.playInternal();
