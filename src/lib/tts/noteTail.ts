@@ -196,7 +196,7 @@ const CJK_SOURCE_RE = /《[^》]{1,60}》|『[^』]{1,60}』|出版社|\d\s?[页
  * the author, a pointer, a volume or the end of the entry stands next to it.
  */
 const CITED_TITLE_RE =
-    /(?:[:：,，]\s?|(?:参[见見阅閱看]|參[見閱看]|[详詳][见見]|[^\p{L}][见見]|[引载載]自))[《『]|[》』]\s?(?:[,，(（·]|第[\d〇零一二三四五六七八九十百]+[卷页頁期章回]|卷)|[》』]\W{0,3}$/u;
+    /(?:[:：,，]\s?|(?:参[见見阅閱看]|參[見閱看]|[详詳][见見]|[^\p{L}][见見]|[引载載]自))[《『]|[》』]\s?(?:[,，(（·]|第[\d〇零一二三四五六七八九十百]+[卷页頁期章回]|卷)|[》』][^\p{L}\p{N}]{0,3}$/u;
 
 /** Pointers as notes print them: "Mark 4:35", "cf. Lowe", "See Hale", a closing page number. */
 const PRINTED_POINTER_RE = /\b\d{1,3}:\d|\b[Cc]f\b|\b[Ss]ee\s+(?:also\s+)?\p{Lu}|,\s*\d{1,6}(?:[–-]\d{1,6})?[^\p{L}\p{N}]{0,8}$/u;
@@ -550,7 +550,7 @@ function afterInterruptions(
         const from = block[i - 1].group + 1;
         const between = groups.slice(from, block[i].group);
         const interrupts = (g: NoteGroup, k: number) => citing.has(from + k)
-            || (readsAsHeading(g.fullText) && (between[k + 1]?.fullText.length ?? 0) >= MIN_PARAGRAPH_LENGTH);
+            || (readsAsHeading(g.fullText) && printedLength(between[k + 1]?.fullText ?? '') >= MIN_PARAGRAPH_LENGTH);
         if (between.some(interrupts)) return block[i];
     }
     return first;

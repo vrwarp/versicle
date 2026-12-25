@@ -618,3 +618,21 @@ describe('regression: numbered Chinese points about books are text', () => {
         expect(run(['1. 《论语·为政》', '2. 《孟子》，卷三', '3. 《红楼梦》第十二回'])).toBe(6);
     });
 });
+
+describe('regression: a Chinese part between two blocks of notes is text', () => {
+    const paragraph = '那年冬天他回到了故乡，老屋还在，院子里的枣树却已经枯死了，邻居们站在门口看着他，谁也没有先开口说话，只有风从巷子的另一头吹过来。';
+
+    it.each(['后记', '尾聲 二十年之後'])('keeps what stands under "%s"', (heading) => {
+        const tail = locate([
+            [paragraph, [ref(1)]], [paragraph, [ref(2)]], paragraph, [paragraph, [ref(3)]],
+            ['见《史记》卷七。', [head(1)]], ['见《汉书》卷一。', [head(2)]],
+            heading, paragraph,
+            ['见《后汉书》卷三。', [head(3)]],
+        ]);
+        expect(tail?.start).toBe(8);
+    });
+
+    it('does not take a point ending in a remark on a title for a citation', () => {
+        expect(findNumberedTail(section([...body(6), '1．他终于读完《论语》了。', '2．她从不谈《孟子》的。']).groups)).toBe(-1);
+    });
+});
