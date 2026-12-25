@@ -36,7 +36,7 @@ export const RegexPatterns = {
     NOTE_GLYPH_CHINESE: /([\u3400-\u9fff。！？…”’」』》）])([①-⑳㉑-㉟]|[¹²³⁰⁴-⁹]{1,3})(?=\s*(?:[。！？，；、：”’」』》）]|$))/,
 
     // Characters that make the number part of the sentence: 如图①, 选②, 5平方米².
-    NOTE_GLYPH_IS_CONTENT: /^[图圖表式例第题題选選由见見和与與或及是为為即在从從把将將对對按如以到至号號项項点點步骤驟]$/,
+    NOTE_GLYPH_IS_CONTENT: /^[图圖表式例第题題选選由见見和与與或及是为為即在从從把将將对對按如以到至号號项項点點步骤驟有括填]$/,
     LENGTH_UNIT_CHINESE: /^[米尺寸里吋]$/,
 
     // Parenthetical citations are harder to distinguish from normal text.

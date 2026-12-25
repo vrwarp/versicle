@@ -192,3 +192,9 @@ describe('regression: a season, term or white paper with a year is not a citatio
         expect(Sanitizer.sanitize(text)).toBe(text);
     });
 });
+
+describe('regression: a circled number that answers or lists is read', () => {
+    it.each(['正确的只有①。', '这些措施包括②。', '横线上应填③。'])('keeps %s', (text) => {
+        expect(Sanitizer.sanitize(text)).toBe(text);
+    });
+});
