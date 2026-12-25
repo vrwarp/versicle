@@ -34,6 +34,16 @@ export class SearchEngine {
     // Stores content as: BookID -> (Href -> {text, title})
     private books = new Map<string, Map<string, { text: string; title?: string }>>();
 
+    /**
+     * Sentence vectors by text, least recently used first. Embedding is
+     * deterministic and costs a full on-device model run, and the same texts
+     * recur: the query on every result card, and passages that match again.
+     */
+    private sentenceEmbeddings = new Map<string, Float32Array>();
+
+    /** Entries kept in {@link sentenceEmbeddings} (~1.5 KB of floats each). */
+    private static readonly SENTENCE_CACHE_MAX = 1024;
+
     /** Default scan cap per query; the result says when it was hit. */
     static readonly DEFAULT_LIMIT = 50;
 
@@ -303,6 +313,19 @@ export class SearchEngine {
         return scored.slice(0, limit);
     }
 
+    /** Embed `text`, reusing the cached vector. A failed embed caches nothing. */
+    private embedCached(text: string, embed: (text: string) => Float32Array): Float32Array {
+        const cached = this.sentenceEmbeddings.get(text);
+        const vector = cached ?? embed(text);
+        if (cached) this.sentenceEmbeddings.delete(text);
+        this.sentenceEmbeddings.set(text, vector);
+        if (this.sentenceEmbeddings.size > SearchEngine.SENTENCE_CACHE_MAX) {
+            const oldest = this.sentenceEmbeddings.keys().next().value;
+            if (oldest !== undefined) this.sentenceEmbeddings.delete(oldest);
+        }
+        return vector;
+    }
+
     /**
      * Ranks sentences within a chunk by semantic similarity to a query using Ternlight.
      * Dynamic import of @ternlight/mini ensures it is only loaded on demand in the worker.
@@ -314,7 +337,7 @@ export class SearchEngine {
         if (chunksSentences.length === 0) return [];
         try {
             const tern = await import('@ternlight/mini');
-            const queryEmb = tern.embed(query);
+            const queryEmb = this.embedCached(query, tern.embed);
 
             const results = chunksSentences.map((sentences) => {
                 let bestIndex = 0;
@@ -329,7 +352,7 @@ export class SearchEngine {
                     }
 
                     try {
-                        const sEmb = tern.embed(sText);
+                        const sEmb = this.embedCached(sText, tern.embed);
                         const sim = tern.cosineSim(queryEmb, sEmb);
                         scores.push(sim);
                         if (sim > bestCosine) {
