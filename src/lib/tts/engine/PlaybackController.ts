@@ -95,6 +95,12 @@ export class PlaybackController implements TtsEngine {
     private lastPersistedQueueId: string | null = null;
     /** The assembled lexicon handle: null → refetch on next sentence. */
     private activeLexicon: CompiledLexicon | null = null;
+    /**
+     * The lexicon output of the sentence handed to the last preload. That
+     * sentence is normally the next one played, so its rule pass is reused.
+     * Valid only for the same text under the same rules array.
+     */
+    private preparedText: { source: string; rules: CompiledLexicon['rules']; processed: string } | null = null;
     private speed: number = 1.0;
     private voiceId: string | null = null;
     /**
@@ -850,7 +856,10 @@ export class PlaybackController implements TtsEngine {
             }
             const rules = this.activeLexicon.rules;
 
-            const processedText = lexiconApplier.applyLexicon(item.text, rules);
+            const prepared = this.preparedText;
+            const processedText = prepared && prepared.source === item.text && prepared.rules === rules
+                ? prepared.processed
+                : lexiconApplier.applyLexicon(item.text, rules);
 
             await this.providerManager.play(processedText, {
                 voiceId,
@@ -866,6 +875,7 @@ export class PlaybackController implements TtsEngine {
             const nextItem = queue[nextIndex];
             if (nextItem) {
                 const nextProcessed = lexiconApplier.applyLexicon(nextItem.text, rules);
+                this.preparedText = { source: nextItem.text, rules, processed: nextProcessed };
                 this.providerManager.preload(nextProcessed, {
                     voiceId,
                     speed: this.speed

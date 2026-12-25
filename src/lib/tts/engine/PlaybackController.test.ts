@@ -13,6 +13,7 @@ import { PlaybackController } from './PlaybackController';
 import { SEEK_SETTLE_MS } from './SeekCoalescer';
 import { FakeEngineContext } from './FakeEngineContext';
 import { FakePlaybackBackend } from './FakePlaybackBackend';
+import { lexiconApplier } from '../LexiconApplier';
 import type { MediaPlatformFactory, PlatformEvents } from '../PlatformIntegration';
 
 function makePlatform() {
@@ -585,6 +586,28 @@ describe('PlaybackController', () => {
             backend.fireEnd();
             await vi.waitFor(() => expect(backend.played.at(-1)?.text).toBe('Four.'));
             expect(backend.preloaded).toHaveLength(1);
+        });
+    });
+
+    describe('regression: each sentence takes one lexicon pass', () => {
+        it('reuses the pass made for the preload when that sentence plays', async () => {
+            const applyLexicon = vi.spyOn(lexiconApplier, 'applyLexicon');
+            try {
+                const ctx = new FakeEngineContext();
+                ctx.lexiconRules = [{ id: '1', original: 'cat', replacement: 'feline', created: 0 } as never];
+                const { svc, backend } = makeEngine(ctx);
+                await svc.setQueue(['cat one.', 'cat two.', 'cat three.'].map((text) => ({ text, cfi: text })));
+                await svc.play();
+                backend.fireEnd();
+                await vi.waitFor(() => expect(backend.played).toHaveLength(2));
+                backend.fireEnd();
+                await vi.waitFor(() => expect(backend.played).toHaveLength(3));
+
+                expect(backend.played.map((p) => p.text)).toEqual(['feline one.', 'feline two.', 'feline three.']);
+                expect(applyLexicon.mock.calls.map(([text]) => text)).toEqual(['cat one.', 'cat two.', 'cat three.']);
+            } finally {
+                applyLexicon.mockRestore();
+            }
         });
     });
 
