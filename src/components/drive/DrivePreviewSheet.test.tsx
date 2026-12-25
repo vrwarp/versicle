@@ -29,7 +29,9 @@ function setLibraryBooks(books: Record<string, LibraryBook>): void {
   );
 }
 
-function setPreview(overrides: Partial<{ title: string; author: string; loading: boolean }> = {}): void {
+function setPreview(
+  overrides: Partial<{ title: string; author: string; loading: boolean; status: string }> = {},
+): void {
   (useDrivePreview as unknown as Mock).mockReturnValue({
     status: 'ok',
     loading: false,
@@ -170,5 +172,48 @@ describe('DrivePreviewSheet', () => {
       expect(document.body.querySelectorAll('.animate-pulse').length).toBeGreaterThanOrEqual(1);
     });
   });
-});
 
+  describe('regression: the sheet contradicting itself', () => {
+    it('keeps its verdict while its own import adds the book to the library', () => {
+      setPreview({ title: 'A Heart Aflame for God' });
+      const props = { file: FILE, onClose: vi.fn(), onImport: vi.fn() };
+      const { rerender } = render(<DrivePreviewSheet {...props} importing />);
+      // The importer registers the book before the import promise settles.
+      setLibraryBooks({
+        b1: { bookId: 'b1', title: 'A Heart Aflame for God', sourceFilename: FILE.name },
+      });
+      rerender(<DrivePreviewSheet {...props} importing />);
+
+      expect(screen.queryByTestId('drive-preview-dedup')).not.toBeInTheDocument();
+      expect(screen.getByTestId('drive-preview-import')).toHaveTextContent('Importing...');
+    });
+
+    it('looks at the library again each time it is opened', () => {
+      setPreview({ title: 'A Heart Aflame for God' });
+      const props = { onClose: vi.fn(), onImport: vi.fn() };
+      const { rerender } = render(<DrivePreviewSheet {...props} file={FILE} />);
+      expect(screen.queryByTestId('drive-preview-dedup')).not.toBeInTheDocument();
+      rerender(<DrivePreviewSheet {...props} file={null} />);
+      setLibraryBooks({
+        b1: { bookId: 'b1', title: 'A Heart Aflame for God', sourceFilename: FILE.name },
+      });
+      rerender(<DrivePreviewSheet {...props} file={FILE} />);
+
+      expect(screen.getByTestId('drive-preview-dedup')).toBeInTheDocument();
+      expect(screen.getByTestId('drive-preview-replace')).toBeEnabled();
+    });
+
+    it.each([
+      ['unextractable', 'could not be read'],
+      ['unsupported', 'You can still import this book'],
+      ['offline', 'You are offline'],
+      ['gone', 'no longer in Google Drive'],
+      ['auth', 'Reconnect Google Drive'],
+    ])('says why there is no preview when the outcome is %s', (status, text) => {
+      setPreview({ status });
+      renderSheet();
+      expect(screen.getByTestId('drive-preview-note')).toHaveTextContent(text);
+      expect(screen.getByTestId('drive-preview-import')).toBeEnabled();
+    });
+  });
+});
