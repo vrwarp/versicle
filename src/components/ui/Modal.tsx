@@ -39,7 +39,7 @@ function findFocusOrigin(): Element | null {
 
 /** Where each dialog on the page goes back to, most specific first. */
 const focusOrigins = new WeakMap<Element, Element[]>()
-/** Those of a dialog closing right now, for one that opens in its place. */
+/** Those of the last dialog removed, for one that opens in its place. */
 let closingOrigins: Element[] = []
 
 /**
@@ -48,7 +48,11 @@ let closingOrigins: Element[] = []
  */
 function findFocusOrigins(): Element[] {
   const origin = findFocusOrigin()
-  if (!origin || origin === document.body) return closingOrigins
+  if (!origin || origin === document.body) {
+    // The button that asked for this dialog lost focus as its own one closed.
+    const closing = document.querySelector('[role="dialog"][data-state="closed"]')
+    return (closing && focusOrigins.get(closing)) ?? closingOrigins
+  }
   const parent = origin.closest('[role="dialog"]')
   return [origin, ...((parent && focusOrigins.get(parent)) || [])]
 }
