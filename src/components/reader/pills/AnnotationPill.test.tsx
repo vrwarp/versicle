@@ -7,6 +7,8 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import { AnnotationPill } from './AnnotationPill';
 import { useReaderUIStore } from '@store/useReaderUIStore';
+import { useBookStore } from '@store/useBookStore';
+import type { UserInventoryItem } from '~types/user-data';
 
 vi.mock('@store/useReaderUIStore', () => ({
     useReaderUIStore: vi.fn()
@@ -142,6 +144,26 @@ describe('AnnotationPill', () => {
             rerender(<AnnotationPill />);
 
             expect(screen.getByPlaceholderText('Add a note...')).toHaveValue('Note B');
+        });
+    });
+
+    describe('regression: vocab triage teaches Mandarin, so it follows the book language', () => {
+        it.each([
+            ['ja', false],
+            ['jpn', false],
+            ['ko-KR', false],
+            ['zh-TW', true],
+            ['zho', true],
+            // A mislabelled Chinese book keeps the button.
+            ['en', true],
+        ])('book language %s: offered = %s', (language, offered) => {
+            useBookStore.setState({
+                books: { 'book-1': { bookId: 'book-1', title: 't', author: 'a', language } as UserInventoryItem },
+            });
+            mockStore({ compass: annotationMode({ selection: { x: 0, y: 0, cfiRange: '', text: '東京𠮷' } }) });
+            render(<AnnotationPill />);
+            expect(screen.queryByTestId('popover-vocab-button') !== null).toBe(offered);
+            useBookStore.setState({ books: {} });
         });
     });
 });

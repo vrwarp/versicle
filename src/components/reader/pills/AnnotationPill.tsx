@@ -7,10 +7,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { StickyNote, Mic, Copy, X, Check, Play, Trash2, GraduationCap } from 'lucide-react';
 import { useReaderUIStore } from '@store/useReaderUIStore';
+import { useBookStore } from '@store/useBookStore';
 import { HAN_RE } from '@domains/chinese';
 import { PillShell } from '../../ui/PillShell';
 import { Button } from '../../ui/Button';
 import { cn } from '@lib/utils';
+import { normalizeLanguageCode } from '@lib/language-utils';
 
 export type ActionType =
   | 'vocab'      // Payload: null
@@ -41,8 +43,13 @@ export const AnnotationPill: React.FC<AnnotationPillProps> = ({ onAction, availa
   const targetAnnotation = compass.mode === 'annotation' ? compass.annotation : undefined;
 
   // Full-script Han test (astral Han selections count too). The dictionary
-  // itself loads only when the triage card opens, not on selection.
-  const isChineseSelection = HAN_RE.test(selectionText);
+  // itself loads only when the triage card opens, not on selection. Kanji and
+  // hanja are Han too, but the card teaches Mandarin readings, so a book
+  // declared Japanese or Korean gets no entry point.
+  const currentBookId = useReaderUIStore(state => state.currentBookId);
+  const bookLanguage = useBookStore(state => currentBookId ? state.books[currentBookId]?.language : undefined);
+  const isChineseSelection = HAN_RE.test(selectionText)
+    && !['ja', 'ko'].includes(normalizeLanguageCode(bookLanguage));
 
   // Internal state for note editing - initialize based on target annotation if present
   const [isEditingNote, setIsEditingNote] = useState(!!targetAnnotation?.note);
