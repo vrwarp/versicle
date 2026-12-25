@@ -221,6 +221,31 @@ describe('FileUploader', () => {
     );
   });
 
+  describe('regression: every picked file is accounted for', () => {
+    it('hands a multi-file pick to the batch whole, so its summary can name the bad files', async () => {
+      (validateZipSignature as Mock).mockImplementation(async (file: File) => file.name === 'good.epub');
+      mockAddBooks.mockResolvedValue({ imported: 1, skipped: [], failed: [] });
+      const { container } = render(<FileUploader />, { wrapper: MemoryRouter });
+      const files = ['good.epub', 'corrupt.epub', 'notes.txt'].map((name) => new File(['dummy'], name));
+
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files } });
+
+      await waitFor(() => expect(mockAddBooks).toHaveBeenCalledWith(files));
+    });
+
+    it('says that a single import failed', async () => {
+      mockAddBook.mockRejectedValueOnce(new Error('damaged'));
+      const { container } = render(<FileUploader />, { wrapper: MemoryRouter });
+      const file = new File(['dummy'], 'damaged.epub', { type: 'application/epub+zip' });
+
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+
+      await waitFor(() => {
+        expect(mockShowToast).toHaveBeenCalledWith(expect.stringMatching(/^Import failed: /), 'error');
+      });
+    });
+  });
+
   describe('regression: single-file import toast surfaces resolved book title', () => {
     it('uses the stored book title instead of a generic label', async () => {
       const { useBookStore } = await import('@store/useBookStore');

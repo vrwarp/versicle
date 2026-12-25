@@ -58,6 +58,8 @@ export const FileUploader: React.FC = () => {
         } catch (error) {
           if (error instanceof DuplicateBookError) {
             setDuplicateQueue(prev => [...prev, file]);
+          } else {
+            showToast(`Import failed: ${presentError(error)}`, 'error');
           }
         }
       } else {
@@ -82,38 +84,12 @@ export const FileUploader: React.FC = () => {
     if (files.length === 1) {
       await processSingleFile(files[0]);
     } else {
-      // Validate files in chunks to balance performance and memory usage
-      const validFiles: File[] = [];
-      const CONCURRENCY_LIMIT = 10;
-
-      for (let i = 0; i < files.length; i += CONCURRENCY_LIMIT) {
-        const chunk = files.slice(i, i + CONCURRENCY_LIMIT);
-        const chunkResults = await Promise.all(chunk.map(async (file) => {
-          const lowerName = file.name.toLowerCase();
-          const isSupported = lowerName.endsWith('.epub') || lowerName.endsWith('.zip');
-
-          if (!isSupported) {
-            showToast(`Skipping unsupported file: ${file.name}`, 'error');
-            return null;
-          }
-
-          const isValid = await validateZipSignature(file);
-          if (isValid) {
-            return file;
-          } else {
-            showToast(`Skipping invalid file: ${file.name}`, 'error');
-            return null;
-          }
-        }));
-
-        validFiles.push(...chunkResults.filter((f): f is File => f !== null));
-      }
-
-      if (validFiles.length > 0) {
-        await controller.importFiles(validFiles);
-      }
+      // The batch checks each file and names the ones it cannot import, with
+      // the reason, in its summary. A file turned away here instead would be
+      // missing from that summary: a few seconds of toast, then "0 failed".
+      await controller.importFiles(files);
     }
-  }, [controller, processSingleFile, showToast]);
+  }, [controller, processSingleFile]);
 
   /**
    * Handles drag events.
