@@ -22,3 +22,9 @@ describe('chineseScriptOf', () => {
         expect(chineseScriptOf(undefined)).toBeNull();
     });
 });
+
+describe('regression: 秘 is written in Taiwan too', () => {
+    it('does not take a Taiwanese 秘密 for Simplified text', () => {
+        expect(chineseScriptOf('zh-TW', ['秘密。'])).toBe('traditional');
+    });
+});
