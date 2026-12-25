@@ -285,7 +285,8 @@ const SearchMatchCard = React.memo<SearchMatchCardProps>(({
           {match.similarity ? `${calculateSigmoidMatch(match.similarity)}%` : '—'} Match
         </span>
       </div>
-      <p lang={language} className="text-foreground/90 text-sm leading-relaxed italic border-l-2 border-primary/20 pl-3">
+      {/* Han, kana and hangul fonts have no italic face: the browser would slant the glyphs itself. */}
+      <p lang={language} className={`text-foreground/90 text-sm leading-relaxed border-l-2 border-primary/20 pl-3 ${/^(zh|ja|ko)\b/i.test(language ?? '') ? '' : 'italic'}`}>
         {match.sentenceHighlights && match.sentenceHighlights.length > 0 ? (
           renderExcerptWithHighlights(match.excerpt, match.sentenceHighlights)
         ) : (
