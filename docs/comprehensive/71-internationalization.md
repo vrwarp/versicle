@@ -57,8 +57,10 @@ The concrete rules (from `docs/adr/0001-i18n-strategy.md §2`):
    raw prose.
 2. Components may still author prose inline for now; strings are externalized
    opportunistically when the component is rewritten, never as a big-bang pass.
-3. `document.documentElement.lang` is set from the resolved UI locale at boot
-   (replacing the static `lang="en"` in `index.html`), and
+3. `document.documentElement.lang` is set at boot to the language the chrome
+   strings are written in (the resolved UI locale when it is English, otherwise
+   `en` until another catalog ships), replacing the static `lang="en"` in
+   `index.html`, and
    `lang={book.language}` is placed on every top-document element that renders
    book-sourced text.
 4. The **two-locale rule**: UI locale governs chrome strings, formatting, and
@@ -114,8 +116,10 @@ The key architectural invariant is that there are **two separate locale
 concepts** that never intersect:
 
 - **UI locale** — resolved by `getUILocale()` in
-  [uiLocale.ts](../../src/kernel/locale/uiLocale.ts); governs all chrome formatting
-  and `document.documentElement.lang`.
+  [uiLocale.ts](../../src/kernel/locale/uiLocale.ts); governs all chrome formatting.
+  `document.documentElement.lang` follows it only while it is English: a zh-CN
+  browser still shows English strings, and labelling them Chinese made screen
+  readers read them with a Chinese voice.
 - **Content language** — stored as `book.language` on every book record;
   governs segmentation, voice selection, pinyin/OpenCC, TTS filler text, and
   `lang=` attributes on book-sourced DOM elements.
@@ -182,7 +186,7 @@ runs:
 applyDocumentLanguage();
 ```
 
-It sets `document.documentElement.lang` to the resolved UI locale immediately
+It sets `document.documentElement.lang` to the language of the chrome strings immediately
 (so even the pre-boot loading screen carries the correct lang attribute), then
 subscribes to `onUILocaleChange` to keep it in sync on any future
 `setUILocale()` call. The static `lang="en"` in `index.html` remains as the

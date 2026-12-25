@@ -221,7 +221,7 @@ sequenceDiagram
 Two synchronous, side-effect-free composition steps run before any boot task is registered:
 
 1. **`wireGoogleDomain()`** — installs the `GoogleAuthClient`, `DriveClient`, and `DriveLibrarySync` singletons with store-backed adapters. This must happen before any boot task or React component runs so the Google domain is ready to be called.
-2. **`applyDocumentLanguage()`** — sets `document.documentElement.lang` from the resolved UI locale (kernel/locale/uiLocale.ts) and re-syncs it on change. This runs before boot phases so even the loading screen and SafeMode carry the correct `lang` attribute, not just the static `lang="en"` from `index.html`.
+2. **`applyDocumentLanguage()`** — sets `document.documentElement.lang` to the language of the chrome strings (the resolved UI locale when it is English, otherwise `en`; kernel/locale/uiLocale.ts) and re-syncs it on change. This runs before boot phases so even the loading screen and SafeMode carry the correct `lang` attribute, not just the static `lang="en"` from `index.html`.
 
 The full registration table:
 
