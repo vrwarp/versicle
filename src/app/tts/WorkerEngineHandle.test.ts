@@ -21,11 +21,15 @@ const { clientState } = vi.hoisted(() => ({
         reject: undefined as undefined | ((e: unknown) => void),
         client: undefined as undefined | Record<string, unknown>,
         subscribeListener: undefined as undefined | SnapshotListener,
+        options: undefined as undefined | { onLost?: () => void },
     },
 }));
 
 vi.mock('./createWorkerEngineClient', () => ({
-    createWorkerEngineClient: vi.fn(() => clientState.promise),
+    createWorkerEngineClient: vi.fn((options?: { onLost?: () => void }) => {
+        clientState.options = options;
+        return clientState.promise;
+    }),
 }));
 
 import { WorkerEngineHandle } from './WorkerEngineHandle';
@@ -65,6 +69,7 @@ function makeFakeClient() {
             return () => {};
         }),
         setBook: vi.fn().mockResolvedValue(undefined),
+        checkAlive: vi.fn(),
         dispose: vi.fn(),
     };
     clientState.client = client;
@@ -206,6 +211,47 @@ describe('WorkerEngineHandle (Worker available)', () => {
         await vi.waitFor(() => expect(errors.some((e) => e?.code === 'TTS_COMMAND_FAILED')).toBe(true));
         const failed = errors.find((e) => e?.code === 'TTS_COMMAND_FAILED');
         expect(failed?.message).toContain('worker exploded');
+    });
+
+    describe('regression: a dead worker left the player showing "playing"', () => {
+        async function lose() {
+            const handle = new WorkerEngineHandle();
+            const client = makeFakeClient();
+            clientState.resolve!(client);
+            await handle.whenReady();
+            const seen: PlaybackSnapshot[] = [];
+            handle.subscribe((s) => { seen.push(s); });
+            await vi.waitFor(() => expect(seen).toHaveLength(1)); // the replay
+            clientState.subscribeListener!(snap({ seq: 1, status: 'playing', queue: [] }));
+            return { handle, client, seen, die: () => clientState.options!.onLost!() };
+        }
+
+        it('shows stopped with the reason', async () => {
+            const { handle, seen, die } = await lose();
+            die();
+            expect(seen.at(-1)).toMatchObject({ status: 'stopped', activeCfi: null });
+            expect(seen.at(-1)?.error?.message).toContain('Reload the app');
+            expect(handle.snapshot().status).toBe('stopped');
+        });
+
+        it('fails the calls it will never answer, before and after', async () => {
+            const { handle, client, seen, die } = await lose();
+            client.engine.getVoices.mockReturnValueOnce(new Promise(() => {}));
+            const pending = handle.getVoices();
+            die();
+            await expect(pending).rejects.toThrow('Reload the app');
+            await expect(handle.getVoices()).rejects.toThrow('Reload the app');
+            const before = seen.length;
+            void handle.play();
+            await vi.waitFor(() => expect(seen.length).toBe(before + 1));
+            expect(client.engine.play).not.toHaveBeenCalled();
+        });
+
+        it('checks on the worker with every command', async () => {
+            const { handle, client } = await lose();
+            void handle.play();
+            await vi.waitFor(() => expect(client.checkAlive).toHaveBeenCalledOnce());
+        });
     });
 
     it('unsubscribe stops delivery', async () => {

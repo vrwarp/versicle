@@ -157,6 +157,11 @@ export function isDeviceProviderId(id: string): boolean {
     return id === 'webspeech' || id === 'capacitor' || id === 'local';
 }
 
+/** Whether a provider speaks without being told a voice. Piper has only the models it lists. */
+export function hasDefaultVoice(id: string): boolean {
+    return id !== 'piper';
+}
+
 /** Descriptor ids that require an API key (drives `apiKeys` map + settings fields). */
 export type TTSApiKeyProviderId = Extract<(typeof PROVIDERS)[number], { requiresApiKey: true }>['id'];
 

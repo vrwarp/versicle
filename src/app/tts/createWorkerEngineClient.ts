@@ -91,12 +91,17 @@ export interface WorkerEngineClient {
     subscribe(listener: SnapshotListener): Promise<() => void>;
     /** Replicate the current language + progress for a book, then set it on the engine. */
     setBook(bookId: string | null): Promise<void>;
+    /** Find out whether the worker still answers; `onLost` hears about it when it does not. */
+    checkAlive(): void;
     /** Tear down the worker and store subscriptions. */
     dispose(): void;
 }
 
 /** How long a guarded worker call may take before it is reported as hung. */
 const WORKER_GUARD_TIMEOUT_MS = 15000;
+
+/** How long a running worker may take to answer a liveness probe. */
+const WORKER_PROBE_TIMEOUT_MS = 5000;
 
 /**
  * Spin up the TTS engine in a Worker and wire it to the main-thread backend + stores.
@@ -109,6 +114,8 @@ export interface WorkerEngineClientOptions {
      * provider rejects in a headless browser and the engine (correctly) stops.
      */
     stubBackendPlayback?: boolean;
+    /** The worker stopped answering after it had booted. It is gone, and so is its audio. */
+    onLost?: () => void;
 }
 
 export async function createWorkerEngineClient(options: WorkerEngineClientOptions = {}): Promise<WorkerEngineClient> {
@@ -125,6 +132,8 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
         const detail = `${e.message || 'worker script failed to load'}${e.filename ? ` (${e.filename}:${e.lineno})` : ''}`;
         logger.error('TTS worker error', detail);
         failBoot(new Error(`TTS worker failed: ${detail}`));
+        // Once running, a worker survives most uncaught errors.
+        if (running) checkAlive();
     });
 
     // The host side of the AppError transfer handler: errors the host's GenAI
@@ -132,6 +141,39 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
     // fallback for a validation-rejected answer branches on it).
     installAppErrorTransferHandler();
     const engine = Comlink.wrap<WorkerTtsEngine>(worker);
+
+    // Browsers do not reliably report a worker that was killed (out of memory, say): it
+    // just never answers again, and the player would show 'playing' for good.
+    let running = false;
+    let probing = false;
+    const answers = async (): Promise<boolean> => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const silence = new Promise<boolean>((resolve) => {
+            timer = setTimeout(() => resolve(false), WORKER_PROBE_TIMEOUT_MS);
+        });
+        try {
+            // Any answer will do, a rejection included.
+            return await Promise.race([engine.hasReplicated([]).then(() => true, () => true), silence]);
+        } finally {
+            clearTimeout(timer);
+        }
+    };
+    const checkAlive = () => {
+        if (!running || probing) return;
+        probing = true;
+        void (async () => {
+            // Twice: a page that was frozen mid-probe wakes up to an expired timer.
+            const alive = await answers() || await answers();
+            probing = false;
+            if (alive || !running) return;
+            logger.error('TTS worker stopped answering');
+            backend.stop();
+            void platform.stop();
+            platform.updatePlaybackState('stopped');
+            dispose();
+            options.onLost?.();
+        })().catch((e) => logger.error('TTS worker liveness check failed', e));
+    };
 
     const withWorkerGuard = async <T>(label: string, op: Promise<T>): Promise<T> => {
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -157,7 +199,10 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
     let command: number | undefined;
     const backend = new TTSProviderManager({
         onStart: () => { void engine.dispatchBackendEvent({ type: 'start', command }); },
-        onEnd: () => { void engine.dispatchBackendEvent({ type: 'end', command }); },
+        onEnd: () => {
+            void engine.dispatchBackendEvent({ type: 'end', command });
+            checkAlive(); // the next sentence is up to the worker
+        },
         onError: (error) => {
             const safe = error instanceof Error ? { message: error.message } : error;
             void engine.dispatchBackendEvent({ type: 'error', error: safe, command });
@@ -254,6 +299,7 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
 
     let sliceUnsubs: Array<() => void> = [];
     const dispose = () => {
+        running = false;
         try { sliceUnsubs.forEach((unsub) => unsub()); } catch (e) { logger.warn('dispose error', e); }
         worker.terminate();
     };
@@ -308,5 +354,6 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
         return () => { void remoteUnsub(); };
     };
 
-    return { engine, subscribe, setBook, dispose };
+    running = true;
+    return { engine, subscribe, setBook, checkAlive, dispose };
 }

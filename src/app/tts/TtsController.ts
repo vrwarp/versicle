@@ -36,6 +36,7 @@ import { diagnostics } from '@data/repos/diagnostics';
 import type { FlightSnapshot } from '~types/flight-recorder';
 import type { TtsEngine, FlightRecorderExport } from '@lib/tts/engine/TtsEngine';
 import { isAudiblePlayback } from '@lib/tts/engine/TtsEngine';
+import { hasDefaultVoice } from '@lib/tts/providers/registry';
 import { voicesForLanguage } from '@lib/tts/providers/voiceLanguage';
 import type { TTSVoice } from '@lib/tts/providers/types';
 import { LexiconService } from '@lib/tts/LexiconService';
@@ -193,7 +194,9 @@ export class TtsController {
             const voiceId = selectActiveVoiceId(s);
             // A language switch is owned by resolveActiveVoice above. `s` predates
             // the voice it recorded, so pushing from here would undo it.
-            if (s.activeLanguage === prev.activeLanguage && voiceId !== selectActiveVoiceId(prev)) {
+            if (s.activeLanguage === prev.activeLanguage && voiceId === '' && voiceId !== selectActiveVoiceId(prev)) {
+                this.resolveActiveVoice();
+            } else if (s.activeLanguage === prev.activeLanguage && voiceId !== selectActiveVoiceId(prev)) {
                 // '' is the engine's "provider default" — pushed explicitly, or
                 // picking Default left the previous voice speaking.
                 void this.engine.setVoice(voiceId ?? '');
@@ -247,6 +250,8 @@ export class TtsController {
             return;
         }
 
+        if (this.speakWithDefaultVoice(profileVoiceId)) return;
+
         const languageVoices = voicesForLanguage(voices, lang);
         if (languageVoices.length === 0) {
             // Warn user if no voices for this language
@@ -267,6 +272,14 @@ export class TtsController {
         void this.engine.setVoice(selected.id);
     }
 
+    /** Honour a saved "Default": the provider's own voice, so no entry of its list. */
+    private speakWithDefaultVoice(profileVoiceId: string | null | undefined): boolean {
+        if (profileVoiceId !== '' || !hasDefaultVoice(useTTSSettingsStore.getState().providerId)) return false;
+        useTTSPlaybackStore.setState({ voice: null });
+        void this.engine.setVoice('');
+        return true;
+    }
+
     /**
      * Save a resolved voice id in the language's profile, unless it is already there.
      * Every settings write rebuilds `profiles`, which re-persists the store, wakes all of
@@ -275,7 +288,9 @@ export class TtsController {
      */
     private recordProfileVoice(lang: string, voiceId: string): void {
         const settings = useTTSSettingsStore.getState();
-        if (settings.profiles[lang]?.voiceId === voiceId) return;
+        const saved = settings.profiles[lang]?.voiceId;
+        // '' is a choice too: a voice standing in for "Default" must not replace it.
+        if (saved === voiceId || saved === '') return;
         settings.setVoiceId(voiceId, lang);
     }
 
@@ -492,6 +507,8 @@ export class TtsController {
         const currentVoice = useTTSPlaybackStore.getState().voice;
         const activeLang = settings.activeLanguage;
         const profileVoiceId = settings.profiles[activeLang]?.voiceId;
+        if (this.speakWithDefaultVoice(profileVoiceId)) return;
+
         const languageVoices = voicesForLanguage(voices, activeLang);
 
         // Keep the current voice if it is still offered and speaks the active
