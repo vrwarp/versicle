@@ -482,6 +482,22 @@ describe('cleanTitle', () => {
   });
 });
 
+describe('regression: a Chinese publisher credited as the author', () => {
+  it.each([
+    ['人民文学出版社', '人民文学出版社有限公司'],
+    ['上海译文出版社有限公司', '上海译文出版社'],
+    ['三聯書店股份有限公司', '三聯書店'],
+  ])('%s, published by %s', (name, publisher) => {
+    const found = principalAuthor(metadata(creator(name) + `<dc:publisher>${publisher}</dc:publisher>`));
+    expect(found.author).toBeUndefined();
+    expect(found.publisher).toBe(name);
+  });
+
+  it('keeps an author whose name only opens the publisher', () => {
+    expect(authorOf(creator('张元济') + '<dc:publisher>张元济书局</dc:publisher>')).toBe('张元济');
+  });
+});
+
 describe('regression: Chinese title clutter', () => {
   it.each([
     ['《三体》', '三体'],

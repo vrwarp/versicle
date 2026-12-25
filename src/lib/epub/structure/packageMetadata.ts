@@ -230,7 +230,12 @@ const ORGANIZATION_WORD =
 /** Words that do so only when no initial or first name says otherwise (`Ann B. House`). */
 const ORGANIZATION_OR_SURNAME = /\b(?:books?|press|house|bible|bibles|church|trust|co)\b/i;
 
+const CHINESE_ORGANIZATION = /(?:出版社|出版公司|出版集[团團]|有限公司|[书書]局|印[书書][馆館]|研究所|[编編][辑輯]部|[编編]委[会會])$/;
+/** Legal forms, which only some statements of a Chinese publisher's name include. */
+const CHINESE_LEGAL_FORM = /[（(]?(?:股份|[责責]任)?有限(?:[责責]任)?公司[)）]?$/;
+
 export function isOrganizationName(name: string): boolean {
+  if (CHINESE_ORGANIZATION.test(name)) return true;
   if (ORGANIZATION_WORD.test(name)) return true;
   return ORGANIZATION_OR_SURNAME.test(name) && !/^\p{Lu}[\p{L}.'’-]*\s+(?:\p{Lu}\.\s*)+\p{Lu}\p{L}+$/u.test(name);
 }
@@ -527,6 +532,7 @@ export function listedNames(text: string): string[] | undefined {
 
 const companyKey = (name: string): string =>
   plainText(name)
+    .replace(CHINESE_LEGAL_FORM, '')
     .toLowerCase()
     .replace(/\b(?:the|inc|llc|ltd|co|company|corp|publish\w*|publications?|press|books?|group|house|media)\b\.?/g, ' ')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
