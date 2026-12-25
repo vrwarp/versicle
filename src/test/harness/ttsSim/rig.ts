@@ -73,15 +73,13 @@ export class TtsRig {
     readonly snapshots: PlaybackSnapshot[] = [];
     /** Messages the listener would see as an error. */
     readonly errors: string[] = [];
-    /** True from {@link preview} until the next command. */
-    previewing = false;
-
     private readonly speakers: readonly SimSpeaker[];
     private readonly rules = new RuleKeeper();
     private readonly undo: Array<() => void> = [];
     private readonly inFlight = new Map<number, string>();
     private commandCount = 0;
     private lastStatus = '';
+    private previewText: string | null = null;
 
     /** Build a rig and let the engine finish starting up. */
     static async create(options: TtsRigOptions = {}): Promise<TtsRig> {
@@ -176,6 +174,11 @@ export class TtsRig {
         return this.speech.records.at(-1)?.outcome === 'stalled';
     }
 
+    /** True while the sample text of the last {@link preview} is what can be heard. Not every command ends it. */
+    get previewing(): boolean {
+        return this.previewText !== null && this.audible === this.previewText;
+    }
+
     /** Commands whose promise has not settled yet. */
     get pendingCommands(): string[] {
         return [...this.inFlight.values()];
@@ -242,10 +245,9 @@ export class TtsRig {
         return this.command(`picks voice ${voiceId}`, () => this.engine.setVoice(voiceId));
     }
 
-    async preview(text: string): Promise<void> {
-        const done = this.command('previews a voice', () => this.engine.preview(text));
-        this.previewing = true;
-        await done;
+    preview(text: string): Promise<void> {
+        this.previewText = text;
+        return this.command('previews a voice', () => this.engine.preview(text));
     }
 
     /** Let `ms` of simulated time pass. */
@@ -284,7 +286,6 @@ export class TtsRig {
 
     private async command(what: string, run: () => Promise<unknown> | void): Promise<void> {
         this.timeline.record('user', what);
-        this.previewing = false;
         const id = ++this.commandCount;
         this.inFlight.set(id, what);
         const settled = () => { this.inFlight.delete(id); };

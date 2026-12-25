@@ -5,13 +5,19 @@
  * elsewhere (with TTS_SIM_SEEDS=1 it replays one seed). A failure prints the
  * shortest session that still fails; pin it below once its cause is fixed.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { playSession, randomSession, shrinkSession, whatBreaks } from './randomSession';
 
 const SEEDS = Number(process.env.TTS_SIM_SEEDS ?? 120);
 const FIRST_SEED = Number(process.env.TTS_SIM_FIRST_SEED ?? 0);
 /** Shrinking replays a session many times, so a badly broken build reports only a few. */
-const MAX_REPORTS = 3;
+const MAX_REPORTS = Number(process.env.TTS_SIM_REPORTS ?? 3);
+
+// Sessions break the device on purpose; the engine's log of it would bury a report.
+beforeEach(() => {
+    for (const level of ['warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {});
+});
+afterEach(() => { vi.restoreAllMocks(); });
 
 describe('random listening sessions', () => {
     it(`keeps every rule in ${SEEDS} sessions from seed ${FIRST_SEED}`, async () => {

@@ -73,6 +73,34 @@ function randomStep(rng: SeededRandom): SessionStep {
     return { do: 'fault', fault: rng.nextElement<SpeechFault>([{ kind: 'refuse', code }, { kind: 'die', code, afterWords }, { kind: 'stall', afterWords }]) };
 }
 
+/** Where a single sentence move from `from` must land, or null when the step is no such move. */
+function landing(step: SessionStep, from: number, length: number): number | null {
+    switch (step.do) {
+        case 'next': return step.twice ? null : Math.min(from + 1, length - 1);
+        case 'prev': return step.twice ? null : Math.max(from - 1, 0);
+        case 'jumpTo': return step.to < length ? step.to : from;
+        default: return null;
+    }
+}
+
+/**
+ * A press on an engine with nothing else to do has to move exactly where it
+ * says. Presses that overlap other commands may be overtaken, so only the
+ * rules judge those.
+ */
+async function takeAndCheck(rig: TtsRig, step: SessionStep): Promise<void> {
+    const before = rig.engine.snapshot();
+    const length = before.queue?.length ?? 0;
+    // Lock-screen presses are not among the pending commands, but show as a sentence about to start.
+    const idle = rig.pendingCommands.length === 0 && rig.speech.records.at(-1)?.outcome !== 'queued';
+    const expected = length > 0 && idle ? landing(step, before.index, length) : null;
+    await take(rig, step);
+    const { index } = rig.engine.snapshot();
+    if (expected !== null && index !== expected) {
+        throw new Error(`[ttsSim] ${JSON.stringify(step)} moved from sentence ${before.index} to ${index} instead of ${expected}\n${rig.timeline.tail()}`);
+    }
+}
+
 async function take(rig: TtsRig, step: SessionStep): Promise<void> {
     switch (step.do) {
         case 'wait': return rig.advance(step.ms);
@@ -110,7 +138,7 @@ export async function playSession({ speech, steps }: Session): Promise<void> {
         if (!ok) throw new Error(`[ttsSim] ${what}\n${[...rig.violations, rig.timeline.tail()].join('\n')}`);
     };
     try {
-        for (const step of steps) await take(rig, step);
+        for (const step of steps) await takeAndCheck(rig, step);
 
         rig.speech.clearFaults();
         await rig.stop();
