@@ -58,6 +58,11 @@ export abstract class BaseCloudProvider implements ITTSProvider {
    * longer current was superseded and must not touch the shared sink.
    */
   private playGeneration = 0;
+  /**
+   * True from play() until its audio starts. Sink events in that window belong
+   * to the previous sentence or to a failure the play() rejection reports.
+   */
+  private isStarting = false;
 
   /**
    * @param audioSink The audio-output device. The manager injects ONE shared
@@ -78,11 +83,13 @@ export abstract class BaseCloudProvider implements ITTSProvider {
         this.emit({ type: 'timeupdate', currentTime: time, duration: this.audioPlayer.getDuration() });
     });
     this.audioPlayer.setOnEnded(() => {
+        if (this.isStarting) return;
         this.emit({ type: 'end' });
     });
     // Mid-playback sink errors (after play() resolved) — the one legitimate use of the
     // 'error' EVENT under the single-shot contract (failures to start reject instead).
     this.audioPlayer.setOnError((e) => {
+        if (this.isStarting) return;
         this.emit({
             type: 'error',
             error: { message: e ? `Media error ${e.code}${e.message ? `: ${e.message}` : ''}` : 'Media playback error' },
@@ -106,11 +113,15 @@ export abstract class BaseCloudProvider implements ITTSProvider {
    */
   async play(text: string, options: TTSOptions): Promise<void> {
     const generation = ++this.playGeneration;
+    this.isStarting = true;
     try {
       await this.startPlayback(text, options, generation);
     } catch (e) {
       this.assertCurrentPlay(generation);
       throw e;
+    } finally {
+      // A superseded play leaves the flag to whichever command replaced it.
+      if (generation === this.playGeneration) this.isStarting = false;
     }
     this.emit({ type: 'start' });
   }
@@ -246,11 +257,13 @@ export abstract class BaseCloudProvider implements ITTSProvider {
 
   pause(): void {
       this.playGeneration++;
+      this.isStarting = false;
       this.audioPlayer.pause();
   }
 
   stop(): void {
       this.playGeneration++;
+      this.isStarting = false;
       this.audioPlayer.stop();
       this.abortInFlight();
   }

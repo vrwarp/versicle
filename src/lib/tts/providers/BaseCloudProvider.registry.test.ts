@@ -301,3 +301,50 @@ describe('regression: a superseded play never reaches the shared sink', () => {
     expect(events).toEqual([]);
   });
 });
+
+describe('regression: sink events while the next sentence loads are not its own', () => {
+  let sink: FakeAudioSink;
+  let provider: TestProvider;
+  const options: TTSOptions = { voiceId: 'v1', speed: 1 };
+  const segment = (text = 'audio'): SpeechSegment => ({ audio: new Blob([text], { type: 'audio/mp3' }) });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mockGenerateKey.mockImplementation((text) => Promise.resolve(`key-${text}`));
+    mockGet.mockResolvedValue(undefined);
+    sink = new FakeAudioSink();
+    provider = new TestProvider(sink, spyCache);
+  });
+
+  it('does not report the outgoing sentence ending as the end of the new one', async () => {
+    provider.fetchAudioDataMock.mockResolvedValueOnce(segment('first'));
+    await provider.play('first', options);
+    const events: string[] = [];
+    provider.on((event) => events.push(event.type));
+
+    let finish!: (value: SpeechSegment) => void;
+    provider.fetchAudioDataMock.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const second = provider.play('second', options);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    sink.fireEnded();
+    finish(segment('second'));
+    await second;
+    sink.fireEnded();
+
+    expect(events).toEqual(['start', 'end']);
+  });
+
+  it('signals a failure to start by the rejection only, never also as an error event', async () => {
+    provider.fetchAudioDataMock.mockResolvedValue(segment());
+    // A media element fires `error` as well as rejecting play() for an undecodable source.
+    sink.playBlob = async () => {
+      sink.fireError();
+      throw new DOMException('no supported source', 'NotSupportedError');
+    };
+    const events: string[] = [];
+    provider.on((event) => events.push(event.type));
+
+    await expect(provider.play('bad audio', options)).rejects.toMatchObject({ name: 'NotSupportedError' });
+    expect(events).toEqual([]);
+  });
+});
