@@ -557,3 +557,31 @@ describe('regression: note numbers in Chinese typography', () => {
         expect(findNumberedTail(run(['【1】', '【2】', '【3】'], ['先把水烧开。', '再把茶叶放进去。', '最后静置三分钟。']))).toBe(-1);
     });
 });
+
+describe('regression: Chinese headings over notes and sources', () => {
+    const text = Array.from({ length: 5 }, (_, i) => `他沿着河岸慢慢地走，想起了第${i + 1}次来这里的情形。`);
+
+    it.each([
+        '注　释', '註　釋', '尾 注', '本章注释', '本章註釋', '第三章 注释', '第12章註釋', '译注', '譯註', '译者注', '編者註',
+        '原注', '校注', '注释与参考文献', '註釋及參考書目', '【注释】',
+    ])('takes "%s" for the heading of the notes', (heading) => {
+        expect(locate([...text, heading, '1. 见《史记·项羽本纪》。', '2. 见《汉书·高帝纪》。', '3. 同上，第15页。']))
+            .toEqual({ start: 5, evidence: 'heading', pairs: 0 });
+    });
+
+    it.each([
+        '参考书目', '參考書目', '引用书目', '引用文獻', '徵引書目', '主要参考文献', '本章参考文献', '参　考　文　献', '参考资料',
+        '书目', '書目', '附录：参考文献', '附錄一 參考書目', '延伸閱讀', '资料来源',
+    ])('takes "%s" for the heading of a bibliography', (heading) => {
+        expect(locate([
+            ...text, heading,
+            '鲁迅：《呐喊》，北京：人民文学出版社，1979年第二版，平装本。',
+            '钱穆：《国史大纲》修订本，北京：商务印书馆，1996年第三版。',
+            '陈寅恪：《柳如是别传》，上海：上海古籍出版社，1980年第一版。',
+        ])).toEqual({ start: 5, evidence: 'bibliography', pairs: 0 });
+    });
+
+    it.each(['注意', '注释的历史', '书目推荐的由来', '第三章 注定', '参考'])('leaves the title "%s" alone', (heading) => {
+        expect(locate([...text, heading, '1. 见《史记·项羽本纪》。', '2. 见《汉书·高帝纪》。', '3. 同上，第15页。'])).toBeNull();
+    });
+});

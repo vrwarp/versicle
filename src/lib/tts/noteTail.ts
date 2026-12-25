@@ -113,7 +113,13 @@ function textLabel(fullText: string): string | null {
 
 const BARE_LABEL_RE = /^[^\p{L}\p{N}]*\d{1,4}[^\p{L}\p{N}]*$/u;
 
-const NOTES_WORD = String.raw`(?:(?:foot|end)?\s?notes?(?: de (?:bas de page|fin))?|notas(?:\s+al\s+pie)?|anmerkungen|fu(?:ß|ss)noten|endnoten|voetnoten|примечания|(?:章节|章節)?[注註](?:[释釋解脚腳]|脚注|腳註)?|[脚腳尾附][注註])`;
+/** "参考", "引用"… + "文献", "书目"…, in either script. */
+const CHINESE_SOURCES = '(?:(?:参考|參考|引用|引证|引證|征引|徵引)(?:文[献獻]|[书書][目籍]|[资資]料)|[书書]目)(?:目[录錄])?';
+
+/** What may stand before the word in a Chinese heading: "本章", "第三章". */
+const CHINESE_PART = '(?:[本全各][章篇卷书書]|第[\\d〇零一二三四五六七八九十百]{1,5}[章节節回篇卷])';
+
+const NOTES_WORD = String.raw`(?:(?:foot|end)?\s?notes?(?: de (?:bas de page|fin))?|notas(?:\s+al\s+pie)?|anmerkungen|fu(?:ß|ss)noten|endnoten|voetnoten|примечания|(?:章节|章節|${CHINESE_PART})?(?:(?:[原译譯校]|作者|[译譯编編]者)?[注註](?:[释釋解脚腳]|脚注|腳註)?|[脚腳尾附][注註])(?:[与與和及、]${CHINESE_SOURCES})?)`;
 
 const NOTES_HEADING_RE = new RegExp(
     String.raw`^[^\p{L}\p{N}]*(?:chapter \S+ ?[:.–—-]? ?)?${NOTES_WORD}(?: (?:to|for|on)\b.{0,60})?[^\p{L}\p{N}]*$`,
@@ -126,7 +132,7 @@ const NOTES_ON_RE = /\s(?:to|for|on)\s/i;
 const BIBLIOGRAPHY_HEADING_RE = new RegExp(
     String.raw`^[^\p{L}\p{N}]*(?:chapter \S+ )?(?:(?:select(?:ed)?|annotated|general|brief|additional) )?` +
     String.raw`(?:bibliograph(?:y|ie)|bibliograf[ií]a|references|works cited|sources|références|fuentes|quellen|literatur(?:verzeichnis)?|` +
-    String.raw`литература|参考文献|參考文獻|(?:(?:suggest(?:ed|ions for)|recommended|additional|for) )?(?:further )?(?:readings?|study|resources))[^\p{L}\p{N}]*$`,
+    String.raw`литература|(?:附[录錄][一二三四五六七八九十\d]{0,2}[:：]?)?(?:主要|部分|${CHINESE_PART})?${CHINESE_SOURCES}|延伸[阅閱][读讀]|[资資]料[来來]源|(?:(?:suggest(?:ed|ions for)|recommended|additional|for) )?(?:further )?(?:readings?|study|resources))[^\p{L}\p{N}]*$`,
     'iu',
 );
 
@@ -136,7 +142,8 @@ const MAX_HEADING_LENGTH = 120;
 /** The group as a one-line heading, or null when it is too long to be one. */
 function headingText(fullText: string): string | null {
     if (fullText.length > MAX_HEADING_LENGTH * 3) return null;
-    const text = fullText.replace(/\s+/g, ' ').trim();
+    // Chinese headings are often spaced out for looks: "注　释", "参 考 文 献".
+    const text = fullText.replace(/\s+/g, ' ').replace(/(?<=\p{Script=Han}) (?=\p{Script=Han})/gu, '').trim();
     return text.length <= MAX_HEADING_LENGTH ? text : null;
 }
 
