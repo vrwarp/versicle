@@ -212,6 +212,7 @@ export const messages = {
   'reader.reprocess.title': 'Reprocess this book?',
   'reader.reprocess.body':
     'This will re-extract all text and images. The page will reload.',
+  'lexicon.import.empty': 'No pronunciation rules found in that file. Your rules were not changed.',
   'lexicon.import.replace.title': 'Replace lexicon entries?',
   'lexicon.import.replace.body':
     '{oldCount} entries will be replaced with {newCount} new entries. Continue?',

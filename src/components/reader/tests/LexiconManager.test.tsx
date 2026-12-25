@@ -58,6 +58,9 @@ vi.mock('../../store/useReaderUIStore', () => ({
 const mockConfirm = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 vi.mock('../../ui/ConfirmDialog', () => ({ useConfirm: () => mockConfirm }));
 
+const mockPreview = vi.hoisted(() => vi.fn());
+vi.mock('@app/tts/useAudioCommands', () => ({ useAudioCommands: () => ({ preview: mockPreview }) }));
+
 // Mock export
 vi.mock('@lib/export', () => ({
   exportFile: vi.fn(),
@@ -92,6 +95,44 @@ describe('LexiconManager', () => {
         expect.objectContaining({ params: { oldCount: 1, newCount: 1 } }),
       );
       expect(service.deleteRules).toHaveBeenCalledWith(['en-1']);
+    });
+  });
+
+  describe('regression: reorder keeps the order slots of the rules on screen', () => {
+    it('does not renumber shown rules past the ones a language filter hides', async () => {
+      const rule = (id: string, order: number, language?: string): LexiconRule => ({
+        id, original: id, replacement: 'x', created: 0, order, language,
+      });
+      useLexiconStore.setState({ rules: { b: rule('b', 0), a: rule('a', 1, 'zh'), c: rule('c', 2) } });
+      const service = LexiconService.getInstance();
+      const reorderRules = vi.fn().mockResolvedValue(undefined);
+      Object.assign(service, { reorderRules });
+      try {
+        render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+        fireEvent.click(screen.getByTestId('lexicon-move-up-1'));
+        await waitFor(() => expect(reorderRules).toHaveBeenCalledWith([
+          { id: 'c', order: 0 },
+          { id: 'b', order: 2 },
+        ]));
+      } finally {
+        useLexiconStore.setState({ rules: {} });
+      }
+    });
+  });
+
+  describe('regression: Play speaks the sentence as it is now', () => {
+    it('does not replay the output of an earlier test sentence', async () => {
+      Object.assign(LexiconService.getInstance(), {
+        applyLexiconWithTrace: (text: string) => ({ final: text, trace: [] }),
+      });
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      const input = screen.getByTestId('lexicon-test-input');
+      fireEvent.change(input, { target: { value: 'first' } });
+      fireEvent.click(screen.getByTestId('lexicon-play-btn'));
+      await waitFor(() => expect(mockPreview).toHaveBeenLastCalledWith('first'));
+      fireEvent.change(input, { target: { value: 'second' } });
+      fireEvent.click(screen.getByTestId('lexicon-play-btn'));
+      await waitFor(() => expect(mockPreview).toHaveBeenLastCalledWith('second'));
     });
   });
 

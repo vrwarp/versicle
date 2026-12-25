@@ -16,6 +16,7 @@ import { LEXICON_SAMPLE_CSV } from '@lib/tts/lexiconSample';
 import { LexiconCSV } from '@lib/tts/CsvUtils';
 import { exportFile } from '@lib/export';
 import { useConfirm } from '../ui/ConfirmDialog';
+import { useToastStore } from '@store/useToastStore';
 
 /** What the "Auto" Bible-lexicon state resolves to for a book, and why. */
 interface AutoBibleState {
@@ -66,6 +67,18 @@ function describeBibleLexiconState(preference: BiblePreference, globalEnabled: b
     return auto.on === undefined ? chosen : `${chosen} Auto would be ${autoState} — ${auto.reason}.`;
 }
 
+/** Why the applier could not compile this rule's pattern, if it could not. */
+function regexError(rule: Partial<LexiconRule> | null): string | null {
+    const matchType = rule?.matchType || (rule?.isRegex ? 'regex' : 'ignore_case');
+    if (matchType !== 'regex' || !rule?.original) return null;
+    try {
+        new RegExp(rule.original.normalize('NFKD'), 'gi');
+        return null;
+    } catch (e) {
+        return e instanceof Error ? e.message : String(e);
+    }
+}
+
 interface LexiconManagerProps {
     /** Whether the dialog is open. */
     open: boolean;
@@ -98,6 +111,10 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
     const [testOutput, setTestOutput] = useState('');
     const [testTrace, setTestTrace] = useState<{ rule: LexiconRule, before: string, after: string }[]>([]);
     const fileInputRef = useRef<HTMLInputElement>(null);
+    // Which test button the user pressed last, so Play re-runs the same one.
+    const lastTestUsedAllRef = useRef(true);
+    const showToast = useToastStore(state => state.showToast);
+    const patternError = regexError(editingRule);
     const confirm = useConfirm();
 
     // Subscribe to store
@@ -164,7 +181,7 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
     };
 
     const handleSave = async () => {
-        if (!editingRule?.original || !editingRule?.replacement) return;
+        if (!editingRule?.original || !editingRule?.replacement || patternError) return;
 
         await lexiconService.saveRule({
             id: editingRule.id,
@@ -191,8 +208,14 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
         newRules[index] = newRules[targetIndex];
         newRules[targetIndex] = temp;
 
-        // Persist order
-        const updates = newRules.map((rule, idx) => ({ id: rule.id, order: idx }));
+        // Persist order. The view can be filtered by scope and language, so
+        // hand out the order values these rules already hold: renumbering from
+        // zero would move them past rules that are currently hidden.
+        const slots = rules.map(rule => rule.order ?? 0).sort((a, b) => a - b);
+        for (let i = 1; i < slots.length; i++) {
+            if (slots[i] <= slots[i - 1]) slots[i] = slots[i - 1] + 1;
+        }
+        const updates = newRules.map((rule, idx) => ({ id: rule.id, order: slots[idx] }));
         await lexiconService.reorderRules(updates);
     };
 
@@ -264,15 +287,19 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
         return final;
     };
 
-    const handleReplaceCurrent = async () => { await performReplacement(false); };
-    const handleReplaceAll = async () => { await performReplacement(true); };
+    const handleReplaceCurrent = async () => {
+        lastTestUsedAllRef.current = false;
+        await performReplacement(false);
+    };
+    const handleReplaceAll = async () => {
+        lastTestUsedAllRef.current = true;
+        await performReplacement(true);
+    };
 
     const handlePlay = async () => {
-        let textToPlay = testOutput;
-        // If output is empty, replace using all rules first
-        if (!textToPlay) {
-            textToPlay = await performReplacement(true);
-        }
+        // Always process afresh: the sentence or the rules may have changed
+        // since the output on screen was produced.
+        const textToPlay = await performReplacement(lastTestUsedAllRef.current || !editingRule);
 
         if (textToPlay) {
             audio.preview(textToPlay);
@@ -305,7 +332,15 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
         reader.onload = async (evt) => {
             const text = evt.target?.result as string;
             if (text) {
-                const newRules = LexiconCSV.parse(text);
+                // Rows the applier would ignore are not imported.
+                const newRules = LexiconCSV.parse(text)
+                    .filter(r => r.original && r.replacement && !regexError(r));
+                if (newRules.length === 0) {
+                    // Nothing usable must not read as "replace everything with nothing".
+                    showToast('lexicon.import.empty', 'error');
+                    if (fileInputRef.current) fileInputRef.current.value = '';
+                    return;
+                }
 
                 // Replace exactly the rules this view is showing: the user's own
                 // rules for the scope AND language filter. Asking the service
@@ -497,6 +532,11 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
                                                 />
                                             </div>
                                         </div>
+                                        {patternError && (
+                                            <p role="alert" data-testid="lexicon-rule-error" className="text-xs text-destructive break-words">
+                                                Invalid regular expression: {patternError}
+                                            </p>
+                                        )}
                                         <div className="flex items-center justify-between gap-2 mt-2 flex-wrap">
                                             <div className="flex items-center gap-4 flex-wrap">
                                                 <div className="flex items-center gap-2">
@@ -588,7 +628,7 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
                                                 <ArrowDown size={12} />
                                             </Button>
                                         </div>
-                                        <Button variant="ghost" size="sm" aria-label="Edit rule" onClick={() => setEditingRule({ ...rule, matchType: rule.matchType || (rule.isRegex ? 'regex' : 'ignore_case') })} className="h-7 px-2 text-xs text-primary hover:text-primary hover:bg-primary/10">Edit</Button>
+                                        <Button variant="ghost" size="sm" aria-label="Edit rule" onClick={() => { setIsAdding(false); setEditingRule({ ...rule, matchType: rule.matchType || (rule.isRegex ? 'regex' : 'ignore_case') }); }} className="h-7 px-2 text-xs text-primary hover:text-primary hover:bg-primary/10">Edit</Button>
                                         <Button variant="ghost" size="icon" aria-label="Delete rule" onClick={() => handleDelete(rule.id)} className="h-7 w-7 text-destructive hover:bg-destructive/10 hover:text-destructive"><Trash2 size={16} /></Button>
                                     </div>
                                 </>
@@ -628,6 +668,11 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
                                 />
                             </div>
                         </div>
+                        {patternError && (
+                            <p role="alert" data-testid="lexicon-rule-error" className="text-xs text-destructive break-words">
+                                Invalid regular expression: {patternError}
+                            </p>
+                        )}
                         <div className="flex items-center justify-between gap-2 mt-2 flex-wrap">
                             <div className="flex items-center gap-4 flex-wrap">
                                 <div className="flex items-center gap-2">
@@ -756,8 +801,12 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
                                                 ) : (
                                                     <button
                                                         onClick={() => {
-                                                            const found = rules.find(r => r.id === item.rule.id);
+                                                            // The trace can name a rule the current tab or
+                                                            // language filter hides; bring it into view.
+                                                            const found = rulesMap[item.rule.id];
                                                             if (found) {
+                                                                setScope(found.bookId && found.bookId !== 'global' ? 'book' : 'global');
+                                                                setLanguageFilter('all');
                                                                 setEditingRule({ ...found, matchType: found.matchType || (found.isRegex ? 'regex' : 'ignore_case') });
                                                                 setIsAdding(false);
                                                             }
