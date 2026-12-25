@@ -532,7 +532,15 @@ export const useReadingStateStore = create<ReadingState>()(
 
                 set((state) => {
                     const bookProgress = state.progress[bookId] || {};
-                    const existing = bookProgress[deviceId] || {
+                    // The engine reports on every queue change, and opening a
+                    // book loads the queue of the page on screen. That is not
+                    // reading: stamping `lastRead` for it made this device look
+                    // more recent than the others a moment after every open, so
+                    // their further place was withdrawn before anyone saw it.
+                    const saved = bookProgress[deviceId];
+                    if (saved?.currentQueueIndex === index && saved.currentSectionIndex === sectionIndex) return state;
+
+                    const existing = saved || {
                         bookId,
                         percentage: 0,
                         currentCfi: '',

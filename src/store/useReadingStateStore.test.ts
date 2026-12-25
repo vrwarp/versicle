@@ -915,3 +915,34 @@ describe('useReadingStateStore - Per-Device Progress', () => {
         });
     });
 });
+
+describe('regression: loading the audio queue of the page on screen is not reading', () => {
+    const own = () => useReadingStateStore.getState().progress['book-1']['test-device-id'];
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(1_000);
+        useReadingStateStore.getState().reset();
+        vi.mocked(getDeviceId).mockReturnValue('test-device-id');
+        useReadingStateStore.getState().updateLocation('book-1', 'epubcfi(/6/6)', 0.1);
+        useReadingStateStore.getState().updateTTSProgress('book-1', 0, 2);
+        vi.setSystemTime(9_000);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('keeps lastRead when the engine reports the queue position already saved', () => {
+        useReadingStateStore.getState().updateTTSProgress('book-1', 0, 2);
+        expect(own().lastRead).toBe(1_000);
+    });
+
+    it('still counts listening: a new sentence or section moves lastRead', () => {
+        useReadingStateStore.getState().updateTTSProgress('book-1', 1, 2);
+        expect(own()).toMatchObject({ currentQueueIndex: 1, currentSectionIndex: 2, lastRead: 9_000 });
+        vi.setSystemTime(12_000);
+        useReadingStateStore.getState().updateTTSProgress('book-1', 1, 3);
+        expect(own()).toMatchObject({ currentSectionIndex: 3, lastRead: 12_000 });
+    });
+});
