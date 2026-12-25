@@ -190,3 +190,23 @@ describe('regression: numbers typed with a Chinese input method', () => {
         expect(entry).toMatchObject({ rating: 5, percentage: 0.5, lastUpdated: new Date(2024, 2, 5).getTime() });
     });
 });
+
+describe('regression: a CSV with Chinese column names', () => {
+    it('keeps every row apart, with its rating and shelf', () => {
+        const entries = parseReadingListCSV(
+            '书名,作者,我的评分,状态,读完日期\n活着,余华,5,读过,2024年1月15日\n三体,刘慈欣,4,在读,\n围城,钱锺书,,想读,\n',
+        );
+        expect(entries.map((e) => [e.title, e.author, e.rating, e.status])).toEqual([
+            ['活着', '余华', 5, 'read'],
+            ['三体', '刘慈欣', 4, 'currently-reading'],
+            ['围城', '钱锺书', undefined, 'to-read'],
+        ]);
+        expect(new Set(entries.map((e) => e.filename)).size).toBe(3);
+        expect(entries[0].finishedAt).toBe(new Date(2024, 0, 15).getTime());
+    });
+
+    it('reads Traditional names, and prefers an exact English column', () => {
+        const [entry] = parseReadingListCSV('書名,Title,作者\n別名,紅樓夢,曹雪芹\n');
+        expect(entry).toMatchObject({ title: '紅樓夢', author: '曹雪芹' });
+    });
+});
