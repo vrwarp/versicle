@@ -1042,3 +1042,23 @@ describe('regression: fallback splitter keeps Chinese closing quotes', () => {
         expect(text.match(RE_SENTENCE_FALLBACK)).toEqual(expected);
     });
 });
+
+describe('regression: a Chinese line with nothing to speak is not a segment of its own', () => {
+    const node = (text: string) => ({ text: text.normalize('NFKD'), cfi: '' });
+    const texts = (lines: string[], locale: string) =>
+        TextSegmenter.mergeByLength(lines.map(node), 6, locale).map(s => s.text);
+
+    it('joins a silent line of dialogue to the sentence after it', () => {
+        expect(texts(['他等着她的回答。', '“……”', '她没有说话。'], 'zh'))
+            .toEqual(['他等着她的回答。', '“......” 她没有说话。']);
+    });
+
+    it('joins a closing ornament back to the last sentence', () => {
+        const merged = texts(['故事到这里就结束了。', '※※※※※※'], 'zh-TW');
+        expect(merged).toHaveLength(1);
+    });
+
+    it('leaves other languages to the length rule', () => {
+        expect(texts(['He waited.', '“……”', 'She was silent.'], 'en')).toHaveLength(3);
+    });
+});

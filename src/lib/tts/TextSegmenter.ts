@@ -87,6 +87,9 @@ export const RE_SINGLE_LETTER_OR_ROMAN_NUMERAL = /\b(?:[a-zA-Z]|I{1,3}|IV|V|VI{1
 /** Quotes and brackets that only ever open, as printed in Chinese books. */
 const CJK_OPENING_MARKS = '“‘「『〝﹁﹃（【《〈〔〖［';
 
+/** Something a voice can say: `“……”` and `※※※` have none. */
+const RE_SPEAKABLE = /[\p{L}\p{N}]/u;
+
 const RE_HAN = /\p{Script=Han}/u;
 
 /**
@@ -431,6 +434,13 @@ export class TextSegmenter {
     public static mergeByLength(sentences: SentenceNode[], minLength: number, locale: string = 'en'): SentenceNode[] {
         if (!sentences || sentences.length === 0) return [];
 
+        // In Chinese a silent line of dialogue (`“……”`) or an ornament (`※※※`)
+        // is its own paragraph, and NFKD spells `……` as six periods, which can
+        // pass a minimum tuned to Chinese. With nothing to speak it is always short.
+        const isChinese = locale.toLowerCase().startsWith('zh');
+        const isShort = (text: string) =>
+            text.length < minLength || (isChinese && minLength > 0 && !RE_SPEAKABLE.test(text));
+
         const lengthMerged: SentenceNode[] = [];
         let buffer: SentenceNode | null = null;
 
@@ -443,7 +453,7 @@ export class TextSegmenter {
             }
 
             // Check if buffer is too short
-            if (buffer.text.length < minLength) {
+            if (isShort(buffer.text)) {
                 // Merge current into buffer
                 buffer.text = TextSegmenter.mergeText(buffer.text, current.text, locale);
 
@@ -470,7 +480,7 @@ export class TextSegmenter {
 
         if (buffer) {
             // Handle last item: if it's still short, try to merge it BACK into the last pushed item
-            if (buffer.text.length < minLength && lengthMerged.length > 0) {
+            if (isShort(buffer.text) && lengthMerged.length > 0) {
                 const last = lengthMerged[lengthMerged.length - 1];
 
                 last.text = TextSegmenter.mergeText(last.text, buffer.text, locale);
