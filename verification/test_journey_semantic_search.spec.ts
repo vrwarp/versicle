@@ -266,8 +266,10 @@ async function openSearchView(page: Page) {
 
 const searchBox = (page: Page) => page.getByTestId('semantic-search-input');
 const searchButton = (page: Page) => page.getByRole('button', { name: 'Search', exact: true });
+// Exact, because a query that differs only in case must not match the heading
+// of the search before it.
 const resultsFor = (page: Page, query: string) =>
-  page.getByRole('heading', { name: `Search results for "${query}"` });
+  page.getByRole('heading', { name: `Search results for "${query}"`, exact: true });
 /** The passages found, best first. */
 const passages = (page: Page) =>
   page.getByTestId('global-semantic-search-view').getByRole('button', { name: /\d+% Match/ });
