@@ -291,6 +291,19 @@ describe('regression: a settled section is answered without reading its text', (
         expect(ctx.tableLocationReads).toEqual([]);
     });
 
+    it('with table adaptation on, the prewarm reads a tableless section only for the once-per-book check', async () => {
+        const { ctx, driver, reads } = makeCountingDriver();
+        ctx.contentAnalyses['book1/next'] = { status: 'success' } as never;
+
+        await driver.prewarmNextSection('book1', 0, playlist);
+        await settle();
+        expect(reads).toHaveBeenCalledTimes(1);
+
+        await driver.prewarmNextSection('book1', 0, playlist);
+        await settle();
+        expect(reads).toHaveBeenCalledTimes(1);
+    });
+
     it('still maps a stored reference start onto the sentences', async () => {
         const { ctx, driver, reads } = makeCountingDriver();
         ctx.ttsContent['book1/next'] = {

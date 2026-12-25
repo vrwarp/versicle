@@ -82,6 +82,22 @@ export class TableAdaptationProcessor {
     }
 
     /**
+     * False when {@link processTableAdaptations} could only repeat cached
+     * adaptations to its callback: the section lists no table and the book's
+     * once-only empty-section check is already claimed. A prewarm, which has
+     * no use for that report, then needs no section text.
+     */
+    async mayHaveTableWork(bookId: string, sectionId: string): Promise<boolean> {
+        if (this.emptySectionProbedBookId !== bookId) return true;
+        try {
+            const locations = await this.getTableLocations(bookId);
+            return locations.some(t => t.sectionId === sectionId);
+        } catch {
+            return true;
+        }
+    }
+
+    /**
      * Retrieves cached table adaptations from DB or triggers GenAI detection if missing.
      */
     async processTableAdaptations(

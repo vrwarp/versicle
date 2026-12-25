@@ -112,10 +112,11 @@ export class SectionAnalysisDriver {
         void (async () => {
             try {
                 // A section whose references are already settled needs its text
-                // for the table adaptations only.
+                // for table adaptation work only.
                 const needsDetection = genAISettings.contentFilterSkipTypes.length > 0
                     && !await this.detector.recordedAnswer(bookId, nextSection.sectionId);
-                if (!needsDetection && !genAISettings.isTableAdaptationEnabled) return;
+                if (!needsDetection && !(genAISettings.isTableAdaptationEnabled
+                    && await this.tableProcessor.mayHaveTableWork(bookId, nextSection.sectionId))) return;
 
                 const content = await this.fetchContent(bookId, nextSection.sectionId);
                 if (content.sentences.length === 0) return;
