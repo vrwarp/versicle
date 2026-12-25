@@ -78,10 +78,10 @@ describe('TTSAbbreviationSettings', () => {
         const input = screen.getByTestId('csv-upload-abbreviations');
 
         // Mock FileReader
-        const mockReadAsText = vi.fn();
+        const mockReadFile = vi.fn();
 
         const MockFileReader = class {
-            readAsText = mockReadAsText;
+            readAsArrayBuffer = mockReadFile;
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             onload = null as any;
             result = '';
@@ -97,11 +97,11 @@ describe('TTSAbbreviationSettings', () => {
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const readerInstance = (global as any).__mockFileReader;
-        expect(mockReadAsText).toHaveBeenCalledWith(file);
+        expect(mockReadFile).toHaveBeenCalledWith(file);
 
         // Simulate onload (async — it awaits the dialog)
         readerInstance.result = 'Abbreviation\nNew1.\nNew2.';
-        readerInstance.onload({ target: { result: readerInstance.result } });
+        readerInstance.onload({ target: { result: new TextEncoder().encode(readerInstance.result).buffer } });
 
         fireEvent.click(await screen.findByTestId('confirm-dialog-confirm'));
         await waitFor(() => {
@@ -118,10 +118,10 @@ describe('TTSAbbreviationSettings', () => {
         // Sentence Starters is the 3rd section
         const input = screen.getByTestId('csv-upload-sentence-starters');
 
-        const mockReadAsText = vi.fn();
+        const mockReadFile = vi.fn();
 
         const MockFileReader = class {
-            readAsText = mockReadAsText;
+            readAsArrayBuffer = mockReadFile;
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             onload = null as any;
             result = '';
@@ -139,7 +139,7 @@ describe('TTSAbbreviationSettings', () => {
         const readerInstance = (global as any).__mockFileReader;
 
         readerInstance.result = 'NewStarter';
-        readerInstance.onload({ target: { result: readerInstance.result } });
+        readerInstance.onload({ target: { result: new TextEncoder().encode(readerInstance.result).buffer } });
 
         fireEvent.click(await screen.findByTestId('confirm-dialog-confirm'));
         await waitFor(() => {

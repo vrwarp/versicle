@@ -8,7 +8,7 @@ import { useReadingListStore } from '@store/useReadingListStore';
 import { useReadingStateStore } from '@store/useReadingStateStore';
 import type { ReadingListEntry } from '~types/user-data';
 
-const csvFixture = vi.hoisted(() => ({ text: '' }));
+const csvFixture = vi.hoisted(() => ({ text: '' as BlobPart }));
 
 vi.mock('@components/ui/ConfirmDialog', () => ({
   useConfirm: () => vi.fn().mockResolvedValue(true),
@@ -38,6 +38,27 @@ afterEach(() => {
 });
 
 describe('DataPanel', () => {
+  it('regression: imports a CSV that Chinese Excel saved as GBK', async () => {
+    useBookStore.setState({ books: {} });
+    useReadingListStore.setState({ entries: {} });
+    const ascii = (s: string) => Array.from(s, (c) => c.charCodeAt(0));
+    // "活着" and "余华" in GBK.
+    csvFixture.text = new Uint8Array([
+      ...ascii('Title,Author\n'), 0xbb, 0xee, 0xd7, 0xc5, ...ascii(','), 0xd3, 0xe0, 0xbb, 0xaa, ...ascii('\n'),
+    ]);
+
+    render(
+      <MemoryRouter>
+        <DataPanel />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByText('import-fixture-csv'));
+    await waitFor(() => expect(screen.getByText('Successfully imported 1 entries.')).toBeTruthy(), {
+      timeout: 4000,
+    });
+    expect(Object.values(useReadingListStore.getState().entries)).toMatchObject([{ title: '活着', author: '余华' }]);
+  });
+
   describe('regression: re-importing an exported reading list is lossless', () => {
     it('keeps rating, status, finish date and the exact position of an owned book', async () => {
       const finished = new Date(2024, 0, 15).getTime();

@@ -15,6 +15,7 @@ import { backupService } from '@lib/BackupService';
 import { wipeAllData } from '@data/wipe';
 import { restoreWillUseNewCloudLibrary, runWithRestoreFork } from '@app/sync/restoreFork';
 import { exportReadingListToCSV, parseReadingListCSV } from '@lib/csv';
+import { decodeCsvBytes } from '@lib/tts/CsvUtils';
 import { exportFile } from '@lib/export';
 import { Button } from '@components/ui/Button';
 import { ReadingListDialog } from '@components/ReadingListDialog';
@@ -107,7 +108,8 @@ const DataPanel: React.FC = () => {
       failCsvImport();
     };
     reader.onload = async (ev) => {
-      const text = ev.target?.result as string;
+      // By its bytes: Excel on a Chinese Windows saves CSV as GBK, not UTF-8.
+      const text = decodeCsvBytes(ev.target?.result as ArrayBuffer);
       if (!text) {
         failCsvImport();
         return;
@@ -183,7 +185,7 @@ const DataPanel: React.FC = () => {
         failCsvImport();
       }
     };
-    reader.readAsText(file);
+    reader.readAsArrayBuffer(file);
   };
 
   const handleClearAllData = async () => {

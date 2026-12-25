@@ -3,7 +3,7 @@ import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { useShallow } from 'zustand/react/shallow';
 import { DEFAULT_ALWAYS_MERGE, DEFAULT_SENTENCE_STARTERS } from '@lib/tts/TextSegmenter';
 import { X, Plus, RotateCcw, Download, Upload } from 'lucide-react';
-import { SimpleListCSV } from '@lib/tts/CsvUtils';
+import { SimpleListCSV, decodeCsvBytes } from '@lib/tts/CsvUtils';
 import { Button } from '../ui/Button';
 import { useConfirm } from '../ui/ConfirmDialog';
 import { useToastStore } from '@store/useToastStore';
@@ -101,7 +101,8 @@ const StringListManager: React.FC<StringListManagerProps> = ({
 
         const reader = new FileReader();
         reader.onload = async (e) => {
-            const text = e.target?.result as string;
+            // By its bytes: Excel on a Chinese Windows saves CSV as GBK, not UTF-8.
+            const text = decodeCsvBytes(e.target?.result as ArrayBuffer);
             if (!text) return;
 
             const lines = SimpleListCSV.parse(text, importHeader);
@@ -144,7 +145,7 @@ const StringListManager: React.FC<StringListManagerProps> = ({
                 fileInputRef.current.value = '';
             }
         };
-        reader.readAsText(file);
+        reader.readAsArrayBuffer(file);
     };
 
     return (
