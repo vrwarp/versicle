@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
+import { Capacitor } from '@capacitor/core';
 import { PlatformIntegration } from './PlatformIntegration';
 
 vi.mock('./BackgroundAudio', () => ({
@@ -32,6 +33,12 @@ vi.mock('@capacitor/core', () => ({
         isNativePlatform: vi.fn(() => false)
     }
 }));
+
+/** The collaborators behind a platform instance, typed for the assertions below. */
+const internals = (platform: PlatformIntegration) => platform as unknown as {
+    mediaSessionManager: { setPlaybackState: Mock; setMetadata: Mock };
+    backgroundAudio: { element: { play: Mock; forceStop: Mock } };
+};
 
 describe('PlatformIntegration', () => {
     let platform: PlatformIntegration;
@@ -139,6 +146,23 @@ describe('PlatformIntegration', () => {
         platform.updateMetadata(m5);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         expect((platform as any).mediaSessionManager.setMetadata).toHaveBeenCalledWith(m5);
+    });
+
+    describe('regression: play() while a stop() is still in flight', () => {
+        it('does not kill the keep-alive of the new playback', async () => {
+            vi.mocked(Capacitor.isNativePlatform).mockReturnValueOnce(true);
+            const { mediaSessionManager, backgroundAudio } = internals(platform);
+            let finish = () => { };
+            mediaSessionManager.setPlaybackState.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+
+            const stopped = platform.stop();
+            platform.updatePlaybackState('playing');
+            finish();
+            await stopped;
+
+            const { play, forceStop } = backgroundAudio.element;
+            expect(forceStop.mock.invocationCallOrder[0]).toBeLessThan(play.mock.invocationCallOrder[0]);
+        });
     });
 
     describe('OS action routing -> PlatformEvents', () => {

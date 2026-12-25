@@ -225,11 +225,12 @@ export class PlatformIntegration implements MediaPlatform {
      */
     async stop() {
         logger.info('stop: clearing media session + forcing background audio stop');
+        // Before the await: a play() may start a new keep-alive while the native call is pending.
+        this.backgroundAudio.forceStop();
         if (Capacitor.isNativePlatform()) {
             try {
                 await this.mediaSessionManager.setPlaybackState('none');
             } catch (e) { logger.warn('Error stopping media session:', e); }
         }
-        this.backgroundAudio.forceStop();
     }
 }
