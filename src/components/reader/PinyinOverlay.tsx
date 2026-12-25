@@ -4,6 +4,7 @@ import { usePreferencesStore } from '@store/usePreferencesStore';
 import { useVocabularyStore } from '@store/useVocabularyStore';
 import { ReaderOverlay } from '@domains/reader/ui/ReaderOverlay';
 import { canonicalizeChar } from '@domains/chinese/vocabulary/canonicalize';
+import { HAN_RE } from '@domains/chinese';
 import type { PinyinPosition, PinyinPositionsSource } from '@domains/chinese/types';
 
 /**
@@ -49,9 +50,11 @@ export const PinyinOverlay: React.FC<PinyinOverlayProps> = React.memo(({
   // Known-character suppression compares the CANONICAL (simplified)
   // form of the DISPLAYED char (CH-6 read path, CRDT v7): suppression
   // works identically in Simplified and Traditional display modes.
+  // pinyin-pro answers a character it has no reading for (𠀀, 𠮷, ⼀) with the
+  // character itself: that is not pinyin, so nothing is drawn above it.
   const spans = useMemo(() => {
     return positions
-      .filter(pos => !knownCharacters[canonicalizeChar(pos.char)])
+      .filter(pos => !HAN_RE.test(pos.pinyin) && !knownCharacters[canonicalizeChar(pos.char)])
       .map((pos, idx) => (
         <span
           key={`${pos.char}-${idx}`}
