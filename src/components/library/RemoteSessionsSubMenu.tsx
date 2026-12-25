@@ -4,7 +4,7 @@ import { Monitor } from 'lucide-react';
 import { useDeviceStore } from '@store/useDeviceStore';
 import { getDeviceId } from '@lib/device-id';
 import { DeviceIcon } from '../devices/DeviceIcon';
-import { formatTime } from '@kernel/locale/format';
+import { formatRelativeTime } from '@kernel/locale/format';
 import {
   DropdownMenuSub,
   DropdownMenuSubTrigger,
@@ -30,11 +30,12 @@ export const RemoteSessionsSubMenu: React.FC<RemoteSessionsSubMenuProps> = React
   // Isolate expensive store updates to this component only
   const devices = useDeviceStore((state) => state.devices);
 
-  // Get list of all remote sessions for the context menu
+  // Every other device that has a place to resume from, latest first. One that
+  // only opened the book has none yet, so choosing it could lead nowhere.
   const remoteSessions = useMemo(() => {
     if (!allProgress) return [];
     return Object.entries(allProgress)
-      .filter(([deviceId]) => deviceId !== currentDeviceId)
+      .filter(([deviceId, progress]) => deviceId !== currentDeviceId && !!progress.currentCfi)
       .map(([deviceId, progress]) => {
         const p = progress as { percentage?: number; lastRead?: number; currentCfi?: string };
         const device = devices[deviceId];
@@ -71,7 +72,7 @@ export const RemoteSessionsSubMenu: React.FC<RemoteSessionsSubMenuProps> = React
             <div className="flex flex-col gap-0.5">
               <span>{session.name}</span>
               <span className="text-xs text-muted-foreground">
-                {Math.round(session.percentage * 100)}% • {formatTime(session.lastRead)}
+                {Math.round(session.percentage * 100)}% • {formatRelativeTime(session.lastRead)}
               </span>
             </div>
           </DropdownMenuItem>
