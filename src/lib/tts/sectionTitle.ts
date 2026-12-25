@@ -62,7 +62,7 @@ export async function resolveSectionTitle(
         // Priority 1: AI-extracted title
         const analysis = await ports.contentAnalysis.getContentAnalysis(bookId, sectionId);
         if (analysis && analysis.structure && analysis.structure.title) {
-            title = analysis.structure.title;
+            title = analysis.structure.title.trim();
         }
     }
 
@@ -77,15 +77,15 @@ export async function resolveSectionTitle(
         const tocEntry = tocSource ? findTocItem(tocSource, sectionId) : null;
 
         if (tocEntry) {
-            title = tocEntry.label;
+            title = tocEntry.label.trim();
         } else if (tocSource) {
-            enclosingTitle = enclosingTocItem(tocSource, structure?.spineItems ?? [], sectionId)?.label;
+            enclosingTitle = enclosingTocItem(tocSource, structure?.spineItems ?? [], sectionId)?.label.trim();
         }
     }
 
     // Priority 3: the spine-provided title
     if (!title && spineTitle) {
-        title = spineTitle;
+        title = spineTitle.trim();
     }
 
     return title || enclosingTitle;

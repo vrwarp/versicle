@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { enclosingTocItem } from './sectionTitle';
+import { enclosingTocItem, resolveSectionTitle } from './sectionTitle';
 
 describe('regression: a continuation file after a file that holds several chapters', () => {
     it('continues the last entry of the earlier file, not its first', () => {
@@ -20,5 +20,24 @@ describe('regression: a continuation file after a file that holds several chapte
         }];
 
         expect(enclosingTocItem(toc, spine, 'b.xhtml')?.label).toBe('Chapter 1');
+    });
+});
+
+describe('regression: a blank title is not announced', () => {
+    const ports = (label: string) => ({
+        contentAnalysis: { getContentAnalysis: async () => undefined },
+        content: {
+            getBookStructure: async () => ({ toc: [{ id: '1', href: 'a.xhtml', label }], spineItems: [] }) as never,
+        },
+    });
+    const args = { bookId: 'b', sectionId: 'a.xhtml', metadata: undefined };
+
+    it('falls through a whitespace-only TOC label to the spine title', async () => {
+        expect(await resolveSectionTitle(ports('\n   '), { ...args, spineTitle: 'Spine' })).toBe('Spine');
+        expect(await resolveSectionTitle(ports('  '), { ...args, spineTitle: ' ' })).toBeUndefined();
+    });
+
+    it('trims the label it does use', async () => {
+        expect(await resolveSectionTitle(ports('\n  Salt\n'), args)).toBe('Salt');
     });
 });
