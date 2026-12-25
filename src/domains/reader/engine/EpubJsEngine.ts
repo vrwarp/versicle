@@ -55,6 +55,18 @@ function flattenToc(items: NavigationItem[], out: NavigationItem[] = []): Naviga
   return out;
 }
 
+/**
+ * The BCP 47 tag for a book declared to be Chinese, or null for any other
+ * language. The OPF may use the three-letter codes, an underscore, or the
+ * old CHS/CHT script names, none of which a browser picks a Han font by.
+ */
+function chineseLanguageTag(declared: string | undefined): string | null {
+  const [primary, ...subtags] = (declared ?? '').trim().split(/[-_]+/);
+  if (!/^(?:zh|zho|chi|cmn)$/i.test(primary)) return null;
+  const scripts: Record<string, string> = { chs: 'Hans', cht: 'Hant' };
+  return ['zh', ...subtags.filter(Boolean).map((tag) => scripts[tag.toLowerCase()] ?? tag)].join('-');
+}
+
 /** The element a `#fragment` names, by id or by an old-style `<a name>`; the fragment may be percent-encoded. */
 function findAnchor(doc: Document, fragment: string): Element | null {
   let decoded = fragment;
@@ -727,6 +739,14 @@ export class EpubJsEngine implements ReaderEngine {
           }
         } catch {
           /* best effort */
+        }
+        // A section that does not say what language it is in is drawn with the
+        // system locale's Han glyphs — Japanese or Simplified shapes in a
+        // Traditional book. The package knows; an attribute moves no CFI.
+        const root = contents.document.documentElement;
+        if (root && !root.getAttribute('lang') && !contents.document.body?.getAttribute('lang')) {
+          const lang = chineseLanguageTag(this.getLanguage());
+          if (lang) root.setAttribute('lang', lang);
         }
         this.emit({ type: 'contentRendered', view: this.toContentView(contents) });
       });

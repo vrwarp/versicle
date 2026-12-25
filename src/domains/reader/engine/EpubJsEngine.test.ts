@@ -1560,3 +1560,29 @@ describe('regression: percent-encoded Chinese anchors', () => {
     expect(engine.anchorAt('ch1.xhtml', 'epubcfi(/6/2!/4/4/1:0)', [encoded])).toBe(encoded);
   });
 });
+
+describe('regression: a Chinese section with no language takes the one of its book', () => {
+  const langAfterRender = (language: string, html = '<html><body><p>直角</p></body></html>') => {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const { rendition } = build({ book: { packaging: { metadata: { language } } } });
+    rendition.contentHooks[0]({ document: doc, window: {}, sectionIndex: 0 } as unknown as Contents);
+    return doc.documentElement.getAttribute('lang');
+  };
+
+  it.each([
+    ['zh-TW', 'zh-TW'],
+    ['zh_HK', 'zh-HK'],
+    ['zh-CHT', 'zh-Hant'],
+    ['zho', 'zh'],
+    ['chi', 'zh'],
+    ['cmn-Hans-CN', 'zh-Hans-CN'],
+  ])('%s → lang="%s"', (declared, expected) => {
+    expect(langAfterRender(declared)).toBe(expected);
+  });
+
+  it('leaves a declared section, and a book in another language, alone', () => {
+    expect(langAfterRender('zh-TW', '<html lang="zh-Hans"><body></body></html>')).toBe('zh-Hans');
+    expect(langAfterRender('zh-TW', '<html><body lang="ja"></body></html>')).toBeNull();
+    expect(langAfterRender('en')).toBeNull();
+  });
+});
