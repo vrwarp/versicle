@@ -9,7 +9,8 @@ export interface DiffNode {
   children?: DiffNode[];
 }
 
-function isDeepEqual(a: unknown, b: unknown): boolean {
+/** Equal by value; the order an object's keys are listed in does not count. */
+export function isDeepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== typeof b) return false;
   if (typeof a !== 'object' || a === null || b === null) return false;

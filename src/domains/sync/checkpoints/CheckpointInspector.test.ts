@@ -268,6 +268,61 @@ describe('CheckpointInspector', () => {
       expect(CheckpointInspector.diffCheckpoint(blob).library.unchangedCount).toBe(1);
     });
   });
+
+  describe('regression: a restore preview without false or vague changes', () => {
+    /** The library as the book store writes it: root → `books` → one map per book. */
+    const seedLibrary = (doc: Y.Doc, books: Record<string, Record<string, unknown>>) => {
+      const booksMap = new Y.Map<Y.Map<unknown>>();
+      doc.getMap('library').set('books', booksMap);
+      for (const [id, fields] of Object.entries(books)) {
+        const book = new Y.Map<unknown>();
+        booksMap.set(id, book);
+        for (const [field, value] of Object.entries(fields)) book.set(field, value);
+      }
+    };
+
+    it('does not report a book as changed because its keys are listed in another order', () => {
+      // One session wrote the book, a later one (a new client id) added a
+      // field. The blob is integrated highest client first, so the added
+      // field comes BEFORE the title there and after it in the live doc.
+      const firstSession = new Y.Doc();
+      firstSession.clientID = 1;
+      seedLibrary(firstSession, { b1: { title: 'Moby Dick', author: 'Melville' } });
+      Y.applyUpdate(yDoc, Y.encodeStateAsUpdate(firstSession));
+      const clientId = yDoc.clientID;
+      yDoc.clientID = 0xffffffff;
+      const books = yDoc.getMap('library').get('books') as Y.Map<Y.Map<unknown>>;
+      books.get('b1')!.set('rating', 5);
+      yDoc.clientID = clientId;
+
+      const { library } = CheckpointInspector.diffCheckpoint(Y.encodeStateAsUpdate(yDoc));
+
+      expect(library.modified).toEqual({});
+      expect(library.added).toEqual({});
+      expect(library.removed).toEqual({});
+    });
+
+    it('lists the books a restore would lose and bring back, not "books changed"', () => {
+      seedLibrary(yDoc, { kept: { title: 'Emma' }, newer: { title: 'Dracula' } });
+      const checkpoint = new Y.Doc();
+      seedLibrary(checkpoint, { kept: { title: 'Emma' }, deleted: { title: 'Moby Dick' } });
+
+      const { library } = CheckpointInspector.diffCheckpoint(Y.encodeStateAsUpdate(checkpoint));
+
+      expect(library.removed).toEqual({ newer: { title: 'Dracula' } });
+      expect(library.added).toEqual({ deleted: { title: 'Moby Dick' } });
+      expect(library.modified).toEqual({});
+    });
+
+    it('still lists every book when the checkpoint predates the first one', () => {
+      seedLibrary(yDoc, { b1: { title: 'Emma' } });
+      yDoc.getMap('library').set('__schemaVersion', 10); // the app's own marker, not user data
+
+      const { library } = CheckpointInspector.diffCheckpoint(Y.encodeStateAsUpdate(new Y.Doc()));
+
+      expect(library.removed).toEqual({ b1: { title: 'Emma' } });
+    });
+  });
 });
 
 describe('regression: CheckpointInspector scratch-doc hygiene', () => {

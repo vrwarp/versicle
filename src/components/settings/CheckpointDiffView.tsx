@@ -13,6 +13,30 @@ interface CheckpointDiffViewProps {
   isRestoring: boolean;
   /** Sync is on: the restore goes into a new cloud library — say so. */
   usesNewCloudLibrary?: boolean;
+  /** How the backup or restore started here is going; shown above the buttons. */
+  status?: React.ReactNode;
+}
+
+const PREVIEW_CHARS = 50;
+
+/** A value on one line, cut short when it is long. */
+function preview(value: unknown): string {
+  const text = typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return text.length > PREVIEW_CHARS ? `${text.substring(0, PREVIEW_CHARS)}...` : text;
+}
+
+/**
+ * What a person would call this record: a book's or list entry's title, a
+ * device's name, the highlighted words. Record keys are mostly generated ids.
+ */
+function recordName(value: unknown): string | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  for (const field of ['title', 'name', 'text', 'original']) {
+    const name = record[field];
+    if (typeof name === 'string' && name.trim() !== '') return name.trim();
+  }
+  return null;
 }
 
 export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
@@ -21,7 +45,8 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
   onCancel,
   onBackup,
   usesNewCloudLibrary = false,
-  isRestoring
+  isRestoring,
+  status
 }) => {
   const [expandedStores, setExpandedStores] = useState<Set<string>>(new Set());
   const [selectedDiff, setSelectedDiff] = useState<{ title: string; old: unknown; new: unknown } | null>(null);
@@ -44,11 +69,22 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
           {icon} {title} ({Object.keys(data).length})
         </div>
         <div className="pl-6 space-y-1">
-          {Object.entries(data).map(([key, value]) => (
-            <div key={key} className="truncate">
-              <span className="font-mono opacity-70">{key}:</span> {typeof value === 'object' ? JSON.stringify(value).substring(0, 50) + '...' : String(value)}
-            </div>
-          ))}
+          {Object.entries(data).map(([key, value]) => {
+            const name = recordName(value);
+            return (
+              <div key={key} className="truncate">
+                {name !== null ? (
+                  <>
+                    <span className="font-medium">{name}</span> <span className="font-mono opacity-70">{key}</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="font-mono opacity-70">{key}:</span> {preview(value)}
+                  </>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
     );
@@ -62,24 +98,27 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
           <RefreshCw className="w-3 h-3" /> Modified ({Object.keys(data).length})
         </div>
         <div className="pl-6 space-y-2">
-          {Object.entries(data).map(([key, value]) => (
+          {Object.entries(data).map(([key, value]) => {
+            const name = recordName(value.new) ?? recordName(value.old) ?? key;
+            const openDetails = () => setSelectedDiff({ title: name, old: value.old, new: value.new });
+            return (
             <div key={key} className="group relative">
               <div className="font-mono opacity-70 mb-0.5 flex items-center gap-2">
-                <span>{key}:</span>
+                <span className="truncate">{name}:</span>
                 <Button
                   variant="ghost"
                   size="icon"
                   className="h-5 w-5 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none transition-opacity hover:bg-primary/20 rounded"
-                  onClick={() => setSelectedDiff({ title: key, old: value.old, new: value.new })}
+                  onClick={openDetails}
                   title="View detailed diff"
-                  aria-label={`View detailed diff for ${key}`}
+                  aria-label={`View detailed diff for ${name}`}
                 >
                   <Maximize2 className="w-3 h-3 text-primary" />
                 </Button>
               </div>
               <div
                 className="grid grid-cols-2 gap-2 text-[10px] cursor-pointer hover:opacity-80 transition-opacity"
-                onClick={() => setSelectedDiff({ title: key, old: value.old, new: value.new })}
+                onClick={openDetails}
               >
                 <div className="bg-destructive/10 p-1 rounded text-destructive truncate">
                   - {JSON.stringify(value.old)}
@@ -89,7 +128,8 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     );
@@ -163,18 +203,21 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
           })}
         </div>
 
-        <div className="p-4 border-t bg-muted/10 flex flex-col-reverse sm:flex-row justify-between gap-3">
-          <Button variant="outline" className="w-full sm:w-auto" onClick={onBackup} disabled={isRestoring}>
-            <Download className="w-4 h-4 mr-2" />
-            Backup Current State
-          </Button>
-          <div className="flex flex-col-reverse sm:flex-row gap-2 w-full sm:w-auto">
-            <Button variant="ghost" className="w-full sm:w-auto" onClick={onCancel} disabled={isRestoring}>
-                Cancel
+        <div className="p-4 border-t bg-muted/10">
+          {status}
+          <div className="flex flex-col-reverse sm:flex-row justify-between gap-3">
+            <Button variant="outline" className="w-full sm:w-auto" onClick={onBackup} disabled={isRestoring}>
+              <Download className="w-4 h-4 mr-2" />
+              Backup Current State
             </Button>
-            <Button variant="destructive" className="w-full sm:w-auto" onClick={onConfirm} disabled={isRestoring}>
-                {isRestoring ? 'Restoring...' : 'Confirm Restore'}
-            </Button>
+            <div className="flex flex-col-reverse sm:flex-row gap-2 w-full sm:w-auto">
+              <Button variant="ghost" className="w-full sm:w-auto" onClick={onCancel} disabled={isRestoring}>
+                  Cancel
+              </Button>
+              <Button variant="destructive" className="w-full sm:w-auto" onClick={onConfirm} disabled={isRestoring}>
+                  {isRestoring ? 'Restoring...' : 'Confirm Restore'}
+              </Button>
+            </div>
           </div>
         </div>
       </div>
