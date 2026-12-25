@@ -163,3 +163,14 @@ describe('regression: Latin verse and chapter marks in a Chinese book', () => {
         expect(await speakChinese(text)).toBe(expected);
     });
 });
+
+describe('regression: printed variants of the Chinese Bible abbreviations', () => {
+    it.each([
+        ['约壹1:9', '約翰一書1章9节'],
+        ['約貳1:5', '約翰二書1章5节'],
+        ['約參1:4', '約翰三書1章4节'],
+        ['啓3:20', '啟示錄3章20节'],
+    ])('%s', async (text, expected) => {
+        expect(await speakChinese(text)).toBe(expected);
+    });
+});
