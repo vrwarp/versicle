@@ -632,3 +632,8 @@ describe('regression: the alt text of a Chinese cover credits the author', () =>
 
   it.each(['活着 封面', '活着', '兄弟 余华 著', '活着 王小明 译', '活着 王小明 绘'])('but not %s', async (alt) => expect(await cover(alt)).toBeUndefined());
 });
+
+describe('regression: placeholder titles of Chinese tools', () => {
+  it.each(['未命名', '未命名-1', '無標題', '无标题文档', '新建文本文档', '未知书名', '活着.TXT', '书名'])('flags %s', (t) => expect(isPlaceholderTitle(t)).toBe(true));
+  it.each(['活着', '未命名的爱', '书名的故事', '无标题故事集'])('keeps %s', (t) => expect(isPlaceholderTitle(t)).toBe(false));
+});

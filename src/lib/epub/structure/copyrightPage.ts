@@ -570,6 +570,9 @@ function hasSurname(author: string, text: string): boolean {
   });
 }
 
+/** What Chinese editors call a new document, with the number they add to the next one: `未命名-1`, `无标题文档`. */
+const CHINESE_PLACEHOLDER_TITLE = /^(?:(?:未命名|[无無][标標][题題])(?:文[档檔件])?|新建(?:文本|\s?Word\s?)?文[档檔]|[书書]名)[\s\-_]?[(（]?\d{0,3}[)）]?$/iu;
+
 /**
  * An OPF title that is really a file or job name (`The Tide.501159.int`,
  * `Book_Interior_v3.indd`) or a placeholder — worth replacing when the
@@ -577,7 +580,7 @@ function hasSurname(author: string, text: string): boolean {
  */
 export function isPlaceholderTitle(title: string | undefined): boolean {
   const t = title?.trim() ?? '';
-  if (isGenericTitle(t)) return true;
+  if (isGenericTitle(t) || CHINESE_PLACEHOLDER_TITLE.test(t)) return true;
   return (
     /\.(?:x?html?|xml|indd|idml|int|docx?|rtf|pdf|epub|txt|qxd)$/i.test(t) ||
     /\.\d{3,}(?:\.|$)/.test(t) ||
