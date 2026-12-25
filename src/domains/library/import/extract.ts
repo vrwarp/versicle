@@ -161,6 +161,38 @@ export interface BookPreamble {
   toc: NavigationItem[];
 }
 
+const HAN = /\p{Script=Han}/u;
+
+/** Enough text to tell a script by, and the most documents opened to find it. */
+const HAN_SAMPLE_CHARS = 2_000;
+const HAN_SAMPLE_READS = 24;
+
+/**
+ * Does running text under a Han title turn out to be Chinese? Conversion
+ * tools write `en` by default, and `resolveLanguage` passes over documents of
+ * under a thousand characters. A Chinese chapter, a poem above all, is often
+ * shorter than that, and one annotated with `<rt>` pinyin reads there as Latin
+ * script. The title is the gate because it costs no reads: a book whose title
+ * has no ideograph is taken at its word.
+ */
+async function isChineseText(title: string, spine: readonly string[], readText: (path: string) => Promise<string | undefined>): Promise<boolean> {
+  if (!HAN.test(title)) return false;
+  // Past the front matter first, which may be a foreign-language imprint.
+  const start = Math.floor(spine.length / 4);
+  let sample = '';
+  for (const path of [...spine.slice(start), ...spine.slice(0, start)].slice(0, HAN_SAMPLE_READS)) {
+    const markup = (await readText(path)) ?? '';
+    sample += markup
+      .slice(Math.max(0, markup.search(/<body\b/i)))
+      .replace(/<(rt|rp|style|script)\b[^<>]*>[^<]*(?:<\/\1>)?/gi, '')
+      .replace(/<[^<>]*>/g, ' ')
+      .replace(/\s+/g, ' ');
+    if (sample.length >= HAN_SAMPLE_CHARS) break;
+  }
+  const { detectLanguage } = await import('@lib/epub/structure/packageMetadata');
+  return detectLanguage(sample)?.language === 'zh';
+}
+
 /** Open the EPUB once and pull metadata, cover (+palette) and the publisher TOC. */
 export async function extractPreamble(file: Blob, options: PreambleOptions): Promise<BookPreamble> {
   throwIfAborted(options.signal);
@@ -299,6 +331,10 @@ export async function extractPreamble(file: Blob, options: PreambleOptions): Pro
           logger.info(`Metadata: "${rawTitle}" by ${rawAuthor} → "${title}" by ${author}`);
         }
         language = await resolveLanguage(source, language);
+        if (normalizeLanguageCode(language) !== 'zh' && (await isChineseText(title, index.spine, source.readText))) {
+          logger.info(`Language: "${language ?? ''}" → "zh", from the text`);
+          language = 'zh';
+        }
       } catch (error) {
         logger.warn('Failed to derive title, author and language, using the raw metadata:', error);
       }

@@ -297,6 +297,40 @@ describe('regression: title, author and language are derived, identity is not', 
   });
 });
 
+describe('regression: a Chinese book of short chapters declared as English', () => {
+  /** A book of `count` one-page chapters, each with `body`. */
+  const shortChapters = (title: string, language: string, count: number, body: string) => {
+    const ids = Array.from({ length: count }, (_, i) => `c${i}`);
+    bookShape.metadata = { title, creator: '蘅塘退士', ...(language && { language }) };
+    bookShape.files = {
+      'OEBPS/content.opf': `<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${title}</dc:title><dc:creator>蘅塘退士</dc:creator></metadata><manifest>${ids
+        .map((id) => `<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`)
+        .join('')}</manifest><spine>${ids.map((id) => `<itemref idref="${id}"/>`).join('')}</spine></package>`,
+      ...Object.fromEntries(
+        ids.map((id) => [`OEBPS/${id}.xhtml`, `<html xmlns="http://www.w3.org/1999/xhtml"><body>${body}</body></html>`]),
+      ),
+    };
+  };
+  const languageOf = async () => (await extractPreamble(makeEpubFile(), { cover: 'raw' })).language;
+
+  it('stores an anthology of poems as Chinese', async () => {
+    shortChapters('唐诗三百首', 'en', 40, `<h2>静夜思</h2><p>${'床前明月光，疑是地上霜。举头望明月，低头思故乡。'.repeat(2)}</p>`);
+    expect(await languageOf()).toBe('zh');
+  });
+
+  it('sees past pinyin written above every character', async () => {
+    shortChapters('靜夜思', 'en-US', 20, `<p>${'<ruby>床<rp>(</rp><rt>chuáng</rt><rp>)</rp></ruby><ruby>前<rt>qián</rt></ruby>'.repeat(30)}</p>`);
+    expect(await languageOf()).toBe('zh');
+  });
+
+  it('leaves an English course and a Japanese book with Chinese titles alone', async () => {
+    shortChapters('汉语 Chinese in Ten Minutes', 'en', 20, `<p>${'The word 你好 is what you say to him when you meet. '.repeat(8)}</p>`);
+    expect(await languageOf()).toBe('en');
+    shortChapters('人間失格', 'ja', 20, `<p>${'恥の多い生涯を送って来ました。自分には、人間の生活というものが、見当つかないのです。'.repeat(4)}</p>`);
+    expect(await languageOf()).toBe('ja');
+  });
+});
+
 describe('extractPreamble — the cover pipeline', () => {
   it('skips fetch, compression and palette entirely when the book has no cover', async () => {
     bookShape.coverUrl = null;
