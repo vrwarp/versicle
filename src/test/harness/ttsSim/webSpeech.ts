@@ -209,6 +209,11 @@ export class SimSpeechSynthesis extends EventTarget {
         this.faults.push(fault);
     }
 
+    /** Forget injected faults that no utterance has met yet: the device is well again. */
+    clearFaults(): void {
+        this.faults.length = 0;
+    }
+
     speak(utterance: SimUtterance): void {
         const record: SpokenRecord = {
             text: utterance.text,
