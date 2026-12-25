@@ -1365,7 +1365,7 @@ export class PlaybackController implements TtsEngine {
                 await this.playInternal();
             }
 
-            this.analysis.applyCachedAnalysis(this.currentBookId, section.sectionId);
+            this.analysis.applyCachedAnalysis(this.currentBookId, section.sectionId, content ?? undefined);
             // ONE analysis trigger, carrying {sentences, citationMarkers} TOGETHER.
             void this.analysisDriver.triggerAnalysis(
                 bookId,
