@@ -4,6 +4,17 @@ import { playEarconOscillators } from '../earcons';
 /** How long an utterance may take to start; network voices can need a few seconds. */
 const START_TIMEOUT_MS = 10_000;
 
+/**
+ * The language a script gives away, for engines that pick a voice by utterance
+ * language. Latin text stays unmarked so the user's default voice reads it.
+ */
+function scriptLanguage(text: string): string | undefined {
+  if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text)) return 'ja-JP';
+  if (/\p{Script=Hangul}/u.test(text)) return 'ko-KR';
+  if (/\p{Script=Han}/u.test(text)) return 'zh-CN';
+  return undefined;
+}
+
 /** The typed rejection for a play() that was stopped or superseded before it started. */
 function interruption(): DOMException {
   return new DOMException('Speech interrupted before it started', 'AbortError');
@@ -144,7 +155,13 @@ export class WebSpeechProvider implements ITTSProvider {
         this.active = speech;
         const isStale = () => this.active !== speech;
         const voice = this.findVoice(options.voiceId);
-        if (voice) utterance.voice = voice;
+        if (voice) {
+          utterance.voice = voice;
+        } else {
+          // Without this an English default voice reads a Chinese book.
+          const lang = scriptLanguage(text);
+          if (lang) utterance.lang = lang;
+        }
         // Playback-time rate: local speech has no synthesized artifact (and thus no
         // cache), so the engine legitimately speaks live at the requested rate here.
         utterance.rate = options.speed;

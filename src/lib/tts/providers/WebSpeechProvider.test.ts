@@ -464,4 +464,20 @@ describe('WebSpeechProvider', () => {
           expect(events).toEqual([]);
       });
   });
+
+  describe('regression: text with no matching voice keeps its language', () => {
+    it.each([
+      ['他走进了房间。', 'zh-CN'],
+      ['彼は部屋に入った。', 'ja-JP'],
+      ['그는 방에 들어갔다.', 'ko-KR'],
+      ['He walked into the room.', undefined],
+    ])('asks the browser for %s as %s', async (text, lang) => {
+      mockSynth.getVoices.mockReturnValue([{ name: 'English', lang: 'en-US' }]);
+      mockSynth.speak.mockImplementation(() => mockUtterance.onstart());
+
+      await provider.play(text, { voiceId: '', speed: 1 });
+
+      expect(mockUtterance.lang).toBe(lang);
+    });
+  });
 });
