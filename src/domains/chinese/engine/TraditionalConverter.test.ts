@@ -134,4 +134,15 @@ describe('TraditionalConverter', () => {
       expect(source.startsWith('音乐厅里有')).toBe(true);
     });
   });
+
+  it('regression: text replaced after a pass is not overwritten by the stale original', async () => {
+    await ensureOpenCC();
+    const node = makeTextNode('这是第一页');
+    expect(applyDisplayScript(node, true)).toBe('這是第一頁');
+
+    node.nodeValue = '这是第二页';
+    expect(getPinyinSourceText(node)).toBe('这是第二页');
+    expect(applyDisplayScript(node, true)).toBe('這是第二頁');
+    expect(applyDisplayScript(node, false)).toBe('这是第二页');
+  });
 });

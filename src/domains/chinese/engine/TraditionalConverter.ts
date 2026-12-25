@@ -152,6 +152,23 @@ interface CachedTextNode extends Text {
   _originalText?: string | null;
   /** Script verdict for `_originalText`; the pass re-runs on every page turn. */
   _nativeTraditional?: boolean;
+  /** The text the last pass left in the node. */
+  _displayedText?: string;
+}
+
+/**
+ * The node's source text. The cache only speaks for the text the last pass
+ * wrote: when the node holds anything else, the content was replaced since
+ * (a script in the book, an edit), and restoring the cache would overwrite it.
+ */
+function sourceText(node: CachedTextNode): string {
+  const current = node.nodeValue ?? '';
+  if (!node._originalText || (current !== node._displayedText && current !== node._originalText)) {
+    node._originalText = current;
+    node._displayedText = current;
+    node._nativeTraditional = undefined;
+  }
+  return node._originalText;
 }
 
 /**
@@ -173,8 +190,7 @@ interface CachedTextNode extends Text {
  * Before {@link ensureOpenCC} resolves, returns the original unchanged.
  */
 export function getPinyinSourceText(textNode: Text): string {
-  const cached = textNode as CachedTextNode;
-  const original = cached._originalText ?? textNode.nodeValue ?? '';
+  const original = sourceText(textNode);
   if (!simplifier) return original;
   const simplified = alignCodeUnits(original, simplifier(original));
   return simplified.length === original.length ? simplified : original;
@@ -192,10 +208,7 @@ export function applyDisplayScript(textNode: Text, forceTraditional: boolean): s
   const cached = textNode as CachedTextNode;
 
   // 1. Cache original text for clean reversion/toggling
-  if (!cached._originalText) {
-    cached._originalText = textNode.nodeValue;
-  }
-  const originalText = cached._originalText || '';
+  const originalText = sourceText(cached);
 
   // 2. In-place string mutation (structure untouched)
   if (forceTraditional && !isNativeTraditional(cached, originalText)) {
@@ -218,6 +231,7 @@ export function applyDisplayScript(textNode: Text, forceTraditional: boolean): s
     if (textNode.nodeValue !== translated) {
       textNode.nodeValue = translated;
     }
+    cached._displayedText = translated;
     return translated;
   }
 
