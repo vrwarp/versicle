@@ -219,7 +219,7 @@ describe('LibraryService invariants (I-1..I-5)', () => {
       });
       wf.setOffloadedSet(['book1']);
 
-      await wf.offload('book1');
+      await expect(wf.offload('book1')).rejects.toThrow('DB Error');
 
       // It must remain offloaded even though the redundant call failed.
       expect(wf.offloaded().has('book1')).toBe(true);
@@ -232,7 +232,7 @@ describe('LibraryService invariants (I-1..I-5)', () => {
         }),
       });
 
-      await wf.offload('book2');
+      await expect(wf.offload('book2')).rejects.toThrow('DB Error');
 
       expect(wf.offloaded().has('book2')).toBe(false);
     });

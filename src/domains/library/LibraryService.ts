@@ -54,6 +54,8 @@ export interface LibraryServiceDeps {
 
 export class LibraryService {
   private hydrating = false;
+  /** Books arrived while a pass was reading: it did not see them, so run another. */
+  private arrivedDuringPass = false;
   private unsubscribeInventory: (() => void) | null = null;
   private knownBookIds = new Set<string>();
   /**
@@ -78,15 +80,19 @@ export class LibraryService {
       const ids = Object.keys(books);
       const hasNew = ids.some((id) => !this.knownBookIds.has(id));
       this.knownBookIds = new Set(ids);
-      if (hasNew) {
-        void this.hydrate().catch((e) => logger.error('Delta hydration failed:', e));
-      }
+      if (!hasNew) return;
+      if (this.hydrating) this.arrivedDuringPass = true;
+      else this.hydrateDelta();
     });
     this.unsubscribeInventory = () => {
       unsubscribe();
       this.unsubscribeInventory = null;
     };
     return this.unsubscribeInventory;
+  }
+
+  private hydrateDelta(): void {
+    void this.hydrate().catch((e) => logger.error('Delta hydration failed:', e));
   }
 
   /**
@@ -150,6 +156,13 @@ export class LibraryService {
 
       // Offloaded status — per-key deltas only (I-5).
       try {
+        // Offloaded means this device HAS the book's manifest but not its
+        // file. A book without a local manifest only arrived by sync (a
+        // ghost): nobody offloaded it here, and the shelf and the restore
+        // dialog describe the two differently.
+        const withManifest = new Set<string>();
+        for (const manifest of manifests) if (manifest?.id) withManifest.add(manifest.id);
+
         const offloadedNow = new Set<string>();
         if (persistence.getAvailableResourceIds) {
           const available = await persistence.getAvailableResourceIds();
@@ -171,6 +184,7 @@ export class LibraryService {
           if (offloadedBefore.has(id) && !current.has(id)) continue;
           // I-2 sibling: never mark books that left the inventory.
           if (!inventory.get(id)) continue;
+          if (!withManifest.has(id)) continue;
           if (!current.has(id)) toMark.push(id);
         }
         // One write (see setStaticMany above). `current` is the pre-loop set,
@@ -185,6 +199,10 @@ export class LibraryService {
       this.hydrating = false;
       projection.setHydrating(false);
       projection.setHasHydrated(true);
+      if (this.arrivedDuringPass) {
+        this.arrivedDuringPass = false;
+        this.hydrateDelta();
+      }
     }
   }
 
@@ -267,7 +285,10 @@ export class LibraryService {
     }
   }
 
-  /** Offload the binary, keeping metadata. I-4: failure restores the CAPTURED prior state. */
+  /**
+   * Offload the binary, keeping metadata. I-4: failure restores the CAPTURED
+   * prior state, then rejects — the caller tells the user which one happened.
+   */
   async offload(bookId: string): Promise<void> {
     const { projection, persistence } = this.deps;
     await this.deps.mutex.run(bookId, async () => {
@@ -279,6 +300,7 @@ export class LibraryService {
         logger.error('Failed to offload book:', err);
         projection.setError('Failed to offload book.');
         if (!wasAlreadyOffloaded) projection.removeOffloaded(bookId);
+        throw err;
       }
     });
   }
