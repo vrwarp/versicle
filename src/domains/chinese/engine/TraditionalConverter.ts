@@ -181,6 +181,8 @@ interface CachedTextNode extends Text {
   _originalText?: string | null;
   /** Script verdict for `_originalText`; the pass re-runs on every page turn. */
   _nativeTraditional?: boolean;
+  /** cn→tw of `_originalText`; the pass re-runs on every page turn. */
+  _traditionalText?: string;
   /** The text the last pass left in the node. */
   _displayedText?: string;
 }
@@ -196,6 +198,7 @@ function sourceText(node: CachedTextNode): string {
     node._originalText = current;
     node._displayedText = current;
     node._nativeTraditional = undefined;
+    node._traditionalText = undefined;
   }
   return node._originalText;
 }
@@ -242,6 +245,44 @@ export function getPinyinSourceText(textNode: Text): string {
   return simplified.length === original.length ? simplified : original;
 }
 
+/** Elements that style part of a line without ending the word around them. */
+const INLINE_TAGS = new Set(['a', 'b', 'big', 'em', 'font', 'i', 'mark', 'small', 'span', 'strong', 'u']);
+
+const isInline = (node: Node | null): boolean =>
+  node !== null && node.nodeType === Node.ELEMENT_NODE && INLINE_TAGS.has((node as Element).localName);
+
+/** Code points of context per neighbour: enough for phrase matching to settle after the cut. */
+const CONTEXT_LENGTH = 12;
+
+/** Source text of the node that continues the line before/after `textNode`, if any. */
+function adjacentSource(textNode: Text, direction: 'previousSibling' | 'nextSibling'): string {
+  let node: Node = textNode;
+  while (!node[direction]) {
+    if (!isInline(node.parentNode) || !node.parentNode) return '';
+    node = node.parentNode;
+  }
+  let neighbour: Node | null = node[direction];
+  while (isInline(neighbour) && neighbour) {
+    neighbour = direction === 'nextSibling' ? neighbour.firstChild : neighbour.lastChild;
+  }
+  return neighbour?.nodeType === Node.TEXT_NODE ? sourceText(neighbour as Text) : '';
+}
+
+/**
+ * cn→tw of a node's text, read together with the text it touches: a drop cap
+ * or an emphasised character splits a word over two nodes, and 后 or 发 alone
+ * converts differently than in 皇后 or 头发.
+ */
+function toTraditionalInContext(textNode: Text, text: string): string {
+  const before = Array.from(adjacentSource(textNode, 'previousSibling')).slice(-CONTEXT_LENGTH).join('');
+  const after = Array.from(adjacentSource(textNode, 'nextSibling')).slice(0, CONTEXT_LENGTH).join('');
+  if (!before && !after) return toTraditional(text);
+  const joined = before + text + after;
+  const translated = toTraditional(joined);
+  if (translated.length !== joined.length) return toTraditional(text);
+  return translated.slice(before.length, before.length + text.length);
+}
+
 /**
  * Apply the display script to one text node: Traditional when
  * `forceTraditional`, otherwise the cached original — byte-for-byte
@@ -258,7 +299,7 @@ export function applyDisplayScript(textNode: Text, forceTraditional: boolean): s
 
   // 2. In-place string mutation (structure untouched)
   if (forceTraditional && !isNativeTraditional(cached, originalText)) {
-    const translated = toTraditional(originalText);
+    const translated = (cached._traditionalText ??= toTraditionalInContext(textNode, originalText));
     // CH-7 guard: a length-changing conversion would desync every
     // code-unit offset computed against the displayed text. Skip + record.
     if (translated.length !== originalText.length) {

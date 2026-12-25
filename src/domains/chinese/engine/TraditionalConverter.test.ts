@@ -171,4 +171,20 @@ describe('TraditionalConverter', () => {
     await ensureOpenCC();
     expect(getPinyinSourceText(makeTextNode(text))).toBe(source);
   });
+
+  it.each([
+    ['<span>皇</span>后说她的头<b>发</b>长了', '皇后說她的頭髮長了'],
+    ['<a><em>下</em></a><i>面</i>吃<strong>面</strong>包', '下面吃麵包'],
+    // A line break or a new block ends the word.
+    ['皇<br>后来他走了', '皇後來他走了'],
+  ])('regression: words split by inline markup keep their phrase: %s', async (html, expected) => {
+    await ensureOpenCC();
+    const doc = document.implementation.createHTMLDocument('fixture');
+    const p = doc.createElement('p');
+    p.innerHTML = html;
+    doc.body.appendChild(p);
+    const walker = doc.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) applyDisplayScript(walker.currentNode as Text, true);
+    expect(p.textContent).toBe(expected);
+  });
 });
