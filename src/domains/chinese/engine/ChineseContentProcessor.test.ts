@@ -442,4 +442,17 @@ describe('ChineseContentProcessor (CH-2 matrix)', () => {
       }
     });
   });
+
+  describe('regression: a whole book in one section', () => {
+    it('annotates a section of more characters than a call takes arguments', async () => {
+      const sentences = 33_000;
+      const engine = new StubEngine();
+      const view = makeView('book.xhtml', '今天很好。'.repeat(sentences));
+      engine.views = [view];
+      const processor = new ChineseContentProcessor(engine.asEngine(), hooks());
+      processor.start();
+      await vi.waitFor(() => expect(positions.length).toBe(sentences * 4), { timeout: 20_000 });
+      processor.dispose();
+    }, 30_000);
+  });
 });

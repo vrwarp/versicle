@@ -80,6 +80,14 @@ const STREAM_FIRST_EMIT = 200;
 
 const yieldToEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+/**
+ * Append without spreading into `push`: a converted web novel can hold a whole
+ * book in one section, and its positions exceed the engine's argument limit.
+ */
+function appendAll(target: PinyinPosition[], source: PinyinPosition[]): void {
+  for (const position of source) target.push(position);
+}
+
 /** Field-wise equality of two position lists (the no-op remeasure guard). */
 function positionsEqual(a: PinyinPosition[], b: PinyinPosition[]): boolean {
   if (a.length !== b.length) return false;
@@ -348,7 +356,7 @@ export class ChineseContentProcessor {
     let nextEmitAt = STREAM_FIRST_EMIT;
     sliceStart = performance.now();
     for (const { node, readings } of annotate) {
-      positions.push(...measureNodePinyinPositions(doc, node, iframeOffset, readings));
+      appendAll(positions, measureNodePinyinPositions(doc, node, iframeOffset, readings));
       if (performance.now() - sliceStart > MEASURE_SLICE_BUDGET_MS) {
         if (streaming && positions.length >= nextEmitAt) {
           emitted = positions.length;
@@ -387,7 +395,7 @@ export class ChineseContentProcessor {
   private emitMerged(): void {
     const merged: PinyinPosition[] = [];
     for (const positions of this.positionsBySection.values()) {
-      merged.push(...positions);
+      appendAll(merged, positions);
     }
     this.hooks.onPositions(merged);
   }
