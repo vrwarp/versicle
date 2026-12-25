@@ -4,7 +4,7 @@
  * metadata-driven initialization, active-item resolution, the
  * section-title sync effect, and the GenAI enhancement hook.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { NavigationItem, BookMetadata } from '~types/book';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import { useReaderUIStore } from '@store/useReaderUIStore';
@@ -166,13 +166,13 @@ export function useTocController(opts: {
     };
   }, [hasBookMetadata, metadataSyntheticToc, metadataUseSyntheticToc]);
 
-  const onUseSyntheticTocChange = (val: boolean) => {
+  const onUseSyntheticTocChange = useCallback((val: boolean) => {
     userHasExplicitlySetSyntheticToc.current = true;
     setUseSyntheticToc(val);
     if (bookId) {
       useBookStore.getState().updateBook(bookId, { useSyntheticToc: val });
     }
-  };
+  }, [bookId]);
 
   return {
     toc,

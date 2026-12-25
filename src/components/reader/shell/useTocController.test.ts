@@ -148,6 +148,17 @@ describe('useTocController', () => {
       expect(result.current.syntheticToc).toBe(enhanced);
     });
 
+    it('hands the TOC panel the same toggle callback across page turns', () => {
+      const { result, rerender } = renderHook(
+        (props: { bookMetadata: BookMetadata }) =>
+          useTocController({ bookId: 'book-1', engine: null, isTocOpen: true, ...props }),
+        { initialProps: { bookMetadata: metadata({ progress: 0.1 }) } },
+      );
+      const before = result.current.onUseSyntheticTocChange;
+      rerender({ bookMetadata: metadata({ progress: 0.2 }) });
+      expect(result.current.onUseSyntheticTocChange).toBe(before);
+    });
+
     it('still adopts a synthetic TOC that actually changed', async () => {
       const first: NavigationItem[] = [{ id: 's1', href: 'c1.xhtml', label: 'One' }];
       const second: NavigationItem[] = [{ id: 's2', href: 'c2.xhtml', label: 'Two' }];

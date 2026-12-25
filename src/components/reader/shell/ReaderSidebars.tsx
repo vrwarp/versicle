@@ -3,7 +3,7 @@
  * TocController and TOCPanel-local device markers), the annotation list,
  * and the search panel.
  */
-import React from 'react';
+import React, { memo, useCallback, useEffect, useRef } from 'react';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import { useReaderCommands } from '@domains/reader/ui/ReaderCommands';
 import type { SearchSession } from '@domains/search';
@@ -14,6 +14,15 @@ import { TOCPanel, SearchPanel } from '../panels';
 import { AnnotationList } from '../AnnotationList';
 import { useTocController } from './useTocController';
 import { useDeviceMarkers } from './useDeviceMarkers';
+
+/**
+ * An open panel stays mounted while pages turn (desktop layout), and the shell
+ * re-renders on every one of them. Memoized with stable callbacks, a panel
+ * re-renders its rows only when its own inputs change.
+ */
+const TocSidebar = memo(TOCPanel);
+const AnnotationSidebarList = memo(AnnotationList);
+const SearchSidebar = memo(SearchPanel);
 
 export interface ReaderSidebarsProps {
   bookId: string | undefined;
@@ -47,37 +56,55 @@ export const ReaderSidebars: React.FC<ReaderSidebarsProps> = ({
     engine,
   );
 
+  const handleTocNavigate = useCallback((href: string) => {
+    // Dragnet invalidation lives INSIDE the TTS engine: the
+    // DragnetGesture unit disarms on the engine's own section-index
+    // change, so the TOC handler does not poke the engine.
+    commands.jumpTo(href);
+    setSidebar('none');
+  }, [commands, setSidebar]);
+
+  const handleHistoryNavigate = useCallback((cfi: string, endCfi?: string) => {
+    if (endCfi) {
+      commands.jumpToEnd(endCfi);
+    } else {
+      commands.jumpTo(cfi);
+    }
+  }, [commands]);
+
+  const handleAnnotationNavigate = useCallback((cfi: string) => {
+    commands.jumpTo(cfi);
+    if (window.innerWidth < 768) setSidebar('none');
+  }, [commands, setSidebar]);
+
+  // The shell passes a new closure per render; the panel gets one identity.
+  const onSearchNavigateRef = useRef(onSearchNavigate);
+  useEffect(() => {
+    onSearchNavigateRef.current = onSearchNavigate;
+  }, [onSearchNavigate]);
+  const handleSearchNavigate = useCallback((result: DetailedSearchResult) => {
+    onSearchNavigateRef.current(result);
+  }, []);
+
   return (
     <>
       {/* TOC Sidebar (includes History) */}
       {activeSidebar === 'toc' && (
-        <TOCPanel
+        <TocSidebar
           toc={tocController.toc}
           syntheticToc={tocController.syntheticToc}
           useSyntheticToc={tocController.useSyntheticToc}
           onUseSyntheticTocChange={tocController.onUseSyntheticTocChange}
           activeTocId={tocController.activeTocId ?? undefined}
           deviceMarkers={deviceMarkers}
-          onNavigate={(href) => {
-            // Dragnet invalidation lives INSIDE the TTS engine: the
-            // DragnetGesture unit disarms on the engine's own section-index
-            // change, so the TOC handler does not poke the engine.
-            commands.jumpTo(href);
-            setSidebar('none');
-          }}
+          onNavigate={handleTocNavigate}
           isEnhancing={tocController.isEnhancing}
           tocProgress={tocController.tocProgress}
           onEnhanceTOC={tocController.enhanceTOC}
           bookId={bookId || ''}
           engine={engine ?? undefined}
           historyTick={historyTick}
-          onHistoryNavigate={(cfi, endCfi) => {
-            if (endCfi) {
-              commands.jumpToEnd(endCfi);
-            } else {
-              commands.jumpTo(cfi);
-            }
-          }}
+          onHistoryNavigate={handleHistoryNavigate}
           contentLang={bookMetadata?.language}
         />
       )}
@@ -88,12 +115,9 @@ export const ReaderSidebars: React.FC<ReaderSidebarsProps> = ({
           <div className="p-4 border-b border-border">
             <h2 className="text-lg font-bold text-foreground">Annotations</h2>
           </div>
-          <AnnotationList
+          <AnnotationSidebarList
             bookId={bookId}
-            onNavigate={(cfi) => {
-              commands.jumpTo(cfi);
-              if (window.innerWidth < 768) setSidebar('none');
-            }}
+            onNavigate={handleAnnotationNavigate}
           />
         </div>
       )}
@@ -101,10 +125,10 @@ export const ReaderSidebars: React.FC<ReaderSidebarsProps> = ({
       {/* Search Sidebar — exact-occurrence navigation: results carry
           charOffset/occurrence and land by CFI. */}
       {activeSidebar === 'search' && (
-        <SearchPanel
+        <SearchSidebar
           bookId={bookId}
           session={searchSession}
-          onNavigate={onSearchNavigate}
+          onNavigate={handleSearchNavigate}
         />
       )}
     </>
