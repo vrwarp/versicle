@@ -91,9 +91,13 @@ function alignRootTypes(local: Y.Doc, other: Y.Doc): void {
 }
 
 /** Compare the live doc with another replica of it (see module docs). */
-export function compareReplicas(local: Y.Doc, other: Y.Doc): ReplicaComparison {
+export function compareReplicas(
+  local: Y.Doc,
+  other: Y.Doc,
+  summarizeLocal: () => DocSummary = () => summarizeDoc(local)
+): ReplicaComparison {
   alignRootTypes(local, other);
-  const a = summarizeDoc(local);
+  const a = summarizeLocal();
   const b = summarizeDoc(other);
 
   const svA = new Map(a.stateVector.map((c) => [c.client, c.clock]));
@@ -278,14 +282,17 @@ export function checkStoreBindings(doc: Y.Doc): Record<string, unknown> {
 }
 
 /** y-idb: memory vs IndexedDB (see module docs). */
-export async function checkPersistence(doc: Y.Doc): Promise<Record<string, unknown>> {
+export async function checkPersistence(
+  doc: Y.Doc,
+  summarizeLocal?: () => DocSummary
+): Promise<Record<string, unknown>> {
   try {
     const flushed = await withDeadline(flushYjsPersistence().then(() => 'ok' as const), 5000);
     const update = await readSnapshot();
     if (!update) return { verdict: 'mismatch', flushed, note: 'IndexedDB holds no Yjs state at all' };
     const disk = docFromUpdate(update);
     try {
-      return { flushed, diskBytes: update.byteLength, ...compareReplicas(doc, disk) };
+      return { flushed, diskBytes: update.byteLength, ...compareReplicas(doc, disk, summarizeLocal) };
     } finally {
       disk.destroy();
     }
@@ -295,7 +302,11 @@ export async function checkPersistence(doc: Y.Doc): Promise<Record<string, unkno
 }
 
 /** y-cinder: memory vs a fresh Firestore download (see module docs). */
-export async function checkRemote(doc: Y.Doc, timeoutMs: number): Promise<Record<string, unknown>> {
+export async function checkRemote(
+  doc: Y.Doc,
+  timeoutMs: number,
+  summarizeLocal?: () => DocSummary
+): Promise<Record<string, unknown>> {
   const orchestrator = peekSyncOrchestrator();
   if (!orchestrator) return { verdict: 'skipped', reason: 'sync never composed on this device' };
   // What the LIVE provider still had queued at check time: a small
@@ -310,7 +321,7 @@ export async function checkRemote(doc: Y.Doc, timeoutMs: number): Promise<Record
       ms: result.ms,
       remoteBytes: result.update.byteLength,
       providerBefore,
-      ...compareReplicas(doc, remote),
+      ...compareReplicas(doc, remote, summarizeLocal),
     };
   } finally {
     remote.destroy();
@@ -318,11 +329,11 @@ export async function checkRemote(doc: Y.Doc, timeoutMs: number): Promise<Record
 }
 
 /** yjs: encode → decode → same content. */
-export function checkRoundTrip(doc: Y.Doc): Record<string, unknown> {
+export function checkRoundTrip(doc: Y.Doc, summarizeLocal?: () => DocSummary): Record<string, unknown> {
   try {
     const copy = docFromUpdate(Y.encodeStateAsUpdate(doc));
     try {
-      const c = compareReplicas(doc, copy);
+      const c = compareReplicas(doc, copy, summarizeLocal);
       return { verdict: c.verdict, snapshotsEqual: c.snapshotsEqual, contentEqual: c.contentEqual, roots: c.roots };
     } finally {
       copy.destroy();
@@ -336,9 +347,24 @@ export function checkRoundTrip(doc: Y.Doc): Record<string, unknown> {
 export async function runIntegrityChecks(opts?: { remoteTimeoutMs?: number }): Promise<Record<string, unknown>> {
   const doc = getYDoc();
   const bindings = checkStoreBindings(doc);
-  const roundTrip = checkRoundTrip(doc);
-  const persistence = await checkPersistence(doc);
-  const remote = await checkRemote(doc, opts?.remoteTimeoutMs ?? 20000);
+  // Summarizing hashes every entry of the document, so the three replica
+  // checks share one summary of the live doc until a transaction changes it.
+  let summary: DocSummary | null = null;
+  const invalidate = (): void => {
+    summary = null;
+  };
+  const summarizeLocal = (): DocSummary => (summary ??= summarizeDoc(doc));
+  doc.on('afterTransaction', invalidate);
+  let roundTrip: Record<string, unknown>;
+  let persistence: Record<string, unknown>;
+  let remote: Record<string, unknown>;
+  try {
+    roundTrip = checkRoundTrip(doc, summarizeLocal);
+    persistence = await checkPersistence(doc, summarizeLocal);
+    remote = await checkRemote(doc, opts?.remoteTimeoutMs ?? 20000, summarizeLocal);
+  } finally {
+    doc.off('afterTransaction', invalidate);
+  }
   const v = (r: Record<string, unknown>): unknown => r.verdict;
   return {
     verdicts: {
