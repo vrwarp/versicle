@@ -6,6 +6,7 @@
 import { TextSegmenter } from '../tts/TextSegmenter';
 import { Sanitizer } from '../tts/processors/Sanitizer';
 import { createLogger } from '../logger';
+import { epubTypes } from '../epub/structure/markup';
 import { linksWithinSection } from '../epub/structure/paths';
 import type { SentenceNode, ExtractionResult, CitationMarker } from '~types/tts-content';
 
@@ -533,6 +534,16 @@ function isHiddenByAttribute(el: Element): boolean {
     }
 }
 
+/** The number of a printed page and nothing else: "112", "xii", "Page 7", "[p. 7]". */
+const PAGE_LABEL_RE = /^[[({]?\s*(?:(?:page|pg|p)\b\.?\s*)?(?:\d{1,4}|[ivxlcdm]{1,8})\s*[\])}]?$/i;
+
+/** True for the page number of the print edition, set in the text where that page began. */
+function isPrintedPageNumber(el: Element): boolean {
+    if (el.getAttribute('role') !== 'doc-pagebreak' && !epubTypes(el).includes('pagebreak')) return false;
+    // Some books mark a wrapper around the whole page: its text is still read.
+    return PAGE_LABEL_RE.test((el.textContent ?? '').trim());
+}
+
 /** Cooperative-yield seam for {@link extractSentencesFromNodeAsync}. */
 export interface ExtractionYieldControl {
     /**
@@ -689,8 +700,8 @@ function createExtractionRun(
             const el = node as Element;
             const tagName = el.tagName.toUpperCase();
 
-            // Skip ignored tags and hidden elements
-            if (IGNORED_TAGS.has(tagName) || isHiddenByAttribute(el)) {
+            // Skip ignored tags, hidden elements and printed page numbers
+            if (IGNORED_TAGS.has(tagName) || isHiddenByAttribute(el) || isPrintedPageNumber(el)) {
                 return;
             }
 

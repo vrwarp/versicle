@@ -745,3 +745,24 @@ describe('regression: text the page hides was read aloud', () => {
     expect(extract('<p hidden="" style="display: block">Shown after all.</p>')).toEqual(['Shown after all.']);
   });
 });
+
+describe('regression: printed page numbers were read in the middle of a sentence', () => {
+  const extract = (html: string) => {
+    const div = document.createElement('div');
+    div.innerHTML = html;
+    return extractSentencesFromNode(div, () => 'cfi').sentences.map(s => s.text);
+  };
+
+  it.each([
+    ['epub:type', '<span epub:type="pagebreak" id="p112">112</span>'],
+    ['role', '<span role="doc-pagebreak">Page xii</span>'],
+    ['brackets', '<a epub:type="pagebreak" id="p7">[p. 7]</a>'],
+  ])('skips a number marked as a page break by %s', (_label, marker) => {
+    expect(extract(`<p>She opened the ${marker}door and left.</p>`)).toEqual(['She opened the door and left.']);
+  });
+
+  it('reads anything else inside such an element, and unmarked numbers', () => {
+    expect(extract('<div epub:type="pagebreak">A whole page of text.</div><p>It was <span>112</span> feet.</p>'))
+      .toEqual(['A whole page of text.', 'It was 112 feet.']);
+  });
+});
