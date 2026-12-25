@@ -168,3 +168,10 @@ describe('regression: Chinese titles opened in Excel', () => {
         expect(parseReadingListCSV(csv)[0]).toMatchObject({ title: '红楼梦', author: '曹雪芹' });
     });
 });
+
+describe('regression: a finish date re-saved by Chinese Excel', () => {
+    it('reads 年月日 dates', () => {
+        const [entry] = parseReadingListCSV('Title,Author,Exclusive Shelf,Date Read\n活着,余华,read,2024年3月5日');
+        expect(entry.finishedAt).toBe(new Date(2024, 2, 5).getTime());
+    });
+});

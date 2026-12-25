@@ -32,7 +32,9 @@ function formatLocalDate(date: Date): string {
  * in the Americas); anything else is left to `Date`. NaN when unparseable.
  */
 function parseDateCell(cell: string): number {
-    const iso = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/.exec(cell);
+    // Chinese Excel saves a date cell the way it displays it: 2024年3月5日.
+    const iso = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/.exec(cell)
+        ?? /^\s*(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*$/.exec(cell);
     if (iso) return new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])).getTime();
     return new Date(cell).getTime();
 }
