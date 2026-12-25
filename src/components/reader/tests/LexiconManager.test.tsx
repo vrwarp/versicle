@@ -95,6 +95,30 @@ describe('LexiconManager', () => {
     });
   });
 
+  describe('regression: typing does not re-render the saved rule rows', () => {
+    afterEach(() => {
+      useLexiconStore.setState({ rules: {} });
+    });
+
+    it('leaves the rows alone while the test sentence changes', async () => {
+      let reads = 0;
+      const rule: LexiconRule = {
+        id: 'r1', replacement: 'x', created: 0, order: 0,
+        get original() { reads += 1; return 'word'; },
+      };
+      useLexiconStore.setState({ rules: { r1: rule } });
+
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      await screen.findByTestId('lexicon-rule-original');
+      const before = reads;
+
+      fireEvent.change(screen.getByTestId('lexicon-test-input'), { target: { value: 'a word' } });
+
+      expect(screen.getByTestId('lexicon-test-input')).toHaveValue('a word');
+      expect(reads).toBe(before);
+    });
+  });
+
   describe('rule editing forms', () => {
     afterEach(() => {
       useLexiconStore.setState({ rules: {} });
