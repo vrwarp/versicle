@@ -58,7 +58,8 @@ export class Sanitizer {
 
         // OPTIMIZATION: Only check for author-year citations if parenthesis is present.
         if (processed.includes('(')) {
-            processed = processed.replace(Sanitizer.RE_CITATION_AUTHOR_YEAR_GLOBAL, '');
+            processed = processed.replace(Sanitizer.RE_CITATION_AUTHOR_YEAR_GLOBAL,
+                (match) => RegexPatterns.PARENTHESISED_DATE.test(match) ? match : '');
         }
 
         // 4. Handle Visual Separators

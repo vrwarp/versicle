@@ -71,3 +71,22 @@ describe('Sanitizer', () => {
     expect(Sanitizer.sanitize('(Check https://site.com/foo(bar))')).toBe('(Check site.com)');
   });
 });
+
+describe('regression: parenthesised dates are prose, not citations', () => {
+  it.each([
+    'He came home (June 1944) to an empty house.',
+    'The war ended (in Europe) in spring (May 1945).',
+    'She left the city (In April 1945) for good.',
+    'They married (Summer 1920) in Rome.',
+    'The treaty (Paris, February 1763) held.',
+    'It was reprinted (Since 1984) every year.',
+  ])('keeps every word of "%s"', (text) => {
+    expect(Sanitizer.sanitize(text)).toBe(text);
+  });
+
+  it('still removes author-year citations', () => {
+    expect(Sanitizer.sanitize('It is known (Mayer, 2020) to work.')).toBe('It is known to work.');
+    expect(Sanitizer.sanitize('It is known (Marchand 1999) to work.')).toBe('It is known to work.');
+    expect(Sanitizer.sanitize('It is known (Smith and Jones, 2020).')).toBe('It is known.');
+  });
+});

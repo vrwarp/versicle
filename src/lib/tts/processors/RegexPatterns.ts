@@ -19,6 +19,10 @@ export const RegexPatterns = {
     // careful not to match "(He said hello)"
     CITATION_AUTHOR_YEAR: /\([A-Z][a-zA-Z\s]+,?\s+\d{4}(?::\d+)?\)/,
 
+    // Dates have the same shape as (Name Year) but belong to the story:
+    // "(June 1944)", "(Summer 1920)", "(In April 1945)", "(Born 1903)"
+    PARENTHESISED_DATE: /^\((?:In|On|At|By|From|Since|Until|Till|Before|After|During|Around|About|Circa|Early|Late|Born|Died|Founded|Published|Written)\s|\b(?:January|February|March|April|May|June|July|August|September|October|November|December|Spring|Summer|Autumn|Fall|Winter),?\s+\d{4}/,
+
     // Visual separators like ***, ---, ___
     SEPARATOR: /^\s*[-*_]{3,}\s*$/,
 
