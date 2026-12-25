@@ -83,10 +83,11 @@ const NUMBERED_BOOK = String.raw`(?:Sam(?:uel)?|Kings|Kgs|Chr(?:on(?:icles)?)?|C
 
 /**
  * A number opening a group's text: `12. Smith`, `[12] Smith`, `(12) Smith`,
- * `12 Smith`. A number followed by a colon is a verse ("3:16").
+ * `12 Smith`. A number followed by a colon is a verse ("3:16"), and one whose
+ * period runs into more digits is a decimal or a section number ("3.5").
  */
 const TEXT_LABEL_RE = new RegExp(
-    String.raw`^\s*(?:\[(\d{1,4})\]|\((\d{1,4})\)|(\d{1,4})(?:[.)。、．]|\s+(?=[^\s\d])(?!${NUMBERED_BOOK})))`,
+    String.raw`^\s*(?:\[(\d{1,4})\]|\((\d{1,4})\)|(\d{1,4})(?:\.(?!\d)|[)。、．]|\s+(?=[^\s\d])(?!${NUMBERED_BOOK})))`,
     'i',
 );
 

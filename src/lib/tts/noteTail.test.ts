@@ -487,6 +487,22 @@ describe('regression: a notes chapter divided by "Notes to …" subheadings is s
     });
 });
 
+describe('regression: a decimal that opens a paragraph is not a note number', () => {
+    it('does not continue the notes into a paragraph opening "3.5 million"', () => {
+        const rows: Array<string | [string, Mark[]]> = [
+            ...body(6), ['Cited.', [ref(1)]], ['Again.', [ref(2)]],
+            ['Harbor Records, 1.', [head(1)]], ['Harbor Records, 2.', [head(2)]],
+            '3.5 million people lived on the coast by then',
+        ];
+        expect(locate(rows)).toBeNull();
+    });
+
+    it('does not read section numbers as a closing list of sources', () => {
+        const rows = [...body(7), '1.5 million boats sailed, by one count (Hale, 1931)', '2.5 million returned (Lowe, 1940)'];
+        expect(findNumberedTail(rows.map(grouped))).toBe(-1);
+    });
+});
+
 describe('findNumberedTail', () => {
     const at = (rows: string[]) => findNumberedTail(rows.map(grouped));
 
