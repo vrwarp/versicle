@@ -346,7 +346,7 @@ export function buildForcedStylesCss(spec: ReaderThemeSpec, finalFSScalePct: num
 
     const fontCss = spec.shouldForceFont ? `
                 font-family: ${normalizeFontFamily(spec.fontFamily)} !important;
-                line-height: ${spec.lineHeight} !important;
+                line-height: ${computeFontScale(spec).finalLH} !important;
                 text-align: left !important;
             ` : '';
 
@@ -371,6 +371,22 @@ export function buildForcedStylesCss(spec: ReaderThemeSpec, finalFSScalePct: num
   }
 
   return css;
+}
+
+const THEME_NAMES = ['light', 'dark', 'sepia', 'custom'];
+
+/**
+ * epub.js never removes the stylesheet of a theme that was deselected, and
+ * its rules are not scoped to the theme. Re-selecting an earlier theme
+ * appends to that theme's original (earlier) sheet, so the later sheet kept
+ * winning: dark -> light left the open chapter dark. Drop the others.
+ */
+function removeStaleThemeSheets(rendition: Rendition, current: string): void {
+  internals(rendition).getContents().forEach((content) => {
+    THEME_NAMES.filter((name) => name !== current).forEach((name) => {
+      content.document?.getElementById(`epubjs-inserted-css-${name}`)?.remove();
+    });
+  });
 }
 
 /**
@@ -399,6 +415,7 @@ export function applyReaderTheme(
   themes.default(iframeHighlightThemeCss(spec.currentTheme));
 
   themes.select(spec.currentTheme);
+  removeStaleThemeSheets(rendition, spec.currentTheme);
 
   // Set the theme font family. The font SIZE is deliberately not pushed
   // through `themes.fontSize()`: that writes an inline `font-size` on <body>,
@@ -533,6 +550,9 @@ export function applyNeutralPresentation(doc: Document): void {
   safeInjectStyles(doc, rootFontScaleCss(100), FORCED_STYLE_ID);
 }
 
+/** Blank space under every section in the scrolled layout: its last lines can scroll clear of the audio pill. */
+export const BOTTOM_SPACER_PX = 150;
+
 /**
  * Per-content-load CSS normalization: absolute→rem rewrite of stylesheet +
  * inline styles, forced styles re-application, static styles, and the
@@ -562,7 +582,7 @@ export function injectContentExtras(
   if (opts.viewMode === 'scrolled' && !doc.getElementById(spacerId)) {
     const spacer = doc.createElement('div');
     spacer.id = spacerId;
-    spacer.style.height = '150px';
+    spacer.style.height = `${BOTTOM_SPACER_PX}px`;
     spacer.style.width = '100%';
     spacer.style.clear = 'both'; // Ensure it sits below floated content
     doc.body.appendChild(spacer);

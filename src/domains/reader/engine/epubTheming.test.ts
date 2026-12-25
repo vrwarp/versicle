@@ -250,3 +250,36 @@ describe('applyReaderTheme reflow semantics (D5)', () => {
     expect(doc.getElementById('force-theme-style')).not.toBeNull();
   });
 });
+
+describe('regression: forced font keeps the pinyin line-height floor', () => {
+  it('publishes the floored line height, not the raw preference', () => {
+    const css = buildForcedStylesCss(
+      { ...baseSpec, shouldForceFont: true, showPinyin: true, lineHeight: 1.2 },
+      100,
+    );
+    expect(css).toContain('line-height: 1.8 !important');
+    expect(css).not.toContain('line-height: 1.2 !important');
+  });
+});
+
+describe('regression: a deselected theme stylesheet does not keep painting the section', () => {
+  it('removes the sheets of every theme but the current one', () => {
+    const doc = document.implementation.createHTMLDocument();
+    for (const name of ['light', 'dark', 'default']) {
+      const style = doc.createElement('style');
+      style.id = `epubjs-inserted-css-${name}`;
+      doc.head.appendChild(style);
+    }
+    const themes = { register: vi.fn(), default: vi.fn(), select: vi.fn(), font: vi.fn() };
+    const rendition = {
+      themes,
+      getContents: vi.fn(() => [{ document: doc }]),
+    } as unknown as Rendition;
+
+    applyReaderTheme(rendition, baseSpec, { flowModeChanged: false });
+
+    expect(doc.getElementById('epubjs-inserted-css-dark')).toBeNull();
+    expect(doc.getElementById('epubjs-inserted-css-light')).not.toBeNull();
+    expect(doc.getElementById('epubjs-inserted-css-default')).not.toBeNull();
+  });
+});
