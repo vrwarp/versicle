@@ -10,7 +10,7 @@ import { SPEECH_ENGINES, type SpeechEngineName, type SpeechFault } from './webSp
 
 type Button = 'play' | 'pause' | 'stop' | 'next' | 'prev';
 
-export type SessionStep =
+type SessionStep =
     | { do: 'wait'; ms: number }
     /** `twice`: a second press before the first has had any effect. */
     | { do: Button | 'nextChapter' | 'prevChapter'; twice?: true }
