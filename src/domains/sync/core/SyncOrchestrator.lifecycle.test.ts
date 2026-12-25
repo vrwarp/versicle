@@ -643,6 +643,81 @@ describe('SyncOrchestrator.connect — reconnect discipline', () => {
   });
 });
 
+describe('regression: a repeated sign-in report does not repeat the connect work', () => {
+  it('joins a connect that is still waiting on local persistence', async () => {
+    let release = (): void => undefined;
+    const synced = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const h = build({ deps: { whenLocalSynced: () => synced } });
+
+    await h.signIn();
+    await h.signIn();
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(h.calls.filter((c) => c === 'listWorkspaces')).toHaveLength(1);
+    expect(h.calls.filter((c) => c.startsWith('createAutomaticCheckpoint'))).toHaveLength(1);
+    expect(h.calls.filter((c) => c === 'connect:ws_1')).toHaveLength(1);
+    expect(h.orchestrator.getStatus()).toBe('connected');
+  });
+
+  it('downloads the library once when the repeat lands during a clean sync', async () => {
+    let connects = 0;
+    const h = build({
+      deps: { isCleanClient: () => true },
+      backend: {
+        probeHasData: async () => true,
+        connect: () => {
+          connects += 1;
+          return syncedConnection();
+        },
+      },
+    });
+
+    await h.orchestrator.connect('uid-1');
+    await h.orchestrator.connect('uid-1');
+    await vi.waitFor(() => expect(h.orchestrator.getStatus()).toBe('connected'));
+
+    // One temp download plus one live attachment.
+    expect(connects).toBe(2);
+    expect(h.events.filter((e) => e.type === 'clean-sync')).toHaveLength(2);
+  });
+
+  it('runs again once the earlier sequence has ended without attaching', async () => {
+    let schemaVersion = SCHEMA_VERSION + 1;
+    const h = build({ backend: { listWorkspaces: async () => [meta({ schemaVersion })] } });
+    await h.orchestrator.connect('uid-1');
+    expect(h.calls).not.toContain('connect:ws_1');
+
+    schemaVersion = SCHEMA_VERSION;
+    await h.orchestrator.connect('uid-1');
+    expect(h.calls).toContain('connect:ws_1');
+  });
+
+  it('asks for the tombstone and the directory in the same round trip', async () => {
+    const order: string[] = [];
+    const h = build({
+      backend: {
+        isWorkspaceAlive: async () => {
+          order.push('alive:asked');
+          await Promise.resolve();
+          order.push('alive:answered');
+          return true;
+        },
+        listWorkspaces: async () => {
+          order.push('list:asked');
+          return [meta()];
+        },
+      },
+    });
+
+    await h.orchestrator.connect('uid-1');
+
+    expect(order.indexOf('list:asked')).toBeLessThan(order.indexOf('alive:answered'));
+  });
+});
+
 describe('SyncOrchestrator.connect — checkpoint, tuning and the metadata stamp', () => {
   it('asks for a pre-sync checkpoint at most daily', async () => {
     const h = build();
