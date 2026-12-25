@@ -1856,6 +1856,8 @@ function particleReading(cps: string[], i: number): string | null {
       if (COMPLEMENT_STEMS.has(stem) && next !== '到' && next !== '了') return 'de';
       return null;
     case '只':
+      // 万一, 唯一 and 统一 end in a 一 that counts nothing.
+      if (prev === '一' && /[万萬唯惟统統]/u.test(cps[i - 2] ?? '') && /[能有剩会會是要用好得]/u.test(next)) return 'zhǐ';
       return MEASURE_LEFT.test(prev) || SINGLE_TAILS.has(next) ? null : 'zhǐ';
     case '还':
     case '還': {

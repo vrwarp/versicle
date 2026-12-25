@@ -375,3 +375,13 @@ describe('regression: readings only the surrounding clause settles', () => {
     expect(reading(text, char)).toBe(expected);
   });
 });
+
+describe('regression: 只 after the 一 of 万一 and 唯一', () => {
+  it.each([
+    ['万一只剩我', 'zhǐ'],
+    ['唯一只会做的菜', 'zhǐ'],
+    ['三万一只羊', 'zhī'],
+  ])('%s reads 只 as %s', (text, expected) => {
+    expect(reading(text, '只')).toBe(expected);
+  });
+});
