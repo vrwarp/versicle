@@ -36,6 +36,7 @@ import { diagnostics } from '@data/repos/diagnostics';
 import type { FlightSnapshot } from '~types/flight-recorder';
 import type { TtsEngine, FlightRecorderExport } from '@lib/tts/engine/TtsEngine';
 import { isAudiblePlayback } from '@lib/tts/engine/TtsEngine';
+import { voiceSpeaksLanguage, voicesForLanguage } from '@lib/tts/providers/voiceLanguage';
 import type { TTSVoice } from '@lib/tts/providers/types';
 import { LexiconService } from '@lib/tts/LexiconService';
 import {
@@ -205,7 +206,7 @@ export class TtsController {
         const voices = useTTSPlaybackStore.getState().voices;
         const profileVoiceId = selectActiveVoiceId(settings);
 
-        const languageVoices = voices.filter((v) => v.lang.startsWith(lang));
+        const languageVoices = voicesForLanguage(voices, lang);
         const selected = languageVoices.find((v) => v.id === profileVoiceId) ?? languageVoices[0] ?? null;
 
         if (languageVoices.length === 0 && voices.length > 0) {
@@ -373,7 +374,7 @@ export class TtsController {
         let targetVoice: TTSVoice | null = null;
 
         // 1. If we have a current voice and it still exists in the new list, AND it matches the active language, keep it
-        if (currentVoice && voices.find(v => v.id === currentVoice.id) && currentVoice.lang.startsWith(activeLang)) {
+        if (currentVoice && voices.find(v => v.id === currentVoice.id) && voiceSpeaksLanguage(currentVoice, activeLang)) {
             targetVoice = currentVoice;
         }
         // 2. Try the profile's saved voiceId for the active language
@@ -383,7 +384,7 @@ export class TtsController {
 
         // 3. Fallback to any voice matching the active language
         if (!targetVoice && voices.length > 0) {
-            targetVoice = voices.find(v => v.lang.startsWith(activeLang)) || null;
+            targetVoice = voicesForLanguage(voices, activeLang)[0] ?? null;
         }
 
         // 4. Ultimate fallback to English, then the first available voice

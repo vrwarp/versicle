@@ -7,6 +7,7 @@ import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
 import { Progress } from '../ui/Progress';
 import { Trash2 } from 'lucide-react';
+import { voicesForLanguage } from '@lib/tts/providers/voiceLanguage';
 import type { TTSVoice } from '@lib/tts/providers/types';
 import {
     selectableProviders,
@@ -230,12 +231,12 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
                                 }}>
                                     <SelectTrigger id="tts-voice-select" aria-label="Select voice"><SelectValue placeholder="Select a voice" /></SelectTrigger>
                                     <SelectContent>
-                                        {voices.filter(v => v.lang?.startsWith(configLanguage)).map(v => (
+                                        {voicesForLanguage(voices, configLanguage).map(v => (
                                             <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>
                                         ))}
                                     </SelectContent>
                                 </Select>
-                                {configLanguage === 'zh' && voices.filter(v => v.lang?.startsWith('zh')).length === 0 && (
+                                {configLanguage === 'zh' && voicesForLanguage(voices, 'zh').length === 0 && (
                                     <div data-testid="mandarin-voice-warning" className="p-3 bg-warning/10 border border-warning/30 rounded-md text-sm text-warning mt-2">
                                         ⚠️ No Mandarin voice installed. Audio playback will fail for Chinese books.
                                     </div>

@@ -426,6 +426,29 @@ describe('TtsController', () => {
             expect(raw.setVoice).toHaveBeenCalledWith('v-en');
         });
 
+        describe('regression: a Chinese book gets a Mandarin voice', () => {
+            const tagged = (lang: string): TTSVoice => ({ id: lang, name: lang, lang, provider: 'google' });
+            const useChinese = (voiceId: string | null) => useTTSSettingsStore.setState({
+                activeLanguage: 'zh',
+                profiles: { zh: { voiceId, rate: 1, minSentenceLength: 6 } },
+            });
+
+            it('finds Google\'s cmn-CN voices instead of falling back to English', async () => {
+                const { engine, setVoices } = makeFakeEngine();
+                setVoices([tagged('en-US'), tagged('yue-HK'), tagged('cmn-CN')]);
+                useChinese(null);
+                await new TtsController(engine).loadVoices();
+                expect(playback().voice?.id).toBe('cmn-CN');
+            });
+
+            it('does not pick a Cantonese voice listed before a Mandarin one', () => {
+                new TtsController(makeFakeEngine().engine).initialize();
+                useTTSPlaybackStore.setState({ voices: [tagged('zh-HK'), tagged('zh-CN')] });
+                settings().setActiveLanguage('zh');
+                expect(playback().voice?.id).toBe('zh-CN');
+            });
+        });
+
         it('loadVoices prefers the saved profile voice when it exists in the list', async () => {
             useTTSSettingsStore.setState({
                 profiles: { en: { voiceId: 'v-en', rate: 1, minSentenceLength: 36 } },
