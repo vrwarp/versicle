@@ -24,7 +24,7 @@
  * is scanned once, so the scan stays out of the entry chunk. What the counts
  * MEAN — the version stamp and the yes/no decision — is ./scriptureProfile.
  */
-import type { BibleLexiconData } from './bible-lexicon';
+import { zhSpellings, type BibleLexiconData } from './bible-lexicon';
 import { SCRIPTURE_PROFILE_VERSION, type ScriptureProfile } from './scriptureProfile';
 
 export interface ScriptureScanner {
@@ -102,7 +102,7 @@ function buildBookTables(lexicon: BibleLexiconData): BookTables {
         if (cjkMatch) {
             // The data repeats each book per script (创 → 創世記, 创 → 创世记);
             // a shared abbreviation or name folds the variants into one id.
-            const abbreviations = cjkMatch[1].split('|');
+            const abbreviations = cjkMatch[1].split('|').flatMap(zhSpellings);
             const id =
                 abbreviations.map((a) => cjkAbbreviations.get(a)).find((v) => v !== undefined) ??
                 cjkNames.get(rule.replacement) ??

@@ -10,7 +10,7 @@
  */
 import type { LexiconRule } from '~types/user-data';
 import { lexiconLanguageKey } from './LexiconApplier';
-import { loadBibleLexicon, type BibleLexiconData } from './bible-lexicon';
+import { loadBibleLexicon, zhSpellings, type BibleLexiconData } from './bible-lexicon';
 import { resolveBiblePreference, type BiblePreference } from './biblePreference';
 
 export interface SystemLexiconProvider {
@@ -52,14 +52,6 @@ function zhBookPattern(alternatives: string): string {
     const cited = `${ZH_LEAD}(?:${alternatives})(?=\\s?${ZH_CHAPTER}|${ZH_NUMERAL_CHAPTER})`;
     const bracketed = `(?<=[(;]\\s?)(?:${alternatives})(?=\\s?\\d{1,3}\\s?[);])`;
     return `${cited}|${bracketed}`;
-}
-
-/** Printed forms the data lacks: John's letters in formal numerals (约壹, 約貳), and 啓 for 啟. */
-const ZH_VARIANT_CHARS: Record<string, string[]> = { 一: ['壹'], 二: ['贰', '貳'], 三: ['叁', '參', '叄'], 啟: ['啓'] };
-
-function zhSpellings(abbreviation: string): string[] {
-    const last = abbreviation.slice(-1);
-    return [abbreviation, ...(ZH_VARIANT_CHARS[last] ?? []).map((char) => abbreviation.slice(0, -1) + char)];
 }
 
 function refineChineseRule(rule: RawRule): RawRule {

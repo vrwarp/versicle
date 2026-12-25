@@ -160,6 +160,12 @@ describe('regression: a verse followed by a word that starts like a time', () =>
     });
 });
 
+describe('regression: printed variants of the Chinese abbreviations are counted', () => {
+    it('counts 约壹, 約貳, 約參 and 啓, which the lexicon expands', async () => {
+        expect(await scan('约壹1:9；約貳1:5；約參1:4；啓3:20。')).toMatchObject({ references: 4, books: 4 });
+    });
+});
+
 describe('regression: Chinese citations written with 章 and 节', () => {
     it('counts them in both scripts', async () => {
         expect(await scan('太5章3节，約3章16節；诗23篇1节。约翰福音3章16节；林前 13 章 4 節。')).toMatchObject({ references: 5, books: 4 });
