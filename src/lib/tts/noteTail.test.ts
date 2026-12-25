@@ -636,3 +636,23 @@ describe('regression: a Chinese part between two blocks of notes is text', () =>
         expect(findNumberedTail(section([...body(6), '1．他终于读完《论语》了。', '2．她从不谈《孟子》的。']).groups)).toBe(-1);
     });
 });
+
+describe('regression: Chinese sources without a book title in brackets', () => {
+    const text = Array.from({ length: 6 }, (_, i) => `他沿着河岸慢慢地走，想起了第${i + 1}次来这里的情形。`);
+
+    it('reads publishers, pages in Han numerals, article titles and 同上 as sources', () => {
+        const run = (tail: string[]) => findNumberedTail(section([...text, ...tail]).groups);
+        expect(run(['1．錢穆，國史大綱，臺灣商務印書館，民國六十三年。', '2．同上，頁一二。', '3．前揭書，頁三十五。'])).toBe(6);
+        expect(run(['1. 余英時：〈反智論與中國政治傳統〉', '2. 同上书，第十二页。', '3. 参见本书第三章。'])).toBe(6);
+        // The same words in running text cite nothing.
+        expect(run(['1．他在書局裡工作了三年。', '2．她把那一頁撕了下來。', '3．兩人從此不再見面。'])).toBe(-1);
+    });
+
+    it('does not call a section free of notes when its closing lines cite', () => {
+        const closing = (line: string) => hasNoteTraces(section([...text, line]).groups, [], SECTION);
+        expect(closing('参见钱穆的国史大纲。')).toBe(true);
+        expect(closing('錢穆，國史大綱，頁一二。')).toBe(true);
+        expect(closing('魯迅，吶喊，人民文學出版社。')).toBe(true);
+        expect(closing('她合上了書，再也沒有翻開那一頁。')).toBe(false);
+    });
+});

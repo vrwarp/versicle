@@ -165,9 +165,19 @@ const SOURCE_RE =
 /** Weaker signs that also occur in running text: chapter and verse, "see …", a closing page number. */
 const POINTER_RE = /\b\d{1,6}[:.]\d|\bcf\b|\bsee\s+(?:also\s+)?[a-z]|,\s*\d{1,6}(?:[–-]\d{1,6})?\W{0,8}$/i;
 
+const HAN_NUMBER = '[\\d〇零一二三四五六七八九十百]{1,6}';
+
+/** A publisher with its year, a page, "同上" or "参见" at the start: what Chinese notes hold besides titles. */
+const CJK_CITATION_RE = new RegExp(
+    String.raw`出版社|(?:[书書][局店]|印[书書][馆館]|出版(?:公司|集[团團]|中心))[,，]\s?(?:\d{4}|民[国國])` +
+    String.raw`|第\s?${HAN_NUMBER}\s?[页頁]|\d\s?[页頁]|[,，]\s?[页頁]\s?${HAN_NUMBER}` +
+    String.raw`|^[^\p{L}]*(?:同[上前]|[参參][见見阅閱看]|[详詳][见見]|前引|前揭)`,
+    'u',
+);
+
 /** True when the text might cite something. Sentences that mention a year or the press pass as well. */
 function mayCite(fullText: string): boolean {
-    return SOURCE_RE.test(fullText) || POINTER_RE.test(fullText);
+    return SOURCE_RE.test(fullText) || POINTER_RE.test(fullText) || CJK_CITATION_RE.test(fullText);
 }
 
 const YEAR = String.raw`(?:1[5-9]|20)\d{2}[a-z]?`;
@@ -188,26 +198,26 @@ const DATE_RE = new RegExp(
     String.raw`\p{Lu}\p{Ll}+\.? \d{1,2}, ${YEAR}\b|\b\d{1,2} \p{Lu}\p{Ll}+ ${YEAR}\b|[(（](?:c\. ?)?${YEAR} ?[–-] ?(?:c\. ?)?${YEAR}[)）]|${YEAR}年`, 'gu',
 );
 
-/** What marks a source in Chinese and Japanese, where years are written alike in lists and sentences. */
-const CJK_SOURCE_RE = /《[^》]{1,60}》|『[^』]{1,60}』|出版社|\d\s?[页頁]/u;
+/** Titles, which mark a source in Chinese and Japanese, where years are written alike in lists and sentences. */
+const CJK_TITLE_RE = /《[^》]{1,60}》|〈[^〉]{1,60}〉|『[^』]{1,60}』/u;
 
 /**
  * A book title alone is also what an essay on that book is made of. In a citation
  * the author, a pointer, a volume or the end of the entry stands next to it.
  */
 const CITED_TITLE_RE =
-    /(?:[:：,，]\s?|(?:参[见見阅閱看]|參[見閱看]|[详詳][见見]|[^\p{L}][见見]|[引载載]自))[《『]|[》』]\s?(?:[,，(（·]|第[\d〇零一二三四五六七八九十百]+[卷页頁期章回]|卷)|[》』][^\p{L}\p{N}]{0,3}$/u;
+    /(?:[:：,，]\s?|(?:参[见見阅閱看]|參[見閱看]|[详詳][见見]|[^\p{L}][见見]|[引载載]自))[《〈『]|[》〉』]\s?(?:[,，(（·]|第[\d〇零一二三四五六七八九十百]+[卷页頁期章回]|卷)|[》〉』][^\p{L}\p{N}]{0,3}$/u;
 
 /** Pointers as notes print them: "Mark 4:35", "cf. Lowe", "See Hale", a closing page number. */
 const PRINTED_POINTER_RE = /\b\d{1,3}:\d|\b[Cc]f\b|\b[Ss]ee\s+(?:also\s+)?\p{Lu}|,\s*\d{1,6}(?:[–-]\d{1,6})?[^\p{L}\p{N}]{0,8}$/u;
 
 function namesSource(fullText: string): boolean {
-    return PRINTED_SOURCE_RE.test(fullText.replace(DATE_RE, '')) || CJK_SOURCE_RE.test(fullText);
+    return PRINTED_SOURCE_RE.test(fullText.replace(DATE_RE, '')) || CJK_TITLE_RE.test(fullText) || CJK_CITATION_RE.test(fullText);
 }
 
 /** {@link namesSource} for a list nothing else identifies: a title in brackets must be cited, not discussed. */
 function printsSource(fullText: string): boolean {
-    return namesSource(CITED_TITLE_RE.test(fullText) ? fullText : fullText.replace(/[《》『』]/g, ''));
+    return namesSource(CITED_TITLE_RE.test(fullText) ? fullText : fullText.replace(/[《》〈〉『』]/g, ''));
 }
 
 function cites(fullText: string): boolean {
