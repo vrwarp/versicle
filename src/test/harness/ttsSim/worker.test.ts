@@ -88,6 +88,32 @@ describe.each(engines)('listening through the worker on a %s speech engine', (sp
     });
 });
 
+describe.each(engines)('a slow worker boundary on a %s speech engine', (speech) => {
+    it('reads on in order, every sentence once', async () => {
+        rig = await createWorkerRig({ speech, hopMs: 15 });
+        await rig.open('A');
+        await rig.loadChapter(0);
+        await rig.until('chapter 2', () => rig.audible === chapter(2)[0]);
+        expect(rig.heard).toEqual(chapter(1));
+        await rig.close();
+    });
+
+    it('skips one sentence, not two, when the skip crosses the end of the sentence', async () => {
+        rig = await createWorkerRig({ speech, hopMs: 15 });
+        await rig.open('A');
+        await rig.loadChapter(0);
+        const [first, second, third, fourth] = chapter(1);
+        await rig.until('sentence 1', () => rig.audible === first);
+        const startedAt = rig.speech.records.at(-1)?.startedAt ?? 0;
+        // Six words of 300 ms: the skip is on its way when the end is reported.
+        await rig.advance(startedAt + 6 * 300 - 10 - rig.clock.now);
+        void rig.engine.seek(1);
+        await rig.until('chapter 2', () => rig.audible === chapter(2)[0]);
+        expect(rig.heard).toEqual([first, second, third, fourth]);
+        await rig.close();
+    });
+});
+
 describe('across the worker boundary', () => {
     it('carries out what was asked before the worker was ready, in order', async () => {
         rig = await createWorkerRig({

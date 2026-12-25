@@ -22,12 +22,20 @@ import { TtsRig, type RigParts, type TtsRigOptions } from './rig';
 export interface WorkerRigOptions extends Omit<TtsRigOptions, 'transport'> {
     /** How long the worker script takes to load, in simulated ms. */
     readonly bootMs?: number;
+    /**
+     * How long each message takes to be handled, in simulated ms: a busy thread
+     * gets to its messages late. Things then happen on one side while news of
+     * them is still on its way to the other. Default 0.
+     */
+    readonly hopMs?: number;
     /** What the app asks for in the same moment it creates the engine. */
     readonly beforeReady?: (engine: TtsEngine) => void;
 }
 
 /** Messages posted on any port and not yet handled at the other end. */
 let inFlight = 0;
+/** Simulated delay of every message, see {@link WorkerRigOptions.hopMs}. */
+let hopMs = 0;
 const counted = new WeakSet<MessagePort>();
 
 /**
@@ -40,8 +48,15 @@ function countMessages(): void {
     const post = proto.postMessage;
     const listen = proto.addEventListener;
     proto.postMessage = function (this: MessagePort, ...args: unknown[]) {
-        Reflect.apply(post, this, args);
-        inFlight++;
+        // Comlink says goodbye when a proxy is garbage collected, at a moment no
+        // simulation controls. The rig is short-lived: nothing needs freeing.
+        if ((args[0] as { type?: unknown } | null)?.type === 'RELEASE') return;
+        const send = () => {
+            Reflect.apply(post, this, args);
+            inFlight++;
+        };
+        if (hopMs > 0) setTimeout(send, hopMs);
+        else send();
     };
     proto.addEventListener = function (this: MessagePort, ...args: unknown[]) {
         if (args[0] === 'message' && !counted.has(this)) {
@@ -68,12 +83,13 @@ vi.doMock('@app/tts/createWorkerEngineClient', () => ({
 }));
 
 /** Like `TtsRig.create`, with the engine in a (simulated) worker. */
-export async function createWorkerRig({ bootMs = 0, beforeReady, ...options }: WorkerRigOptions = {}): Promise<TtsRig> {
+export async function createWorkerRig({ bootMs = 0, hopMs: hop = 0, beforeReady, ...options }: WorkerRigOptions = {}): Promise<TtsRig> {
     // Loaded ahead, so that the handle's own import only costs promise turns.
     await import('@app/tts/createWorkerEngineClient');
     return TtsRig.create({
         ...options,
         transport: (parts) => {
+            hopMs = hop;
             parts.clock.holdWhile(() => inFlight > 0);
             bootNext = connectWorker(parts, bootMs);
             // The handle turns itself off where there is no Worker (jsdom).
