@@ -44,7 +44,7 @@ const DiffNodeView: React.FC<{ node: DiffNode; level?: number }> = ({ node, leve
     return (
       <div className="my-0.5">
         <div
-          className="flex items-center cursor-pointer hover:bg-muted/50 rounded p-1 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          className="flex items-center cursor-pointer hover:bg-muted/50 rounded p-1 [@media(hover:none)]:min-h-11 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
           style={{ marginLeft: indent }}
           onClick={() => setIsExpanded(!isExpanded)}
           role="button"
@@ -59,8 +59,8 @@ const DiffNodeView: React.FC<{ node: DiffNode; level?: number }> = ({ node, leve
             }
           }}
         >
-          {isExpanded ? <ChevronDown className="w-3 h-3 mr-1" /> : <ChevronRight className="w-3 h-3 mr-1" />}
-          <span className="font-mono text-xs font-bold text-primary">{node.key}</span>
+          {isExpanded ? <ChevronDown className="w-3 h-3 mr-1 shrink-0" aria-hidden="true" /> : <ChevronRight className="w-3 h-3 mr-1 shrink-0" aria-hidden="true" />}
+          <span className="font-mono text-xs font-bold text-primary break-all">{node.key}</span>
         </div>
         {isExpanded && (
           <div>
@@ -77,7 +77,7 @@ const DiffNodeView: React.FC<{ node: DiffNode; level?: number }> = ({ node, leve
   return (
     <div style={{ marginLeft: indent }} className="font-mono text-xs p-1 my-0.5">
       <span className="font-bold">{node.key}:</span>
-      <div className="grid grid-cols-2 gap-2 mt-1">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-1">
         <div className="bg-destructive/10 text-destructive p-1 rounded break-all">
           - {JSON.stringify(node.oldValue)}
         </div>

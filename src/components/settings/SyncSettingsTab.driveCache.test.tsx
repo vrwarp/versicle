@@ -163,6 +163,15 @@ describe('SyncSettingsTab — Drive preview cache', () => {
         await waitFor(() => expect(clearButton()).toBeEnabled());
     });
 
+    describe('regression: preview cache readout after a failed read', () => {
+        it('stops saying it is checking', async () => {
+            mockStats.mockRejectedValue(new Error('idb closed'));
+            vi.spyOn(console, 'error').mockImplementation(() => {});
+            render(<SyncSettingsTab {...defaultProps} />);
+            await waitFor(() => expect(statsText()).toContain('Could not check cached previews'));
+        });
+    });
+
     describe('regression: Drive disconnect failures are surfaced', () => {
         it('toasts instead of failing silently when disconnect rejects', async () => {
             mockDisconnect.mockRejectedValue(new Error('revoke failed'));

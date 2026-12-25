@@ -165,5 +165,28 @@ describe('DataManagementTab', () => {
             expect(container.querySelectorAll('.animate-spin')).toHaveLength(0);
         });
     });
-});
 
+    describe('regression: one backup job at a time, with a visible outcome', () => {
+        it('holds the export and restore buttons while one is running', () => {
+            const { container } = render(
+                <DataManagementTab {...defaultProps} isBackupBusy backupStatus="Backup: 40% - Archiving..." />,
+            );
+            for (const name of ['Full ZIP Export', 'Quick JSON Export', 'Restore Backup']) {
+                expect(screen.getByRole('button', { name })).toBeDisabled();
+            }
+            expect(container.querySelectorAll('.animate-spin')).toHaveLength(1);
+        });
+
+        it('stops animating when done and marks a failure', () => {
+            const { container, rerender } = render(
+                <DataManagementTab {...defaultProps} backupStatus="Full backup complete." />,
+            );
+            expect(screen.getByText('Full backup complete.')).not.toHaveClass('text-destructive');
+            expect(container.querySelector('.animate-spin, .animate-pulse')).toBeNull();
+
+            rerender(<DataManagementTab {...defaultProps} backupStatus="Export failed." backupFailed />);
+            expect(screen.getByText('Export failed.')).toHaveClass('text-destructive');
+            expect(screen.getByText('Export failed.').closest('[role="status"]')).not.toBeNull();
+        });
+    });
+});

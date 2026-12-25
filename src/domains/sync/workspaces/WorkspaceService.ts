@@ -285,9 +285,12 @@ export class WorkspaceService {
     }
   }
 
-  /** List available workspaces (tombstoned filtered by the backend). */
+  /**
+   * List available workspaces (tombstoned filtered by the backend). Rejects when
+   * the server cannot be reached: an empty list would read as "no workspaces yet".
+   */
   async list(backend: SyncBackend): Promise<WorkspaceMetadata[]> {
-    return backend.listWorkspaces();
+    return backend.listWorkspaces({ authoritative: true });
   }
 
   /**

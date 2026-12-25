@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { DiffResult } from '@domains/sync/checkpoints/CheckpointInspector';
 import { ChevronDown, ChevronRight, Plus, Minus, RefreshCw, Maximize2, Download } from 'lucide-react';
 import { Button } from '../ui/Button';
@@ -13,7 +13,20 @@ interface CheckpointDiffViewProps {
   isRestoring: boolean;
   /** Sync is on: the restore goes into a new cloud library — say so. */
   usesNewCloudLibrary?: boolean;
+  /** Progress or failure of the restore or backup started from this view. */
+  status?: string | null;
 }
+
+/** "readingState" -> "Reading state" */
+const storeLabel = (name: string) => {
+  const words = name.replace(/([a-z0-9])([A-Z])/g, (_, a: string, b: string) => `${a} ${b.toLowerCase()}`);
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+const preview = (value: unknown) => {
+  const text = typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return text.length > 50 ? `${text.substring(0, 50)}…` : text;
+};
 
 export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
   diffData,
@@ -21,8 +34,16 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
   onCancel,
   onBackup,
   usesNewCloudLibrary = false,
-  isRestoring
+  isRestoring,
+  status
 }) => {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  // The button that opened this view is gone; start reading from its heading.
+  useEffect(() => {
+    headingRef.current?.focus();
+  }, []);
+  const hasAnyChange = Object.values(diffData).some((result) =>
+    [result.added, result.removed, result.modified].some((group) => Object.keys(group).length > 0));
   const [expandedStores, setExpandedStores] = useState<Set<string>>(new Set());
   const [selectedDiff, setSelectedDiff] = useState<{ title: string; old: unknown; new: unknown } | null>(null);
 
@@ -46,7 +67,7 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
         <div className="pl-6 space-y-1">
           {Object.entries(data).map(([key, value]) => (
             <div key={key} className="truncate">
-              <span className="font-mono opacity-70">{key}:</span> {typeof value === 'object' ? JSON.stringify(value).substring(0, 50) + '...' : String(value)}
+              <span className="font-mono opacity-70">{key}:</span> {preview(value)}
             </div>
           ))}
         </div>
@@ -65,11 +86,11 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
           {Object.entries(data).map(([key, value]) => (
             <div key={key} className="group relative">
               <div className="font-mono opacity-70 mb-0.5 flex items-center gap-2">
-                <span>{key}:</span>
+                <span className="min-w-0 break-all">{key}:</span>
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-5 w-5 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none transition-opacity hover:bg-primary/20 rounded"
+                  className="h-5 w-5 shrink-0 [@media(hover:none)]:h-11 [@media(hover:none)]:w-11 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none transition-opacity hover:bg-primary/20 rounded"
                   onClick={() => setSelectedDiff({ title: key, old: value.old, new: value.new })}
                   title="View detailed diff"
                   aria-label={`View detailed diff for ${key}`}
@@ -99,7 +120,7 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
     <>
       <div className="flex flex-col h-full min-h-0">
         <div className="p-4 border-b">
-          <h3 className="text-lg font-semibold">Checkpoint Inspection</h3>
+          <h3 ref={headingRef} tabIndex={-1} className="text-lg font-semibold focus:outline-none">Checkpoint Inspection</h3>
           <p className="text-sm text-muted-foreground">
             Review changes before restoring. This action will overwrite your current library.
             {usesNewCloudLibrary && (
@@ -113,6 +134,11 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {!hasAnyChange && (
+            <p className="text-sm font-medium">
+              This checkpoint matches your current library. Restoring it would change nothing.
+            </p>
+          )}
           {Object.entries(diffData).map(([storeName, result]) => {
             const hasChanges = Object.keys(result.added).length > 0 ||
               Object.keys(result.removed).length > 0 ||
@@ -122,7 +148,7 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
               return (
                 <div key={storeName} className="p-2 border rounded bg-muted/20 opacity-60">
                   <div className="flex items-center justify-between">
-                    <span className="font-medium capitalize">{storeName}</span>
+                    <span className="font-medium break-all">{storeLabel(storeName)}</span>
                     <span className="text-xs text-muted-foreground">No changes</span>
                   </div>
                 </div>
@@ -138,16 +164,16 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
                   onClick={() => toggleStore(storeName)}
                   aria-expanded={isExpanded}
                   aria-controls={`diff-section-${storeName}`}
-                  aria-label={isExpanded ? `Collapse ${storeName} changes` : `Expand ${storeName} changes`}
+                  aria-label={`${storeLabel(storeName)}: ${Object.keys(result.added).length} added, ${Object.keys(result.removed).length} removed, ${Object.keys(result.modified).length} modified`}
                 >
                   <div className="flex items-center gap-2">
                     {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-                    <span className="font-medium capitalize">{storeName}</span>
+                    <span className="font-medium break-all">{storeLabel(storeName)}</span>
                   </div>
                   <div className="flex items-center gap-2 text-xs">
-                    {Object.keys(result.added).length > 0 && <span className="text-green-600 font-bold">+{Object.keys(result.added).length}</span>}
-                    {Object.keys(result.removed).length > 0 && <span className="text-red-600 font-bold">-{Object.keys(result.removed).length}</span>}
-                    {Object.keys(result.modified).length > 0 && <span className="text-blue-600 font-bold">~{Object.keys(result.modified).length}</span>}
+                    {Object.keys(result.added).length > 0 && <span className="text-success font-bold">+{Object.keys(result.added).length}</span>}
+                    {Object.keys(result.removed).length > 0 && <span className="text-destructive font-bold">-{Object.keys(result.removed).length}</span>}
+                    {Object.keys(result.modified).length > 0 && <span className="text-primary font-bold">~{Object.keys(result.modified).length}</span>}
                   </div>
                 </button>
 
@@ -162,6 +188,12 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
             );
           })}
         </div>
+
+        {status && (
+          <p role={isRestoring ? 'status' : 'alert'} className={`px-4 py-2 border-t text-sm ${isRestoring ? '' : 'text-destructive'}`}>
+            {status}
+          </p>
+        )}
 
         <div className="p-4 border-t bg-muted/10 flex flex-col-reverse sm:flex-row justify-between gap-3">
           <Button variant="outline" className="w-full sm:w-auto" onClick={onBackup} disabled={isRestoring}>

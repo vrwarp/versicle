@@ -28,6 +28,21 @@ export const WorkspaceMigrationConfirmModal: React.FC<WorkspaceMigrationConfirmM
     const isBusy = pendingAction !== null;
     const titleId = React.useId();
     const descriptionId = React.useId();
+    const dialogRef = React.useRef<HTMLDivElement>(null);
+
+    // Start at the question, not on a button: both answers reload the app, so
+    // a stray Enter must not pick one.
+    React.useEffect(() => dialogRef.current?.focus(), []);
+
+    // The library stays visible behind, so Tab wraps between the two answers.
+    const wrapTab = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+        if (event.key !== 'Tab') return;
+        const first = event.currentTarget.parentElement?.firstElementChild as HTMLElement;
+        const last = event.currentTarget.parentElement?.lastElementChild as HTMLElement;
+        if (event.currentTarget !== (event.shiftKey ? first : last)) return;
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+    };
 
     const handleConfirm = async () => {
         setPendingAction('confirm');
@@ -69,17 +84,19 @@ export const WorkspaceMigrationConfirmModal: React.FC<WorkspaceMigrationConfirmM
     };
 
     return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center pb-4 sm:pb-0 bg-black/40">
             <div
+                ref={dialogRef}
+                tabIndex={-1}
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
                 aria-describedby={descriptionId}
-                className="bg-background border border-border rounded-xl p-6 max-w-md w-full mx-4 shadow-xl space-y-4"
+                className="bg-background border border-border rounded-xl p-6 max-w-md w-full mx-4 shadow-xl space-y-4 outline-none"
             >
                 <h2 id={titleId} className="text-lg font-semibold">Finalize Workspace Switch?</h2>
                 <p id={descriptionId} className="text-sm text-muted-foreground">
-                    You've switched to workspace <strong className="text-foreground">{targetWorkspaceId}</strong>.
+                    You've switched to workspace <strong className="text-foreground break-words">{targetWorkspaceId}</strong>.
                     Review the data below. If everything looks correct, finalize the connection.
                 </p>
                 <p className="text-xs text-muted-foreground">
@@ -89,6 +106,7 @@ export const WorkspaceMigrationConfirmModal: React.FC<WorkspaceMigrationConfirmM
                 <div className="flex gap-3 pt-2">
                     <Button
                         onClick={handleConfirm}
+                        onKeyDown={wrapTab}
                         disabled={isBusy}
                         variant="default"
                         className="flex-1"
@@ -98,6 +116,7 @@ export const WorkspaceMigrationConfirmModal: React.FC<WorkspaceMigrationConfirmM
                     </Button>
                     <Button
                         onClick={handleReject}
+                        onKeyDown={wrapTab}
                         disabled={isBusy}
                         variant="outline"
                         className="flex-1"

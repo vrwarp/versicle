@@ -17,6 +17,28 @@ import { createLogger } from '@lib/logger';
 
 const logger = createLogger('SyncPanel');
 
+/** Turns a sign-in failure into what happened and what to do about it. */
+function describeSignInError(error: unknown): { text: string; type: 'info' | 'error' } {
+  const code = error instanceof Error && 'code' in error ? String(error.code) : '';
+  const detail = `${code} ${error instanceof Error ? error.message : ''}`;
+  if (/popup-closed-by-user|cancelled-popup-request|cancell?ed/i.test(detail)) {
+    return { text: 'Sign-in was cancelled.', type: 'info' };
+  }
+  if (/popup-blocked/.test(detail)) {
+    return { text: 'Your browser blocked the sign-in window. Allow pop-ups for this site and try again.', type: 'error' };
+  }
+  if (/network-request-failed/.test(detail)) {
+    return { text: 'Could not reach Google to sign in. Check your connection and try again.', type: 'error' };
+  }
+  if (/unauthorized-domain/.test(detail)) {
+    return { text: 'Your Firebase project does not allow sign-in from this address. Add it to the authorized domains in the Firebase Console.', type: 'error' };
+  }
+  if (/api-key|invalid-app|configuration-not-found|operation-not-allowed/.test(detail)) {
+    return { text: 'Firebase rejected the sign-in. Check the configuration, and that Google sign-in is turned on in the Firebase Console.', type: 'error' };
+  }
+  return { text: 'Sign-in failed. Check your connection and Firebase configuration, then try again.', type: 'error' };
+}
+
 const SyncPanel: React.FC = () => {
   const showToast = useToastStore((state) => state.showToast);
   const {
@@ -31,7 +53,7 @@ const SyncPanel: React.FC = () => {
   const confirm = useConfirm();
 
   const handleClearConfig = async () => {
-    if (await confirm({ titleKey: 'syncSettings.clearConfig.title', bodyKey: 'syncSettings.clearConfig.body', danger: true })) {
+    if (await confirm({ titleKey: 'syncSettings.clearConfig.title', bodyKey: 'syncSettings.clearConfig.body', confirmKey: 'syncSettings.clearConfig.confirm', danger: true })) {
       setFirebaseConfig({
         apiKey: '',
         authDomain: '',
@@ -48,7 +70,7 @@ const SyncPanel: React.FC = () => {
   return (
     <SyncSettingsTab
       currentDeviceId={currentDeviceId}
-      currentDeviceName={devices[currentDeviceId]?.name || 'Unknown Device'}
+      currentDeviceName={devices[currentDeviceId]?.name ?? ''}
       onDeviceRename={(name) => {
         if (devices[currentDeviceId]) {
           renameDevice(currentDeviceId, name);
@@ -67,8 +89,8 @@ const SyncPanel: React.FC = () => {
             ttsPitch: 1.0
           };
           useDeviceStore.getState().registerCurrentDevice(currentDeviceId, profile, name);
-          showToast('Device registered to mesh', 'success');
         }
+        showToast(`This device is now called "${name}".`, 'success');
       }}
       isFirebaseAvailable={isFirebaseAvailable}
       firebaseAuthStatus={firebaseAuthStatus}
@@ -83,14 +105,19 @@ const SyncPanel: React.FC = () => {
           await firebaseSignIn();
         } catch (e) {
           logger.error('Firebase sign in failed', e);
-          const message = e instanceof Error ? e.message : 'Unknown error';
-          showToast(`Sign in failed: ${message}`, 'error');
+          const { text, type } = describeSignInError(e);
+          showToast(text, type);
         } finally {
           setIsFirebaseSigningIn(false);
         }
       }}
       onFirebaseSignOut={async () => {
-        await firebaseSignOut();
+        try {
+          await firebaseSignOut();
+        } catch (e) {
+          logger.error('Firebase sign out failed', e);
+          showToast('Could not sign out. Please try again.', 'error');
+        }
       }}
       onClearConfig={handleClearConfig}
     />

@@ -5,7 +5,7 @@
  * provider does not touch settings code. Handlers: buffered API-key probe,
  * piper voice-readiness.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
@@ -47,18 +47,45 @@ const TTSPanel: React.FC = () => {
 
   // Runtime engine state (voice list, resolved voice, download progress) lives
   // in the ephemeral playback store.
-  const { voice, voices, downloadProgress, downloadStatus, isDownloading } = useTTSPlaybackStore(useShallow(state => ({
+  const { voice, voices, downloadProgress, downloadStatus, downloadingVoiceId, isDownloading } = useTTSPlaybackStore(useShallow(state => ({
     voice: state.voice,
     voices: state.voices,
     downloadProgress: state.downloadProgress,
     downloadStatus: state.downloadStatus,
+    downloadingVoiceId: state.downloadingVoiceId,
     isDownloading: state.isDownloading
   })));
 
   // Engine commands come from the TtsController facade (stable identities).
-  const { downloadVoice, deleteVoice, checkVoiceDownloaded } = useAudioCommands();
+  const { downloadVoice, deleteVoice, checkVoiceDownloaded, loadVoices } = useAudioCommands();
 
-  const [isVoiceReady, setIsVoiceReady] = useState(false);
+  // The language chosen in the tab can differ from the active one, so the
+  // download state must describe the voice on screen, not the active voice.
+  const [viewedVoiceId, setViewedVoiceId] = useState<string | null>(null);
+  const checkedVoiceId = providerId === 'piper' ? viewedVoiceId ?? voice?.id ?? null : null;
+  const [readiness, setReadiness] = useState<{ id: string; ready: boolean } | null>(null);
+  const isVoiceReady = readiness !== null && readiness.id === checkedVoiceId && readiness.ready;
+
+  const [voiceListState, setVoiceListState] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const fetchVoices = useCallback(async () => {
+    setVoiceListState('loading');
+    try {
+      await loadVoices();
+    } catch (e) {
+      logger.warn('Could not load the voice list', e);
+    }
+    // An unreachable catalog resolves with no voices rather than rejecting.
+    setVoiceListState(useTTSPlaybackStore.getState().voices.length > 0 ? 'idle' : 'failed');
+  }, [loadVoices]);
+
+  // Voices are otherwise loaded by opening a book, so settings opened from the
+  // library would offer an empty voice menu.
+  const needsVoiceList = providerId === 'piper' && voices.length === 0 && !voice;
+  useEffect(() => {
+    if (!needsVoiceList) return;
+    const timer = setTimeout(() => void fetchVoices(), 0);
+    return () => clearTimeout(timer);
+  }, [needsVoiceList, fetchVoices]);
 
   /**
    * Explicit "Test Key" action (API-key edits are buffered): the commit
@@ -69,21 +96,26 @@ const TTSPanel: React.FC = () => {
   const handleTestApiKey = async (provider: TTSApiKeyProviderId, key: string) => {
     const descriptor = resolveDescriptor(provider);
     const probe = descriptor.build({ apiKey: key, language: activeLanguage || 'en' });
+    const params = { provider: descriptor.displayName };
     try {
       if (!key) {
-        showToast(`${descriptor.displayName}: enter an API key first.`, 'error');
+        showToast({ key: 'tts.key.missing', params }, 'error');
         return;
       }
       await probe.init();
       const probeVoices = await probe.getVoices();
-      if (probeVoices.length > 0) {
+      if (provider !== 'google') {
+        // Only Google lists voices over the network; the others return a
+        // built-in list, which says nothing about the key.
+        showToast({ key: 'tts.key.unverified', params }, 'info');
+      } else if (probeVoices.length > 0) {
         showToast(`${descriptor.displayName}: key OK (${probeVoices.length} voices available).`, 'success');
       } else {
         showToast(`${descriptor.displayName}: key accepted, but no voices were returned.`, 'info');
       }
     } catch (e) {
       logger.warn('API key test failed', e);
-      showToast(`${descriptor.displayName}: key test failed — ${e instanceof Error ? e.message : String(e)}`, 'error');
+      showToast({ key: navigator.onLine === false ? 'tts.key.offline' : 'tts.key.failed', params }, 'error');
     } finally {
       probe.dispose();
     }
@@ -91,17 +123,26 @@ const TTSPanel: React.FC = () => {
 
   useEffect(() => {
     let ignore = false;
-    if (providerId === 'piper' && voice) {
-      checkVoiceDownloaded(voice.id).then(isReady => {
+    if (checkedVoiceId) {
+      checkVoiceDownloaded(checkedVoiceId).catch(() => false).then(ready => {
         if (!ignore) {
-          setIsVoiceReady(isReady);
+          setReadiness({ id: checkedVoiceId, ready });
         }
       });
-    } else {
-      setIsVoiceReady(false);
     }
     return () => { ignore = true; };
-  }, [providerId, voice, checkVoiceDownloaded, isDownloading]);
+  }, [checkedVoiceId, checkVoiceDownloaded, isDownloading]);
+
+  const handleDeleteVoice = async (voiceId: string) => {
+    try {
+      await deleteVoice(voiceId);
+      setReadiness({ id: voiceId, ready: false });
+      showToast('tts.voices.deleted', 'success');
+    } catch (e) {
+      logger.warn('Voice delete failed', e);
+      showToast('tts.voices.deleteFailed', 'error');
+    }
+  };
 
   return (
     <TTSSettingsTab
@@ -119,14 +160,17 @@ const TTSPanel: React.FC = () => {
       voice={voice}
       voices={voices}
       onVoiceChange={(v, lang) => setVoiceId(v?.id ?? null, lang)}
+      onViewedVoiceChange={setViewedVoiceId}
+      voiceListState={voiceListState}
+      onReloadVoices={fetchVoices}
       isVoiceReady={isVoiceReady}
+      isCheckingVoice={checkedVoiceId !== null && readiness?.id !== checkedVoiceId}
+      downloadingVoiceId={downloadingVoiceId}
       isDownloading={isDownloading}
       downloadProgress={downloadProgress}
       downloadStatus={downloadStatus}
       onDownloadVoice={downloadVoice}
-      onDeleteVoice={(voiceId) => {
-        deleteVoice(voiceId).then(() => setIsVoiceReady(false));
-      }}
+      onDeleteVoice={handleDeleteVoice}
       onMinSentenceLengthChange={setMinSentenceLength}
     />
   );

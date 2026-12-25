@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Label } from '../ui/Label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/Select';
 import { PasswordInput } from '../ui/PasswordInput';
@@ -30,7 +30,7 @@ export interface TTSSettingsTabProps {
     apiKeys: Record<string, string>;
     onApiKeyChange: (provider: TTSApiKeyProviderId, key: string) => void;
     /** Explicit "Test Key" action: verify the (buffered) key by probing the provider. */
-    onTestApiKey?: (provider: TTSApiKeyProviderId, key: string) => void;
+    onTestApiKey?: (provider: TTSApiKeyProviderId, key: string) => void | Promise<void>;
     // Background Audio
     backgroundAudioMode: BackgroundAudioMode;
     onBackgroundAudioModeChange: (mode: BackgroundAudioMode) => void;
@@ -40,10 +40,19 @@ export interface TTSSettingsTabProps {
     voice: TTSVoice | null;
     voices: TTSVoice[];
     onVoiceChange: (voice: TTSVoice | null, lang?: string) => void;
+    /** Told which voice the tab is showing, so its download state can be looked up. */
+    onViewedVoiceChange?: (voiceId: string | null) => void;
+    /** Where the voice list stands while there are no voices to offer. */
+    voiceListState?: 'idle' | 'loading' | 'failed';
+    onReloadVoices?: () => void;
     isVoiceReady: boolean;
+    /** Whether the download state of the shown voice is still being looked up. */
+    isCheckingVoice?: boolean;
     isDownloading: boolean;
     downloadProgress: number;
     downloadStatus: string | null;
+    /** The voice the download state is about. */
+    downloadingVoiceId?: string | null;
     onDownloadVoice: (voiceId: string) => void;
     onDeleteVoice: (voiceId: string) => void;
     // Text Processing
@@ -60,13 +69,39 @@ const ApiKeyField: React.FC<{
     option: ProviderOption & { id: TTSApiKeyProviderId };
     value: string;
     onCommit: (provider: TTSApiKeyProviderId, key: string) => void;
-    onTest?: (provider: TTSApiKeyProviderId, key: string) => void;
+    onTest?: (provider: TTSApiKeyProviderId, key: string) => void | Promise<void>;
 }> = ({ option, value, onCommit, onTest }) => {
     const [draft, setDraft] = useState(value);
 
+    const [isTesting, setIsTesting] = useState(false);
+
+    // Pasted keys often carry a stray space or line break.
+    const key = draft.trim();
     const commit = () => {
-        if (draft !== value) {
-            onCommit(option.id, draft);
+        if (key !== draft) setDraft(key);
+        if (key !== value) {
+            onCommit(option.id, key);
+        }
+    };
+
+    // Closing settings with Escape or Back removes the field without a blur,
+    // which would drop the key just typed.
+    const commitRef = useRef(() => {});
+    useEffect(() => {
+        commitRef.current = () => {
+            if (key !== value) onCommit(option.id, key);
+        };
+    });
+    useEffect(() => () => commitRef.current(), []);
+
+    const test = async () => {
+        if (isTesting) return;
+        commit();
+        setIsTesting(true);
+        try {
+            await onTest?.(option.id, key);
+        } finally {
+            setIsTesting(false);
         }
     };
 
@@ -80,20 +115,35 @@ const ApiKeyField: React.FC<{
                         value={draft}
                         onChange={(e) => setDraft(e.target.value)}
                         onBlur={commit}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void test();
+                            }
+                        }}
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        enterKeyHint="go"
+                        aria-describedby={value ? undefined : `tts-${option.id}-key-hint`}
                     />
                 </div>
                 <Button
                     variant="outline"
-                    size="sm"
+                    className="shrink-0"
                     data-testid={`tts-${option.id}-test-key`}
-                    onClick={() => {
-                        commit();
-                        onTest?.(option.id, draft);
-                    }}
+                    aria-disabled={isTesting}
+                    onClick={() => void test()}
                 >
-                    Test Key
+                    {isTesting ? 'Testing…' : 'Test Key'}
                 </Button>
             </div>
+            {!value && (
+                <p id={`tts-${option.id}-key-hint`} className="text-xs text-muted-foreground">
+                    Listening with {option.displayName} needs a key.
+                </p>
+            )}
         </div>
     );
 };
@@ -113,10 +163,15 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
     voice: _voice,
     voices,
     onVoiceChange,
+    onViewedVoiceChange,
+    voiceListState = 'idle',
+    onReloadVoices,
     isVoiceReady,
+    isCheckingVoice = false,
     isDownloading,
     downloadProgress,
     downloadStatus,
+    downloadingVoiceId = null,
     onDownloadVoice,
     onDeleteVoice,
     onMinSentenceLengthChange
@@ -136,6 +191,11 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
     const configProfile = profiles?.[configLanguage];
     const configVoiceId = configProfile?.voiceId || (configLanguage === activeLanguage ? _voice?.id : null);
     const configVoice = configVoiceId ? voices.find(v => v.id === configVoiceId) || null : null;
+
+    const viewedVoiceId = configVoice?.id ?? null;
+    useEffect(() => {
+        onViewedVoiceChange?.(viewedVoiceId);
+    }, [viewedVoiceId, onViewedVoiceChange]);
 
     const currentMinSentenceLength = configProfile?.minSentenceLength ?? getDefaultMinSentenceLength(configLanguage);
 
@@ -210,6 +270,7 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
                                 </div>
                                 <Slider
                                     aria-labelledby="white-noise-label"
+                                    aria-valuetext={`${Math.round(whiteNoiseVolume * 100)}%`}
                                     value={[whiteNoiseVolume]}
                                     min={0}
                                     max={1}
@@ -224,18 +285,24 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
                         <div className="space-y-4 pt-4 border-t">
                             <div className="space-y-2">
                                 <Label htmlFor="tts-voice-select" className="text-sm font-medium">Select Voice</Label>
-                                <Select value={configVoice?.id} onValueChange={(val) => {
+                                <Select value={configVoice?.id ?? ''} disabled={voices.length === 0} onValueChange={(val) => {
                                     const v = voices.find(v => v.id === val);
                                     onVoiceChange(v || null, configLanguage);
                                 }}>
-                                    <SelectTrigger id="tts-voice-select" aria-label="Select voice"><SelectValue placeholder="Select a voice" /></SelectTrigger>
+                                    <SelectTrigger id="tts-voice-select" aria-label="Select voice"><SelectValue placeholder={voiceListState === 'loading' ? 'Loading voices…' : 'Select a voice'} /></SelectTrigger>
                                     <SelectContent>
                                         {voices.filter(v => v.lang?.startsWith(configLanguage)).map(v => (
                                             <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>
                                         ))}
                                     </SelectContent>
                                 </Select>
-                                {configLanguage === 'zh' && voices.filter(v => v.lang?.startsWith('zh')).length === 0 && (
+                                {voices.length === 0 && voiceListState === 'failed' && (
+                                    <div role="alert" className="flex items-center justify-between gap-2 text-sm text-destructive">
+                                        <span>Could not load the voice list. Check your connection.</span>
+                                        <Button variant="outline" size="sm" className="shrink-0" onClick={onReloadVoices}>Try again</Button>
+                                    </div>
+                                )}
+                                {configLanguage === 'zh' && voices.length > 0 && voices.filter(v => v.lang?.startsWith('zh')).length === 0 && (
                                     <div data-testid="mandarin-voice-warning" className="p-3 bg-warning/10 border border-warning/30 rounded-md text-sm text-warning mt-2">
                                         ⚠️ No Mandarin voice installed. Audio playback will fail for Chinese books.
                                     </div>
@@ -248,14 +315,17 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
                                         <div className="flex items-center justify-between">
                                             <span className="text-sm font-medium">Voice Data</span>
                                             <span className="text-xs text-muted-foreground">
-                                                {isVoiceReady ? "Downloaded" : "Not Downloaded"}
+                                                {isVoiceReady ? "Downloaded" : isCheckingVoice ? "Checking…" : "Not Downloaded"}
                                             </span>
                                         </div>
 
                                         {isDownloading ? (
                                             <div className="space-y-2">
-                                                <div className="flex justify-between text-xs">
-                                                    <span>{downloadStatus}</span>
+                                                <div className="flex justify-between gap-2 text-xs">
+                                                    <span>
+                                                        {downloadingVoiceId && downloadingVoiceId !== configVoice.id && `${getVoiceName(downloadingVoiceId)}: `}
+                                                        <span>{downloadStatus}</span>
+                                                    </span>
                                                     <span>{Math.round(downloadProgress)}%</span>
                                                 </div>
                                                 <Progress value={downloadProgress} className="w-full" aria-label="Voice download progress" />
@@ -284,6 +354,11 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
                                                 )}
                                             </div>
                                         )}
+                                        {!isDownloading && !isVoiceReady && downloadStatus === 'Failed' && downloadingVoiceId === configVoice.id && (
+                                            <p role="alert" className="text-xs text-destructive">
+                                                The download did not finish. Check your connection and free space, then try again.
+                                            </p>
+                                        )}
                                     </div>
                                 </div>
                             )}
@@ -303,18 +378,19 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
                     <div className="pt-4 border-t space-y-4">
                         <h4 className="text-sm font-medium">Text Processing</h4>
                         <div className="space-y-2">
-                            <div className="flex justify-between">
+                            <div className="flex justify-between gap-4">
                                 <div className="space-y-0.5">
                                     <div id="min-sentence-label" className="text-sm font-medium">Minimum Sentence Length</div>
                                     <p id="min-sentence-desc" className="text-xs text-muted-foreground">
                                         Sentences shorter than this will be merged with adjacent ones.
                                     </p>
                                 </div>
-                                <span className="text-sm text-muted-foreground" role="status" aria-live="polite">{currentMinSentenceLength} chars</span>
+                                <span className="shrink-0 text-sm text-muted-foreground" role="status" aria-live="polite">{currentMinSentenceLength} chars</span>
                             </div>
                             <Slider
                                 aria-labelledby="min-sentence-label"
                                 aria-describedby="min-sentence-desc"
+                                aria-valuetext={`${currentMinSentenceLength} characters`}
                                 value={[currentMinSentenceLength]}
                                 min={0}
                                 max={120}

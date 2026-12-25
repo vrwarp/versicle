@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, type KeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { Laptop, Smartphone, Globe, Edit2, Trash2, Copy, Check, X } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
@@ -11,7 +12,7 @@ interface DeviceListProps {
     currentDeviceId: string;
     onRename: (id: string, name: string) => void;
     onDelete: (id: string) => void;
-    onClone: (profile: DeviceProfile) => void;
+    onClone: (profile: DeviceProfile, name: string) => void;
 }
 
 export const DeviceList = ({ devices, currentDeviceId, onRename, onDelete, onClone }: DeviceListProps) => {
@@ -43,12 +44,13 @@ interface DeviceItemProps {
     isCurrent: boolean;
     onRename: (id: string, name: string) => void;
     onDelete: (id: string) => void;
-    onClone: (profile: DeviceProfile) => void;
+    onClone: (profile: DeviceProfile, name: string) => void;
 }
 
 const DeviceItem = ({ device, isCurrent, onRename, onDelete, onClone }: DeviceItemProps) => {
     const [isEditing, setIsEditing] = useState(false);
     const [editName, setEditName] = useState(device.name);
+    const renameButtonRef = useRef<HTMLButtonElement>(null);
     const [now, setNow] = useState(() => Date.now());
 
     useEffect(() => {
@@ -57,11 +59,27 @@ const DeviceItem = ({ device, isCurrent, onRename, onDelete, onClone }: DeviceIt
         return () => clearInterval(timer);
     }, []);
 
+    const startEditing = () => {
+        // The name may have changed (here or on another device) since the last edit.
+        setEditName(device.name);
+        setIsEditing(true);
+    };
+
+    const stopEditing = () => {
+        // Commit first: the rename button only exists once editing has ended.
+        flushSync(() => setIsEditing(false));
+        renameButtonRef.current?.focus();
+    };
+
     const handleSave = () => {
-        if (editName.trim()) {
-            onRename(device.id, editName.trim());
-        }
-        setIsEditing(false);
+        const name = editName.trim();
+        if (!name) return;
+        if (name !== device.name) onRename(device.id, name);
+        stopEditing();
+    };
+
+    const cancelOnEscape = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') stopEditing();
     };
 
     const getIcon = () => {
@@ -73,8 +91,8 @@ const DeviceItem = ({ device, isCurrent, onRename, onDelete, onClone }: DeviceIt
 
     const getStatusColor = (lastActive: number) => {
         const diff = now - lastActive;
-        if (diff < 10 * 60 * 1000) return 'bg-green-500'; // < 10 mins
-        if (diff < 24 * 60 * 60 * 1000) return 'bg-yellow-500'; // < 24 hours
+        if (diff < 10 * 60 * 1000) return 'bg-success'; // < 10 mins
+        if (diff < 24 * 60 * 60 * 1000) return 'bg-warning'; // < 24 hours
         return 'bg-muted-foreground/30'; // Offline
     };
 
@@ -87,78 +105,78 @@ const DeviceItem = ({ device, isCurrent, onRename, onDelete, onClone }: DeviceIt
             "group flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-lg border bg-card text-card-foreground shadow-sm gap-3",
             isCurrent && "border-primary/50 bg-primary/5 ring-1 ring-primary/20"
         )}>
-            <div className="flex items-center gap-3 overflow-hidden">
+            <div className="flex items-center gap-3 min-w-0">
                 <div className="p-2 bg-muted rounded-full shrink-0">
                     {getIcon()}
                 </div>
                 <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                         {isEditing ? (
-                            <div className="flex items-center gap-1">
+                            // Settings reads this mark and stays open: Escape here only ends the rename.
+                            <div className="flex items-center gap-1" data-escape-cancels-edit>
                                 <Input
                                     value={editName}
                                     onChange={(e) => setEditName(e.target.value)}
-                                    className="h-7 w-[150px]"
+                                    className="w-[150px] min-w-0 shrink"
+                                    autoComplete="off"
+                                    enterKeyHint="done"
                                     autoFocus
-                                    onKeyDown={(e) => e.key === 'Enter' && handleSave()}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') handleSave();
+                                        cancelOnEscape(e);
+                                    }}
                                     aria-label="Device name"
                                 />
-                                <Button size="icon" variant="ghost" className="h-7 w-7" onClick={handleSave} aria-label="Save name">
-                                    <Check className="h-4 w-4 text-green-500" />
+                                <Button size="icon" variant="ghost" className="h-9 w-9 shrink-0" onClick={handleSave} onKeyDown={cancelOnEscape} disabled={!editName.trim()} aria-label="Save name">
+                                    <Check className="h-4 w-4 text-success" />
                                 </Button>
-                                <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => setIsEditing(false)} aria-label="Cancel editing">
-                                    <X className="h-4 w-4 text-red-500" />
+                                <Button size="icon" variant="ghost" className="h-9 w-9 shrink-0" onClick={stopEditing} onKeyDown={cancelOnEscape} aria-label="Cancel editing">
+                                    <X className="h-4 w-4 text-destructive" />
                                 </Button>
                             </div>
                         ) : (
-                            <h4 className="font-medium truncate flex items-center gap-2">
-                                {device.name}
-                                {isCurrent && <span className="text-xs bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">This Device</span>}
+                            <h4 className="font-medium flex items-center gap-2 min-w-0">
+                                <span className="truncate" title={device.name}>{device.name}</span>
+                                {isCurrent && <span className="shrink-0 text-xs bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">This Device</span>}
                                 <Button
+                                    ref={renameButtonRef}
                                     variant="ghost"
                                     size="icon"
-                                    className="h-6 w-6 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 transition-opacity"
-                                    onClick={() => setIsEditing(true)}
-                                    aria-label="Rename device"
+                                    className="h-7 w-7 shrink-0 [@media(hover:none)]:h-11 [@media(hover:none)]:w-11 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 transition-opacity"
+                                    onClick={startEditing}
+                                    aria-label={`Rename device ${device.name}`}
                                 >
                                     <Edit2 className="h-3 w-3 text-muted-foreground" />
                                 </Button>
                             </h4>
                         )}
                     </div>
-                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                        <span className={`h-2 w-2 rounded-full ${getStatusColor(device.lastActive)}`} />
+                    <div className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+                        <span aria-hidden="true" className={`h-2 w-2 rounded-full ${getStatusColor(device.lastActive)}`} />
                         <span>{formatLastActive(device.lastActive)}</span>
-                        <span className="hidden sm:inline">• {device.browser} on {device.platform}</span>
+                        <span>• {device.browser} on {device.platform}</span>
                     </div>
                 </div>
             </div>
 
-            <div className="flex items-center gap-2 self-end sm:self-auto">
-                {!isCurrent && (
-                    <>
-                        <Button variant="outline" size="sm" onClick={() => onClone(device.profile)} title="Clone settings from this device">
-                            <Copy className="h-4 w-4 mr-2" />
-                            Clone Settings
-                        </Button>
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            className="text-destructive hover:text-destructive hover:bg-destructive/10"
-                            onClick={() => onDelete(device.id)}
-                            title="Remove device"
-                            aria-label="Remove device"
-                        >
-                            <Trash2 className="h-4 w-4" />
-                        </Button>
-                    </>
-                )}
-                {isCurrent && (
-                    <Button variant="ghost" size="sm" disabled className="text-muted-foreground">
-                        Active
+            {!isCurrent && (
+                <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                    <Button variant="outline" size="sm" onClick={() => onClone(device.profile, device.name)} aria-label={`Clone Settings from ${device.name}`} title="Use this device's theme, font size and voice here">
+                        <Copy className="h-4 w-4 mr-2" />
+                        Clone Settings
                     </Button>
-                )}
-            </div>
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                        onClick={() => onDelete(device.id)}
+                        title="Remove device"
+                        aria-label={`Remove device ${device.name}`}
+                    >
+                        <Trash2 className="h-4 w-4" />
+                    </Button>
+                </div>
+            )}
         </div>
     );
 };

@@ -27,19 +27,13 @@ export const SyncAlertPill: React.FC<SyncAlertPillProps> = ({
     className="z-50 flex items-center justify-between w-full max-w-sm h-14 px-4 border-primary/20 animate-in fade-in slide-in-from-bottom-2"
     role="alert"
   >
-    <div
-      className="flex items-center gap-3 flex-1 min-w-0"
+    <button
+      type="button"
+      className="flex items-center gap-3 flex-1 min-w-0 h-full text-left rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       onClick={onClick}
-      role="button"
-      tabIndex={0}
+      title={title && subtitle ? `${title} ${subtitle}` : undefined}
       aria-label={title && subtitle ? `${title}. ${subtitle}` : "Reading Progress Updated"}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          if (e.target !== e.currentTarget) return;
-          e.preventDefault();
-          if (onClick) onClick();
-        }
-      }}>
+    >
       <div className="flex-shrink-0 w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center text-primary animate-pulse">
         <Smartphone size={16} />
       </div>
@@ -47,17 +41,17 @@ export const SyncAlertPill: React.FC<SyncAlertPillProps> = ({
         <span className="text-xs font-medium text-foreground truncate">
           {title || "Reading Progress Updated"}
         </span>
-        <span className="text-[10px] text-muted-foreground truncate flex items-center gap-1">
+        <span className="text-xs text-muted-foreground truncate flex items-center gap-1">
           <ArrowUpCircle size={10} />
           {subtitle || "Tap to sync location"}
         </span>
       </div>
-    </div>
+    </button>
 
     <Button
       variant="ghost"
       size="icon"
-      className="rounded-full w-8 h-8 -mr-1 text-muted-foreground hover:text-foreground"
+      className="shrink-0 rounded-full w-11 h-11 -mr-3 text-muted-foreground hover:text-foreground"
       onClick={(e) => {
         e.stopPropagation();
         onDismiss?.();
