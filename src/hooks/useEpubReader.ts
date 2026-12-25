@@ -45,6 +45,7 @@ import { initializeLocations } from '@domains/reader/engine/locations';
 import { internals } from '@domains/reader/engine/epubjsInternals';
 import { whenBookReady } from '@domains/library/import/epubArchive';
 import { runCancellable, CancellationError } from '@lib/cancellable-task-runner';
+import { normalizeLanguageCode } from '@lib/language-utils';
 import { createLogger } from '@lib/logger';
 import { measureSince } from '@lib/perf';
 import { usePreferencesStore } from '@store/usePreferencesStore';
@@ -165,7 +166,10 @@ export function useEpubReader(
   // hook's host — the whole reader tree — to EVERY preference field. Only
   // showPinyin feeds the theme spec (its 1.8 line-height floor); the Chinese
   // content pass itself is event-driven via the app controller, not this hook.
-  const showPinyin = usePreferencesStore(state => state.showPinyin);
+  // The preference outlives the Chinese book it was set in, and any other
+  // book gets no annotations, so it must not have its leading raised either.
+  const showPinyin =
+    usePreferencesStore(state => state.showPinyin) && normalizeLanguageCode(options.metadata?.language) === 'zh';
   /** Disconnects the shared sandbox-patching observer (epubSecurity). */
   const sandboxObserverRef = useRef<(() => void) | null>(null);
 

@@ -31,6 +31,8 @@ const slot = vi.hoisted(() => ({
   flow: null as ReturnType<typeof vi.fn> | null,
   display: null as ReturnType<typeof vi.fn> | null,
   select: null as ReturnType<typeof vi.fn> | null,
+  /** The CSS rules the hook last handed the book. */
+  rules: null as ReturnType<typeof vi.fn> | null,
   /** For each display of the book: whether the relocation it causes is a jump. */
   jumps: [] as boolean[],
 }));
@@ -46,13 +48,14 @@ vi.mock('epubjs', () => ({
         resetNavigationIntentForTests();
       });
       slot.select = vi.fn();
+      slot.rules = vi.fn();
       return {
         themes: {
           register: vi.fn(),
           select: slot.select,
           fontSize: vi.fn(),
           font: vi.fn(),
-          default: vi.fn(),
+          default: slot.rules,
         },
         display: slot.display,
         on: vi.fn(),
@@ -322,5 +325,39 @@ describe('regression: a book opens in the reader without its navigation document
     await waitFor(() =>
       expect(onState).toHaveBeenLastCalledWith({ isReady: false, isLoading: false, error: expect.stringContaining('could not be opened') }),
     );
+  });
+});
+
+describe('regression: the room for pinyin is made only in Chinese books', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useBookStore.setState({ books: {} });
+    usePreferencesStore.setState({ showPinyin: true, forceTraditionalChinese: false, pinyinSize: 100 });
+  });
+
+  const Host: React.FC<{ language: string }> = ({ language }) => {
+    const viewerRef = useRef<HTMLDivElement>(null);
+    useEpubReader('leading-book', viewerRef as unknown as React.RefObject<HTMLElement>, {
+      viewMode: 'paginated',
+      currentTheme: 'light',
+      customTheme: { bg: '#fff', fg: '#000' },
+      fontFamily: 'serif',
+      fontSize: 100,
+      lineHeight: 1.5,
+      shouldForceFont: false,
+      metadata: { id: 'leading-book', title: 'T', author: 'A', addedAt: 0, language },
+    });
+    return <div ref={viewerRef} />;
+  };
+
+  it.each([
+    ['en', '1.5'],
+    ['zh', '1.8'],
+    ['zh-TW', '1.8'],
+  ])('a %s book with pinyin switched on gets leading %s', async (language, leading) => {
+    render(<Host language={language} />);
+    await waitFor(() => expect(slot.select).toHaveBeenCalled());
+    const css = JSON.stringify(slot.rules!.mock.calls);
+    expect(css).toContain(`"line-height":"${leading} !important"`);
   });
 });
