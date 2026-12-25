@@ -8,9 +8,12 @@
  * pins the focus-survives-morph regression (variants morph by re-render,
  * with no key={variant} remount).
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { ReaderControlBar } from '../ReaderControlBar';
+import { FakeReaderEngine } from '@domains/reader/engine/FakeReaderEngine';
+import { setActiveReaderEngine } from '@domains/reader/engine/activeEngineRegistry';
+import { usePreferencesStore } from '@store/usePreferencesStore';
 
 // Hoisted mocks for selectors
 const {
@@ -632,5 +635,37 @@ describe('ReaderControlBar', () => {
     mockUseBookChrome.mockReturnValue({ bookId: 'zh', title: '紅樓夢' });
     render(<ReaderControlBar />);
     expect(screen.getByText('第一回')).toHaveAttribute('lang', 'zh');
+  });
+
+  describe('regression: a pronunciation rule from a Chinese selection matches the spoken text', () => {
+    const pronounce = (text: string) => {
+      mockUseReaderUIStore.mockImplementation((selector: any) => selector(readerUIState({
+        currentBookId: 'zh',
+        compass: annotationMode({ selection: { x: 0, y: 0, cfiRange: 'cfi', text } }),
+      })));
+      render(<ReaderControlBar />);
+      fireEvent.click(screen.getByTestId('popover-fix-pronunciation-button'));
+    };
+
+    afterEach(() => {
+      setActiveReaderEngine(null);
+      usePreferencesStore.setState({ forceTraditionalChinese: false });
+    });
+
+    it('takes the term from the book, not from the Traditional display', async () => {
+      const engine = new FakeReaderEngine();
+      vi.spyOn(engine, 'getRange').mockResolvedValue({ toString: () => '银行' } as Range);
+      setActiveReaderEngine(engine);
+      usePreferencesStore.setState({ forceTraditionalChinese: true });
+
+      pronounce('銀行');
+
+      expect(await screen.findByText(/Lexicon Manager Open: 银行/)).toBeInTheDocument();
+    });
+
+    it('drops the U+3000 paragraph indent', () => {
+      pronounce('\u3000\u3000重庆\n');
+      expect(screen.getByTestId('lexicon-manager-mock').textContent).toMatch(/Open: 重庆Close/);
+    });
   });
 });

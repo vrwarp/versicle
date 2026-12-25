@@ -30,6 +30,8 @@ import { useRemoteProgress } from '@hooks/useRemoteProgress';
 import { findTocItem, resolveSyntheticPreference } from '@lib/reader/titleResolver';
 import { CURRENT_BOOK_VERSION } from '@lib/constants';
 import { readerCommandsRegistry } from '@domains/reader/ui/ReaderCommands';
+import { getActiveReaderEngine } from '@domains/reader/engine/activeEngineRegistry';
+import { usePreferencesStore } from '@store/usePreferencesStore';
 import { compassOwnsSelection, resolvePillVariant, type PillVariant } from '@store/compassMachine';
 
 /**
@@ -52,6 +54,18 @@ function readerIframeHasActiveSelection(): boolean {
         }
     }
     return false;
+}
+
+/**
+ * The selection as the BOOK spells it. Forced Traditional display rewrites
+ * only the rendered page, while read-aloud (and so the lexicon rules) works on
+ * the book's own text: a rule keyed on the displayed 銀行 never fires in a
+ * book that says 银行. The conversion keeps the length, so a different length
+ * means the range is not the same passage and the displayed text stands.
+ */
+async function bookTextOf(cfiRange: string, displayed: string): Promise<string> {
+    const source = (await getActiveReaderEngine()?.getRange(cfiRange))?.toString();
+    return source?.length === displayed.length ? source : displayed;
 }
 
 export const ReaderControlBar: React.FC = () => {
@@ -254,8 +268,18 @@ export const ReaderControlBar: React.FC = () => {
                 break;
             case 'pronounce':
                 if (selection?.text) {
-                    setLexiconText(selection.text);
-                    setLexiconOpen(true);
+                    const openLexicon = (term: string) => {
+                        // A drag picks up the U+3000 paragraph indent and line
+                        // breaks, which the spoken sentence does not carry.
+                        setLexiconText(term.trim());
+                        setLexiconOpen(true);
+                    };
+                    const { text, cfiRange } = selection;
+                    if (usePreferencesStore.getState().forceTraditionalChinese) {
+                        void bookTextOf(cfiRange, text).then(openLexicon);
+                    } else {
+                        openLexicon(text);
+                    }
                     dispatchCompass({ type: 'ACTION_COMMITTED' });
                 }
                 break;
