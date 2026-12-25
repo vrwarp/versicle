@@ -116,9 +116,16 @@ const COVER_WORDS = words(`
 const WEAK_COVER_WORDS = words('front fc cov covs cvi cvr cvt couv ofc jacket tapa capa cubierta portada kapak kansi');
 
 /** Scripts without spaces: found anywhere in a word. */
-const COVER_IDEOGRAMS = /封面|表紙|表纸|書封|书封|표지/;
-const TITLE_IDEOGRAMS = /扉/;
-const PLAINLY_OTHER_IDEOGRAMS = /封底|裏表紙|裡表紙|뒤표지|地圖|地图/;
+const COVER_IDEOGRAMS = /封面|封皮|封一|表紙|表纸|[书書][封皮]|표지/u;
+const TITLE_IDEOGRAMS = /扉|[书書]名[页頁]/u;
+const PLAINLY_OTHER_IDEOGRAMS = /地圖|地图|[书書][脊背]|版[权權][页頁信]|二[维維][码碼]|公[众眾][号號]/u;
+/** Other sides, whose names contain that of the front: `封底`, `后封面`, `内封面`. */
+const SIDE_IDEOGRAMS = /封底|封[二三四裡裏里]|[后後背内內]封|封面[背内內]|裏表紙|裡表紙|뒤표지/u;
+/** What a picture shows stands last, after the title: `中国地图集封面` is no map. */
+const ENDS_IN_COVER = new RegExp(`(?:${COVER_IDEOGRAMS.source})[图圖页頁]?片?$`, 'u');
+const PART_IDEOGRAMS = /第[零〇一二两三四五六七八九十百千]*[章回节節]/u;
+/** With a cover word and these, a name says nothing else. */
+const NEUTRAL_IDEOGRAMS = /[图圖画畫页頁片大小原新书書]|正面|高清|[电電]子|[设設][计計]/gu;
 
 /** Words that next to a cover word mean another side than the front. */
 const SIDE_WORDS = words(`
@@ -224,7 +231,13 @@ function readName(name: string): NameReading {
     const word = token.replace(/\p{N}+/gu, '');
     const isTitle = TITLE_WORDS.has(word) || TITLE_IDEOGRAMS.test(word);
     if (!word) reading.counted ||= token.length <= 3;
-    else if (isTitle || SIDE_WORDS.has(word) || PLAINLY_OTHER_WORDS.has(word) || PLAINLY_OTHER_IDEOGRAMS.test(word)) {
+    else if (ENDS_IN_COVER.test(word) && !SIDE_IDEOGRAMS.test(word)) {
+      reading.cover = true;
+      reading.weak = false;
+      reading.side ||= isMarked(at, -1) || isMarked(at, 1) || PART_IDEOGRAMS.test(word);
+      reading.other ||= PART_IDEOGRAMS.test(word);
+      if (word.replace(COVER_IDEOGRAMS, '').replace(NEUTRAL_IDEOGRAMS, '')) reading.pure = false;
+    } else if (isTitle || SIDE_IDEOGRAMS.test(word) || SIDE_WORDS.has(word) || PLAINLY_OTHER_WORDS.has(word) || PLAINLY_OTHER_IDEOGRAMS.test(word)) {
       reading.title ||= isTitle;
       reading.plainlyOther = reading.other = true;
     } else if (COVER_WORDS.has(word) || WEAK_COVER_WORDS.has(word) || COVER_IDEOGRAMS.test(word)) {

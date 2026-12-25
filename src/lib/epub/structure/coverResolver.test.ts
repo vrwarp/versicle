@@ -850,3 +850,32 @@ describe('chooseCover', () => {
     });
   });
 });
+
+describe('regression: Chinese names say what a picture is', () => {
+  const PICTURE: [number, number] = [800, 1200];
+  const firstPage = (image: string) =>
+    coverOf({ 'p1.xhtml': page(`<img src="${encodeURIComponent(image)}"/>`), ...CHAPTERS, [image]: PICTURE });
+
+  it.each(['后封面.jpg', '後封面.jpg', '封底.jpg', '封四.jpg', '书脊.jpg', '書背.jpg', '内封面.jpg', '書名頁.jpg', '版权页.jpg', '公众号二维码.jpg'])(
+    '%s, alone on the first page, is not the cover',
+    async (image) => expect(await firstPage(image)).toBeNull(),
+  );
+
+  it.each(['封面.jpg', '封面图.jpg', '書封.jpg', '书皮.jpg', '封一.jpg'])('%s is the cover, though no page shows it and there is another', async (image) => {
+    expect(await coverOf({ ...CHAPTERS, 'a.jpg': PICTURE, 'b.jpg': PICTURE, [image]: PICTURE })).toBe(image);
+  });
+
+  it('a subject in the title is not that of the picture', async () => {
+    for (const image of ['中国地图集封面.jpg', '扉页的故事封面.jpg', '中國地圖集 封面.jpg']) {
+      expect(await coverOf({ ...CHAPTERS, 'a.jpg': PICTURE, 'b.jpg': PICTURE, [image]: PICTURE })).toBe(image);
+    }
+  });
+
+  it('the cover of a chapter, or of another book shown at the end, is not that of the book', async () => {
+    const shown = (image: string) =>
+      coverOf({ ...CHAPTERS, 'z.xhtml': page(`<p>${PROSE}</p><img src="${image}"/>`), [image]: PICTURE });
+    expect(await shown('第三章封面.jpg')).toBeNull();
+    expect(await shown('许三观卖血记封面.jpg')).toBeNull();
+    expect(await shown('封面.jpg')).toBe('封面.jpg');
+  });
+});
