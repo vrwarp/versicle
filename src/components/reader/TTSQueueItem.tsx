@@ -21,6 +21,7 @@ export const TTSQueueItem = memo(forwardRef<HTMLButtonElement, TTSQueueItemProps
             <button
                 data-testid={`tts-queue-item-${index}`}
                 data-current={isActive ? "true" : "false"}
+                aria-current={isActive ? "true" : undefined}
                 ref={ref}
                 onClick={() => onJump(index)}
                 className={cn(

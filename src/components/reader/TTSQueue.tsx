@@ -30,10 +30,16 @@ export const TTSQueue: React.FC = () => {
     const containerRef = useRef<HTMLDivElement>(null);
     const prevIndexRef = useRef<number | null>(null);
 
-    // Reset previous index when queue changes (e.g. new chapter)
+    // Which section's queue this is. Content skipping republishes the SAME
+    // section as a new array (isSkipped flags only), which must not count as a
+    // new queue or the next sentence would yank a list the user scrolled away.
+    const queueKey = `${queue.length}|${queue[0]?.cfi ?? ''}|${queue[0]?.text ?? ''}`;
+
+    // Reset previous index on a new queue (e.g. new chapter). Declared before
+    // the scroll effect so it has run by the time that one reads the ref.
     useEffect(() => {
         prevIndexRef.current = null;
-    }, [queue]);
+    }, [queueKey]);
 
     useEffect(() => {
         const container = containerRef.current;
@@ -96,7 +102,7 @@ export const TTSQueue: React.FC = () => {
         prevIndexRef.current = currentIndex;
 
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [currentIndex]); // Scroll when index changes (reducedMotion read live)
+    }, [currentIndex, queueKey]); // Index or section change (reducedMotion read live)
 
     if (queue.length === 0) {
         return <div data-testid="tts-queue" className="p-4 text-center text-muted-foreground text-sm">No text available.</div>;
