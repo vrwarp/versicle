@@ -843,3 +843,11 @@ describe('regression: a Chinese chapter in halves, its name on the next line', (
     expect(found.name).toBe('雨夜');
   });
 });
+
+describe('regression: 正文 in front of a chapter number', () => {
+  it('does not hide the number', () => {
+    expect(parseOrdinal('正文 第一章 雨夜')).toMatchObject({ text: '第一章', rest: '雨夜' });
+    expect(headingOf(`<h1>正文 第一章</h1><h2>雨夜</h2>${PROSE}`).title).toBe('第一章 雨夜');
+    expect(parseOrdinal('正文第一页')).toBeNull();
+  });
+});

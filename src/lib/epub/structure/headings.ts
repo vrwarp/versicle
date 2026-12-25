@@ -106,7 +106,9 @@ export interface Ordinal {
 
 /** Split a leading "Chapter 7" / "第三章" (or a text that is ONLY a number) from what follows. */
 export function parseOrdinal(value: string): Ordinal | null {
-  const text = value.replace(/\s+/g, ' ').trim().replace(/^[-–—•·*~[(【［（〔\s]+(?=[\p{L}\d])/u, '');
+  const text = value.replace(/\s+/g, ' ').trim().replace(/^[-–—•·*~[(【［（〔\s]+(?=[\p{L}\d])/u, '')
+    // Converters of plain-text novels head every chapter "正文 第一章": the word only says it is the text.
+    .replace(/^正文[\s:：]+(?=第)/u, '');
   if (!text) return null;
   const keyed = KEYWORD_ORDINAL.exec(text);
   if (keyed) {
