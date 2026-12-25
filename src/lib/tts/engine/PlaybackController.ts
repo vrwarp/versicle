@@ -129,6 +129,8 @@ export class PlaybackController implements TtsEngine {
      * after a fallback; the next explicit play() goes back to it.
      */
     private configuredProviderId: string = 'local';
+    /** Where playback ran out of book: Play from here has nothing left to read on. */
+    private finishedAt: { bookId: string | null; section: number; index: number } | null = null;
     /** True while the local voice stands in for a provider that failed. */
     private providerFellBack: boolean = false;
     private currentBookId: string | null = null;
@@ -969,8 +971,22 @@ export class PlaybackController implements TtsEngine {
             }
             await this.dragnet.maybeCapture();
             await this.restoreConfiguredProvider();
+            if (!dropped) this.rewindFinishedChapter();
             return this.playInternal();
         }) as Promise<void>;
+    }
+
+    /**
+     * The book ended here and the listener has not moved since: read its last
+     * chapter again, rather than only the last sentence.
+     */
+    private rewindFinishedChapter(): void {
+        const at = this.finishedAt;
+        const { currentSectionIndex, currentIndex, queue } = this.stateManager;
+        if (!at || at.bookId !== this.currentBookId || at.section !== currentSectionIndex || at.index !== currentIndex) return;
+        const first = queue.findIndex(item => !item.isSkipped);
+        if (first !== -1) this.stateManager.jumpTo(first);
+        this.sessionRestored = true; // not back to the last played sentence
     }
 
     private async playInternal(force: boolean = false): Promise<void> {
@@ -1028,6 +1044,7 @@ export class PlaybackController implements TtsEngine {
             this.setStatus('loading');
         }
 
+        this.finishedAt = null;
         this.beginUtterance();
         // Book audio replaces a running preview, whose flag would otherwise make
         // the end of this sentence stop playback.
@@ -1163,6 +1180,11 @@ export class PlaybackController implements TtsEngine {
         return this.enqueue('pause', async () => {
             this.pendingHalts--;
             flightRecorder.record('APS', 'pause', { index: this.stateManager.currentIndex });
+            if (this.status === 'stopped') {
+                // Nothing to pause, so no pause for the next Play to bookmark either.
+                this.dragnet.clear('pause while stopped');
+                return;
+            }
             this.providerManager.pause();
             this.setStatus('paused');
             // Persist best-effort, OUTSIDE the sequencer. The session-state IndexedDB
@@ -1409,6 +1431,11 @@ export class PlaybackController implements TtsEngine {
             const loaded = await this.advanceToNextChapter();
             if (!loaded) {
                 flightRecorder.record('APS', 'playNext.completed');
+                this.finishedAt = {
+                    bookId: this.currentBookId,
+                    section: this.stateManager.currentSectionIndex,
+                    index: this.stateManager.currentIndex,
+                };
                 this.setStatus('completed');
             }
         }
