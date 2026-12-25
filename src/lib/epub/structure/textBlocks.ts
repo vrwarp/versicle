@@ -69,7 +69,7 @@ const PART_TAGS = new Set(['span', 'b', 'strong']);
 /** What follows a number of its own: a word. Not the rest of "3D", "20th" or "21ST". */
 const WORD_START = /^[“"‘'(]?(?!(?:ST|ND|RD|TH)\b)\p{Lu}\p{L}/u;
 /** "第一章", "卷三": a Chinese chapter number, set apart from its title by markup alone. */
-const CJK_NUMBER_END = /(?:^|\s)(?:第[\d０-９〇零一二三四五六七八九十百千两兩]+[章回节節卷部篇集幕折]|[卷部篇][\d〇一二三四五六七八九十百]+)$/;
+const CJK_NUMBER_END = /(?:^|\s)(?:第[\d０-９〇零一二三四五六七八九十百千两兩]+[章回节節卷部篇集幕折话話讲講课課编編辑輯场場册冊]|[卷部篇][\d〇一二三四五六七八九十百]+)$/;
 /** A note mark as Chinese books set it: "①", "〔1〕", "［12］", "【三】", "注1". */
 const CJK_NOTE_MARK = /^(?:[①-⑳❶-❿㉑-㉟㊱-㊿]|[[(〔［【（][注註]?(?:[\d０-９]{1,3}|[〇一二三四五六七八九十百]{1,4})[\])〕］】）]|[[(〔［【（]?[注註][\d０-９]{0,3}[\])〕］】）]?)$/u;
 const PAGE_NUMBER_CLASS = /(?:^|[\s_-])(?:page-?break|page-?(?:no|num|number)?|pg-?(?:no|num)?|folio)(?=$|[\s_-])/i;
