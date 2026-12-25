@@ -541,20 +541,33 @@ const CJK_LINE_BREAK_RE = new RegExp(String.raw`([${CJK_RUN}])[^\S\r\n]*[\r\n]\s
 const INVISIBLE_RE = /[\u00ad\u200b\u2060\ufeff]/g;
 
 /**
+ * Everything but what must stay as printed in a Chinese sentence: fullwidth
+ * punctuation ("," for "，" is a typing error there, and "3:20" is not
+ * "3：20"), the ellipsis, and raised digits, which would join their base
+ * ("10²" → "102").
+ */
+const NOT_KEPT_IN_CHINESE_RE = /[^，：；！？（）～…⋯¹²³⁰⁴-⁹⁻]+/gu;
+/** "（Smith，2020）": a reference in Latin script, which the sanitizer recognises by its ASCII brackets. */
+const LATIN_IN_FULLWIDTH_PARENS_RE = /（([A-Za-z][A-Za-z\s,]*\d{4})）/g;
+
+/**
  * The outbound text of a sentence, from its text as printed: compatibility
  * characters (ligatures, no-break spaces, fullwidth letters) become plain ones.
+ *
+ * Punctuation in a Chinese sentence stays fullwidth.
  *
  * Chinese has no spaces, so a line the file breaks inside a sentence continues
  * without one ("你\n好" is one word), except in preformatted text.
  */
 function normalizeSentence(raw: string, isPre: boolean): string {
-    let text = raw;
-    if (HAN_RE.test(raw)) {
-        text = text.replace(INVISIBLE_RE, '');
-        if (!isPre) text = text.replace(CJK_LINE_BREAK_RE, '$1');
-    }
-    if (!isPre) text = text.replace(/[\n\r]/g, ' ');
-    return text.normalize('NFKD');
+    if (!HAN_RE.test(raw)) return (isPre ? raw : raw.replace(/[\n\r]/g, ' ')).normalize('NFKD');
+    let text = raw.replace(INVISIBLE_RE, '');
+    if (!isPre) text = text.replace(CJK_LINE_BREAK_RE, '$1').replace(/[\n\r]/g, ' ');
+    // The sanitizer finds the end of a web address by ASCII punctuation.
+    if (/https?:|www\./i.test(text)) return text.normalize('NFKD');
+    return text
+        .replace(LATIN_IN_FULLWIDTH_PARENS_RE, '($1)')
+        .replace(NOT_KEPT_IN_CHINESE_RE, (run) => run.normalize('NFKD'));
 }
 
 /** Cooperative-yield seam for {@link extractSentencesFromNodeAsync}. */

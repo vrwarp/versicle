@@ -514,10 +514,8 @@ describe('regression: NFKD normalization corrupted sentence CFI ranges for non-A
     const { sentences, ranges } = extractWithRanges('<p>你好。世界！这是一个测试？</p>');
 
     expect(ranges).toEqual(['你好。', '世界！', '这是一个测试？']);
-    // Outbound text is NFKD-normalized (fullwidth punctuation decomposes to ASCII).
-    expect(sentences.map(s => s.text)).toEqual(
-      ['你好。', '世界！', '这是一个测试？'].map(t => t.normalize('NFKD'))
-    );
+    // Fullwidth punctuation belongs to Chinese text and is not decomposed.
+    expect(sentences.map(s => s.text)).toEqual(ranges);
   });
 });
 
@@ -741,5 +739,19 @@ describe('regression: linked numbers a Chinese sentence needs', () => {
   it('still drops a reference to a note', () => {
     expect(chineseTexts('<p>他展开地图<a href="#fn3">3</a>。</p>')).toEqual(['他展开地图。']);
     expect(chineseTexts('<p>他去了北京<a href="#x3">3</a>。</p>')).toEqual(['他去了北京。']);
+  });
+});
+
+describe('regression: fullwidth punctuation in Chinese sentences', () => {
+  it('stays as printed', () => {
+    const text = '他说：“你好，世界（中国）……真的吗？！”';
+    expect(chineseTexts(`<p>${text}</p>`)).toEqual([text]);
+    expect(chineseTexts('<p>面積約10²平方米；很大！</p>', 'zh-TW')).toEqual(['面積約10²平方米；很大！']);
+  });
+
+  it('still makes letters, digits and spaces plain, and removes citations', () => {
+    expect(chineseTexts('<p>\u3000\u3000第１章\u3000ＡＢＣ</p>')).toEqual(['第1章 ABC']);
+    expect(chineseTexts('<p>研究表明（Smith, 2020）如此［3］。</p>')).toEqual(['研究表明如此。']);
+    expect(chineseTexts('<p>Wait… ﬁne，ok</p>', 'en')).toEqual(['Wait... fine,ok']);
   });
 });
