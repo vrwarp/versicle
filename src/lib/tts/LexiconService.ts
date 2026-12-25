@@ -154,8 +154,9 @@ export class LexiconService {
         // rule list, and each single delete copies the full rule map.
         const removed = new Set(ids);
         useLexiconStore.setState((state) => {
-            const kept = Object.entries(state.rules).filter(([id]) => !removed.has(id));
-            return { rules: Object.fromEntries(kept) };
+            const entries = Object.entries(state.rules);
+            const kept = entries.filter(([id]) => !removed.has(id));
+            return kept.length === entries.length ? state : { rules: Object.fromEntries(kept) };
         });
     }
 

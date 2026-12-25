@@ -494,6 +494,11 @@ describe('regression: replacing a lexicon on import wrote the store once per del
 
         expect(Object.keys(useLexiconStore.getState().rules)).toEqual(['kept']);
         expect(service.assembler.getVersion()).toBe(versionBefore + 1);
+
+        // Nothing left to delete: the store is not written.
+        await service.deleteRules(ids);
+        await service.deleteRules([]);
+        expect(service.assembler.getVersion()).toBe(versionBefore + 1);
         useLexiconStore.setState({ rules: {} });
     });
 });
