@@ -72,6 +72,22 @@ function findAnchor(doc: Document, fragment: string): Element | null {
 }
 
 /**
+ * epub.js looks a target's fragment up as an id verbatim, so a link to a
+ * Chinese id, which hrefs write percent-encoded, has to be handed over
+ * decoded. ASCII fragments pass through as written.
+ */
+function decodeFragment(target: string): string {
+  const [file, fragment] = splitFragment(target);
+  if (!fragment || !fragment.includes('%')) return target;
+  try {
+    const decoded = decodeURIComponent(fragment);
+    return /[^\p{ASCII}]/u.test(decoded) ? `${file}#${decoded}` : target;
+  } catch {
+    return target;
+  }
+}
+
+/**
  * The ONE runtime entry into epub.js book construction. The reader lifecycle
  * hook calls this instead of importing `epubjs` itself.
  */
@@ -196,7 +212,7 @@ export class EpubJsEngine implements ReaderEngine {
     // Every display() is a jump to a place (contents, search, restore, …);
     // reading moves through next()/prev() and scrolling instead.
     markNavigationJump();
-    return displayExact(this.deps.rendition, this.resolveTarget(target));
+    return displayExact(this.deps.rendition, decodeFragment(this.resolveTarget(target)));
   }
 
   next(): Promise<void> {
@@ -403,7 +419,7 @@ export class EpubJsEngine implements ReaderEngine {
     const comparator = new CfiComparator();
     let best: { fragment: string; point: ParsedCfiPoint } | null = null;
     for (const fragment of fragments) {
-      const el = contents.document.getElementById(fragment);
+      const el = findAnchor(contents.document, fragment);
       if (!el) continue;
       let point: ParsedCfiPoint | null = null;
       try {

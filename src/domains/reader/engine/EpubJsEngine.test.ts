@@ -1535,3 +1535,28 @@ describe('regression: closing a book releases the blob URLs epub.js made for it'
     expect(destroy).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('regression: percent-encoded Chinese anchors', () => {
+  const encoded = encodeURIComponent('第一節');
+
+  it('displays the decoded id, which is what epub.js looks up', async () => {
+    const { engine, rendition } = build({
+      book: { spine: { get: (t: string) => (t.startsWith('ch1.xhtml') ? { href: 'ch1.xhtml', index: 0 } : undefined) } },
+    });
+    await engine.display(`ch1.xhtml#${encoded}`);
+    expect(rendition.display).toHaveBeenLastCalledWith('ch1.xhtml#第一節');
+    await engine.display('ch1.xhtml#a%20b');
+    expect(rendition.display).toHaveBeenLastCalledWith('ch1.xhtml#a%20b');
+  });
+
+  it('anchorAt() finds the heading a percent-encoded TOC fragment names', () => {
+    const doc = new DOMParser().parseFromString('<h2 id="第一節">第一節</h2><p>正文</p>', 'text/html');
+    const { engine } = build({
+      rendition: {
+        getContents: () => [{ document: doc, window, sectionIndex: 0, cfiFromNode: () => 'epubcfi(/6/2!/4/2)' }],
+      },
+      book: { spine: { get: () => ({ href: 'ch1.xhtml', index: 0 }) } },
+    });
+    expect(engine.anchorAt('ch1.xhtml', 'epubcfi(/6/2!/4/4/1:0)', [encoded])).toBe(encoded);
+  });
+});
