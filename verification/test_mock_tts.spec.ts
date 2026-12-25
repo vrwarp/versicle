@@ -62,7 +62,7 @@ test("mock tts pause resume", async ({ page }) => {
   // Should show paused state
   await expect(debug).toHaveText("[[PAUSED]]", { timeout: 10000 });
 
-  // Wait a bit
+  // Elapsed time is the scenario: a paused utterance must not advance
   await page.waitForTimeout(1000);
   await expect(debug).toHaveText("[[PAUSED]]");
 
@@ -95,7 +95,7 @@ test("mock tts cancel", async ({ page }) => {
 
   await expect(debug).toHaveText("[[CANCELED]]", { timeout: 10000 });
 
-  // Wait to ensure no more words
+  // Elapsed time is the scenario: no more words may arrive after cancel
   await page.waitForTimeout(2000);
   await expect(debug).toHaveText("[[CANCELED]]");
 });
