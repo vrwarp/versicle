@@ -262,3 +262,28 @@ describe('regression: a sentence change reconciles only the rows around it', () 
     expect(screen.getByTestId('tts-queue-item-49')).toHaveAttribute('data-current', 'false');
   });
 });
+
+describe('regression: a republished queue re-renders only the rows that changed', () => {
+  it('renders one row when a cloned queue marks one sentence skipped', () => {
+    const reads: string[] = [];
+    const makeQueue = (skipped: number) =>
+      Array.from({ length: 60 }, (_, i) => ({
+        text: `Line ${i}`,
+        cfi: `${i}`,
+        // The comparator reads it once per queue; a row render reads it again.
+        get isSkipped() { reads.push(`${i}`); return i === skipped; },
+      }));
+    const mockStore = vi.mocked(useTTSPlaybackStore);
+    mockStore.mockReturnValue({ queue: makeQueue(-1), currentIndex: 0 });
+    const { rerender } = render(<TTSQueue />);
+    reads.length = 0;
+
+    mockStore.mockReturnValue({ queue: makeQueue(7), currentIndex: 0 });
+    rerender(<TTSQueue />);
+
+    expect(reads.filter(id => id === '8')).toHaveLength(2);
+    expect(reads.filter(id => id === '7').length).toBeGreaterThan(2);
+    expect(screen.getByTestId('tts-queue-item-7')).toHaveTextContent('Skipped');
+    expect(screen.getByTestId('tts-queue-item-8')).not.toHaveTextContent('Skipped');
+  });
+});
