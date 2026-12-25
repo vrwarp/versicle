@@ -186,6 +186,30 @@ describe('PlatformIntegration', () => {
         });
     });
 
+    describe('regression: changing the background sound while the keep-alive is running', () => {
+        it('applies the change after the book has completed', () => {
+            const { play } = internals(platform).backgroundAudio.element;
+            platform.updatePlaybackState('completed');
+            play.mockClear();
+
+            // The engine passes isPlaying=false for a completed book.
+            platform.setBackgroundAudioMode('off', false);
+
+            expect(play).toHaveBeenCalledWith('off');
+        });
+
+        it('does not start the keep-alive when nothing is playing', () => {
+            platform.updatePlaybackState('playing');
+            platform.updatePlaybackState('stopped');
+            const { play } = internals(platform).backgroundAudio.element;
+            play.mockClear();
+
+            platform.setBackgroundAudioMode('noise', false);
+
+            expect(play).not.toHaveBeenCalled();
+        });
+    });
+
     describe('OS action routing -> PlatformEvents', () => {
         it('regression: native absolute seekto forwards seekTime to onSeekTo (NOT onSeek)', () => {
             // The "dragging the slider does nothing" bug: the OS notification scrubber emits an

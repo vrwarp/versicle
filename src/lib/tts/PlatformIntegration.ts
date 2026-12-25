@@ -79,6 +79,7 @@ export class PlatformIntegration implements MediaPlatform {
     private backgroundAudioMode: BackgroundAudioMode = 'silence';
     private mediaSessionManager: MediaSessionManager;
     private lastMetadata: MediaSessionMetadata | null = null;
+    private keepaliveRunning = false;
 
     /**
      * Creates a new PlatformIntegration instance.
@@ -113,7 +114,8 @@ export class PlatformIntegration implements MediaPlatform {
      */
     setBackgroundAudioMode(mode: BackgroundAudioMode, isPlaying: boolean) {
         this.backgroundAudioMode = mode;
-        if (isPlaying) {
+        // The keep-alive also runs while loading or completed, when isPlaying can be false.
+        if (isPlaying || this.keepaliveRunning) {
             this.backgroundAudio.play(mode);
         }
     }
@@ -158,7 +160,8 @@ export class PlatformIntegration implements MediaPlatform {
         // this line. 'none' is reserved for a genuine stop.
         void this.forwardPlaybackState(mediaState);
 
-        if (status === 'playing' || status === 'loading' || status === 'completed') {
+        this.keepaliveRunning = status === 'playing' || status === 'loading' || status === 'completed';
+        if (this.keepaliveRunning) {
             this.backgroundAudio.play(this.backgroundAudioMode);
         } else if (status === 'paused') {
             this.backgroundAudio.stopWithDebounce(500);
@@ -244,6 +247,7 @@ export class PlatformIntegration implements MediaPlatform {
     async stop() {
         logger.info('stop: clearing media session + forcing background audio stop');
         // Before the await: a play() may start a new keep-alive while the native call is pending.
+        this.keepaliveRunning = false;
         this.backgroundAudio.forceStop();
         if (Capacitor.isNativePlatform()) {
             try {
