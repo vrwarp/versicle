@@ -532,3 +532,21 @@ describe('regression: a rule typed in one Chinese script applies to the other', 
         expect((await h.assembler.getCompiled('b', 'en')).rules).toHaveLength(1);
     });
 });
+
+describe('regression: a longer Chinese term is not shadowed by a rule for part of it', () => {
+    const rule = (original: string, replacement: string, over: Partial<LexiconRule> = {}): LexiconRule =>
+        ({ id: original, original, replacement, created: 0, ...over });
+
+    it('applies 长大 although the rule for 长 comes first', () => {
+        const rules = [rule('长', '常'), rule('长大', '掌大')];
+        expect(lexiconApplier.applyLexicon('他长大了，路很长。', rules, { initialisms: false })).toContain('他掌大了');
+        expect(lexiconApplier.applyLexicon('路很长。', rules)).toBe('路很常。');
+    });
+
+    it('keeps the user order for unrelated, regex and Latin rules', () => {
+        const chained = [rule('甲', '乙丙'), rule('乙丙', '丁')];
+        expect(lexiconApplier.applyLexicon('甲', chained)).toBe('丁');
+        const latin = [rule('New', 'Old'), rule('New York', 'NY')];
+        expect(lexiconApplier.applyLexicon('New York', latin)).toBe('Old York');
+    });
+});
