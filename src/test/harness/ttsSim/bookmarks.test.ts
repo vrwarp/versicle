@@ -98,6 +98,21 @@ describe('TTS simulator: audio bookmarks', () => {
         await rig.close();
     });
 
+    describe('regression: a note after a tap or scrub took in an unheard sentence', () => {
+        it.each([
+            ['taps a later sentence', (rig: TtsRig) => rig.jumpTo(3)],
+            ['scrubs to a later sentence', async (rig: TtsRig) => { rig.media.scrub(6); await rig.advance(1_000); }],
+        ])('covers only the sentence reached when the listener %s', async (_name, move) => {
+            const rig = await playing();
+            await reach(rig, line('A', 1, 1));
+            await move(rig);
+            await reach(rig, line('A', 1, 4));
+            await pausePlay(rig);
+            expect(notes(rig)).toEqual([line('A', 1, 4)]);
+            await rig.close();
+        });
+    });
+
     // Moving starts the audio again by itself, so the pause was not a gesture yet.
     it.each([
         ['skips forward', (rig: TtsRig) => rig.next()],

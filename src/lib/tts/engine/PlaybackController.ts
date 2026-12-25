@@ -453,6 +453,7 @@ export class PlaybackController implements TtsEngine {
         this.book = { title: '', author: '', coverUrl: undefined, palette: undefined, perceptualPalette: undefined };
         this.activeLexicon = null;
         this.dragnet.clear('setBookId');
+        this.dragnet.forgetLeap();
         this.seekCoalescer.cancel();
         this.lastPersistedQueueId = null;
 
@@ -813,7 +814,9 @@ export class PlaybackController implements TtsEngine {
         this.seekCoalescer.cancel();
         return this.enqueue('jumpTo', async (ctx) => {
             ctx.checkpoint();
+            const from = this.stateManager.currentIndex;
             if (this.stateManager.jumpTo(index)) {
+                this.dragnet.noteLeap(from, index);
                 // The listener chose the position: the first play must not move
                 // it back to the last played sentence.
                 this.sessionRestored = true;
@@ -1192,7 +1195,11 @@ export class PlaybackController implements TtsEngine {
      */
     private seekIndexTo(time: number): boolean {
         this.sessionRestored = true; // the listener chose the position (see jumpTo)
-        if (this.stateManager.seekToTime(time)) return true;
+        const from = this.stateManager.currentIndex;
+        if (this.stateManager.seekToTime(time)) {
+            this.dragnet.noteLeap(from, this.stateManager.currentIndex);
+            return true;
+        }
         if (time <= this.stateManager.getCurrentPosition(0)) return true;
         if (this.stateManager.hasNext()) {
             this.stateManager.next();
@@ -1457,6 +1464,7 @@ export class PlaybackController implements TtsEngine {
 
         // Clear dragnet state on navigation to prevent capturing previous section context
         this.dragnet.clear('loadSection');
+        this.dragnet.forgetLeap();
         this.analysis.reset();
 
         const section = this.playlist[sectionIndex];

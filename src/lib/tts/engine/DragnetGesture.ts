@@ -38,6 +38,8 @@ export interface DragnetDeps {
 export class DragnetGesture {
     private lastUserPauseTimestamp: number | null = null;
     private lastSectionIndex: number | null = null;
+    /** Where the last tap or scrub landed: the row above it was not heard. */
+    private leapLanding: number | null = null;
 
     constructor(private readonly deps: DragnetDeps) {}
 
@@ -54,6 +56,16 @@ export class DragnetGesture {
         }
     }
 
+    /** The listener tapped or scrubbed from one queue row to another. */
+    noteLeap(from: number, to: number): void {
+        if (to !== from) this.leapLanding = to - from === 1 ? null : to;
+    }
+
+    /** A new queue was loaded: its rows are not the ones leapt between. */
+    forgetLeap(): void {
+        this.leapLanding = null;
+    }
+
     /**
      * Feed the engine's current section index (from the QueueModel
      * subscription). A CHANGE between a pause and the next play is deliberate
@@ -62,6 +74,7 @@ export class DragnetGesture {
     noteSectionIndex(sectionIndex: number): void {
         if (this.lastSectionIndex !== null && sectionIndex !== this.lastSectionIndex) {
             this.clear('section-change');
+            this.forgetLeap();
         }
         this.lastSectionIndex = sectionIndex;
     }
@@ -105,7 +118,9 @@ export class DragnetGesture {
         // The queue holds one section, so this never crosses a chapter. The
         // companion is the sentence HEARD before this one: skipped rows were
         // never spoken, and announcements have no location in the book.
-        const previous = queue.slice(0, currentIndex).reverse().find((item) => item.cfi && !item.isSkipped);
+        const previous = currentIndex === this.leapLanding
+            ? undefined
+            : queue.slice(0, currentIndex).reverse().find((item) => item.cfi && !item.isSkipped);
         const targetItems = [previous, queue[currentIndex]].filter((item): item is TTSQueueItem => !!item?.cfi);
 
         logger.debug(`targetItems count: ${targetItems.length}`);
