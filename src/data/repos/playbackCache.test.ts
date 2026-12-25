@@ -187,6 +187,39 @@ describe('data/repos/playbackCache', () => {
     });
   });
 
+  describe('regression: a read while a write is still pending returns the newer queue', () => {
+    it('neither returns the old row nor loses the pending queue', async () => {
+      const db = await getConnection();
+      await db.put('cache_session_state', {
+        bookId: 'reopen',
+        playbackQueue: [{ text: 'Old chapter', cfi: 'cfi-old' }],
+        lastPauseTime: 77,
+        updatedAt: 1,
+      });
+
+      // A new chapter is queued, then the book is closed and reopened inside
+      // the 500ms debounce window: the restore reads before the write lands.
+      playbackCache.saveQueue('reopen', [{ text: 'New chapter', cfi: 'cfi-new' }]);
+      const session = await playbackCache.getSession('reopen');
+      expect(session?.playbackQueue).toEqual([{ text: 'New chapter', cfi: 'cfi-new' }]);
+      expect(session?.lastPauseTime).toBe(77);
+
+      await playbackCache.flushPending();
+      const row = await db.get('cache_session_state', 'reopen');
+      expect(row?.playbackQueue).toEqual([{ text: 'New chapter', cfi: 'cfi-new' }]);
+      expect(row?.lastPauseTime).toBe(77);
+    });
+
+    it('still reads the disk once nothing is pending', async () => {
+      const db = await getConnection();
+      playbackCache.saveQueue('settled', [{ text: 'Mirrored', cfi: 'cfi-m' }]);
+      await playbackCache.flushPending();
+      await db.delete('cache_session_state', 'settled');
+
+      expect(await playbackCache.getSession('settled')).toBeUndefined();
+    });
+  });
+
   describe('regression: teardown drops (never flushes) the pending write (absorbed from db/DBService.test.ts)', () => {
     it('dropPending prevents a scheduled saveQueue from ever reaching disk', async () => {
       const db = await getConnection();
