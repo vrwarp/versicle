@@ -14,6 +14,7 @@ import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useBookStore } from '@store/useBookStore';
 import { useSectionDuration } from '@hooks/useSectionDuration';
 import { readerCommandsRegistry } from '@domains/reader/ui/ReaderCommands';
+import { getActiveReaderEngine } from '@domains/reader/engine/activeEngineRegistry';
 import { PillShell } from '../../ui/PillShell';
 import { Button } from '../../ui/Button';
 import { cn } from '@lib/utils';
@@ -25,6 +26,15 @@ export interface AudioPillProps {
   subtitle?: string;
   /** Section progress override (0–100); defaults to the TTS-derived value. */
   progress?: number;
+}
+
+/** Which chapter file a CFI is in: `/6/14` of `epubcfi(/6/14[ch5]!/4/2)`. */
+const spineStep = (cfi: string) => cfi.split('!')[0].replace(/\[[^\]]*\]/g, '');
+
+/** Whether the open reader shows a chapter other than the one `cfi` is in. */
+function isOffScreenChapter(cfi: string | null | undefined): boolean {
+  const shown = getActiveReaderEngine()?.currentLocation()?.startCfi;
+  return !!cfi && !!shown && spineStep(cfi) !== spineStep(shown);
 }
 
 export const AudioPill: React.FC<AudioPillProps> = ({
@@ -52,7 +62,7 @@ export const AudioPill: React.FC<AudioPillProps> = ({
   })));
 
   // Engine commands come from the TtsController facade (stable identities).
-  const { play, pause } = useAudioCommands();
+  const { play, pause, skipToNextSection, skipToPreviousSection } = useAudioCommands();
 
   const { timeRemaining, progress: hookProgress } = useSectionDuration();
   const progress = overrideProgress !== undefined ? overrideProgress : hookProgress;
@@ -70,12 +80,15 @@ export const AudioPill: React.FC<AudioPillProps> = ({
 
   // Chapter navigation: the reader's command registry (the TTS-aware
   // routing lives in nextChapter/prevChapter — this pill stays agnostic).
-  // Null when no reader is open; the nav arrows are then no-ops.
+  // Null when no reader is open. Audio outlives the reader, and the pill then
+  // sits over the library, so its (enabled) arrows skip the audio directly.
   const handleChapterNav = (direction: 'prev' | 'next') => {
     const commands = readerCommandsRegistry.get();
-    if (!commands) return;
-    if (direction === 'next') commands.nextChapter();
-    else commands.prevChapter();
+    if (direction === 'next') {
+      if (commands) commands.nextChapter();
+      else void skipToNextSection();
+    } else if (commands) commands.prevChapter();
+    else void skipToPreviousSection();
   };
 
   const handleTogglePlay = (e: React.MouseEvent) => {
@@ -106,8 +119,13 @@ export const AudioPill: React.FC<AudioPillProps> = ({
   };
 
   const currentItem = queue[currentIndex];
+  // `subtitle` names the chapter on SCREEN. Once the user has gone to look at
+  // another one mid-playback, the pill still names the chapter being read.
+  const audioElsewhere = status !== 'stopped' && !followingAudio && isOffScreenChapter(currentItem?.cfi);
   // Title priority: Subtitle Prop (real-time toggle) -> Queue Item Title -> Reader Store Title -> "Section X"
-  const sectionTitle = subtitle || currentItem?.title || readerSectionTitle || `Section ${currentIndex + 1}`;
+  const sectionTitle =
+    (audioElsewhere && currentItem?.title) ||
+    subtitle || currentItem?.title || readerSectionTitle || `Section ${currentIndex + 1}`;
   const displayTitle = title || book?.title || "Current Book";
 
   const handleRecenter = (e: React.MouseEvent) => {
