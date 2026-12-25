@@ -124,6 +124,9 @@ export abstract class BaseCloudProvider implements ITTSProvider {
   async play(text: string, options: TTSOptions): Promise<void> {
     const generation = ++this.playGeneration;
     this.isStarting = true;
+    // The engine has already moved on to this sentence. Its audio can take
+    // seconds to arrive, and the previous sentence must not fill the wait.
+    this.audioPlayer.stop();
     try {
       await this.startPlayback(text, options, generation);
     } catch (e) {

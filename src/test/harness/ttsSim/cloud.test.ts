@@ -126,6 +126,18 @@ describe('impatient listeners on a slow server', () => {
         await session.close();
     });
 
+    it('goes silent on a skip to a sentence that is not there yet', async () => {
+        const rig = await slowStart();
+        await rig.until('sentence 1', () => rig.audible === sentence(1));
+        await rig.next();
+        await rig.advance(200);
+        expect(rig.audible).toBeNull();
+        await rig.until('the book to end', () => rig.status === 'completed');
+        expect(rig.heard).toEqual(chapter(1).slice(1));
+        expect(session.paidTwice).toEqual([]);
+        await session.close();
+    });
+
     it('takes a speed change before the first sound', async () => {
         const rig = await slowStart();
         await rig.setSpeed(2);
