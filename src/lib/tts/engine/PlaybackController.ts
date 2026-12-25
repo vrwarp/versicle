@@ -411,6 +411,8 @@ export class PlaybackController implements TtsEngine {
         this.pausedPositions.clear();
 
         this.taskSequencer.bumpEpoch('setBookId');
+        // The reset below is queued behind any start still being synthesised.
+        this.announceHalt();
 
         if (this.currentCoverUrl) {
             if (typeof URL !== 'undefined' && URL.revokeObjectURL) {
@@ -447,6 +449,7 @@ export class PlaybackController implements TtsEngine {
         // checkpoints (play, loadSection…) bails instead of touching the not-
         // yet-reset queue.
         const reset = this.enqueue('setBookId.reset', async () => {
+            this.pendingHalts--;
             if (this.status !== 'stopped') {
                 // A paused book saved its place (and its pause time) when it paused.
                 if (isAudiblePlayback(this.status)) void this.savePlaybackState('stopped').catch(() => {});

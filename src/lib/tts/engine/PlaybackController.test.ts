@@ -290,6 +290,14 @@ describe('PlaybackController', () => {
             expect(backend.played).toEqual([]);
         });
 
+        it('opening another book takes effect without waiting for the network', async () => {
+            const { svc, ctx, errors } = await startSlowPlayback();
+            ctx.sections['book2'] = [];
+            void svc.setBookId('book2');
+            await vi.waitFor(() => expect(svc.snapshot().status).toBe('stopped'));
+            expect(errors).toEqual([]);
+        });
+
         it('leaves loading when the start is interrupted from outside the engine', async () => {
             const { svc, backend } = makeEngine();
             await svc.setQueue([{ text: 'One', cfi: '1' }]);
