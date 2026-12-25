@@ -19,6 +19,7 @@ function makeAssembler(opts: {
     systemProviders?: SystemLexiconProvider[];
     globalBible?: boolean;
     citesScripture?: (bookId: string) => Promise<boolean | undefined>;
+    scriptVariants?: (text: string) => Promise<string[]>;
 } = {}) {
     const state: LexiconStateView = { rules: {}, settings: opts.settings ?? {} };
     (opts.rules ?? []).forEach(r => { state.rules[r.id] = r; });
@@ -28,6 +29,7 @@ function makeAssembler(opts: {
         subscribe: (l) => { listeners.add(l); return () => listeners.delete(l); },
         systemProviders: opts.systemProviders,
         citesScripture: opts.citesScripture,
+        scriptVariants: opts.scriptVariants,
     });
     if (opts.globalBible !== undefined) assembler.setGlobalBibleEnabled(opts.globalBible);
     return {
@@ -500,5 +502,33 @@ describe('regression: Chinese rule scopes match every Chinese language tag', () 
 
     it('ships the Chinese Bible rules to a book tagged chi', async () => {
         expect(await bibleLexiconProvider.load('chi')).toBe(await bibleLexiconProvider.load('zh'));
+    });
+});
+
+describe('regression: a rule typed in one Chinese script applies to the other', () => {
+    const scriptVariants = async (text: string) => [text.replace('庆', '慶'), text.replace('慶', '庆')];
+    const speak = async (rule: Partial<LexiconRule>, text: string) => {
+        const h = makeAssembler({
+            rules: [{ id: 'r', original: '重庆', replacement: '崇庆', created: 0, ...rule }],
+            systemProviders: NO_SYSTEM,
+            scriptVariants,
+        });
+        return lexiconApplier.applyLexicon(text, (await h.assembler.getCompiled('b', 'zh')).rules);
+    };
+
+    it('matches Traditional text from a Simplified rule and the reverse', async () => {
+        expect(await speak({}, '他在重慶')).toBe('他在崇庆');
+        expect(await speak({ original: '重慶' }, '他在重庆')).toBe('他在崇庆');
+        expect(await speak({}, '他在重庆')).toBe('他在崇庆');
+    });
+
+    it('leaves regex and Latin rules as written', async () => {
+        expect(await speak({ matchType: 'regex' }, '他在重慶')).toBe('他在重慶');
+        const h = makeAssembler({
+            rules: [{ id: 'r', original: 'Tozer', replacement: 'x', created: 0 }],
+            systemProviders: NO_SYSTEM,
+            scriptVariants: async (t) => [`${t}!`],
+        });
+        expect((await h.assembler.getCompiled('b', 'en')).rules).toHaveLength(1);
     });
 });
