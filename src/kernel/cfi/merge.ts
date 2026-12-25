@@ -74,6 +74,53 @@ interface MergeRange extends CfiRangeData {
     parsedEnd?: ParsedCfiPoint;
 }
 
+/**
+ * Arrays known to be the merge's own fixed point: every entry valid, in
+ * document order, no two touching. Range lists are treated as immutable by
+ * every caller, so membership holds for as long as the array lives.
+ */
+const normalizedLists = new WeakSet<readonly string[]>();
+
+function markNormalized(ranges: string[]): string[] {
+    normalizedLists.add(ranges);
+    return ranges;
+}
+
+/**
+ * Merge into the middle of a normalized list: binary-search the insertion
+ * point, then merge only the entries the new range can touch. Parses
+ * O(log N) entries where the full sweep parses all of them. Returns null when
+ * any CFI on the way does not parse (the full sweep decides then).
+ */
+function mergeIntoNormalized(ranges: string[], newRange: string, newStart: ParsedCfiPoint, newEnd: ParsedCfiPoint): string[] | null {
+    const cfi = new CfiComparator();
+    const startOf = (index: number): ParsedCfiPoint | null => {
+        const parsed = parseCfiRange(ranges[index]);
+        return parsed && tryParseCfiPoint(parsed.fullStart);
+    };
+
+    // First entry starting after newRange; only the entry before it can reach newRange.
+    let low = 0;
+    let high = ranges.length;
+    while (low < high) {
+        const mid = (low + high) >> 1;
+        const start = startOf(mid);
+        if (!start) return null;
+        if (cfi.compare(start, newStart) <= 0) low = mid + 1;
+        else high = mid;
+    }
+    let end = low;
+    while (end < ranges.length) {
+        const start = startOf(end);
+        if (!start) return null;
+        if (cfi.compare(start, newEnd) > 0) break;
+        end++;
+    }
+
+    const first = Math.max(0, low - 1);
+    return [...ranges.slice(0, first), ...sweepCfiRanges([...ranges.slice(first, end), newRange]), ...ranges.slice(end)];
+}
+
 export function mergeCfiRanges(ranges: string[], newRange?: string): string[] {
     // OPTIMIZATION: Optimistic Append for Sequential Reading
     // If ranges is sorted (which it usually is) and newRange starts AFTER the last range,
@@ -97,7 +144,14 @@ export function mergeCfiRanges(ranges: string[], newRange?: string): string[] {
                     // Fast path: Merge [last, newRange] only.
                     // Recursive call with 2 items falls through to standard logic (since length=1).
                     const tail = mergeCfiRanges([last], newRange);
-                    return [...ranges.slice(0, -1), ...tail];
+                    const appended = [...ranges.slice(0, -1), ...tail];
+                    return normalizedLists.has(ranges) ? markNormalized(appended) : appended;
+                }
+
+                const newEndParsed = tryParseCfiPoint(pNew.fullEnd);
+                if (newStartParsed && newEndParsed && normalizedLists.has(ranges)) {
+                    const inserted = mergeIntoNormalized(ranges, newRange, newStartParsed, newEndParsed);
+                    if (inserted) return markNormalized(inserted);
                 }
             }
         } catch {
@@ -105,9 +159,17 @@ export function mergeCfiRanges(ranges: string[], newRange?: string): string[] {
         }
     }
 
-    const allRanges = [...ranges];
-    if (newRange) allRanges.push(newRange);
+    const merged = sweepCfiRanges(newRange ? [...ranges, newRange] : [...ranges]);
+    // A sweep that reproduces its input proves that input normalized too, and
+    // callers keep the stored array in that case.
+    if (merged.length > 1 && merged.length === ranges.length && merged.every((r, i) => r === ranges[i])) {
+        markNormalized(ranges);
+    }
+    return merged;
+}
 
+/** The full merge: parse every range, sort, and join the ones that overlap or touch. */
+function sweepCfiRanges(allRanges: string[]): string[] {
     if (allRanges.length === 0) return [];
 
     const cfi = new CfiComparator();
@@ -184,7 +246,7 @@ export function mergeCfiRanges(ranges: string[], newRange?: string): string[] {
     }
     merged.push(current);
 
-    return merged.map(r => generateCfiRange(r.rawStart, r.rawEnd));
+    return markNormalized(merged.map(r => generateCfiRange(r.rawStart, r.rawEnd)));
 }
 
 /**
