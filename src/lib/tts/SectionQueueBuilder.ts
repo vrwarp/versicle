@@ -43,6 +43,9 @@ export interface SectionQueue {
     title: string;
 }
 
+/** Scene breaks ("* * *") and stray punctuation: an utterance of these is silence, or stalls the voice. */
+const NOTHING_TO_SAY = /^[\s\p{P}]*$/u;
+
 /**
  * Builds the playable queue for one section from its prepared sentences.
  * Pure: same inputs → same queue.
@@ -61,13 +64,12 @@ export function buildSectionQueue(
     // idempotent, so sentences that were cleaned at import pass unchanged.
     // (Switching it OFF still needs a re-import: removed text is not stored.)
     if (settings.sanitize) {
-        sentences = sentences
-            .map((s) => {
-                const text = Sanitizer.sanitize(s.text);
-                return text === s.text ? s : { ...s, text };
-            })
-            .filter((s) => s.text.trim().length > 0);
+        sentences = sentences.map((s) => {
+            const text = Sanitizer.sanitize(s.text);
+            return text === s.text ? s : { ...s, text };
+        });
     }
+    sentences = sentences.filter((s) => !NOTHING_TO_SAY.test(s.text));
 
     if (sentences.length > 0) {
         // Dynamic Refinement: merge segments based on current settings.
