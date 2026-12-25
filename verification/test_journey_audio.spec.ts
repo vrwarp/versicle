@@ -84,7 +84,7 @@ test('Journey Audio Test', async ({ page }) => {
   await page.getByTestId('reader-back-button').click();
 
   // Wait for Library
-  await expect(page).toHaveURL('http://localhost:5173/');
+  await expect(page).toHaveURL('/');
 
   // Check for Summary Pill
   await expect(page.getByTestId('compass-pill-summary')).toBeVisible();
