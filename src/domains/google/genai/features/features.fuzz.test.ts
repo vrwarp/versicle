@@ -540,6 +540,11 @@ describe('regression: reference detection samples Chinese text by characters', (
     expect(body).toBe('一' + '𠮷'.repeat(23) + '…');
   });
 
+  it('still samples an English paragraph by words when it names something in Chinese', async () => {
+    const [body] = await sampled(['Laozi (老子) wrote that the way which can be told is not eternal', 'Notes']);
+    expect(body).toBe('Laozi (老子) wrote that the way which can…');
+  });
+
   it('samples English by words, as before', async () => {
     const [body] = await sampled(['one two three four five six seven eight nine ten', 'Notes']);
     expect(body).toBe('one two three four five six seven eight…');

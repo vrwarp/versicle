@@ -78,13 +78,25 @@ function sliceChars(text: string, maxChars: number): string {
   return Array.from(text.slice(0, maxChars * 2)).slice(0, maxChars).join('');
 }
 
+/** One unit of a word count: a character of unspaced text, or a run of anything else. */
+const WORD_UNIT = /[\p{Script=Han}\u3001-\u30ff\uff01-\uff9f]|[^\s\p{Script=Han}\u3001-\u30ff\uff01-\uff9f]+/gu;
+
 function truncateWords(text: string, maxWords: number): string {
-  // A whole Chinese paragraph is ONE whitespace-separated word, so a word limit
-  // alone would send every such paragraph to the model in full.
+  // A whole Chinese paragraph is ONE whitespace-separated word, so its characters
+  // are counted instead; a Latin word still counts as one, so that a single Han
+  // name does not shorten an English paragraph.
   if (UNSPACED_TEXT.test(text)) {
     const t = text.trim();
-    const head = sliceChars(t, maxWords * UNSPACED_CHARS_PER_WORD);
-    return head.length < t.length ? head + '…' : t;
+    let left = maxWords * UNSPACED_CHARS_PER_WORD;
+    let end = 0;
+    for (const unit of t.matchAll(WORD_UNIT)) {
+      // Brackets split off a name are not words of their own.
+      if (UNSPACED_TEXT.test(unit[0])) left -= 1;
+      else if (/[\p{L}\p{N}]/u.test(unit[0])) left -= UNSPACED_CHARS_PER_WORD;
+      if (left < 0) break;
+      end = unit.index + unit[0].length;
+    }
+    return end < t.length ? t.slice(0, end) + '…' : t;
   }
   // Trim both ends: a trailing space would add a phantom empty "word" and
   // append the ellipsis to text that was not actually shortened.
