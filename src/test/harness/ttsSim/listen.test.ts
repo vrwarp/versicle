@@ -80,3 +80,15 @@ describe('what a chapter sounds like', () => {
         expect(await listenTo(`<p>He slept.</p><p>${ornament}</p><p>He woke.</p>`, { minSentenceLength: 36 })).toEqual(['He slept. He woke.']);
     });
 });
+
+describe('regression: web addresses with a query', () => {
+    const chapter = '<p>Watch https://www.youtube.com/watch?v=dQw4&amp;t=5. Then go on. Have you seen www.example.com? It is good.</p>';
+
+    it('says the site and nothing of the query', async () => {
+        expect(await listenTo(chapter)).toEqual(['Watch youtube.com.', 'Then go on.', 'Have you seen www.example.com?', 'It is good.']);
+    });
+
+    it('keeps the address in one piece when addresses are read out', async () => {
+        expect((await listenTo(chapter, { skipUrls: false }))[0]).toBe('Watch https://www.youtube.com/watch?v=dQw4&t=5.');
+    });
+});

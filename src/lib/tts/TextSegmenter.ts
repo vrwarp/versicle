@@ -85,6 +85,27 @@ export const RE_SENTENCE_FALLBACK = /([^.!?。！？]+[.!?。！？]+)/g;
 // A capital after an apostrophe is still an initial ("d'A. Dumas").
 export const RE_SINGLE_LETTER_OR_ROMAN_NUMERAL = /(?:^|[^\p{L}\p{M}\p{N}_'’]|(?:^|[^\p{L}\p{M}])['’]|['’](?=[A-Z]))(?:[a-zA-Z]|I{1,3}|IV|V|VI{1,3}|IX|i{1,3}|iv|v|vi{1,3}|ix)\.\s*$/u;
 
+const RE_WEB_ADDRESS = /https?:\/\/|www\./i;
+/** Text that stops in the middle of a web address, at the "?" or "!" the segmenter takes for the end of a sentence. */
+const RE_ENDS_IN_WEB_ADDRESS = /(?:https?:\/\/|www\.)[\x21-\x7e]*[?!]$/i;
+
+/**
+ * Puts web addresses cut at their query back together. Left in two, the query
+ * is no longer recognised as part of an address and is read out on its own.
+ */
+function joinWebAddresses(segments: { segment: string; index: number }[]): { segment: string; index: number }[] {
+    const joined: { segment: string; index: number }[] = [];
+    for (const current of segments) {
+        const last = joined.at(-1);
+        if (last && RE_ENDS_IN_WEB_ADDRESS.test(last.segment) && /^[a-z0-9_%&=/#]/i.test(current.segment)) {
+            last.segment += current.segment;
+        } else {
+            joined.push({ ...current });
+        }
+    }
+    return joined;
+}
+
 /**
  * Robust text segmentation utility using Intl.Segmenter with fallback and post-processing.
  * Handles edge cases like abbreviations (e.g., "Mr.", "i.e.") to prevent incorrect sentence splitting.
@@ -129,7 +150,8 @@ export class TextSegmenter {
         if (!text) return [];
 
         if (this.segmenter) {
-            return Array.from(this.segmenter.segment(text)).map(s => ({
+            const segments = Array.from(this.segmenter.segment(text), (s) => ({ segment: s.segment, index: s.index }));
+            return (RE_WEB_ADDRESS.test(text) ? joinWebAddresses(segments) : segments).map(s => ({
                 text: s.segment.normalize('NFKD'),
                 index: s.index,
                 length: s.segment.length
