@@ -1,4 +1,5 @@
 import type { ITTSProvider, TTSOptions, TTSEvent, TTSVoice, Unsubscribe } from './types';
+import { isPlaybackInterruption } from './types';
 import { playEarconOscillators } from '../earcons';
 
 /** How long an utterance may take to start; network voices can need a few seconds. */
@@ -47,6 +48,8 @@ interface ActiveSpeech {
   readonly interrupt: () => void;
   /** The deadline by which started speech must finish or show progress. */
   stallTimer?: ReturnType<typeof setTimeout>;
+  /** We paused it. Where pausing ends speech, the browser reports an interruption. */
+  paused?: boolean;
 }
 
 /**
@@ -235,6 +238,15 @@ export class WebSpeechProvider implements ITTSProvider {
                 reject(new Error(errorMsg));
                 return;
             }
+            // Our own cancel() detaches the utterance first, so an interruption that
+            // gets here is someone else's: another app or a browser extension took
+            // the voice. Reported under its own code, because the browser's codes
+            // mean "deliberate" upstream and playback would show 'playing' in silence.
+            if (!speech.paused && isPlaybackInterruption(e)) {
+                const message = 'Something else on this device interrupted the voice';
+                this.emit({ type: 'error', error: { error: 'taken-over', message, type: e.type } });
+                return;
+            }
             // Mid-playback failure (after play() resolved): the event channel is
             // the only one left; the engine normalizes interruptions upstream.
             this.emit({
@@ -273,7 +285,10 @@ export class WebSpeechProvider implements ITTSProvider {
 
   pause(): void {
     // Paused speech is silent on purpose; play() starts the sentence afresh.
-    clearTimeout(this.active?.stallTimer);
+    if (this.active) {
+      clearTimeout(this.active.stallTimer);
+      this.active.paused = true;
+    }
     if (this.synth && this.synth.speaking) {
       this.synth.pause();
     }

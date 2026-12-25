@@ -24,6 +24,8 @@ const FAULTS: Record<string, SpeechFault> = {
     'dies at once': { kind: 'die', code: 'audio-hardware', afterWords: 0 },
     'dies after 2 words': { kind: 'die', code: 'network', afterWords: 2 },
     'goes silent after 2 words': { kind: 'stall', afterWords: 2 },
+    // Chrome shares one speech engine between all tabs and extensions.
+    'is interrupted by another app': { kind: 'die', code: 'interrupted', afterWords: 2 },
 };
 
 /** Where it happens, as an index into the sentences of book A. */
