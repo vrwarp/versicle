@@ -90,7 +90,14 @@ const SyncPanel: React.FC = () => {
         }
       }}
       onFirebaseSignOut={async () => {
-        await firebaseSignOut();
+        try {
+          await firebaseSignOut();
+        } catch (e) {
+          // Still signed in and still syncing: say so instead of doing nothing.
+          logger.error('Firebase sign out failed', e);
+          const message = e instanceof Error ? e.message : 'Unknown error';
+          showToast(`Sign out failed: ${message}`, 'error');
+        }
       }}
       onClearConfig={handleClearConfig}
     />
