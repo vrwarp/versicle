@@ -539,6 +539,68 @@ describe('data/repos/bookContent', () => {
     });
   });
 
+  describe('regression: table lookups read one image row per section', () => {
+    const PER_SECTION = 5;
+
+    async function ingestTableHeavyBook(bookId: string): Promise<void> {
+      const data = makeIngestData(bookId);
+      data.tableBatches = [];
+      for (const [sectionId, step] of [['ch1.html', '2'], ['ch2.html', '4[ch2]']]) {
+        for (let i = 0; i < PER_SECTION; i++) {
+          const cfi = `epubcfi(/6/${step}!/4/${(i + 1) * 2})`;
+          data.tableBatches.push({
+            id: `${bookId}-${cfi}`,
+            bookId,
+            sectionId,
+            cfi,
+            imageBlob: new Blob([new Uint8Array([i])], { type: 'image/webp' }),
+          });
+        }
+      }
+      await bookContent.ingest(data, 'add');
+    }
+
+    async function countRowReads(work: () => Promise<void>): Promise<number> {
+      const get = vi.spyOn(IDBObjectStore.prototype, 'get');
+      const getAll = vi.spyOn(IDBIndex.prototype, 'getAll');
+      const cursor = vi.spyOn(IDBIndex.prototype, 'openCursor');
+      try {
+        await work();
+        expect(getAll).not.toHaveBeenCalled();
+        expect(cursor).not.toHaveBeenCalled();
+        return get.mock.calls.length;
+      } finally {
+        get.mockRestore();
+        getAll.mockRestore();
+        cursor.mockRestore();
+      }
+    }
+
+    it('listTableLocations deserializes one row per section, and matches the stored rows', async () => {
+      await ingestTableHeavyBook('tab-1');
+      const stored = await bookContent.getTableImages('tab-1');
+      const reads = await countRowReads(async () => {
+        expect(await bookContent.listTableLocations('tab-1')).toEqual(
+          stored.map(({ id, cfi, sectionId }) => ({ id, cfi, sectionId })),
+        );
+      });
+      expect(stored).toHaveLength(2 * PER_SECTION);
+      expect(reads).toBe(2);
+    });
+
+    it('getTableImages(bookId, sectionId) skips the other section\'s images', async () => {
+      await ingestTableHeavyBook('tab-2');
+      const stored = await bookContent.getTableImages('tab-2');
+      const reads = await countRowReads(async () => {
+        const scoped = await bookContent.getTableImages('tab-2', 'ch2.html');
+        expect(scoped.map((t) => t.id)).toEqual(
+          stored.filter((t) => t.sectionId === 'ch2.html').map((t) => t.id),
+        );
+      });
+      expect(reads).toBe(2 + PER_SECTION);
+    });
+  });
+
   /**
    * restoreResource read the WHOLE existing row (the old EPUB, tens of MB)
    * only to overwrite both of its fields — N times over during a full

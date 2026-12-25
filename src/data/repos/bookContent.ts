@@ -22,9 +22,10 @@
  * healed (by key) on the next index read, but would serve stale fields until
  * the manifest is next rewritten.
  */
-import { unwrap } from 'idb';
+import { unwrap, type IDBPObjectStore } from 'idb';
 import { getConnection } from '../connection';
 import { write } from '../write-gate';
+import type { EpubLibraryDB } from '../schema';
 import { handleDbError } from '../errors';
 import type {
   StaticManifestRow,
@@ -103,6 +104,9 @@ interface DerivedContentReplacement {
   ttsPrep: CacheTtsPreparationRow[];
   tableImages: (Omit<TableImageRow, 'imageBlob'> & { imageBlob: Blob | ArrayBuffer })[];
 }
+
+/** The spine step (and optional id assertion) a table's point CFI starts with. */
+const SPINE_STEP_PATTERN = /^epubcfi\(\/\d+\/\d+(?:\[[^\]!]*\])?!/;
 
 const toArrayBuffer = async (value: Blob | ArrayBuffer): Promise<ArrayBuffer> =>
   value instanceof Blob ? value.arrayBuffer() : Promise.resolve(value);
@@ -408,29 +412,49 @@ class BookContentRepo {
    * work set) should use this rather than {@link getTableImages}, which
    * reads every table row of the book and wraps each stored ArrayBuffer in a
    * fresh Blob — 10–25 MB of Blob churn per section load on a table-heavy
-   * book, twice per chapter boundary (load + prewarm). This walks the same
-   * `by_bookId` index with a cursor and copies out three strings per row.
+   * book, twice per chapter boundary (load + prewarm).
    *
-   * A value cursor still deserializes the row (the image bytes cannot be
-   * skipped without a schema change) but nothing is retained: no Blob wrapper
-   * is ever constructed, and the engine memoizes the result per book.
+   * A row cannot be read without its image bytes, so the CFIs come from the
+   * row keys and only {@link readTableLocations}' one sample per section is
+   * deserialized; the engine memoizes the result per book.
    */
   async listTableLocations(bookId: string): Promise<TableLocation[]> {
-    const locations: TableLocation[] = [];
     try {
       const db = await getConnection();
-      const index = db
-        .transaction('cache_table_images', 'readonly')
-        .objectStore('cache_table_images')
-        .index('by_bookId');
-      let cursor = await index.openCursor(bookId);
-      while (cursor) {
-        const { id, cfi, sectionId } = cursor.value;
-        locations.push({ id, cfi, sectionId });
-        cursor = await cursor.continue();
-      }
+      const tx = db.transaction('cache_table_images', 'readonly');
+      return await this.readTableLocations(tx.store, bookId);
     } catch (error) {
       handleDbError(error);
+    }
+    return [];
+  }
+
+  /**
+   * A book's table locations in row-key order, inside the caller's readonly
+   * transaction. The row key is `${bookId}-${cfi}`, and every table of one
+   * spine item shares that item's section, so one row per spine step names the
+   * section for all of them. A key of any other shape has its own row read.
+   * Rows are read one at a time so a single image is held at once.
+   */
+  private async readTableLocations(
+    store: Pick<IDBPObjectStore<EpubLibraryDB, ['cache_table_images'], 'cache_table_images'>, 'get' | 'index'>,
+    bookId: string,
+  ): Promise<TableLocation[]> {
+    const keyPrefix = `${bookId}-`;
+    const sectionBySpineStep = new Map<string, string>();
+    const locations: TableLocation[] = [];
+    for (const id of await store.index('by_bookId').getAllKeys(bookId)) {
+      const cfi = id.startsWith(keyPrefix) ? id.slice(keyPrefix.length) : '';
+      const spineStep = SPINE_STEP_PATTERN.exec(cfi)?.[0];
+      const known = spineStep === undefined ? undefined : sectionBySpineStep.get(spineStep);
+      if (known !== undefined) {
+        locations.push({ id, cfi, sectionId: known });
+        continue;
+      }
+      const row = await store.get(id);
+      if (!row) continue;
+      if (spineStep !== undefined) sectionBySpineStep.set(spineStep, row.sectionId);
+      locations.push({ id, cfi: row.cfi, sectionId: row.sectionId });
     }
     return locations;
   }
@@ -445,22 +469,19 @@ class BookContentRepo {
   async getTableImages(bookId: string, sectionId?: string): Promise<TableImage[]> {
     try {
       const db = await getConnection();
-      // Filtered reads stream a cursor and keep ONLY the matching rows: a
-      // getAll would hold every table image of the book in one array at once
-      // (only to discard all but one section's).
+      // Filtered reads fetch ONLY the matching rows: a getAll would hold every
+      // table image of the book in one array at once (only to discard all but
+      // one section's).
       const rows: TableImageRow[] = [];
       if (sectionId === undefined) {
         rows.push(...(await db.getAllFromIndex('cache_table_images', 'by_bookId', bookId)));
       } else {
-        const index = db
-          .transaction('cache_table_images', 'readonly')
-          .objectStore('cache_table_images')
-          .index('by_bookId');
-        let cursor = await index.openCursor(bookId);
-        while (cursor) {
-          if (cursor.value.sectionId === sectionId) rows.push(cursor.value);
-          cursor = await cursor.continue();
-        }
+        const tx = db.transaction('cache_table_images', 'readonly');
+        const locations = await this.readTableLocations(tx.store, bookId);
+        const matches = await Promise.all(
+          locations.filter((l) => l.sectionId === sectionId).map((l) => tx.store.get(l.id)),
+        );
+        for (const row of matches) if (row) rows.push(row);
       }
       return rows.map(row => {
         // imageBlob may be ArrayBuffer at runtime (stored as ArrayBuffer for WebKit IDB
