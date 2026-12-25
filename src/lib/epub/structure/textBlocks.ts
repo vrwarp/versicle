@@ -100,6 +100,14 @@ export function cleanText(text: string): string {
     .trim();
 }
 
+/** Chinese has no spaces: a line the file breaks between ideographs goes on without one, unless a chapter number ends there. */
+function joinHanLines(text: string): string {
+  if (!/[\r\n]/.test(text)) return text;
+  return text.replace(/(\p{Script=Han})[^\S\r\n]*[\r\n]\s*(?=\p{Script=Han})/gu, (match, last: string, offset: number) =>
+    CJK_NUMBER_END.test(text.slice(0, offset) + last) ? match : last,
+  );
+}
+
 /** The number of a printed page, left in the text where that page began. */
 function isPageNumber(el: Element): boolean {
   const marked =
@@ -155,7 +163,7 @@ function gather(nodes: readonly Node[], styleOf?: StyleReader): Gathered {
       return;
     }
     if (node.nodeType === TEXT) {
-      const piece = (node.nodeValue ?? '').replace(/\s+/g, ' ');
+      const piece = joinHanLines(node.nodeValue ?? '').replace(/\s+/g, ' ');
       if (!piece) return;
       if (boundary && /\d[.:]?$/.test(text) && WORD_START.test(piece)) text += ' ';
       if (boundary && CJK_NUMBER_END.test(text) && /^\p{Script=Han}/u.test(piece)) text += ' ';

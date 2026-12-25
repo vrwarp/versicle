@@ -160,6 +160,10 @@ describe('regression: Chinese headings', () => {
     expect(texts('<p><a href="#c1">（一）</a>总论</p>')).toEqual(['（一）总论']);
   });
 
+  it('joins a title the file breaks across lines, but keeps the gap after a chapter number', () => {
+    expect(texts('<h1>\n  红楼\n    梦</h1><h1>第一章\n    开端</h1><h1>学习\nPython</h1>')).toEqual(['红楼梦', '第一章 开端', '学习 Python']);
+  });
+
   it('leaves out a ruby text container', () => {
     expect(texts('<h1><ruby>漢<rt>ㄏㄢˋ</rt><rtc>hàn</rtc></ruby>字</h1>')).toEqual(['漢字']);
   });
