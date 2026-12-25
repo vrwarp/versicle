@@ -123,7 +123,10 @@ export function decodeEntryNames(names: readonly Uint8Array[]): string[] {
   const encoding = guessChineseEncoding(Uint8Array.from(foreign.flatMap((name) => [...name])));
   if (!encoding) return asUtf8;
   const decoder = new TextDecoder(encoding);
-  return names.map((name, i) => (asUtf8[i].includes('\uFFFD') ? decoder.decode(name) : asUtf8[i]));
+  // Once the archive is known to be in GBK, a name that only happens to be sound UTF-8 is in it too.
+  return names.map((name, i) =>
+    asUtf8[i].includes('\uFFFD') || (encoding === 'gb18030' && isGbkLookalike(asUtf8[i], name)) ? decoder.decode(name) : asUtf8[i],
+  );
 }
 
 /**

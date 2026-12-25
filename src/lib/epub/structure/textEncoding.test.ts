@@ -1,6 +1,6 @@
 /** What a Chinese book is made of, in the encodings the platform reads but cannot write. */
 import { describe, expect, it } from 'vitest';
-import { decodeText } from './textEncoding';
+import { decodeEntryNames, decodeText } from './textEncoding';
 
 const SIMPLIFIED = '海边的灯塔亮了一夜。他说，这个地方我们来过。';
 const TRADITIONAL = '海邊的燈塔亮了一夜。他說，這個地方我們來過。';
@@ -60,5 +60,20 @@ describe('regression: a heading in GBK whose bytes are also sound UTF-8', () => 
       const text = `<meta charset="gbk"/><p>${words}</p>`;
       expect(decodeText(new TextEncoder().encode(text))).toBe(text);
     }
+  });
+});
+
+describe('regression: a GBK archive with a name whose bytes are also sound UTF-8', () => {
+  const name = (body: string) => file('OEBPS/#.xhtml', body);
+
+  it('reads the contents page under the name the manifest gives it', () => {
+    expect(decodeEntryNames([name('b5dad2bbd5c2'), name('c4bfc2bc')])).toEqual([
+      'OEBPS/第一章.xhtml',
+      'OEBPS/目录.xhtml',
+    ]);
+  });
+
+  it('keeps an accented UTF-8 name in such an archive', () => {
+    expect(decodeEntryNames([name('b5dad2bbd5c2'), name('c3a9')])[1]).toBe('OEBPS/é.xhtml');
   });
 });
