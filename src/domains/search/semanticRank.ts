@@ -34,7 +34,7 @@
  */
 import type { DetailedSearchResult } from '~types/search';
 import { getExcerpt } from '@lib/search-engine';
-import { chunkSection, segmentSentences, type Sentence } from './chunker';
+import { chunkSection, LEGACY_CHARS_PER_TOKEN, segmentSentences, type Sentence } from './chunker';
 import type { SearchEngineProtocol, SearchTextSource } from './protocol';
 import type { QueryEmbeddingCache } from './queryEmbeddingCache';
 import {
@@ -175,10 +175,13 @@ export async function semanticRank(args: SemanticRankArgs): Promise<DetailedSear
     }
 
     // Older rows (no persisted offsets): re-run the deterministic chunker with
-    // the SAME defaults the indexer used (EmbeddingIndexer — no options) so row
-    // r ↔ chunk r aligns. If the text changed since indexing (re-chunk count !=
+    // the rate the indexer cut those rows at (it had one rate for every script)
+    // so row r ↔ chunk r aligns. If the text changed since indexing (re-chunk count !=
     // row count) this section degrades to regex-only.
-    const { chunks } = chunkSection({ href: section.href, title: source.title, text: source.text });
+    const { chunks } = chunkSection(
+      { href: section.href, title: source.title, text: source.text },
+      { charsPerToken: LEGACY_CHARS_PER_TOKEN },
+    );
     if (chunks.length !== rowCount) continue;
     resolved.push({
       section,

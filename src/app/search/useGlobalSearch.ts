@@ -17,6 +17,7 @@ import { embeddingsRepo } from '@data/repos/embeddings';
 import { searchTextRepo } from '@data/repos/searchText';
 import { getExcerpt, SearchEngine } from '@lib/search-engine';
 import type { DetailedSearchResult } from '~types/search';
+import { LEGACY_CHARS_PER_TOKEN } from '@domains/search/chunker';
 import type { EmbeddedRowView } from '@domains/search/embeddingPort';
 import type { CacheSearchTextRow, CacheEmbedJobsRow } from '@data/rows/cache';
 
@@ -691,7 +692,11 @@ async function rankBook(args: {
         },
       });
     } else {
-      const { chunks } = chunkSection({ href: section.href, title: source.title, text: source.text });
+      // Rows without persisted offsets were cut at one rate for every script.
+      const { chunks } = chunkSection(
+        { href: section.href, title: source.title, text: source.text },
+        { charsPerToken: LEGACY_CHARS_PER_TOKEN },
+      );
       if (chunks.length !== rowCount) continue;
       resolved.push({
         section,

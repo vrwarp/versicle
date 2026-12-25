@@ -156,3 +156,19 @@ describe('semanticRank persisted char-offset read path (cleanup #10b)', () => {
     chunkSpy.mockRestore();
   });
 });
+
+describe('regression: Chinese rows without persisted offsets', () => {
+  it('still align with their text after Chinese windows got smaller', async () => {
+    // ~1000 characters: ONE window at the rate those rows were cut at.
+    const text = '他沿着河边慢慢地走回村子里去。'.repeat(66);
+    const { args } = makeArgs(
+      embeddedRow({ model: LIVE.model, dims: DIMS, quant: CURRENT_QUANT }),
+      LIVE,
+    );
+    args.textSource = {
+      get: vi.fn(async () => ({ extractionVersion: 3, sections: [{ href: 's0.xhtml', title: 's0', text }] })),
+    } as unknown as SearchTextSource;
+
+    expect(await semanticRank(args)).toHaveLength(1);
+  });
+});

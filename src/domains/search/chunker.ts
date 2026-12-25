@@ -5,15 +5,41 @@
  * read path uses to resolve a result back to a range/CFI in the book.
  *
  * Boundaries snap to sentence ends via the locale segmenter; window size uses
- * the same ~4-chars/token heuristic the chat client estimates tokens with. Pure:
+ * a per-script chars-per-token heuristic (~4 for alphabetic text, ~1.5 for
+ * CJK). Pure:
  * it does not compute the section's text hash (that is stamped at import) and
  * does not emit CFIs — a real CFI needs the live reader view, so CFIs are filled
  * in later at query time.
  */
 import { getCachedSegmenter } from '@kernel/locale/segmenterCache';
 
-/** ~4 chars per token (matches the chat client's token estimate). */
+/** ~4 chars per token of alphabetic text. */
 const CHARS_PER_TOKEN = 4;
+
+/**
+ * ~1.5 chars per token of CJK text. Measured with the alphabetic rate, a
+ * "320-token" window over Chinese holds some 850 tokens: one vector averages
+ * several pages, and a hit points at all of them.
+ */
+const CJK_CHARS_PER_TOKEN = 1.5;
+
+const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+
+/**
+ * The chars-per-token rate for one section's text, blended by its CJK share.
+ * One rate per section keeps the window arithmetic linear in characters; text
+ * without CJK gets exactly {@link CHARS_PER_TOKEN}.
+ */
+function charsPerTokenOf(text: string): number {
+  let cjk = 0;
+  for (const match of text.matchAll(CJK_CHAR)) cjk += match[0].length;
+  if (cjk === 0) return CHARS_PER_TOKEN;
+  const tokens = cjk / CJK_CHARS_PER_TOKEN + (text.length - cjk) / CHARS_PER_TOKEN;
+  return text.length / tokens;
+}
+
+/** The rate every row without persisted chunk offsets was cut at. */
+export const LEGACY_CHARS_PER_TOKEN = CHARS_PER_TOKEN;
 
 export interface SectionChunk {
   text: string;
@@ -21,7 +47,7 @@ export interface SectionChunk {
   charStart: number;
   /** Exclusive end offset into the section's concatenated text. */
   charEnd: number;
-  /** Coarse token count (~chars/4) of this chunk. */
+  /** Coarse token count (chars over the section's chars-per-token rate). */
   tokenCount: number;
 }
 
@@ -32,6 +58,13 @@ export interface ChunkSectionOptions {
   overlapPct?: number;
   /** BCP-47 locale for sentence segmentation (default 'en'). */
   locale?: string;
+  /**
+   * Fixed chars-per-token rate, replacing the per-script one. Rows written
+   * before chunk offsets were persisted were all cut at
+   * {@link LEGACY_CHARS_PER_TOKEN}; the read path re-derives their boundaries
+   * and must cut at the same rate, or a Chinese row stops aligning.
+   */
+  charsPerToken?: number;
 }
 
 /** A sentence span `[start, end)` in the section's text. */
@@ -106,7 +139,8 @@ export function chunkSection(
   const text = section.text;
   if (!sectionHasEmbeddableText(text)) return { chunks: [] };
 
-  const targetChars = Math.max(1, targetTokens * CHARS_PER_TOKEN);
+  const charsPerToken = options.charsPerToken ?? charsPerTokenOf(text);
+  const targetChars = Math.max(1, Math.floor(targetTokens * charsPerToken));
   const overlapChars = Math.max(0, Math.floor(targetChars * overlapPct));
 
   const sentences = segmentSentences(text, locale);
@@ -139,7 +173,7 @@ export function chunkSection(
       text: chunkText,
       charStart: windowStart,
       charEnd: windowEnd,
-      tokenCount: Math.ceil(chunkText.length / CHARS_PER_TOKEN),
+      tokenCount: Math.ceil(chunkText.length / charsPerToken),
     });
 
     if (j + 1 >= sentences.length) break;

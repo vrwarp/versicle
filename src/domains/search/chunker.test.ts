@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 // Reach the chunker via the published domain surface (the barrel), the same
 // way an in-domain consumer would.
 import { chunkSection, sectionHasEmbeddableText } from './index';
+import { LEGACY_CHARS_PER_TOKEN } from './chunker';
 
 /**
  * Build N sentences of `wordsPer` words each (deterministic plain text). The
@@ -137,5 +138,32 @@ describe('chunkSection', () => {
     for (const chunk of chunks) {
       expect(chunk.tokenCount).toBe(Math.ceil((chunk.charEnd - chunk.charStart) / 4));
     }
+  });
+});
+
+describe('regression: Chinese window size', () => {
+  const chinese = Array.from({ length: 200 }, (_, i) => `第${i}天他沿着河边慢慢地走回村子里去。`).join('');
+
+  it('cuts Chinese near the token target instead of at the Latin character count', () => {
+    const { chunks } = chunkSection({ href: 'h', title: 't', text: chinese });
+    const chars = chunks.slice(0, -1).map((c) => c.charEnd - c.charStart);
+    expect(chars.length).toBeGreaterThan(3);
+    // 320 tokens of Chinese are ~480 characters plus the Latin digits' slack.
+    expect(Math.max(...chars)).toBeLessThanOrEqual(640);
+    expect(Math.min(...chars)).toBeGreaterThan(400);
+    for (const chunk of chunks) {
+      expect(chinese[chunk.charEnd - 1]).toBe('。');
+      expect(chunk.tokenCount).toBeLessThanOrEqual(320);
+      expect(chunk.tokenCount).toBeGreaterThan((chunk.charEnd - chunk.charStart) / 4);
+    }
+  });
+
+  it('re-derives the boundaries of rows cut at the single legacy rate', () => {
+    const { chunks } = chunkSection(
+      { href: 'h', title: 't', text: chinese },
+      { charsPerToken: LEGACY_CHARS_PER_TOKEN },
+    );
+    expect(chunks[0].charEnd).toBeGreaterThan(1200);
+    expect(chunks[0].charEnd).toBeLessThanOrEqual(1280);
   });
 });
