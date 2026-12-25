@@ -406,6 +406,14 @@ describe('PlaybackController', () => {
             expect(texts(backend)).toEqual(['Sample']);
         });
 
+        it('does not speak a sample that was stopped before its turn', async () => {
+            const { svc, backend } = makeEngine();
+            void svc.preview('Sample');
+            await svc.stop();
+            expect(texts(backend)).toEqual([]);
+            expect(svc.snapshot().status).toBe('stopped');
+        });
+
         it('reports a cloud failure mid-preview instead of reading the book aloud', async () => {
             const { svc, backend } = await startPreview('openai');
             const errors: string[] = [];

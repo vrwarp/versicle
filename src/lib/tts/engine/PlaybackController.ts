@@ -802,6 +802,8 @@ export class PlaybackController implements TtsEngine {
 
     async preview(text: string): Promise<void> {
         return this.enqueue('preview', async () => {
+            // Stopped before its turn: the halt queued behind it settles the status.
+            if (this.pendingHalts > 0) return;
             // A sample over a paused or finished book leaves it that way; a
             // second sample keeps the state from before the first.
             if (!this.isPreviewing) {
