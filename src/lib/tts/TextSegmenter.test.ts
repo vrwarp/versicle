@@ -1009,3 +1009,31 @@ describe('regression: a word with an apostrophe or accent is not a single-letter
         expect(refine(first, second)).toHaveLength(1);
     });
 });
+
+describe('regression: length merging recognises every quote style and script it joins', () => {
+    const merge = (first: string, second: string, locale: string) =>
+        TextSegmenter.mergeByLength([
+            { text: first, cfi: 'epubcfi(/6/2!/4/2/1,:0,:10)' },
+            { text: second, cfi: 'epubcfi(/6/2!/4/2/1,:10,:50)' },
+        ], 36, locale)[0].text;
+
+    it.each([
+        ['„Wer ist da?“', 'fragte er.', 'de'],
+        ['»Komm!«', 'rief sie.', 'de'],
+        ['‚Nein!‘', 'rief sie.', 'de'],
+        ['‹Viens !›', 'dit-elle.', 'fr'],
+        ['वह आया।', 'वह गया।', 'hi'],
+        ['من أنت؟', 'قال الرجل.', 'ar'],
+        ['وہ آیا۔', 'وہ گیا۔', 'ur'],
+    ])('adds no second terminator after %s', (first, second, locale) => {
+        expect(merge(first, second, locale)).toBe(`${first} ${second}`);
+    });
+
+    it('adds no full stop after speech cut off by a dash', () => {
+        expect(merge('“But I never—”', '“Quiet!”', 'en')).toBe('“But I never—” “Quiet!”');
+    });
+
+    it('still ends a quoted phrase that has no terminator', () => {
+        expect(merge('„Das Schloss“', 'Es war kalt.', 'de')).toBe('„Das Schloss“. Es war kalt.');
+    });
+});

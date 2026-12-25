@@ -157,12 +157,14 @@ export class TextSegmenter {
 
     /**
      * Closing quotes/brackets that may follow a sentence's terminal punctuation:
-     * " ' ) ] } and ’ ” » plus the CJK closers 」 』 】 》 ）.
+     * " ' ) ] } and ’ ” » plus the CJK closers 」 』 】 》 ）, and the marks that
+     * close a quotation in other languages: „…“ ‚…‘ »…« ›…‹ ‹…›.
      */
     private static isClosingMark(code: number): boolean {
         return (
             code === 34 || code === 39 || code === 41 || code === 93 || code === 125 ||
             code === 0x2019 || code === 0x201d || code === 0xbb ||
+            code === 0x2018 || code === 0x201c || code === 0xab || code === 0x2039 || code === 0x203a ||
             code === 0x300d || code === 0x300f || code === 0x3011 || code === 0x300b || code === 0xff09
         );
     }
@@ -214,10 +216,13 @@ export class TextSegmenter {
             let p = i;
             while (p > 0 && TextSegmenter.isClosingMark(left.charCodeAt(p))) p--;
             const code = left.charCodeAt(p);
-            // Check for punctuation: . , ! ? ; : AND CJK equivalents 。 ， ！ ？ ； ：
+            // Check for punctuation: . , ! ? ; : AND CJK equivalents 。 ， ！ ？ ； ：,
+            // the Indic । ॥, the Arabic-script ؟ ؛ ، ۔, and the dash of speech cut off (“But I—”)
             if (
                 code === 46 || code === 44 || code === 33 || code === 63 || code === 59 || code === 58 ||
-                code === 12290 || code === 65292 || code === 65281 || code === 65311 || code === 65307 || code === 65306
+                code === 12290 || code === 65292 || code === 65281 || code === 65311 || code === 65307 || code === 65306 ||
+                code === 0x964 || code === 0x965 || code === 0x61f || code === 0x61b || code === 0x60c || code === 0x6d4 ||
+                code === 0x2014
             ) {
                 separator = ' ';
             } else if (!isCJK && TextSegmenter.continuesAcrossBreak(left, i, right)) {
