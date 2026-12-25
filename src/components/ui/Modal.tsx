@@ -22,6 +22,44 @@ const ModalOverlay = React.forwardRef<
 ))
 ModalOverlay.displayName = DialogPrimitive.Overlay.displayName
 
+/**
+ * What each mounted dialog should hand focus back to, most specific first.
+ *
+ * Radix returns focus to the dialog's Trigger, but every dialog here is opened
+ * by state and has none, so closing one dropped focus on <body> and sent
+ * keyboard and screen-reader users back to the top of the page. A dialog opened
+ * FROM another one (preview -> "Replace Book?") inherits the first one's list:
+ * the button that opened it is gone by the time it closes.
+ */
+const focusReturns = new WeakMap<Element, HTMLElement[]>();
+
+function rememberFocus(content: HTMLElement): void {
+  const active = document.activeElement;
+  const opener = active instanceof HTMLElement && active !== document.body ? active : null;
+  if (opener && content.contains(opener)) return;
+  // The dialog this one was opened from: around the opener, or on its way out
+  // (its button may already have lost focus by being disabled).
+  const parentDialog =
+    opener?.closest('[role="dialog"]') ?? document.querySelector('[role="dialog"][data-state="closed"]');
+  // A menu item is gone by then as well; its menu names the button that opened it.
+  const menuButton = document.getElementById(
+    opener?.closest('[role="menu"]')?.getAttribute('aria-labelledby') ?? '',
+  );
+  focusReturns.set(content, [
+    ...(opener ? [opener] : []),
+    ...(menuButton ? [menuButton] : []),
+    ...((parentDialog && focusReturns.get(parentDialog)) || []),
+  ]);
+}
+
+/** Give focus back, unless something (usually the next dialog) has already taken it. */
+function restoreFocus(content: HTMLElement): boolean {
+  if (document.activeElement && document.activeElement !== document.body) return false;
+  const returnTo = focusReturns.get(content)?.find((el) => el.isConnected);
+  returnTo?.focus();
+  return returnTo !== undefined;
+}
+
 interface ModalContentProps
   extends React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> {
   hideCloseButton?: boolean
@@ -30,13 +68,22 @@ interface ModalContentProps
 const ModalContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   ModalContentProps
->(({ className, children, hideCloseButton, ...props }, ref) => (
+>(({ className, children, hideCloseButton, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => (
   <ModalPortal>
     <ModalOverlay />
     <DialogPrimitive.Content
       ref={ref}
+      onOpenAutoFocus={(event) => {
+        if (event.target instanceof HTMLElement) rememberFocus(event.target);
+        onOpenAutoFocus?.(event);
+      }}
+      onCloseAutoFocus={(event) => {
+        onCloseAutoFocus?.(event);
+        if (event.defaultPrevented || !(event.target instanceof HTMLElement)) return;
+        if (restoreFocus(event.target)) event.preventDefault();
+      }}
       className={cn(
-        "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:rounded-lg",
+        "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg duration-200 max-h-[calc(100dvh-var(--safe-area-inset-top)-var(--safe-area-inset-bottom)-1rem)] overflow-y-auto data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:rounded-lg",
         className
       )}
       {...props}
