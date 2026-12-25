@@ -17,7 +17,7 @@ const logger = createLogger('Boot');
 /** How long a changed book may wait for the ones after it. */
 const REFRESH_DELAY_MS = 2000;
 
-export interface LibraryRefresh {
+interface LibraryRefresh {
   /** The stored row of `bookId` changed; its card follows within the delay. */
   add(bookId: string): void;
   /** Bring the cards of all collected books up to date. Never rejects. */
