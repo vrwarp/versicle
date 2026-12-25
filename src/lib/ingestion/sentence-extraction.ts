@@ -92,7 +92,13 @@ const PLACE_ABBREVIATIONS = [
 
 /** The same in Chinese, written with no space before the number: "如图3所示", "见表2、3". */
 const CJK_NOTE_WORDS = '[注註]释?|[注註]釋';
-const CJK_PLACE_WORDS = `第|[图圖表见見章节節页頁卷条條式例题題]|附录|附錄|${CJK_NOTE_WORDS}`;
+/** Each place word is also the tail of everyday words (问题, 方式, 发表, 文章), after which a number is a note's. */
+const CJK_PLACE_WORDS = [
+    '第', '(?<![意企版地蓝藍宏])[图圖]', '(?<![发發代外年钟鐘手])表', '(?<![意看偏听聽遇预預远遠])[见見]',
+    '(?<![文乐樂印勋勳徽宪憲])章', '(?<![环環细細情季礼禮关關调調])[节節]', '[页頁卷]', '(?<![信教链鏈面苗])[条條]',
+    '(?<![方形模公仪儀样樣格正])式', '(?<![比惯慣案先事范範定])例', '(?<![问問话話课課主难難专專命议議标標])[题題]',
+    '附录|附錄', CJK_NOTE_WORDS,
+].join('|');
 
 /** One of these words right before the number, or before a list the number continues: "chapters 3 and", "vv. 7,". */
 function pointerPattern(words: string, abbreviations: string, cjkWords: string): RegExp {

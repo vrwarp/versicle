@@ -737,6 +737,10 @@ describe('regression: linked numbers a Chinese sentence needs', () => {
     expect(chineseTexts(`<p>${html}</p>`).map((s) => s.normalize('NFKC'))).toEqual([text.normalize('NFKC')]);
   });
 
+  it.each(['问题', '方式', '文章', '发表', '意见', '情节', '比例'])('drops the note number after %s', (word) => {
+    expect(chineseTexts(`<p>他们讨论了这个${word}<a href="#x3">3</a>。</p>`)).toEqual([`他们讨论了这个${word}。`]);
+  });
+
   it('still drops a reference to a note', () => {
     expect(chineseTexts('<p>他展开地图<a href="#fn3">3</a>。</p>')).toEqual(['他展开地图。']);
     expect(chineseTexts('<p>他去了北京<a href="#x3">3</a>。</p>')).toEqual(['他去了北京。']);
