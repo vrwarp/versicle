@@ -5,6 +5,7 @@ import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { ScrollArea } from '../ui/ScrollArea';
 import { useAllBooks } from '@store/libraryViewStore';
+import { foldForSearch } from '../library/librarySearch';
 import { useDebounce } from '@hooks/useDebounce';
 import { cn } from '@lib/utils';
 import { compareTitles } from '@kernel/locale/format';
@@ -35,11 +36,11 @@ export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
     }
 
     const filteredBooks = useMemo(() => {
-        const query = debouncedSearchQuery.trim().toLowerCase();
+        const query = foldForSearch(debouncedSearchQuery);
         return books
             .filter((book) => {
-                const titleMatch = (book.title || 'Untitled').toLowerCase().includes(query);
-                const authorMatch = (book.author || '').toLowerCase().includes(query);
+                const titleMatch = foldForSearch(book.title || 'Untitled').includes(query);
+                const authorMatch = foldForSearch(book.author || '').includes(query);
                 return titleMatch || authorMatch;
             })
             .sort((a, b) => compareTitles(a.title || 'Untitled', b.title || 'Untitled'));
