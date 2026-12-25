@@ -94,7 +94,6 @@ describe('getPinyin polyphonic correction (end-to-end with pinyin-pro)', () => {
     expect(reading('受难', '难')).toBe('nàn');
     expect(reading('圣都', '都')).toBe('dū');
     expect(reading('受创', '创')).toBe('chuāng');
-    expect(reading('夹杂', '夹')).toBe('jiá');
     expect(reading('朝露', '朝')).toBe('zhāo');
   });
 
@@ -147,5 +146,53 @@ describe('curated set is non-redundant (trim invariant)', () => {
         }
       }
     }
+  });
+});
+
+describe('regression: override triggers straddling two other words', () => {
+  beforeAll(async () => {
+    await ensurePinyin();
+  });
+
+  it.each([
+    ['进行传播', '传', 'chuán'],
+    ['流行传统文化', '传', 'chuán'],
+    ['感受难以形容', '难', 'nán'],
+    ['接受难度更高的任务', '难', 'nán'],
+    ['享受创作的过程', '创', 'chuàng'],
+    ['孙大圣都看见了', '都', 'dōu'],
+    ['明朝早期', '朝', 'cháo'],
+    ['清朝早年', '朝', 'cháo'],
+    ['進行傳播', '傳', 'chuán'],
+    ['感受難以形容', '難', 'nán'],
+    ['困難民眾', '難', 'nán'],
+    ['享受創作', '創', 'chuàng'],
+    ['嚴重擔心', '擔', 'dān'],
+    ['旅行業', '行', 'xíng'],
+    ['進行業務', '行', 'xíng'],
+    ['國內行程', '行', 'xíng'],
+    ['嚴重來自', '重', 'zhòng'],
+  ])('%s keeps %s as %s', (text, char, expected) => {
+    expect(reading(text, char)).toBe(expected);
+  });
+
+  it('still corrects the real words those triggers stand for', () => {
+    expect(reading('使徒行传', '传')).toBe('zhuàn');
+    expect(reading('耶稣受难', '难')).toBe('nàn');
+    expect(reading('內行人', '行')).toBe('háng');
+  });
+});
+
+describe('regression: 夹 forced to jiá outside lined garments', () => {
+  beforeAll(async () => {
+    await ensurePinyin();
+  });
+
+  it.each(['夹克', '夹杂', '夹道', '夹攻', '夾克', '夾雜', '夾道', '夾攻'])('%s reads jiā', (word) => {
+    expect(getPinyin(word)[0]).toBe('jiā');
+  });
+
+  it('夾衣 reads jiá', () => {
+    expect(getPinyin('夾衣')[0]).toBe('jiá');
   });
 });
