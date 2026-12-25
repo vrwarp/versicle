@@ -157,7 +157,9 @@ export class TtsController {
                 void this.engine.setSpeed(rate);
             }
             const voiceId = selectActiveVoiceId(s);
-            if (voiceId !== selectActiveVoiceId(prev)) {
+            // A language switch is owned by resolveActiveVoice above. `s` predates
+            // the voice it recorded, so pushing from here would undo it.
+            if (s.activeLanguage === prev.activeLanguage && voiceId !== selectActiveVoiceId(prev)) {
                 // '' is the engine's "provider default" — pushed explicitly, or
                 // picking Default left the previous voice speaking.
                 void this.engine.setVoice(voiceId ?? '');
@@ -193,11 +195,11 @@ export class TtsController {
     }
 
     /**
-     * The voice-fallback algorithm for a language change: prefer the
-     * profile's saved voice for the active language, else the first voice
-     * matching the language; RETAIN the saved id when the list is not loaded
-     * yet (the voice-recall regression). Warns when the loaded list has no
-     * voice for the language at all.
+     * Re-select the voice for a language change: the profile's saved voice for
+     * the new language, else the first voice matching it. When the loaded list has
+     * no voice for the language at all, warn and speak with a voice the provider
+     * does have. RETAIN the saved id when the list is not loaded yet (the
+     * voice-recall regression).
      */
     private resolveActiveVoice(): void {
         const settings = useTTSSettingsStore.getState();
@@ -205,24 +207,32 @@ export class TtsController {
         const voices = useTTSPlaybackStore.getState().voices;
         const profileVoiceId = selectActiveVoiceId(settings);
 
-        const languageVoices = voices.filter((v) => v.lang.startsWith(lang));
-        const selected = languageVoices.find((v) => v.id === profileVoiceId) ?? languageVoices[0] ?? null;
+        if (voices.length === 0) {
+            useTTSPlaybackStore.setState({ voice: null });
+            void this.engine.setVoice(profileVoiceId ?? '');
+            return;
+        }
 
-        if (languageVoices.length === 0 && voices.length > 0) {
+        const languageVoices = voices.filter((v) => v.lang.startsWith(lang));
+        if (languageVoices.length === 0) {
             // Warn user if no voices for this language
             import('@store/useToastStore').then(({ useToastStore }) => {
                 useToastStore.getState().showToast(`No voices found for ${lang}. Audio playback may not work.`, 'error');
             }).catch((e) => logger.warn('Could not show the no-voices toast', e));
+
+            const fallback = voices.find((v) => v.id === profileVoiceId)
+                ?? voices.find((v) => v.lang.startsWith('en'))
+                ?? voices[0];
+            useTTSPlaybackStore.setState({ voice: fallback });
+            void this.engine.setVoice(fallback.id);
+            return;
         }
 
+        const selected = languageVoices.find((v) => v.id === profileVoiceId) ?? languageVoices[0];
+        // Record the resolution in the profile.
+        settings.setVoiceId(selected.id, lang);
         useTTSPlaybackStore.setState({ voice: selected });
-        if (selected) {
-            // Record the resolution in the profile (triggers the voiceId watcher,
-            // which pushes setVoice to the engine). When no list is loaded the
-            // saved profile id is retained untouched.
-            settings.setVoiceId(selected.id, lang);
-            void this.engine.setVoice(selected.id);
-        }
+        void this.engine.setVoice(selected.id);
     }
 
     // --- Playback commands (bound: components destructure them from useAudioCommands) ---

@@ -12,7 +12,7 @@
  *   3. the engine command sequences (loadVoices/downloadVoice/…),
  *   4. the voice-fallback algorithm (the voice-recall regression).
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import type { PlaybackSnapshot, SnapshotListener, TtsEngine } from '@lib/tts/engine/TtsEngine';
 import type { TTSVoice } from '@lib/tts/providers/types';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
@@ -96,8 +96,24 @@ const settings = () => useTTSSettingsStore.getState();
 const playback = () => useTTSPlaybackStore.getState();
 
 describe('TtsController', () => {
+    // initialize() subscribes to the settings store for the app's lifetime. Left
+    // over controllers from earlier tests re-notify each other and hide ordering
+    // bugs a lone (production) controller has, so every test drops its own.
+    const settingsUnsubs: (() => void)[] = [];
+    const realSubscribe = useTTSSettingsStore.subscribe;
+
+    afterEach(() => {
+        settingsUnsubs.splice(0).forEach((unsub) => unsub());
+        useTTSSettingsStore.subscribe = realSubscribe;
+    });
+
     beforeEach(() => {
         vi.clearAllMocks();
+        useTTSSettingsStore.subscribe = (listener) => {
+            const unsub = realSubscribe(listener);
+            settingsUnsubs.push(unsub);
+            return unsub;
+        };
         useTTSSettingsStore.setState({
             activeLanguage: 'en',
             profiles: { en: { voiceId: null, rate: 1, minSentenceLength: 36 } },
@@ -398,6 +414,53 @@ describe('TtsController', () => {
 
             expect(settings().profiles['en'].voiceId).toBe('saved-voice-id');
             expect(playback().voice).toEqual(saved);
+        });
+    });
+
+    describe('regression: a language switch leaves the engine on the resolved voice', () => {
+        it('does not overwrite the freshly resolved voice with the unresolved profile id', () => {
+            useTTSSettingsStore.setState({
+                profiles: { en: { voiceId: 'v-en', rate: 1, minSentenceLength: 36 } },
+            });
+            useTTSPlaybackStore.setState({ voices: [VOICE_EN, VOICE_ZH], voice: VOICE_EN });
+            const { engine, raw } = makeFakeEngine();
+            new TtsController(engine).initialize();
+
+            settings().setActiveLanguage('zh'); // first Chinese book: no saved voice yet
+
+            expect(raw.setVoice).toHaveBeenLastCalledWith('v-zh');
+            expect(playback().voice).toEqual(VOICE_ZH);
+            expect(settings().profiles['zh'].voiceId).toBe('v-zh');
+        });
+
+        it('falls back to a voice the provider has when none speaks the language', () => {
+            useTTSSettingsStore.setState({
+                profiles: { en: { voiceId: 'v-en', rate: 1, minSentenceLength: 36 } },
+            });
+            useTTSPlaybackStore.setState({ voices: [VOICE_EN], voice: VOICE_EN });
+            const { engine, raw } = makeFakeEngine();
+            new TtsController(engine).initialize();
+            raw.setVoice.mockClear();
+
+            settings().setActiveLanguage('zh');
+
+            expect(raw.setVoice).toHaveBeenLastCalledWith('v-en');
+            expect(playback().voice).toEqual(VOICE_EN);
+        });
+
+        it('pushes the saved voice id when the voice list is not loaded yet', () => {
+            useTTSSettingsStore.setState({
+                profiles: {
+                    en: { voiceId: 'v-en', rate: 1, minSentenceLength: 36 },
+                    zh: { voiceId: 'v-zh', rate: 1, minSentenceLength: 6 },
+                },
+            });
+            const { engine, raw } = makeFakeEngine();
+            new TtsController(engine).initialize();
+
+            settings().setActiveLanguage('zh');
+
+            expect(raw.setVoice).toHaveBeenLastCalledWith('v-zh');
         });
     });
 
