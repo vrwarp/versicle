@@ -157,3 +157,14 @@ describe('CSV Util', () => {
         });
     });
 });
+
+describe('regression: Chinese titles opened in Excel', () => {
+    it('writes a UTF-8 byte-order mark, and reads its own file back', () => {
+        const csv = exportReadingListToCSV([{
+            filename: 'hlm.epub', title: '红楼梦', author: '曹雪芹', percentage: 0.5,
+            lastUpdated: 0, status: 'currently-reading'
+        }]);
+        expect(csv.charCodeAt(0)).toBe(0xfeff);
+        expect(parseReadingListCSV(csv)[0]).toMatchObject({ title: '红楼梦', author: '曹雪芹' });
+    });
+});
