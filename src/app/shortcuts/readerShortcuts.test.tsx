@@ -95,6 +95,14 @@ describe('reader keyboard matrix (Phase 8 §E acceptance)', () => {
       fireEvent.keyDown(window, { key: 'ArrowRight' });
       expect(handlePrev).toHaveBeenCalledTimes(1);
     });
+
+    it('describes each key in the shortcut list by what it does in that book', () => {
+      const describe = (key: string) =>
+        keyboardShortcutService.getRegistrations().find((s) => s.scope === 'reader' && s.key === key)?.descriptionKey;
+      render(<RtlHarness />);
+      expect(describe('ArrowLeft')).toBe('shortcuts.reader.nextPage');
+      expect(describe('ArrowRight')).toBe('shortcuts.reader.prevPage');
+    });
   });
 
   it.each(['playing', 'paused'] as const)(
