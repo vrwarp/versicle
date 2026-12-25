@@ -34,6 +34,10 @@ export const TtsAnnouncements: React.FC = () => {
       const previous = lastStatus;
       lastStatus = state.status;
 
+      // A section announcement still waiting out its debounce would say
+      // "Playing" after the "Paused"/"Stopped" announced here.
+      if (state.status !== 'playing' && sectionTimer) clearTimeout(sectionTimer);
+
       if (state.status === 'playing') {
         announce({ key: 'announce.tts.playing', params: { section: sectionLabel() } });
       } else if (state.status === 'paused') {
