@@ -6,6 +6,7 @@
  * already imported into `versicle-dict` need no re-import.
  */
 import type { DictEntryTuple } from '@data/repos/dictionary';
+import { canonicalizeChar } from '../vocabulary/canonicalize';
 
 const TONE_MARKS = ['\u0304', '\u0301', '\u030C', '\u0300'];
 
@@ -33,6 +34,21 @@ export function formatPinyin(numbered: string): string {
   });
 }
 
+/** `裡|里[li3]`, `家[jia1]`: optional Traditional|Simplified pair + pinyin. */
+const CROSS_REFERENCE = /(?:([\p{Script=Han}A-Za-z0-9·]+)\|)?([\p{Script=Han}A-Za-z0-9·]*\p{Script=Han}[\p{Script=Han}A-Za-z0-9·]*)?\[([^\]]*\d[^\]]*)\]/gu;
+
+/** Cross-references keep one form (the script of `word`) and marked pinyin. */
+function formatReferences(definitions: string, word: string): string {
+  const traditional = Array.from(word).some((char) => canonicalizeChar(char) !== char);
+  return definitions.replace(
+    CROSS_REFERENCE,
+    (_match, trad: string | undefined, simp: string | undefined, pinyin: string) => {
+      const form = (traditional ? trad : undefined) ?? simp;
+      return `${form ? `${form} ` : ''}[${formatPinyin(pinyin)}]`;
+    },
+  );
+}
+
 /** Stable partition: items matching `minor` move behind the rest. */
 function demote(joined: string, separator: string, minor: RegExp): string {
   const parts = joined.split(separator);
@@ -45,9 +61,12 @@ function demote(joined: string, separator: string, minor: RegExp): string {
  * The source sorts capitalised (surname / proper-name) readings first, but the
  * card leads with the first one: 都 must read dōu, not the surname Dū.
  */
-export function formatEntry([pinyin, definitions]: DictEntryTuple): DictEntryTuple {
+export function formatEntry(
+  [pinyin, definitions]: DictEntryTuple,
+  word: string,
+): DictEntryTuple {
   return [
     formatPinyin(demote(pinyin, ' / ', /^\p{Lu}/u)),
-    demote(definitions, ' | ', /^surname /),
+    formatReferences(demote(definitions, ' | ', /^surname /), word),
   ];
 }

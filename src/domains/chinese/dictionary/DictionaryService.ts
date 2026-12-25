@@ -132,7 +132,7 @@ export class DictionaryService {
   async getEntries(words: readonly string[]): Promise<Map<string, DictEntryTuple>> {
     const raw = await dictionary.getEntries(words);
     const formatted = new Map<string, DictEntryTuple>();
-    for (const [word, entry] of raw) formatted.set(word, formatEntry(entry));
+    for (const [word, entry] of raw) formatted.set(word, formatEntry(entry, word));
     return formatted;
   }
 

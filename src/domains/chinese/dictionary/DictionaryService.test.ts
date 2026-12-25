@@ -487,3 +487,27 @@ describe('regression: surname readings do not displace the common reading', () =
     ]);
   });
 });
+
+describe('regression: raw cross-reference notation is not shown to the reader', () => {
+  beforeEach(async () => {
+    await closeDictionaryConnection();
+    await deleteDb();
+  });
+
+  it('shows one form, matching the script of the word, with marked pinyin', async () => {
+    const service = new DictionaryService({
+      runImport: createInProcessDictionaryImport(async (url: string) =>
+        url === '/dict/cedict.json'
+          ? jsonResponse({
+              對: ['dui4', 'see also 對面|对面[dui4 mian4]'],
+              银行: ['yin2 hang2', 'bank; CL:家[jia1],個|个[ge4]; see [hang2]'],
+            })
+          : jsonResponse(null, false, 404),
+      ),
+    });
+    await service.ensureReady();
+
+    expect((await service.getEntry('對'))?.[1]).toBe('see also 對面 [duì miàn]');
+    expect((await service.getEntry('银行'))?.[1]).toBe('bank; CL:家 [jiā],个 [gè]; see [háng]');
+  });
+});
