@@ -96,4 +96,34 @@ describe('PiperRuntime', () => {
             expect(outcome).toBe('PiperRuntime is disposed');
         });
     });
+
+    describe('regression: deleting one voice while another is speaking', () => {
+        it('leaves the other voice\'s request and worker alone', async () => {
+            const runtime = new PiperRuntime();
+            const speaking = runtime.generate({ text: 'one', ...VOICE_A });
+            speaking.catch(() => {});
+            await flush();
+
+            await runtime.deleteModel(VOICE_B.modelUrl, VOICE_B.configUrl);
+
+            expect(store.has(VOICE_B.modelUrl)).toBe(false);
+            expect(ManualWorker.created[0].terminated).toBe(false);
+            ManualWorker.created[0].reply();
+            await expect(speaking).resolves.toMatchObject({ duration: 1 });
+            runtime.dispose();
+        });
+
+        it('still drops the worker that holds the deleted voice', async () => {
+            const runtime = new PiperRuntime();
+            const speaking = runtime.generate({ text: 'one', ...VOICE_A });
+            const rejected = expect(speaking).rejects.toThrow('Model deleted');
+            await flush();
+
+            await runtime.deleteModel(VOICE_A.modelUrl, VOICE_A.configUrl);
+
+            await rejected;
+            expect(ManualWorker.created[0].terminated).toBe(true);
+            runtime.dispose();
+        });
+    });
 });

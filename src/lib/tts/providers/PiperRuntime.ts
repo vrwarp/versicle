@@ -203,6 +203,8 @@ export class PiperRuntime {
     private readonly idleTeardownMs: number;
 
     private worker: Worker | null = null;
+    /** The model of the last request posted to {@link worker}, whose ort session it keeps. */
+    private workerModelUrl: string | null = null;
     private requestSeq = 0;
     private pending: PendingRequest | null = null;
     /** Serializes generate() calls; reset (not poisoned) when a request fails. */
@@ -272,8 +274,9 @@ export class PiperRuntime {
 
     /**
      * Delete a model from every tier. AWAITS the Cache API deletes (a
-     * fire-and-forget delete would race re-downloads) and drops the worker,
-     * whose ort session may hold the model.
+     * fire-and-forget delete would race re-downloads) and drops the worker
+     * when its ort session holds this model. A worker speaking another voice
+     * is left alone: tidying up downloads must not interrupt playback.
      */
     async deleteModel(modelUrl: string, configUrl: string): Promise<void> {
         this.modelLru.delete(modelUrl);
@@ -286,7 +289,9 @@ export class PiperRuntime {
                 console.warn('Failed to delete from cache:', modelUrl, e);
             }
         }
-        this.terminateWorker(new Error('Model deleted'));
+        if (this.workerModelUrl === modelUrl) {
+            this.terminateWorker(new Error('Model deleted'));
+        }
     }
 
     /**
@@ -488,6 +493,7 @@ export class PiperRuntime {
             blobs[req.configUrl] = pair.config;
         }
 
+        this.workerModelUrl = req.modelUrl;
         worker.postMessage({
             kind: 'init',
             requestId: id,
