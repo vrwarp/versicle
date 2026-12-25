@@ -675,3 +675,32 @@ describe('regression: extraction yields inside a large chapter', () => {
     expect(result.sentences).toHaveLength(6);
   });
 });
+
+/** The spoken sentences of a Chinese page. */
+function chineseTexts(html: string, locale = 'zh'): string[] {
+  const div = document.createElement('div');
+  div.innerHTML = html;
+  return extractSentencesFromNode(div, () => 'cfi', { locale }).sentences.map((s) => s.text);
+}
+
+describe('regression: source line breaks inside Chinese text', () => {
+  it('joins words the file breaks across lines', () => {
+    expect(chineseTexts('<p>我们都喜欢中\n    国的茶。</p>')).toEqual(['我们都喜欢中国的茶。']);
+    expect(chineseTexts('<p>我們都喜歡中\r\n國的茶，\n也喜歡𠮷\n野家。</p>', 'zh-Hant')[0]).toMatch(/^我們都喜歡中國的茶.也喜歡𠮷野家。$/);
+  });
+
+  it('keeps the space next to Latin text and in English', () => {
+    expect(chineseTexts('<p>我在学习\nPython 语言。</p>')).toEqual(['我在学习 Python 语言。']);
+    expect(chineseTexts('<p>First part\nSecond part.</p>', 'en')).toEqual(['First part Second part.']);
+  });
+
+  it('drops invisible characters between ideographs', () => {
+    expect(chineseTexts('<p>中\u200b国\ufeff人。</p>')).toEqual(['中国人。']);
+  });
+});
+
+describe('regression: exponents after characters that normalization lengthens', () => {
+  it('says the power in its own place', () => {
+    expect(chineseTexts('<p>这个嘛……大约有10<sup>6</sup>个细胞。</p>')[0]).toMatch(/大约有10的6次方个细胞。$/);
+  });
+});

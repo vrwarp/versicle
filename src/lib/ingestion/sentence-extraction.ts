@@ -510,6 +510,32 @@ const IGNORED_TAGS = new Set([
     'RT', 'RP',
 ]);
 
+const HAN_RE = /\p{Script=Han}/u;
+
+/** Characters set without spaces between them: ideographs and the punctuation that goes with them. */
+const CJK_RUN = String.raw`\p{Script=Han}\u3001-\u3011\u3014-\u301f，．：；！？（）“”‘’…—`;
+/** A line break of the source file inside a run of Chinese, with the indent of the next line. */
+const CJK_LINE_BREAK_RE = new RegExp(String.raw`([${CJK_RUN}])[^\S\r\n]*[\r\n]\s*(?=[${CJK_RUN}])`, 'gu');
+/** Break opportunities and other invisible characters some books put between ideographs. */
+const INVISIBLE_RE = /[\u00ad\u200b\u2060\ufeff]/g;
+
+/**
+ * The outbound text of a sentence, from its text as printed: compatibility
+ * characters (ligatures, no-break spaces, fullwidth letters) become plain ones.
+ *
+ * Chinese has no spaces, so a line the file breaks inside a sentence continues
+ * without one ("你\n好" is one word), except in preformatted text.
+ */
+function normalizeSentence(raw: string, isPre: boolean): string {
+    let text = raw;
+    if (HAN_RE.test(raw)) {
+        text = text.replace(INVISIBLE_RE, '');
+        if (!isPre) text = text.replace(CJK_LINE_BREAK_RE, '$1');
+    }
+    if (!isPre) text = text.replace(/[\n\r]/g, ' ');
+    return text.normalize('NFKD');
+}
+
 /** Cooperative-yield seam for {@link extractSentencesFromNodeAsync}. */
 export interface ExtractionYieldControl {
     /**
@@ -599,7 +625,8 @@ function createExtractionRun(
         let startBase = 0;
 
         for (const segment of segments) {
-            let processedText = segment.text;
+            // Exponent offsets count printed characters, so splice before normalizing.
+            let processedText = textBuffer.slice(segment.index, segment.index + segment.length);
 
             // Say exponents as powers (last first, so earlier offsets hold).
             for (let i = exponents.length - 1; i >= 0; i--) {
@@ -608,6 +635,8 @@ function createExtractionRun(
                 processedText =
                     processedText.slice(0, from - segment.index) + spoken + processedText.slice(to - segment.index);
             }
+
+            processedText = normalizeSentence(processedText, isPre);
 
             if (sanitizationEnabled) {
                 processedText = Sanitizer.sanitize(processedText);
