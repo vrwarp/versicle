@@ -109,4 +109,28 @@ describe('useLexiconStore', () => {
         useLexiconStore.getState().setBiblePreference('book1', 'off');
         expect(useLexiconStore.getState().settings['book1'].bibleLexiconEnabled).toBe('off');
     });
+
+    describe('regression: a write that changes nothing does not invalidate the compiled lexicon', () => {
+        it('notifies only for a real rule or preference change', () => {
+            const store = () => useLexiconStore.getState();
+            store().addRule({ original: 'a', replacement: 'b' });
+            const id = Object.keys(store().rules)[0];
+            store().setBiblePreference('book1', 'on');
+            // replicationSpec.ts sends the worker a stale-lexicon ping per notification.
+            const listener = vi.fn();
+            const unsubscribe = useLexiconStore.subscribe(listener);
+
+            store().updateRule(id, { original: 'a', replacement: 'b' });
+            store().setBiblePreference('book1', 'on');
+            store().deleteRule('missing');
+            expect(listener).not.toHaveBeenCalled();
+
+            store().updateRule(id, { original: 'a', replacement: 'c' });
+            store().setBiblePreference('book1', 'default');
+            store().deleteRule(id);
+            expect(listener).toHaveBeenCalledTimes(3);
+            expect(store().rules).toEqual({});
+            unsubscribe();
+        });
+    });
 });

@@ -76,8 +76,16 @@ export const useLexiconStore = create<LexiconState>()(
                 };
             }),
 
+            // Every notification of this store tells the TTS worker that its
+            // compiled lexicon is stale, so writes that change nothing return
+            // `state`.
             updateRule: (id, updates) => set((state) => {
-                if (!state.rules[id]) return state;
+                const existing = state.rules[id];
+                if (!existing) return state;
+                const fields = Object.keys(updates) as (keyof LexiconRule)[];
+                if (fields.every((field) => field in existing && Object.is(existing[field], updates[field]))) {
+                    return state;
+                }
                 return {
                     rules: {
                         ...state.rules,
@@ -87,6 +95,7 @@ export const useLexiconStore = create<LexiconState>()(
             }),
 
             deleteRule: (id) => set((state) => {
+                if (!(id in state.rules)) return state;
                 const { [id]: _removed, ...remainingRules } = state.rules;
                 return { rules: remainingRules };
             }),
@@ -106,15 +115,18 @@ export const useLexiconStore = create<LexiconState>()(
                 return { rules: newRules };
             }),
 
-            setBiblePreference: (bookId, value) => set((state) => ({
-                settings: {
-                    ...state.settings,
-                    [bookId]: {
-                        ...state.settings[bookId],
-                        bibleLexiconEnabled: value
+            setBiblePreference: (bookId, value) => set((state) => {
+                if (state.settings[bookId]?.bibleLexiconEnabled === value) return state;
+                return {
+                    settings: {
+                        ...state.settings,
+                        [bookId]: {
+                            ...state.settings[bookId],
+                            bibleLexiconEnabled: value
+                        }
                     }
-                }
-            }))
+                };
+            })
         })
     )
 );
