@@ -385,3 +385,18 @@ describe('regression: 只 after the 一 of 万一 and 唯一', () => {
     expect(reading(text, '只')).toBe(expected);
   });
 });
+
+describe('regression: 宿, 种, 中 and 降 triggers straddling two words', () => {
+  it.each([
+    ['这一宿命无法改变', '宿', 'sù'],
+    ['他是唯一宿敌', '宿', 'sù'],
+    ['本地品种下降', '种', 'zhǒng'],
+    ['外来物种植入', '种', 'zhǒng'],
+    ['品種下降', '種', 'zhǒng'],
+    ['光线投射中的影子', '中', 'zhōng'],
+    ['销量下降服装积压', '降', 'jiàng'],
+    ['凑合了一宿', '宿', 'xiǔ'],
+  ])('%s reads %s as %s', (text, char, expected) => {
+    expect(reading(text, char)).toBe(expected);
+  });
+});
