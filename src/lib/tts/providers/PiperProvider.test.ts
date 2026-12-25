@@ -208,6 +208,21 @@ describe('PiperProvider', () => {
         });
     });
 
+    describe('regression: splitting a very long sentence', () => {
+        it('does not cut a number in two at its thousands separator', async () => {
+            await provider.init();
+            const text = `${'word '.repeat(90)}cost 12,500 dollars ${'more '.repeat(30)}`.trim();
+
+            // @ts-expect-error - accessing protected
+            await provider.fetchAudioData(text, { voiceId: 'piper:en_US-ryan-high', speed: 1.0 });
+
+            const spoken = runtime.generated.map((req) => req.text);
+            expect(spoken.length).toBeGreaterThan(1);
+            expect(spoken.some((chunk) => chunk.includes('12,500'))).toBe(true);
+            expect(spoken.join(' ')).toBe(text);
+        });
+    });
+
     describe('regression: a voice counts as downloaded only when it is complete', () => {
         const voiceId = 'piper:en_US-ryan-high';
 

@@ -37,10 +37,10 @@ function splitLongSentence(text: string, maxLen: number): string[] {
         let splitIndex = -1;
 
         // 1. Clause Boundary Scan
-        const clauseRegex = /[,;:—–，；：、。！？]/g;
+        // A comma or colon between digits belongs to a number or a time ("12,500", "10:30").
+        const clauseRegex = /(?<!\d)[,:]|[,:](?!\d)|[;—–，；：、。！？]/g;
         let match;
-        const searchChunk = currentText.substring(0, maxLen);
-        while ((match = clauseRegex.exec(searchChunk)) !== null) {
+        while ((match = clauseRegex.exec(currentText)) !== null && match.index < maxLen) {
             if (match[0].length === 0) {
                 clauseRegex.lastIndex++;
                 continue;
