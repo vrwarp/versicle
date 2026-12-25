@@ -95,6 +95,10 @@ class LexiconApplier {
     private compileRule(rule: LexiconRule, effectiveMatchType: string): CompiledLexiconRule {
         const normalizedOriginal = rule.original.normalize('NFKD');
         const normalizedReplacement = rule.replacement.normalize('NFKD');
+        // String.replace expands "$&", "$1", "$$"…: only regex rules mean that.
+        const replacement = effectiveMatchType === 'regex'
+            ? normalizedReplacement
+            : normalizedReplacement.replace(/\$/g, '$$$$');
         let regex: RegExp;
 
         if (effectiveMatchType === 'regex') {
@@ -112,7 +116,7 @@ class LexiconApplier {
             regex = new RegExp(regexStr, flags);
         }
 
-        return { originalRule: rule, regex, replacement: normalizedReplacement };
+        return { originalRule: rule, regex, replacement };
     }
 
     private getCompiledRules(rules: ReadonlyArray<LexiconRule>): CompiledLexiconRule[] {

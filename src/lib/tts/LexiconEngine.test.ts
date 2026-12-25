@@ -478,3 +478,15 @@ describe('regression: LexiconService.test (applyLexicon semantics)', () => {
         expect(lexiconApplier.applyLexicon('I love C++.', rules)).toBe('I love C Plus Plus.');
     });
 });
+
+describe('regression: "$" in a plain-text replacement is spoken literally', () => {
+    it.each(['US$$', 'A$AP', '$& and $1', "$'"])('keeps %j as typed', (replacement) => {
+        const rules: LexiconRule[] = [{ id: '1', original: 'money', replacement, created: 0 }];
+        expect(lexiconApplier.applyLexicon('the money here', rules)).toBe(`the ${replacement} here`);
+    });
+
+    it('still expands capture groups for regex rules', () => {
+        const rules: LexiconRule[] = [{ id: '1', original: '(\\d+)km', replacement: '$1 kilometres', isRegex: true, created: 0 }];
+        expect(lexiconApplier.applyLexicon('run 5km', rules)).toBe('run 5 kilometres');
+    });
+});
