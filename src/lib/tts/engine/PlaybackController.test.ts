@@ -328,6 +328,26 @@ describe('PlaybackController', () => {
             expect(ctx.sectionTitles.length).toBe(titlesBefore);
             expect(backend.played).toEqual([]);
         });
+
+        it.each<[string, (svc: PlaybackController) => unknown]>([
+            ['skipToNextSection', (svc) => svc.skipToNextSection()],
+            ['skipToPreviousSection', (svc) => svc.skipToPreviousSection()],
+            ['jumpTo', (svc) => svc.jumpTo(1)],
+            ['seek', (svc) => svc.seek(1)],
+        ])('a %s still waiting its turn does not touch the new book', async (_name, command) => {
+            const ctx = twoBooks();
+            const { svc, backend } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.loadSection(1, false);
+
+            const pending = command(svc);
+            await svc.setBookId('book2');
+            await pending;
+
+            expect(ctx.ttsProgressWrites.filter((p) => p.bookId === 'book2')).toEqual([]);
+            expect(ctx.persistedQueues.filter((p) => p.bookId === 'book2')).toEqual([]);
+            expect(backend.played).toEqual([]);
+        });
     });
 
     describe('regression: a restored queue index from another device is kept in range', () => {

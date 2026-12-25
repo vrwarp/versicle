@@ -694,14 +694,19 @@ export class PlaybackController implements TtsEngine {
     }
 
     // Section skips are sequenced tasks: they mutate the queue via
-    // loadSectionInternal.
+    // loadSectionInternal. Like every relative move, they are meaningless once a
+    // context switch replaced the queue they were asked for, hence the checkpoints.
     public async skipToNextSection(): Promise<boolean> {
-        const loaded = await this.enqueue('skipToNextSection', async () => this.advanceToNextChapter());
+        const loaded = await this.enqueue('skipToNextSection', async (ctx) => {
+            ctx.checkpoint();
+            return this.advanceToNextChapter();
+        });
         return loaded ?? false;
     }
 
     public async skipToPreviousSection(): Promise<boolean> {
-        const loaded = await this.enqueue('skipToPreviousSection', async () => {
+        const loaded = await this.enqueue('skipToPreviousSection', async (ctx) => {
+            ctx.checkpoint();
             if (!this.currentBookId || this.playlist.length === 0) return false;
             const bookId = this.currentBookId;
             let prevSectionIndex = this.stateManager.currentSectionIndex - 1;
@@ -733,7 +738,8 @@ export class PlaybackController implements TtsEngine {
     jumpTo(index: number) {
         // An explicit pick supersedes a scrub that has not settled yet.
         this.seekCoalescer.cancel();
-        return this.enqueue('jumpTo', async () => {
+        return this.enqueue('jumpTo', async (ctx) => {
+            ctx.checkpoint();
             if (this.stateManager.jumpTo(index)) {
                 if (this.status === 'playing' || this.status === 'loading') {
                     // Hop sentences inside the live session (like prev() and
@@ -1067,7 +1073,8 @@ export class PlaybackController implements TtsEngine {
     }
 
     seek(offset: number) {
-        return this.enqueue('seek', async () => {
+        return this.enqueue('seek', async (ctx) => {
+            ctx.checkpoint();
             if (offset > 0) {
                 if (this.stateManager.hasNext()) {
                     this.stateManager.next();
