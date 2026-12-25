@@ -252,13 +252,28 @@ function volumeNumbers(text: string): Set<number> {
     );
 }
 
+/** What a file name says about the volume in Chinese: numbers counted, and which of 上中下 it is. */
+function hanVolumes(text: string): { numbers: Set<number>; parts: Set<string> } {
+    const name = text.replace(/[\uff10-\uff19]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0)).replace(/\.[a-z0-9]{2,5}$/i, "");
+    // A fullwidth bracket is the title's own; `三体(1).epub` is only the second download of one file.
+    const numbers = [...toHalfwidth(name).matchAll(HAN_VOLUME)].map(([, a, b, c]) => parseNumeral(a ?? b ?? c));
+    const trailing = /（(\d{1,3})）$|\p{Script=Han}[ _-]?(\d{1,2})$/u.exec(name);
+    if (trailing) numbers.push(Number(trailing[1] ?? trailing[2]));
+    const parts = [...toHalfwidth(name).matchAll(HAN_PART)].map(([, a, b]) => a ?? b);
+    return { numbers: new Set(numbers), parts: new Set(parts) };
+}
+
+/** Do both name something, and nothing in common? */
+const areDisjoint = <T>(a: Set<T>, b: Set<T>): boolean => a.size > 0 && b.size > 0 && ![...a].some((x) => b.has(x));
+
 /**
  * Do two descriptions of a book (typically file names) name different
  * volumes of a set? Volumes often carry identical title and author metadata,
  * and the file name is all that tells them apart.
  */
 export function volumesConflict(a: string, b: string): boolean {
-    const ours = volumeNumbers(a);
-    const theirs = volumeNumbers(b);
-    return ours.size > 0 && theirs.size > 0 && ![...ours].some((n) => theirs.has(n));
+    if (areDisjoint(volumeNumbers(a), volumeNumbers(b))) return true;
+    if (!HAN.test(a) || !HAN.test(b)) return false;
+    const [ours, theirs] = [hanVolumes(a), hanVolumes(b)];
+    return areDisjoint(ours.numbers, theirs.numbers) || areDisjoint(ours.parts, theirs.parts);
 }

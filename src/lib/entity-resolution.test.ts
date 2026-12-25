@@ -618,3 +618,31 @@ describe('regression: Chinese author lines name the same first person', () => {
         expect(generateMatchKey('书', a)).toBe(generateMatchKey('书', b));
     });
 });
+
+describe('regression: Chinese file names of different volumes conflict', () => {
+    it.each([
+        ['红楼梦（上册）.epub', '红楼梦（下册）.epub'],
+        ['红楼梦_上卷.epub', '红楼梦_下卷.epub'],
+        ['红楼梦（上）.epub', '红楼梦（中）.epub'],
+        ['平凡的世界 第一部.epub', '平凡的世界 第二部.epub'],
+        ['资治通鉴 第十二卷.epub', '资治通鉴 第二十卷.epub'],
+        ['史记 卷一.epub', '史记 卷二.epub'],
+        ['史记（一）.epub', '史记（二）.epub'],
+        ['三體 第１冊.epub', '三體 第２冊.epub'],
+        ['三体2.epub', '三体3.epub'],
+        ['第一部 上册.epub', '第一部 下册.epub'],
+    ])('%s and %s', (a, b) => {
+        expect(volumesConflict(a, b)).toBe(true);
+    });
+
+    it.each([
+        ['平凡的世界 第一部.epub', '平凡的世界（第1部）.epub'],
+        ['史记 卷十二.epub', '史记 第12卷.epub'],
+        ['三体.epub', '三体(1).epub'],
+        ['三体(1).epub', '三体(2).epub'],
+        ['活着.epub', '活着（精装版）.epub'],
+        ['红楼梦 上册.epub', '红楼梦.epub'],
+    ])('%s and %s do not', (a, b) => {
+        expect(volumesConflict(a, b)).toBe(false);
+    });
+});
