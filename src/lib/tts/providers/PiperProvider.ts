@@ -280,8 +280,9 @@ export class PiperProvider extends BaseCloudProvider {
       this.emit({ type: 'download-progress', percent: 50, status: 'Verifying...', voiceId });
 
       // 2. Commit to Cache — awaited, so a failed commit rolls back below.
-      await this.runtime.saveModel(modelUrl, modelBlob);
+      // The model goes last because its presence is what marks a voice as downloaded.
       await this.runtime.saveModel(configUrl, configBlob);
+      await this.runtime.saveModel(modelUrl, modelBlob);
 
       // 3. Integrity Check (Test Load): empty input triggers a model load.
       await this.runtime.generate({

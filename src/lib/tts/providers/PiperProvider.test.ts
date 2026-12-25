@@ -208,6 +208,28 @@ describe('PiperProvider', () => {
         });
     });
 
+    describe('regression: a voice counts as downloaded only when it is complete', () => {
+        const voiceId = 'piper:en_US-ryan-high';
+
+        beforeEach(async () => {
+            await provider.init();
+            global.fetch = vi.fn().mockResolvedValue({ ok: true, blob: async () => new Blob(['bytes']) });
+        });
+
+        it('is not reported as downloaded when the app closes between the two saves', async () => {
+            const save = runtime.saveModel.bind(runtime);
+            // The first file is written, then the page goes away: nothing after it runs.
+            vi.spyOn(runtime, 'saveModel')
+                .mockImplementationOnce(save)
+                .mockImplementation(() => new Promise(() => {}));
+
+            void provider.downloadVoice(voiceId);
+            await vi.waitFor(() => expect(runtime.savedModels.size).toBe(1));
+
+            expect(await provider.isVoiceDownloaded(voiceId)).toBe(false);
+        });
+    });
+
     describe('regression: stopping while speech is being synthesized', () => {
         const options = { voiceId: 'piper:en_US-ryan-high', speed: 1.0 };
         /** 800 characters, over the 500 that go to the worker in one request. */
