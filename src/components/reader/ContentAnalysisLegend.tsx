@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useId, useState, useRef } from 'react';
 import { useGenAIStore } from '@store/useGenAIStore';
 import { useContentAnalysisStore } from '@store/useContentAnalysisStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -27,6 +27,7 @@ export const ContentAnalysisLegend: React.FC<ContentAnalysisLegendProps> = ({ en
         }))
     );
 
+    const fieldId = useId();
     const [cfiInput, setCfiInput] = useState('');
     const [mergedContent, setMergedContent] = useState('');
     const [isExpanded, setIsExpanded] = useState(true);
@@ -185,18 +186,13 @@ export const ContentAnalysisLegend: React.FC<ContentAnalysisLegendProps> = ({ en
         }
     };
 
-    const copyContent = () => {
-        if (!mergedContent) return;
-        navigator.clipboard.writeText(mergedContent).then(() => {
-            showToast('Content copied to clipboard', 'success');
-        });
-    };
-
-    const copyCfi = () => {
-        if (!cfiInput) return;
-        navigator.clipboard.writeText(cfiInput).then(() => {
-            showToast('CFI copied to clipboard', 'success');
-        });
+    const copyText = async (text: string, name: string) => {
+        try {
+            await navigator.clipboard.writeText(text);
+            showToast(`${name} copied to clipboard`, 'success');
+        } catch {
+            showToast('Failed to copy', 'error');
+        }
     };
 
     const jumpToTable = (cfi: string) => {
@@ -297,32 +293,41 @@ export const ContentAnalysisLegend: React.FC<ContentAnalysisLegendProps> = ({ en
                     {/* CFI Debugger */}
                     <div className="space-y-2">
                         <div className="flex flex-col gap-1">
-                            <label className="text-[10px] uppercase text-muted-foreground font-bold">Current CFI</label>
+                            <label htmlFor={`${fieldId}-cfi`} className="text-[10px] uppercase text-muted-foreground font-bold">Current CFI</label>
                             <div className="flex gap-1">
                                 <input
+                                    id={`${fieldId}-cfi`}
                                     type="text"
                                     value={cfiInput}
                                     onChange={handleCfiChange}
                                     placeholder="epubcfi(...)"
                                     className="flex-1 bg-muted p-1 rounded border border-input text-[10px] font-mono"
                                 />
-                                <button onClick={copyCfi} className="p-1 hover:bg-accent rounded" title="Copy CFI" aria-label="Copy CFI">
+                                <button
+                                    onClick={() => void copyText(cfiInput, 'CFI')}
+                                    disabled={!cfiInput}
+                                    className="p-1 hover:bg-accent rounded disabled:opacity-50"
+                                    title="Copy CFI"
+                                    aria-label="Copy CFI"
+                                >
                                     <Copy className="h-3 w-3" aria-hidden="true" />
                                 </button>
                             </div>
                         </div>
 
                         <div className="flex flex-col gap-1">
-                            <label className="text-[10px] uppercase text-muted-foreground font-bold">Selected Text</label>
+                            <label htmlFor={`${fieldId}-text`} className="text-[10px] uppercase text-muted-foreground font-bold">Selected Text</label>
                             <div className="relative">
                                 <textarea
+                                    id={`${fieldId}-text`}
                                     readOnly
                                     value={mergedContent}
                                     className="w-full h-20 bg-muted p-1 rounded border border-input text-[10px] resize-none"
                                 />
                                 <button
-                                    onClick={copyContent}
-                                    className="absolute top-1 right-1 p-1 bg-background/80 hover:bg-accent rounded shadow-sm"
+                                    onClick={() => void copyText(mergedContent, 'Content')}
+                                    disabled={!mergedContent}
+                                    className="absolute top-1 right-1 p-1 bg-background/80 hover:bg-accent rounded shadow-sm disabled:opacity-50"
                                     title="Copy Content"
                                     aria-label="Copy Content"
                                 >

@@ -4,6 +4,7 @@ import { ContentAnalysisLegend } from '../ContentAnalysisLegend';
 import { EpubJsEngine } from '@domains/reader/engine/EpubJsEngine';
 import { useGenAIStore } from '@store/useGenAIStore';
 import { useReaderUIStore } from '@store/useReaderUIStore';
+import { useToastStore } from '@store/useToastStore';
 import { bookContent } from '@data/repos/bookContent';
 
 // Mock Lucide icons
@@ -195,5 +196,46 @@ describe('ContentAnalysisLegend', () => {
             fill: 'yellow'
         })
     );
+  });
+
+  describe('regression: the CFI and text fields are labelled, and a refused copy says so', () => {
+    const typeCfi = (cfi: string) =>
+      fireEvent.change(screen.getByLabelText('Current CFI'), { target: { value: cfi } });
+
+    beforeEach(() => {
+      useToastStore.setState({ toasts: [] });
+    });
+
+    it('names both fields', () => {
+      render(<ContentAnalysisLegend engine={makeEngine()} />);
+      expect(screen.getByRole('textbox', { name: 'Current CFI' })).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: 'Selected Text' })).toBeInTheDocument();
+    });
+
+    it('disables Copy while there is nothing to copy', () => {
+      render(<ContentAnalysisLegend engine={null} />);
+      expect(screen.getByRole('button', { name: 'Copy CFI' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Copy Content' })).toBeDisabled();
+      typeCfi('epubcfi(/6/2)');
+      expect(screen.getByRole('button', { name: 'Copy CFI' })).toBeEnabled();
+    });
+
+    it('reports a clipboard the browser refuses', async () => {
+      vi.stubGlobal('navigator', {
+        clipboard: { writeText: () => Promise.reject(new DOMException('denied', 'NotAllowedError')) },
+      });
+      try {
+        render(<ContentAnalysisLegend engine={null} />);
+        typeCfi('epubcfi(/6/2)');
+        fireEvent.click(screen.getByRole('button', { name: 'Copy CFI' }));
+        await vi.waitFor(() =>
+          expect(useToastStore.getState().toasts).toEqual([
+            expect.objectContaining({ message: 'Failed to copy', type: 'error' }),
+          ]),
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
   });
 });
