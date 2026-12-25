@@ -142,6 +142,24 @@ export const MAX_SAMPLED_ELEMENTS = 250;
  * ANNOTATION size would win and the book would be scaled to it.
  */
 const NON_BODY_SELECTOR = 'aside, nav, footer, rt, rp';
+/**
+ * How many letters of an alphabetic text one Han character stands for. The
+ * same sentence takes three to four times as many letters in English or in
+ * pinyin, so counting both as one let the small translation or pinyin line
+ * under each paragraph of a bilingual book outweigh its Chinese body.
+ */
+const HAN_VOLUME = 4;
+const HAN_CHAR_RE = /\p{Script=Han}/gu;
+
+/** How much text a string holds, in alphabetic letters. */
+function textVolume(text: string): number {
+  const han = text.match(HAN_CHAR_RE);
+  if (!han) return text.length;
+  // A supplementary-plane character is two code units and still one character.
+  const hanUnits = han.reduce((units, char) => units + char.length, 0);
+  return text.length - hanUnits + han.length * HAN_VOLUME;
+}
+
 /** `line-height: normal` when there is no canvas to ask the font. */
 const FALLBACK_LINE_HEIGHT_RATIO = 1.2;
 /** Fractional part of the golden ratio: `(n * this) % 1` never settles into a short cycle. */
@@ -177,7 +195,7 @@ export function accumulateChapterStyles(
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     // Whitespace-only nodes are source indentation, not text.
-    const charCount = (node.nodeValue ?? '').trim().length;
+    const charCount = textVolume((node.nodeValue ?? '').trim());
     if (charCount === 0) continue;
 
     const holder = node.parentElement;
