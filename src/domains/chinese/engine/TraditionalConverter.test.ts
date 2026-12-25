@@ -147,6 +147,17 @@ describe('TraditionalConverter', () => {
   });
 
   it.each([
+    ['会议，于总部召开', '會議，於總部召開'],
+    ['，于总统府举行', '，於總統府舉行'],
+    ['，于某次会上提出', '，於某次會上提出'],
+    ['于某方面而言', '於某方面而言'],
+    ['课余华尔兹练习', '課餘華爾茲練習'],
+  ])('regression: a preposition or 课余 is not taken for a surname: %s', async (simplified, traditional) => {
+    await ensureOpenCC();
+    expect(toTraditional(simplified)).toBe(traditional);
+  });
+
+  it.each([
     ['范先生和余老师来了', '范先生和余老師來了'],
     ['他姓于，叫于小姐。于经理说：“范总！”', '他姓于，叫于小姐。于經理說：“范總！”'],
     ['老范说：郁太太找老余。', '老范說：郁太太找老余。'],
