@@ -4,15 +4,10 @@ import { resetApp, ensureLibraryWithBook, captureScreenshot, navigateToChapter, 
 import type { Frame } from "@playwright/test";
 
 async function waitForReaderFrame(page: Page): Promise<Frame> {
-  for (let i = 0; i < 20; i++) {
-    const frame = getReaderFrame(page);
-    if (frame) {
-      await frame.locator("body").waitFor({ timeout: 5000 }).catch(() => {});
-      return frame;
-    }
-    await page.waitForTimeout(500);
-  }
-  throw new Error("Timeout waiting for reader iframe");
+  await expect.poll(() => getReaderFrame(page) !== null).toBe(true);
+  const frame = getReaderFrame(page)!;
+  await frame.locator("body").waitFor();
+  return frame;
 }
 
 test("journey reading tools", async ({ page }) => {
@@ -147,9 +142,9 @@ test("journey reading tools", async ({ page }) => {
   await expect(page.getByTestId("reader-back-button")).toBeVisible({ timeout: 25000 });
   frame = await waitForReaderFrame(page);
   await waitForReaderLocated(page);
-  await page
-    .waitForFunction(() => (window.__versicleTest?.reader?.highlightCount("annotation") ?? 0) > 0, null, { timeout: 5000 })
-    .catch(() => {});
+  await expect
+    .poll(() => page.evaluate(() => window.__versicleTest?.reader?.highlightCount("annotation") ?? 0))
+    .toBeGreaterThan(0);
 
   // 4. Verify Highlight Persisted
   console.log("Verifying annotations reapplied after reload...");

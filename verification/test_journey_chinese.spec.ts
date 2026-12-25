@@ -81,27 +81,18 @@ test('Chinese Book Journey', async ({ page }) => {
 
   // Wait for re-render inside iframe (the Traditional pass rewrites the text)
   if (frameLoc) {
-    await expect(frameLoc.locator('body')).toContainText('測試用的中文書', { timeout: 10000 }).catch(() => {});
+    await expect(frameLoc.locator('body')).toContainText('測試用的中文書', { timeout: 10000 });
   }
 
   // 4. Global TTS Settings
   console.log('Checking Global Settings > TTS...');
   // Close visual settings popover by clicking outside
-  await page.mouse.click(10, 10);
-  await expect(page.getByTestId('show-pinyin-switch')).toHaveCount(0, { timeout: 5000 }).catch(() => {});
-
-  await page.locator('body').click({ position: { x: 100, y: 100 } });
-  await page.waitForTimeout(500);
+  await page.getByTestId('visual-settings-close-button').click();
+  await expect(page.getByTestId('show-pinyin-switch')).toHaveCount(0);
 
   // Back to library
-  const backBtn = page.getByTestId('reader-back-button');
-  if (!(await backBtn.isVisible())) {
-    await page.locator('body').click({ position: { x: 200, y: 200 } });
-    await page.waitForTimeout(500);
-  }
-  if (await backBtn.isVisible()) {
-    await backBtn.click();
-  }
+  await page.getByTestId('reader-back-button').click();
+  await expect(page.getByTestId('library-view')).toBeVisible();
 
   // Settings is a Radix-Tabs SettingsShell at /settings/:tab; open from the
   // library header and drive the TTS Engine tab.
@@ -187,13 +178,12 @@ test('Journey Smart Pinyin', async ({ page }) => {
   // section, which would clear a just-made selection before the bridge re-reads):
   // wait for the pass's pinyin overlay spans, which land once it has run (this
   // small fixture emits in one go).
-  await page.getByTestId('visual-settings-close-button').click().catch(() => {});
-  await expect(page.getByTestId('show-pinyin-switch')).toHaveCount(0, { timeout: 5000 }).catch(() => {});
+  await page.getByTestId('visual-settings-close-button').click();
+  await expect(page.getByTestId('show-pinyin-switch')).toHaveCount(0, { timeout: 5000 });
   await page
     .locator('[data-testid="reader-iframe-container"] .font-pinyin')
     .first()
-    .waitFor({ state: 'attached', timeout: 10000 })
-    .catch(() => {});
+    .waitFor({ state: 'attached', timeout: 10000 });
 
   // 4. Trigger text selection of Chinese characters inside the iframe.
   //
@@ -256,7 +246,6 @@ test('Journey Smart Pinyin', async ({ page }) => {
       .then(() => true)
       .catch(() => false);
     if (pillVisible) break;
-    await page.waitForTimeout(300);
   }
   expect(selected).toBeTruthy();
 
@@ -286,7 +275,7 @@ test('Journey Smart Pinyin', async ({ page }) => {
 
   // Toggle it
   await tileBtn.click();
-  await expect(tileBtn).toHaveAttribute('aria-pressed', 'true', { timeout: 5000 }).catch(() => {});
+  await expect(tileBtn).toHaveAttribute('aria-pressed', 'true', { timeout: 5000 });
   await utils.captureScreenshot(page, 'smart_pinyin_03_toggled');
 
   // 8. Complete triage
@@ -294,7 +283,6 @@ test('Journey Smart Pinyin', async ({ page }) => {
   const doneBtn = page.getByRole('button', { name: 'Done' });
   await expect(doneBtn).toBeVisible();
   await doneBtn.click();
-  await page.waitForTimeout(1000);
 
   // Triage and popover should close cleanly
   await expect(page.getByTestId('compass-pill-vocab-triage')).not.toBeVisible({ timeout: 5000 });

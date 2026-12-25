@@ -31,6 +31,18 @@ async function uploadBook(page: Page, filename: string) {
   // No fixed sleep: imports queue up in order, and the test waits for each card.
 }
 
+/** Click a font-size stepper, waiting for each step to render, until `target`. */
+async function stepFontSizeTo(page: Page, direction: 'Increase' | 'Decrease', target: string) {
+  const readout = page.locator("[role='status']:has-text('%')");
+  for (let step = 0; step < 30; step++) {
+    const current = (await readout.innerText()).trim();
+    if (current === target) return;
+    await page.click(`button[aria-label='${direction} font size']`);
+    await expect(readout).not.toHaveText(current);
+  }
+  throw new Error(`Font size never reached ${target}`);
+}
+
 test('Language Scoped Font Profiles Test', async ({ page }) => {
   console.log('Starting Font Profiles Test...');
   await utils.resetApp(page);
@@ -55,10 +67,7 @@ test('Language Scoped Font Profiles Test', async ({ page }) => {
   await page.waitForSelector("[role='status']:has-text('%')");
 
   // Decrease to 80%
-  while (!((await page.textContent("[role='status']:has-text('%')")) || '').includes('80%')) {
-    await page.click("button[aria-label='Decrease font size']");
-    await page.waitForTimeout(100);
-  }
+  await stepFontSizeTo(page, 'Decrease', '80%');
 
   await utils.captureScreenshot(page, 'font_profile_1_en_set_80');
   await page.getByTestId('visual-settings-close-button').click();
@@ -81,7 +90,7 @@ test('Language Scoped Font Profiles Test', async ({ page }) => {
     await langSelect.click();
     await page.getByRole('option', { name: 'Chinese (zh)' }).click();
     // The size readout re-renders with the language (same popover render).
-    await expect(langSelect).toContainText('Chinese', { timeout: 5000 }).catch(() => {});
+    await expect(langSelect).toContainText('Chinese', { timeout: 5000 });
   }
 
   // 5. Verify Chinese font size is decoupled from English
@@ -90,10 +99,7 @@ test('Language Scoped Font Profiles Test', async ({ page }) => {
   expect(zhSizeText.includes('80%')).toBeFalsy();
 
   // 6. Set Chinese font size to 150%
-  while (!((await page.textContent("[role='status']:has-text('%')")) || '').includes('150%')) {
-    await page.click("button[aria-label='Increase font size']");
-    await page.waitForTimeout(100);
-  }
+  await stepFontSizeTo(page, 'Increase', '150%');
 
   await utils.captureScreenshot(page, 'font_profile_2_zh_set_150');
   await page.getByTestId('visual-settings-close-button').click();

@@ -76,21 +76,18 @@ test('Journey Long Reading Test', async ({ page }) => {
     }
   });
 
-  if (!selectionSuccess) {
-    console.log('Warning: Could not select text for highlighting.');
-  } else {
-    await expect(page.getByTestId('compass-pill-annotation')).toBeVisible({ timeout: 5000 });
-    await page.getByTestId('popover-color-yellow').click();
-    await expect(page.getByTestId('compass-pill-annotation')).not.toBeVisible();
-    // Let the highlight draw before the screenshot.
-    await page
-      .waitForFunction(() => (window.__versicleTest?.reader?.highlightCount('annotation') ?? 0) > 0, null, { timeout: 5000 })
-      .catch(() => {});
-  }
+  expect(selectionSuccess).toBe(true);
+  await expect(page.getByTestId('compass-pill-annotation')).toBeVisible({ timeout: 5000 });
+  await page.getByTestId('popover-color-yellow').click();
+  await expect(page.getByTestId('compass-pill-annotation')).not.toBeVisible();
+  const annotationCount = () =>
+    page.evaluate(() => window.__versicleTest?.reader?.highlightCount('annotation') ?? 0);
+  await expect.poll(annotationCount).toBeGreaterThan(0);
 
   await utils.captureScreenshot(page, 'long_journey_02_session1_highlight');
 
   // 5. Wait for Dwell Time (important for history)
+  // Elapsed time IS the scenario: the history entry needs a real dwell
   console.log('Waiting for dwell time (3s)...');
   await page.waitForTimeout(3000);
 
@@ -140,10 +137,11 @@ test('Journey Long Reading Test', async ({ page }) => {
   // Click the last history item (oldest entry — should be from Session 1, Chapter 1)
   const firstLabel = await historyItems.last().innerText();
   console.log(`Clicking history item: '${firstLabel.slice(0, 40)}'`);
+  const hrefBeforeHistory = await utils.currentSectionHref(page);
   await historyItems.last().click();
 
-  // Wait for navigation
-  await page.waitForTimeout(2000);
+  // The reader leaves Chapter 3 for the history entry's location
+  await expect.poll(() => utils.currentSectionHref(page)).not.toBe(hrefBeforeHistory);
 
   // Sidebar should remain visible after history click
   await expect(page.getByTestId('reader-toc-sidebar')).toBeVisible();
@@ -160,21 +158,8 @@ test('Journey Long Reading Test', async ({ page }) => {
   await page.reload();
   await expect(page.getByTestId('reader-back-button')).toBeVisible({ timeout: 10000 });
   await utils.waitForReaderLocated(page);
-  await page
-    .waitForFunction(() => (window.__versicleTest?.reader?.highlightCount('annotation') ?? 0) > 0, null, { timeout: 5000 })
-    .catch(() => {});
-
-  // 2. Verify Highlight is present
-  // Engine-port test handle: the active reader engine's highlight count for the
-  // 'annotation' layer.
-  const countAfter = await page.evaluate(() => window.__versicleTest?.reader?.highlightCount('annotation') ?? 0);
-  console.log(`Annotations count after reload: ${countAfter}`);
-
-  if (countAfter > 0) {
-    console.log('Highlight persistence verified.');
-  } else {
-    console.log('Warning: No annotations found after reload.');
-  }
+  // 2. Verify Highlight is present after the reload
+  await expect.poll(annotationCount).toBeGreaterThan(0);
 
   await utils.captureScreenshot(page, 'long_journey_07_final_check');
   console.log('Long Reading Journey Passed!');
