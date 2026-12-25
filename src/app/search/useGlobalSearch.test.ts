@@ -655,6 +655,23 @@ describe('useGlobalSearch', () => {
       }
     });
 
+    it('looks the stored query vector up only when offline', async () => {
+      seedBooks('bk-1');
+      const { deps } = makeDeps();
+      const { result } = renderHook(() => useGlobalSearch(deps));
+      await act(async () => {
+        await result.current.executeSearch('whale');
+      });
+      expect(deps.queryEmbeddingsRepo.get).not.toHaveBeenCalled();
+
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      await act(async () => {
+        await result.current.executeSearch('whale');
+      });
+      expect(deps.queryEmbeddingsRepo.get).toHaveBeenCalledTimes(1);
+      expect(result.current.errorType).toBe('offline');
+    });
+
     it('clears everything on an empty query', async () => {
       seedBooks('bk-1');
       const { deps } = makeDeps({

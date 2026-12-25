@@ -364,17 +364,17 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
     const embeddingDims = config.embeddingDims;
     const ports = depsRef.current;
 
-    // 1. Try to read from local DB cache directly first if offline:
-    const queryNorm = trimmed.toLowerCase();
-    const globalDbKey = `${embeddingModel}|${embeddingDims}|${queryNorm}`;
-    const cachedRow = await ports.queryEmbeddingsRepo.get(globalDbKey);
-    if (!isCurrent()) return;
-    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-
-    if (!cachedRow && isOffline) {
-      setStatus('error');
-      setErrorType('offline');
-      return;
+    // 1. Offline, only a query whose vector is already stored can run. Online,
+    //    the query cache makes this lookup itself when the vector is needed.
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const queryNorm = trimmed.toLowerCase();
+      const cachedRow = await ports.queryEmbeddingsRepo.get(`${embeddingModel}|${embeddingDims}|${queryNorm}`);
+      if (!isCurrent()) return;
+      if (!cachedRow) {
+        setStatus('error');
+        setErrorType('offline');
+        return;
+      }
     }
 
     requestedCardsRef.current.clear();
