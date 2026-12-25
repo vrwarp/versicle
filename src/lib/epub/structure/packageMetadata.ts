@@ -676,9 +676,15 @@ const FILE_NOTE = new RegExp(
   'giu',
 );
 
+/** A note that says which volume this is names the book too, whatever else it says (`精校版下册`). */
+const VOLUME_IN_NOTE = /[上中下]\s*(?:[册冊卷篇部]|[)\]）］】])|[第卷]\s*[0-9〇零一二两兩三四五六七八九十百]+/u;
+
 /** {@link cleanTitle} for what only Chinese files carry. */
 function cleanChineseTitle(raw: string): string {
-  const title = raw.replace(/\.txt$/i, '').replace(FILE_NOTE, ' ').trim();
+  const title = raw
+    .replace(/\.txt$/i, '')
+    .replace(FILE_NOTE, (note) => (VOLUME_IN_NOTE.test(note) ? note : ' '))
+    .trim();
   // `《三体》` names the book; `《三体》中的物理学` is about it.
   const quoted = /^《([^《》]+)》$/.exec(title)?.[1].trim();
   return quoted || title || raw;

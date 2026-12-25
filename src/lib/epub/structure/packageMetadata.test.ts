@@ -615,3 +615,13 @@ describe('detectLanguage', () => {
     expect(detectLanguage('Harbor 12 Marsh 14 Quill 19 Reed 23 '.repeat(60))).toBeUndefined();
   });
 });
+
+describe('regression: a file-edition note that also names the volume', () => {
+  it.each(['红楼梦（精校版下册）', '红楼梦（精校版上）', '西游记【精排插图版第二卷】'])('keeps %s', (title) => {
+    expect(cleanTitle(title, 'zh')).toBe(title);
+  });
+
+  it('still drops a note about the file alone', () => {
+    expect(cleanTitle('史记（全本精校版）', 'zh')).toBe('史记');
+  });
+});
