@@ -384,3 +384,30 @@ describe('regression: a play after stop() survives the aborted request it joined
     warn.mockRestore();
   });
 });
+
+describe('regression: a response without audio is not cached as audio', () => {
+  let sink: FakeAudioSink;
+  let provider: TestProvider;
+  const options: TTSOptions = { voiceId: 'v1', speed: 1 };
+  const segment = (text = 'audio'): SpeechSegment => ({ audio: new Blob([text], { type: 'audio/mp3' }) });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mockGenerateKey.mockImplementation((text) => Promise.resolve(`key-${text}`));
+    mockGet.mockResolvedValue(undefined);
+    sink = new FakeAudioSink();
+    provider = new TestProvider(sink, spyCache);
+  });
+
+  it.each([
+    ['an empty body', new Blob([], { type: 'audio/mpeg' })],
+    ['a JSON error body', new Blob(['{"error":"quota"}'], { type: 'application/json' })],
+    ['an HTML page', new Blob(['<html></html>'], { type: 'text/html; charset=utf-8' })],
+  ])('rejects %s and leaves the cache empty', async (_name, audio) => {
+    provider.fetchAudioDataMock.mockResolvedValue({ audio });
+
+    await expect(provider.play('sentence', options)).rejects.toThrow('No audio returned from provider');
+    expect(mockPut).not.toHaveBeenCalled();
+    expect(sink.playedBlobs).toHaveLength(0);
+  });
+});

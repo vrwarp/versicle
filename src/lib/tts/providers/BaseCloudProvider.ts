@@ -194,7 +194,9 @@ export abstract class BaseCloudProvider implements ITTSProvider {
       const lease = this.synthesisLease(upstream);
       try {
         const result = await this.fetchAudioData(text, options, lease.signal);
-        if (!result.audio) {
+        // An error page served with status 200 must fail here: once cached it
+        // would break this sentence on every later play.
+        if (!result.audio?.size || /^(application\/json|text\/html)\b/i.test(result.audio.type)) {
           throw new Error("No audio returned from provider");
         }
 
