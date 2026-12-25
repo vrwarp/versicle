@@ -204,10 +204,11 @@ const NAME_SUFFIX = /^(?:jr|sr|ii|iii|iv|md|phd|dr)$/;
 export function primaryAuthorKey(author: string): string {
     const chinese = HAN.test(author) ? firstHanAuthor(author.slice(0, MAX_AUTHOR_LENGTH)) : "";
     // Written without spaces, and with a dot or a space between the parts of a foreign name.
-    if (HAN.test(chinese)) return (chinese.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join("");
+    // `Liu Cixin 刘慈欣` spells the name twice, in either word order: its words are compared as Latin ones are.
+    const isBilingual = /\p{Script=Latin}{2}/u.test(chinese);
+    if (HAN.test(chinese) && !isBilingual) return (chinese.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join("");
     if (HAN_UNKNOWN_AUTHOR.test(author.trim())) return "";
-    const line = author
-        .slice(0, MAX_AUTHOR_LENGTH)
+    const line = (isBilingual ? chinese : author.slice(0, MAX_AUTHOR_LENGTH))
         .normalize("NFKD")
         .replace(/\p{M}/gu, "")
         .toLowerCase()

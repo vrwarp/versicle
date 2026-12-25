@@ -646,3 +646,14 @@ describe('regression: Chinese file names of different volumes conflict', () => {
         expect(volumesConflict(a, b)).toBe(false);
     });
 });
+
+describe('regression: an author written in both Chinese and Latin letters', () => {
+    it('shares one key whatever the order of the words', () => {
+        expect(primaryAuthorKey('Liu Cixin 刘慈欣')).toBe(primaryAuthorKey('Cixin Liu 刘慈欣'));
+        expect(primaryAuthorKey('刘慈欣 Liu Cixin')).toBe(primaryAuthorKey('Cixin Liu 刘慈欣'));
+    });
+
+    it('still closes up a Chinese name with Latin initials', () => {
+        expect(primaryAuthorKey('J.K.罗琳')).toBe(primaryAuthorKey('J·K·罗琳'));
+    });
+});
