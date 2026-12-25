@@ -92,7 +92,7 @@ const FUSED_NUMBER_ENTRIES = 3;
 /** "1Salt", but not "1ST DAY". */
 const FUSED_NUMBER = /^(\d{1,3})(?=\p{Lu}\p{Ll})/u;
 /** The page number of a printed contents list, behind its row of dots: "Rain ..... 12". "Area 51" and "And Then ... 1984" keep their number. */
-const PAGE_REFERENCE = /([^\s.…·])\s*(?:(?:[.·] ?){4,}|…{2,})\s*(?:\d{1,4}|[ivxlc]{1,7})$/i;
+const PAGE_REFERENCE = /([^\s.…·．・‧⋯‥])\s*(?:(?:[.·．・‧] ?){4,}|[…⋯‥]{2,})\s*(?:[（(]\s*)?(?:[\d０-９]{1,4}|[ivxlc]{1,7})(?:\s*[）)])?$/i;
 /** "Appendix 1:Tables" */
 const FUSED_COLON = /^(\p{L}+ (?:\d+|[IVXLC]+):)(?=\p{L})/u;
 
@@ -113,7 +113,7 @@ function tidyLabels(items: NavigationItem[]): NavigationItem[] {
   count(items);
 
   const tidy = (label: string) => {
-    let text = label.replace(/^[:;,|]\s+(?=\S)/, '').replace(FUSED_COLON, '$1 ').replace(PAGE_REFERENCE, '$1');
+    let text = label.replace(/^(?:[:;,|]\s+|[：；，、｜]\s*)(?=\S)/, '').replace(FUSED_COLON, '$1 ').replace(PAGE_REFERENCE, '$1');
     if (fused >= FUSED_NUMBER_ENTRIES) text = text.replace(FUSED_NUMBER, '$1 ');
     return text;
   };
