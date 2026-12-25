@@ -40,7 +40,10 @@ export interface TTSSettingsTabProps {
     voice: TTSVoice | null;
     voices: TTSVoice[];
     onVoiceChange: (voice: TTSVoice | null, lang?: string) => void;
+    /** Whether the voice last reported by `onShownVoiceChange` is downloaded. */
     isVoiceReady: boolean;
+    /** The voice whose data card is shown changed (another language, another voice). */
+    onShownVoiceChange?: (voiceId: string | null) => void;
     isDownloading: boolean;
     downloadProgress: number;
     downloadStatus: string | null;
@@ -124,6 +127,7 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
     voices,
     onVoiceChange,
     isVoiceReady,
+    onShownVoiceChange,
     isDownloading,
     downloadProgress,
     downloadStatus,
@@ -146,6 +150,8 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
     const configProfile = profiles?.[configLanguage];
     const configVoiceId = configProfile?.voiceId || (configLanguage === activeLanguage ? _voice?.id : null);
     const configVoice = configVoiceId ? voices.find(v => v.id === configVoiceId) || null : null;
+    const shownVoiceId = configVoice?.id ?? null;
+    useEffect(() => { onShownVoiceChange?.(shownVoiceId); }, [shownVoiceId, onShownVoiceChange]);
 
     const currentMinSentenceLength = configProfile?.minSentenceLength ?? getDefaultMinSentenceLength(configLanguage);
 

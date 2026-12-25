@@ -47,18 +47,31 @@ const TTSPanel: React.FC = () => {
 
   // Runtime engine state (voice list, resolved voice, download progress) lives
   // in the ephemeral playback store.
-  const { voice, voices, downloadProgress, downloadStatus, isDownloading } = useTTSPlaybackStore(useShallow(state => ({
+  const { voice, voices, downloadProgress, downloadStatus, isDownloading, downloadingVoiceId } = useTTSPlaybackStore(useShallow(state => ({
     voice: state.voice,
     voices: state.voices,
     downloadProgress: state.downloadProgress,
     downloadStatus: state.downloadStatus,
-    isDownloading: state.isDownloading
+    isDownloading: state.isDownloading,
+    downloadingVoiceId: state.downloadingVoiceId
   })));
 
   // Engine commands come from the TtsController facade (stable identities).
-  const { downloadVoice, deleteVoice, checkVoiceDownloaded } = useAudioCommands();
+  const { downloadVoice, deleteVoice, checkVoiceDownloaded, loadVoices } = useAudioCommands();
 
   const [isVoiceReady, setIsVoiceReady] = useState(false);
+  // The voice whose data card is on screen: the tab can show another language's
+  // profile, whose voice is not the active one.
+  const [shownVoiceId, setShownVoiceId] = useState<string | null>(null);
+  const isShownVoiceDownloading =
+    isDownloading && (downloadingVoiceId === null || downloadingVoiceId === shownVoiceId);
+
+  // Voices are otherwise loaded by the reader: opened from the library after a
+  // reload, this panel had none to offer.
+  useEffect(() => {
+    if (useTTSPlaybackStore.getState().voices.length > 0) return;
+    loadVoices().catch((e) => logger.warn('Could not load the voice list', e));
+  }, [loadVoices]);
 
   /**
    * Explicit "Test Key" action (API-key edits are buffered): the commit
@@ -94,8 +107,8 @@ const TTSPanel: React.FC = () => {
 
   useEffect(() => {
     let ignore = false;
-    if (providerId === 'piper' && voice) {
-      checkVoiceDownloaded(voice.id).then(isReady => {
+    if (providerId === 'piper' && shownVoiceId) {
+      checkVoiceDownloaded(shownVoiceId).then(isReady => {
         if (!ignore) {
           setIsVoiceReady(isReady);
         }
@@ -104,7 +117,7 @@ const TTSPanel: React.FC = () => {
       setIsVoiceReady(false);
     }
     return () => { ignore = true; };
-  }, [providerId, voice, checkVoiceDownloaded, isDownloading]);
+  }, [providerId, shownVoiceId, checkVoiceDownloaded, isDownloading]);
 
   return (
     <TTSSettingsTab
@@ -123,7 +136,8 @@ const TTSPanel: React.FC = () => {
       voices={voices}
       onVoiceChange={(v, lang) => setVoiceId(v?.id ?? null, lang)}
       isVoiceReady={isVoiceReady}
-      isDownloading={isDownloading}
+      onShownVoiceChange={setShownVoiceId}
+      isDownloading={isShownVoiceDownloading}
       downloadProgress={downloadProgress}
       downloadStatus={downloadStatus}
       onDownloadVoice={downloadVoice}

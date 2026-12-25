@@ -36,6 +36,7 @@ vi.mock('@data/wipe', () => ({
 // Per the useAudioCommands contract, component tests mock the facade module.
 const { audioCommands } = vi.hoisted(() => ({
   audioCommands: {
+    loadVoices: vi.fn().mockResolvedValue(undefined),
     downloadVoice: vi.fn(),
     deleteVoice: vi.fn().mockResolvedValue(undefined),
     checkVoiceDownloaded: vi.fn().mockResolvedValue(false),
@@ -235,6 +236,40 @@ describe('TTSPanel (absorbed: GlobalSettingsDialog Piper wiring)', () => {
     fireEvent.click(await screen.findByText('Download Voice Data'));
 
     expect(audioCommands.downloadVoice).toHaveBeenCalledWith('piper:v1');
+  });
+
+  describe('regression: the voice card reported the active voice whatever profile was shown', () => {
+    it('checks the voice whose card is on screen', async () => {
+      audioCommands.checkVoiceDownloaded.mockImplementation(async (id: string) => id === 'piper:en');
+      const english = makeTTSVoice({ id: 'piper:en', name: 'English', lang: 'en-US', provider: 'piper' });
+      const chinese = makeTTSVoice({ id: 'piper:zh', name: 'Chinese', lang: 'zh-CN', provider: 'piper' });
+      renderWithStores(<TTSPanel />, {
+        seeds: [
+          storeSeed(useTTSSettingsStore, {
+            providerId: 'piper' as const,
+            // The profile on screen names another voice than the one speaking.
+            activeLanguage: 'zh',
+            profiles: { zh: { voiceId: 'piper:zh', rate: 1, minSentenceLength: 36 } },
+          }),
+          storeSeed(useTTSPlaybackStore, { voice: english, voices: [english, chinese] }),
+        ],
+      });
+      await waitFor(() => expect(audioCommands.checkVoiceDownloaded).toHaveBeenCalledWith('piper:zh'));
+      expect(await screen.findByText('Not Downloaded')).toBeInTheDocument();
+      audioCommands.checkVoiceDownloaded.mockResolvedValue(false);
+    });
+  });
+
+  describe('regression: opened from the library, the panel had no voices to offer', () => {
+    it('loads the list when there is none, and leaves a loaded one alone', () => {
+      audioCommands.loadVoices.mockReset().mockResolvedValue(undefined);
+      const { unmount } = renderWithStores(<TTSPanel />, { seeds: piperSeeds() });
+      expect(audioCommands.loadVoices).not.toHaveBeenCalled();
+      unmount();
+
+      renderWithStores(<TTSPanel />, { seeds: [storeSeed(useTTSPlaybackStore, { voice: null, voices: [] })] });
+      expect(audioCommands.loadVoices).toHaveBeenCalledTimes(1);
+    });
   });
 });
 
