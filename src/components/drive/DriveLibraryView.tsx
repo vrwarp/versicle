@@ -31,6 +31,7 @@ import { Button } from '../ui/Button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/Select';
 import { LibrarySearchBar, type LibrarySearchBarRef } from '../library/LibrarySearchBar';
 import { ReplaceBookDialog } from '../library/ReplaceBookDialog';
+import { foldForSearch } from '../library/librarySearch';
 import { useDriveStore, type DriveFileIndex } from '@store/useDriveStore';
 import { useBookStore } from '@store/useBookStore';
 import { useToastStore } from '@store/useToastStore';
@@ -89,12 +90,12 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
   );
 
   const filteredFiles = useMemo(() => {
-    const query = debouncedQuery.trim().toLowerCase();
+    const query = foldForSearch(debouncedQuery);
     // Single-pass filter (no intermediate arrays): the index can hold
     // thousands of entries and this runs on every filter/sort change.
     const filtered: DriveFileIndex[] = [];
     for (const file of index) {
-      if (query && !file.name.toLowerCase().includes(query)) continue;
+      if (query && !foldForSearch(file.name).includes(query)) continue;
       if (filterMode === 'new' && libraryFilenames.has(file.name)) continue;
       filtered.push(file);
     }

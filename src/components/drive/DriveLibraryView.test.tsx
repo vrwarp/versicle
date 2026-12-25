@@ -285,6 +285,27 @@ describe('DriveLibraryView', () => {
       expect(screen.getByText('Neuromancer 000.epub')).toBeInTheDocument();
     });
 
+    it('regression: finds a Chinese filename in either script, width and spacing', async () => {
+      setDriveState({
+        index: ['紅樓夢（一）.epub', '三体 第１卷.epub', 'Dune.epub'].map((name, i) => ({
+          ...makeFiles(1)[0],
+          id: `zh-${i}`,
+          name,
+        })),
+      });
+      renderShelf('list');
+      const search = (value: string) =>
+        fireEvent.change(screen.getByTestId('drive-search-input'), { target: { value } });
+
+      search('红楼梦(一)');
+      await waitFor(() => expect(screen.getAllByTestId(/^drive-list-item-/)).toHaveLength(1));
+      expect(screen.getByTestId('drive-list-item-zh-0')).toBeInTheDocument();
+
+      search('三體第1卷');
+      await waitFor(() => expect(screen.getByTestId('drive-list-item-zh-1')).toBeInTheDocument());
+      expect(screen.getAllByTestId(/^drive-list-item-/)).toHaveLength(1);
+    });
+
     it('hides already-imported files behind the "Not Imported" filter', () => {
       setDriveState({ index: makeFiles(3) });
       setLibraryBooks({ b1: { sourceFilename: 'Book 001.epub' } });
