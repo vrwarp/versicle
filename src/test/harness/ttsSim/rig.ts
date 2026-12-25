@@ -20,6 +20,7 @@ import type { PlaybackBackendFactory } from '@lib/tts/engine/PlaybackBackend';
 import type { PlaybackSnapshot } from '@lib/tts/engine/TtsEngine';
 import type { TTSSettingsData } from '@lib/tts/engine/EngineContext';
 import { TTSProviderManager } from '@lib/tts/TTSProviderManager';
+import type { MediaPlatformFactory } from '@lib/tts/PlatformIntegration';
 import { SimClock } from './clock';
 import { SimHost, makeSimBook, makeSimStore, type SimBook, type SimStore } from './host';
 import { SimMediaPlatform } from './media';
@@ -45,6 +46,8 @@ export interface TtsRigOptions {
     readonly backend?: PlaybackBackendFactory;
     /** Further sound sources (a simulated audio element, a native engine…). */
     readonly speakers?: readonly SimSpeaker[];
+    /** Replace the lock-screen side. `rig.media` then hears nothing and presses nothing. */
+    readonly platform?: MediaPlatformFactory;
 }
 
 export class TtsRig {
@@ -94,7 +97,10 @@ export class TtsRig {
         this.engine = PlaybackController.createWithContext(
             this.host.ctx,
             options.backend ?? ((events) => new TTSProviderManager(events)),
-            (events) => (media = new SimMediaPlatform(events, this.timeline)),
+            (events) => {
+                media = new SimMediaPlatform(events, this.timeline);
+                return options.platform?.(events) ?? media;
+            },
         );
         if (!media) throw new Error('[ttsSim] the engine never built its media platform');
         this.media = media;
