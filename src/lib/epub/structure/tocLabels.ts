@@ -30,10 +30,11 @@ const PLACEHOLDER_PATTERNS: RegExp[] = [
   /^untitled(\s+\d+)?$/i,
   /^(unknown|null|undefined|none|n\/a|tbd|todo|toc)$/i,
   /^[-–—_.\s]+$/,
+  /^(?:未命名|[無无][標标][題题]|未知)(?:[章節节文][檔档件節节]?)?\s*\d*$/u,
 ];
 
 /** A file name rather than a title (`ch01.xhtml`, `part0003_split_001.html`). */
-const FILENAME_PATTERN = /^[\w\-.%]+\.(x?html?|xml|ncx|opf)$/i;
+const FILENAME_PATTERN = /^[\p{L}\p{N}_\-.%]+\.(x?html?|xml|ncx|opf)$/iu;
 
 /** True for a label that says nothing at all: blank, a tooling placeholder, a file name. Even "Chapter One" is better. */
 export function isPlaceholderLabel(label: string): boolean {
