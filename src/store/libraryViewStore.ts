@@ -185,8 +185,15 @@ interface ResultCacheEntry {
   rawReadingListEntry: ReadingListEntry | undefined;
 }
 
+/** A base row with the two other inputs it was built from. */
+interface BaseCacheEntry {
+  base: BaseBook;
+  meta: BookMetadata | undefined;
+  isOffloaded: boolean;
+}
+
 const caches = {
-  baseBookCache: new WeakMap<UserInventoryItem, BaseBook>(),
+  baseBookCache: new WeakMap<UserInventoryItem, BaseCacheEntry>(),
   baseBooks: [] as BaseBook[],
   lastPhase1: {
     books: undefined as Record<string, UserInventoryItem> | undefined,
@@ -217,26 +224,23 @@ function recomputeLibraryView(): void {
     caches.lastPhase1.offloadedBookIds !== offloadedBookIds;
 
   if (phase1Changed) {
-    if (
-      caches.lastPhase1.staticMetadata !== staticMetadata ||
-      caches.lastPhase1.offloadedBookIds !== offloadedBookIds
-    ) {
-      caches.baseBookCache = new WeakMap();
-    }
-
     const result: BaseBook[] = [];
     for (const key in books) {
       if (!Object.prototype.hasOwnProperty.call(books, key)) continue;
       const book = books[key];
       if (!book) continue;
 
+      // perf: validated per book, not per map. An import, a hydration batch or
+      // an offload replaces the whole metadata map or id set while moving one
+      // book, and every other row (and the card it renders) keeps its identity.
+      const meta = staticMetadata[book.bookId];
+      const isOffloaded = offloadedBookIds.has(book.bookId);
       const cached = caches.baseBookCache.get(book);
-      if (cached) {
-        result.push(cached);
+      if (cached && cached.meta === meta && cached.isOffloaded === isOffloaded) {
+        result.push(cached.base);
         continue;
       }
 
-      const meta = staticMetadata[book.bookId];
       // perf (P-mem): the SW route is driven by `hasCover`, not by holding the
       // bytes. BookRepository omits `coverBlob` whenever the page is SW
       // controlled; the `instanceof Blob` arm covers metadata that carries no
@@ -258,10 +262,10 @@ function recomputeLibraryView(): void {
         fileSize: meta?.fileSize,
         totalChars: meta?.totalChars,
         syntheticToc: meta?.syntheticToc,
-        isOffloaded: offloadedBookIds.has(book.bookId),
+        isOffloaded,
       };
 
-      caches.baseBookCache.set(book, baseBook);
+      caches.baseBookCache.set(book, { base: baseBook, meta, isOffloaded });
       result.push(baseBook);
     }
 
@@ -282,7 +286,6 @@ function recomputeLibraryView(): void {
   // unmoved entries map (every progress-only write) keeps each row's entry.
   const entriesUnchanged = caches.lastPhase2.entries === entries;
   const nextCache = new Map<string, ResultCacheEntry>();
-  let anyBookChanged = false;
 
   const result = caches.baseBooks.map((base) => {
     const rawBookProgress = progressMap[base.id];
@@ -302,7 +305,6 @@ function recomputeLibraryView(): void {
       return prev.result;
     }
 
-    anyBookChanged = true;
     const bookProgress = resolveProgress(rawBookProgress, deviceId);
     const book: LibraryBook = {
       ...base,
@@ -318,11 +320,11 @@ function recomputeLibraryView(): void {
   });
 
   caches.lastPhase2 = { baseBooks: caches.baseBooks, progress: progressMap, entries };
-  const lengthChanged = caches.resultCache.size !== nextCache.size;
   caches.resultCache = nextCache;
 
-  // Preserve the output array reference when nothing changed.
-  if (anyBookChanged || lengthChanged || phase1Changed) {
+  // Preserve the output array reference when no row and no position changed.
+  const current = useLibraryViewStore.getState().books;
+  if (result.length !== current.length || result.some((book, i) => book !== current[i])) {
     useLibraryViewStore.setState({ books: result });
   }
 }

@@ -323,6 +323,52 @@ describe('selectors', () => {
     });
   });
 
+  describe('regression: a metadata or offload write moves only the rows it names', () => {
+    const seedTwo = () => {
+      seedBooks({
+        b1: makeInventoryItem({ bookId: 'b1', title: 'One', lastInteraction: 2 }),
+        b2: makeInventoryItem({ bookId: 'b2', title: 'Two', lastInteraction: 1 }),
+      });
+    };
+
+    it('hydrating one book keeps every other row', async () => {
+      seedTwo();
+      const { result } = renderHook(() => useAllBooks());
+      const [one, two] = result.current;
+
+      await act(async () =>
+        useLibraryStore.getState().setStaticMetadata('b2', makeBookMetadata({ id: 'b2', title: 'Hydrated' })),
+      );
+
+      expect(result.current[1].title).toBe('Hydrated');
+      expect(result.current[1]).not.toBe(two);
+      expect(result.current[0]).toBe(one);
+    });
+
+    it('offloading one book, and restoring it, keeps every other row', async () => {
+      seedTwo();
+      const { result } = renderHook(() => useAllBooks());
+      const [one] = result.current;
+
+      await act(async () => useLibraryStore.setState({ offloadedBookIds: new Set(['b2']) }));
+      expect(result.current[1].isOffloaded).toBe(true);
+      expect(result.current[0]).toBe(one);
+
+      await act(async () => useLibraryStore.setState({ offloadedBookIds: new Set() }));
+      expect(result.current[1].isOffloaded).toBe(false);
+      expect(result.current[0]).toBe(one);
+    });
+
+    it('a replaced map with the same contents keeps the array itself', async () => {
+      seedTwo();
+      const { result } = renderHook(() => useAllBooks());
+      const before = result.current;
+
+      await act(async () => useLibraryStore.setState({ staticMetadata: {}, offloadedBookIds: new Set() }));
+      expect(result.current).toBe(before);
+    });
+  });
+
   describe('regression: join keys are derived once per row', () => {
     const unlinked = {
       'x.epub': entry({ filename: 'x.epub', title: 'Elsewhere', author: 'Someone Else' }),
