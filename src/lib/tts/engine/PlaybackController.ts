@@ -532,15 +532,24 @@ export class PlaybackController implements TtsEngine {
                     if (sectionIndex >= 0 && sectionIndex < this.playlist.length) {
                         const section = this.playlist[sectionIndex];
 
-                        this.analysis.applyCachedAnalysis(bookId, section.sectionId);
-
-                        void this.analysisDriver.triggerAnalysis(
-                            bookId,
-                            section.sectionId,
-                            undefined, // will fetch from DB ({sentences, citationMarkers} together)
-                            this.analysis.maskCallback(bookId, sectionIndex, section.sectionId),
-                            this.analysis.adaptationsCallback(bookId, sectionIndex)
-                        );
+                        // One detached read serves the cached re-application, the
+                        // mask detection and the table adaptations. With analysis
+                        // off, none of them reads anything.
+                        const genAI = this.ctx.genAI.getSettings();
+                        if (genAI.isEnabled && (genAI.isContentAnalysisEnabled || genAI.isTableAdaptationEnabled)) {
+                            const reading = this.analysis.readContent(bookId, section.sectionId);
+                            this.analysis.applyCachedAnalysis(bookId, section.sectionId, reading);
+                            void reading.then((content) => this.analysisDriver.triggerAnalysis(
+                                bookId,
+                                section.sectionId,
+                                content,
+                                this.analysis.maskCallback(bookId, sectionIndex, section.sectionId),
+                                this.analysis.adaptationsCallback(bookId, sectionIndex)
+                            ));
+                        } else {
+                            // Clears stale marks a cached analysis left on the queue.
+                            this.analysis.applyCachedAnalysis(bookId, section.sectionId);
+                        }
                     }
                 }
             } catch (e) {

@@ -74,9 +74,14 @@ export class AnalysisApplier {
 
     /**
      * Re-run the handler against the cached snapshot when a success row exists.
-     * `content` is the section's prepared content when the caller already read it.
+     * `content` is the section's prepared content when the caller already read
+     * it, or the {@link readContent} still in flight.
      */
-    applyCachedAnalysis(bookId: string, sectionId: string, content?: SectionContent): void {
+    applyCachedAnalysis(
+        bookId: string,
+        sectionId: string,
+        content?: SectionContent | Promise<SectionContent | undefined>,
+    ): void {
         const analysis = this.deps.ctx.contentAnalysis.getAnalysis(bookId, sectionId);
         if (analysis && analysis.status === 'success') {
             this.handleContentAnalysisUpdate(this.deps.ctx.contentAnalysis.getSnapshot(), content);
@@ -88,7 +93,7 @@ export class AnalysisApplier {
      * read resolves to undefined: each consumer then falls back to its own read
      * and keeps its own error handling.
      */
-    private async readContent(bookId: string, sectionId: string): Promise<SectionContent | undefined> {
+    async readContent(bookId: string, sectionId: string): Promise<SectionContent | undefined> {
         try {
             const row = await this.deps.ctx.content.getTTSPreparation(bookId, sectionId);
             return row && { sentences: row.sentences || [], citationMarkers: row.citationMarkers || [] };
@@ -99,7 +104,7 @@ export class AnalysisApplier {
 
     private handleContentAnalysisUpdate(
         state: { sections: Record<string, SectionAnalysis> },
-        knownContent?: SectionContent,
+        knownContent?: SectionContent | Promise<SectionContent | undefined>,
     ) {
         const bookId = this.deps.getBookId();
         if (!bookId) return;
@@ -128,7 +133,7 @@ export class AnalysisApplier {
                 if (!activeSection || activeSection.sectionId !== section.sectionId) return;
 
                 const genAISettings = this.deps.ctx.genAI.getSettings();
-                let content = knownContent;
+                let content = await knownContent;
 
                 // 1. Apply or clear Skip Mask
                 if (genAISettings.isEnabled && genAISettings.isContentAnalysisEnabled && genAISettings.contentFilterSkipTypes.length > 0) {

@@ -666,6 +666,47 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: restoring a session reads its section once', () => {
+        async function restore(isEnabled: boolean) {
+            const ctx = new FakeEngineContext();
+            ctx.genAISettings = {
+                isEnabled, isContentAnalysisEnabled: true, isTableAdaptationEnabled: true,
+                contentFilterSkipTypes: ['reference'],
+            } as never;
+            ctx.sections['book1'] = [{ sectionId: 'sec1', characterCount: 100 }];
+            ctx.ttsContent['book1/sec1'] = { sentences: [{ text: 'One.', cfi: 'epubcfi(/6/2!/4/2)', sourceIndices: [0] }] };
+            ctx.sessions['book1'] = {
+                bookId: 'book1',
+                playbackQueue: [{ text: 'One.', cfi: 'epubcfi(/6/2!/4/2)', sourceIndices: [0] }],
+                updatedAt: 1,
+            } as never;
+            ctx.progress['book1'] = { currentQueueIndex: 0, currentSectionIndex: 0 } as never;
+            ctx.analyses['book1/sec1'] = {
+                status: 'success', generatedAt: 1,
+                tableAdaptations: [{ rootCfi: 'epubcfi(/6/2!/4/2)', text: 'Adapted.' }],
+            } as never;
+            const reads = vi.spyOn(ctx.content, 'getTTSPreparation');
+            const { svc } = makeEngine(ctx);
+            await svc.setBookId('book1');
+            await vi.waitFor(() => expect(svc.getQueue()).toHaveLength(1));
+            return { svc, ctx, reads };
+        }
+
+        it('shares one content read across the cached mask, detection and adaptations', async () => {
+            const { svc, ctx, reads } = await restore(true);
+            await vi.waitFor(() => expect(svc.getQueue()[0].text).toBe('Adapted.'));
+            await vi.waitFor(() => expect(ctx.contentAnalysisFetchLog.length).toBeGreaterThan(0));
+            await sequenced(svc, () => {});
+            expect(reads).toHaveBeenCalledTimes(1);
+        });
+
+        it('reads no content with GenAI off', async () => {
+            const { svc, reads } = await restore(false);
+            await sequenced(svc, () => {});
+            expect(reads).not.toHaveBeenCalled();
+        });
+    });
+
     describe('regression: each sentence takes one lexicon pass', () => {
         it('reuses the pass made for the preload when that sentence plays', async () => {
             const applyLexicon = vi.spyOn(lexiconApplier, 'applyLexicon');
