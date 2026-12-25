@@ -1618,3 +1618,34 @@ describe('regression: closing a book releases the blob URLs epub.js made for it'
     expect(destroy).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('regression: a file was unzipped and parsed once per TOC entry pointing into it', () => {
+  it('loads a file once for consecutive anchors, and again for another file', async () => {
+    const asked: string[] = [];
+    const { engine } = build({
+      book: {
+        load: async (h: string) => {
+          asked.push(h);
+          return '<html><body><p id="a">One</p><p id="b">Two</p></body></html>';
+        },
+      },
+    });
+
+    await expect(engine.loadSectionText('ch1.xhtml#a')).resolves.toContain('One');
+    await expect(engine.loadSectionText('ch1.xhtml#b')).resolves.toBe('Two');
+    await engine.loadSectionText('ch2.xhtml');
+
+    expect(asked).toEqual(['ch1.xhtml', 'ch2.xhtml']);
+  });
+
+  it('asks again after a failed load', async () => {
+    const load = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('bad zip'))
+      .mockResolvedValue('<html><body>x</body></html>');
+    const { engine } = build({ book: { load } });
+
+    await expect(engine.loadSectionText('ch1.xhtml')).rejects.toThrow('bad zip');
+    await expect(engine.loadSectionText('ch1.xhtml')).resolves.toContain('x');
+  });
+});

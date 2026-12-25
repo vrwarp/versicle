@@ -111,6 +111,9 @@ export interface EpubJsEngineDeps {
   locationsReady: Promise<void>;
 }
 
+/** How long loadSectionText() holds its parsed file after the last call. */
+const TEXT_SOURCE_IDLE_MS = 5_000;
+
 export class EpubJsEngine implements ReaderEngine {
   readonly highlights: HighlightLayerManager;
   readonly locations: EngineLocations;
@@ -121,6 +124,8 @@ export class EpubJsEngine implements ReaderEngine {
   private locationsAreReady = false;
   private sectionLengths: SectionLengths = new Map();
   private destroyed = false;
+  /** loadSectionText()'s last parsed file, let go of once the calls stop. */
+  private textSource: { file: string; content: Promise<unknown>; expiry?: ReturnType<typeof setTimeout> } | undefined;
   /** Lazily-built manifest/spine index for href resolution (null: book not open). */
   private packageIndex: PackageIndex | null | undefined;
   private resolvedToc: { source: NavigationItem[]; toc: NavigationItem[] } | undefined;
@@ -183,6 +188,7 @@ export class EpubJsEngine implements ReaderEngine {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.dropTextSource();
     this.detachFns.forEach((fn) => {
       try {
         fn();
@@ -536,7 +542,7 @@ export class EpubJsEngine implements ReaderEngine {
    */
   async loadSectionText(href: string): Promise<string> {
     const [file, fragment] = splitFragment(this.resolveTarget(href));
-    const contentOrDoc: unknown = await this.deps.book.load(file);
+    const contentOrDoc: unknown = await this.loadTextSource(file);
     let doc: Document | null = null;
 
     if (typeof contentOrDoc === 'string') {
@@ -548,13 +554,45 @@ export class EpubJsEngine implements ReaderEngine {
     const root = doc?.body ?? doc?.documentElement;
     if (!doc || !root) return '';
     const anchor = fragment ? findAnchor(doc, fragment) : null;
-    const plain = root.textContent ?? '';
     // innerText keeps line breaks only for a laid-out document. A section the
     // book merely parsed runs its heading into the first paragraph, so its
     // opening blocks are read one per line instead.
-    const laidOut = root.innerText;
-    if (!anchor && laidOut && laidOut !== plain) return laidOut;
-    return collectTextBlocks(root, { from: anchor }).map((block) => block.text).filter(Boolean).join('\n') || plain;
+    // The whole text is read only where needed: with an anchor per TOC entry,
+    // one file can be asked about hundreds of times.
+    if (!anchor) {
+      const laidOut = root.innerText;
+      if (laidOut && laidOut !== root.textContent) return laidOut;
+    }
+    return (
+      collectTextBlocks(root, { from: anchor }).map((block) => block.text).filter(Boolean).join('\n') ||
+      (root.textContent ?? '')
+    );
+  }
+
+  /** One unzip and parse for the run of TOC entries that point into the same file. */
+  private async loadTextSource(file: string): Promise<unknown> {
+    if (this.textSource?.file !== file) {
+      this.dropTextSource();
+      this.textSource = { file, content: Promise.resolve(this.deps.book.load(file)) };
+    }
+    const source = this.textSource;
+    clearTimeout(source.expiry);
+    try {
+      return await source.content;
+    } catch (e) {
+      if (this.textSource === source) this.textSource = undefined; // ask again next time
+      throw e;
+    } finally {
+      clearTimeout(source.expiry);
+      source.expiry = setTimeout(() => {
+        if (this.textSource === source) this.textSource = undefined;
+      }, TEXT_SOURCE_IDLE_MS);
+    }
+  }
+
+  private dropTextSource(): void {
+    clearTimeout(this.textSource?.expiry);
+    this.textSource = undefined;
   }
 
   // --- metadata ------------------------------------------------------------
