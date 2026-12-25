@@ -98,6 +98,16 @@ describe('AnalysisApplier', () => {
             expect(h.detectContentSkipMask).not.toHaveBeenCalled();
         });
 
+        it('applies saved tables while reference detection has no result yet', async () => {
+            const applyAdaptSpy = vi.spyOn(h.queue, 'applyTableAdaptations');
+            h.mapSentencesToAdaptations.mockReturnValue([{ indices: [0], text: 'Adapted table' }]);
+
+            h.pushAnalysis({ generatedAt: Date.now(), tableAdaptations: [{ rootCfi: 'cfi1', text: 'Adapted table' }] });
+            await h.settle();
+
+            expect(applyAdaptSpy).toHaveBeenCalledWith([{ indices: [0], text: 'Adapted table' }]);
+        });
+
         it('does NOT process when the analysis is for a different section', async () => {
             h.ctx.analyses['book-1/section-DIFFERENT'] = {
                 status: 'success',

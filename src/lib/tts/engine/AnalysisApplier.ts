@@ -38,6 +38,11 @@ export interface AnalysisApplierDeps {
     getSection: (sectionIndex: number) => SectionMetadata | undefined;
 }
 
+/** Tables count on their own: the status only tells how reference detection went. */
+function hasResults(analysis: SectionAnalysis | undefined): analysis is SectionAnalysis {
+    return analysis?.status === 'success' || !!analysis?.tableAdaptations?.length;
+}
+
 export class AnalysisApplier {
     private lastAppliedAnalysisSectionId: string | null = null;
     private lastAppliedAnalysisTimestamp: number = 0;
@@ -81,10 +86,10 @@ export class AnalysisApplier {
         this.applied = null;
     }
 
-    /** Re-run the handler against the cached snapshot when a success row exists. */
+    /** Re-run the handler against the cached snapshot when it has results for the section. */
     applyCachedAnalysis(bookId: string, sectionId: string): void {
         const analysis = this.deps.ctx.contentAnalysis.getAnalysis(bookId, sectionId);
-        if (analysis && analysis.status === 'success') {
+        if (hasResults(analysis)) {
             this.handleContentAnalysisUpdate(this.deps.ctx.contentAnalysis.getSnapshot());
         }
     }
@@ -102,7 +107,7 @@ export class AnalysisApplier {
         const key = `${bookId}/${section.sectionId}`;
         const analysis = state.sections[key];
 
-        if (analysis && analysis.status === 'success') {
+        if (hasResults(analysis)) {
             // Skip if we've already processed this exact analysis update for this specific section
             if (this.lastAppliedAnalysisSectionId === section.sectionId && analysis.generatedAt <= this.lastAppliedAnalysisTimestamp) return;
 
