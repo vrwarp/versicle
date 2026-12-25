@@ -107,4 +107,22 @@ describe('BookListItem', () => {
             expect(mockOnOpen).not.toHaveBeenCalled();
         });
     });
+
+    describe('regression: list row cover and author fallbacks', () => {
+        it('swaps a cover that fails to load for the placeholder', async () => {
+            URL.createObjectURL = vi.fn(() => 'blob:broken-cover');
+            URL.revokeObjectURL = vi.fn();
+            const { container } = renderItem({ ...mockBook, coverBlob: new Blob(['not an image']) });
+
+            fireEvent.error(await screen.findByRole('img', { name: 'Cover for Test Book' }));
+
+            expect(container.querySelector('img')).toBeNull();
+        });
+
+        it('says Unknown Author when the book has none', () => {
+            renderItem({ ...mockBook, author: '' });
+
+            expect(screen.getByText('Unknown Author')).toBeInTheDocument();
+        });
+    });
 });

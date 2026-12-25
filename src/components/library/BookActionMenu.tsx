@@ -25,6 +25,8 @@ export interface CoverBook {
 
 interface BookActionMenuProps {
     book: CoverBook;
+    /** Synced metadata with no file on this device: there is nothing to offload, only to restore. */
+    isGhostBook?: boolean;
     /** The trigger element to be wrapped by the menu trigger (usually an icon button). */
     children: React.ReactNode;
     onDelete: () => void;
@@ -46,7 +48,7 @@ export interface BookActionMenuHandle {
  *
  * It is a lightweight stateless trigger that delegates actions to the parent coordinator.
  */
-export const BookActionMenu = forwardRef<BookActionMenuHandle, BookActionMenuProps>(({ book, children, onDelete, onOffload, onRestore }, ref) => {
+export const BookActionMenu = forwardRef<BookActionMenuHandle, BookActionMenuProps>(({ book, isGhostBook = false, children, onDelete, onOffload, onRestore }, ref) => {
     // Expose triggerRestore to allow parents (like BookCard) to initiate restore on card click
     useImperativeHandle(ref, () => ({
         triggerRestore: () => {
@@ -89,7 +91,7 @@ export const BookActionMenu = forwardRef<BookActionMenuHandle, BookActionMenuPro
                     onKeyDown={handleKeyDown}
                     role="button"
                     tabIndex={0}
-                    aria-label="Book actions"
+                    aria-label={`Options for ${book.title}`}
                     className={cn(
                         "inline-block rounded-md",
                         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -99,7 +101,7 @@ export const BookActionMenu = forwardRef<BookActionMenuHandle, BookActionMenuPro
                 </div>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48">
-                {!book.isOffloaded ? (
+                {!book.isOffloaded && !isGhostBook ? (
                     <DropdownMenuItem onSelect={handleOffloadClick} data-testid="menu-offload" className="cursor-pointer gap-2 text-amber-600 focus:text-amber-700">
                         <CloudOff className="w-4 h-4" />
                         <span>Offload File</span>
