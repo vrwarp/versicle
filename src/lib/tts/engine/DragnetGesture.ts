@@ -28,6 +28,20 @@ const logger = createLogger('DragnetGesture');
 /** A pause older than this is a stop, not a resume gesture. */
 const CAPTURE_WINDOW_MS = 5000;
 
+// Chinese runs sentences together: no space after its punctuation, nor between
+// two Han characters (closing and opening quotes aside).
+const ENDS_IN_CJK_PUNCTUATION = /[\u3001-\u303f\uff01-\uff60]["'”’]*$/u;
+const ENDS_IN_HAN = /\p{Script=Han}["'”’]*$/u;
+const STARTS_IN_CJK = /^["'“‘]*[\p{Script=Han}\u3001-\u303f\uff01-\uff60]/u;
+
+function joinSentences(texts: string[]): string {
+    return texts.reduce((joined, text) => {
+        const closeUp = ENDS_IN_CJK_PUNCTUATION.test(joined)
+            || (ENDS_IN_HAN.test(joined) && STARTS_IN_CJK.test(text));
+        return joined + (closeUp ? '' : ' ') + text;
+    });
+}
+
 export interface DragnetDeps {
     queue: QueueModel;
     annotations: AnnotationPort;
@@ -115,7 +129,7 @@ export class DragnetGesture {
         }
 
         // 1. Concatenate Text
-        const mergedText = targetItems.map((item: TTSQueueItem) => item.text).join(' ');
+        const mergedText = joinSentences(targetItems.map((item: TTSQueueItem) => item.text));
 
         // 2. Generate Spanning CFI
         let mergedCfi = targetItems[0].cfi;

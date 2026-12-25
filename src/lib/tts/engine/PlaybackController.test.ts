@@ -255,6 +255,29 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: an audio bookmark over Chinese sentences has no stray space', () => {
+        it.each([
+            ['今天天气很好。', '我们去公园玩。', '今天天气很好。我们去公园玩。'],
+            ['他说：“走吧。”', '“好。”', '他说：“走吧。”“好。”'],
+            ['第一章', '开始', '第一章开始'],
+            ['It rained.', 'We left.', 'It rained. We left.'],
+            ['He said “go.”', '“Fine.”', 'He said “go.” “Fine.”'],
+        ])('captures %s + %s', async (first, second, expected) => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [];
+            const { svc } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.setQueue([
+                { text: first, cfi: 'epubcfi(/6/2!/4/2/1:0)' },
+                { text: second, cfi: 'epubcfi(/6/2!/4/4/1:0)' },
+            ], 1);
+
+            await svc.captureBookmark();
+
+            expect(ctx.addedAnnotations.map((a) => a.text)).toEqual([expected]);
+        });
+    });
+
     describe('regression: late provider events after pause/stop', () => {
         // A provider event that was already in flight when the user (or an
         // interruption) paused must not undo the pause. Native TTS "pause" is a
