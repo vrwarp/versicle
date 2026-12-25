@@ -666,6 +666,25 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: a book switch ends a voice preview', () => {
+        it('does not take the first sentence of the new book for the preview', async () => {
+            const ctx = new FakeEngineContext();
+            const { svc, backend } = makeEngine(ctx);
+            await svc.preview('Voice sample');
+            ctx.sections['book2'] = [{ sectionId: 's0', title: 'One', characterCount: 100 }];
+            ctx.ttsContent['book2/s0'] = {
+                sentences: [0, 1].map((i) => ({ text: `This is the new book, sentence number ${i}.`, cfi: `n-${i}` })),
+            };
+            void svc.setBookId('book2');
+            await svc.loadSection(0, true);
+            backend.fireStart();
+            backend.fireEnd();
+
+            await vi.waitFor(() => expect(backend.played.at(-1)?.text).toBe('This is the new book, sentence number 1.'));
+            expect(svc.snapshot().status).not.toBe('stopped');
+        });
+    });
+
     describe('regression: the saved session is restored before anything else runs on the new book', () => {
         function savedSession() {
             const ctx = new FakeEngineContext();

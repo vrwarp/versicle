@@ -454,6 +454,8 @@ export class PlaybackController implements TtsEngine {
                 this.providerManager.stop();
                 this.platformIntegration.stop().catch(e => logger.error("Failed to stop platform integration", e));
             }
+            // The stop above silences a voice preview without an end event.
+            this.isPreviewing = false;
             this.stateManager.reset();
             this.queueBookId = bookId;
         });
