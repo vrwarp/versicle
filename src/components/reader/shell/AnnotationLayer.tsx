@@ -9,6 +9,7 @@
  *    AnnotationMarkerOverlay portal into the engine container).
  */
 import React, { memo, useEffect, useMemo, useRef } from 'react';
+import { shallow } from 'zustand/shallow';
 import { useShallow } from 'zustand/react/shallow';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import type { HighlightLayerManager } from '@domains/reader/engine/HighlightLayerManager';
@@ -49,6 +50,25 @@ function createBookAnnotationsSelector(bookId: string | undefined) {
       list = Object.values(annotations).filter(a => a.bookId === bookId);
     }
     return list;
+  };
+}
+
+/**
+ * Selects the passages that carry a note marker. The array keeps its identity
+ * while the passages are the same: a new one re-measures every marker, which
+ * reads layout, and a plain highlight or a recolor moves none of them.
+ */
+function createNoteCfisSelector(selectAnnotations: ReturnType<typeof createBookAnnotationsSelector>) {
+  let source: UserAnnotation[] | null = null;
+  let cfis: string[] = [];
+  return (state: { annotations: Record<string, UserAnnotation> }): string[] => {
+    const list = selectAnnotations(state);
+    if (list !== source) {
+      source = list;
+      const next = list.filter(a => !!a.note).map(a => a.cfiRange);
+      if (!shallow(cfis, next)) cfis = next;
+    }
+    return cfis;
   };
 }
 
@@ -234,10 +254,8 @@ export const AnnotationLayer = memo<AnnotationLayerProps>(function AnnotationLay
     [annotationList]
   );
 
-  const noteCfis = useMemo(() =>
-    noteAnnotations.map(a => a.cfiRange),
-    [noteAnnotations]
-  );
+  const selectNoteCfis = useMemo(() => createNoteCfisSelector(selectBookAnnotations), [selectBookAnnotations]);
+  const noteCfis = useAnnotationStore(selectNoteCfis);
 
   // Calculate coordinates for note markers (engine geometry primitive)
   const markerCoords = useCfiCoordinates(engine, noteCfis, measureDeps);

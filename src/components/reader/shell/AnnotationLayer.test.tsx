@@ -9,7 +9,7 @@ import type { HighlightLayerManager } from '@domains/reader/engine/HighlightLaye
 import type { UserAnnotation } from '~types/user-data';
 
 /** Called once per AnnotationLayer render, so its call count is the render count. */
-const { measureMarkers } = vi.hoisted(() => ({ measureMarkers: vi.fn(() => []) }));
+const { measureMarkers } = vi.hoisted(() => ({ measureMarkers: vi.fn((_engine: unknown, _cfis: string[]) => []) }));
 vi.mock('@hooks/useCfiCoordinates', () => ({ useCfiCoordinates: measureMarkers }));
 vi.mock('../AnnotationMarkerOverlay', () => ({ AnnotationMarkerOverlay: () => null }));
 
@@ -127,6 +127,34 @@ describe('AnnotationLayer', () => {
       expect(measureMarkers).toHaveBeenCalledTimes(afterMount);
       rerender(shell(120));
       expect(measureMarkers.mock.calls.length).toBeGreaterThan(afterMount);
+    });
+  });
+
+  describe('regression: a new highlight does not re-measure the note markers', () => {
+    it('hands the measurer the same passages until a noted passage changes', () => {
+      const noted: UserAnnotation = { ...base, id: 'n1', cfiRange: 'epubcfi(/6/4!/4/6)', type: 'note', note: 'one' };
+      useAnnotationStore.setState({ annotations: { n1: noted } });
+      const { manager } = fakeHighlights();
+      render(
+        <AnnotationLayer
+          bookId="b1"
+          engine={{} as ReaderEngine}
+          highlights={manager}
+          isReady
+          containerNode={null}
+          viewerRef={createRef<HTMLDivElement>()}
+          measureDeps={[]}
+        />,
+      );
+      const passages = () => measureMarkers.mock.lastCall![1];
+      const before = passages();
+      expect(before).toEqual([noted.cfiRange]);
+
+      act(() => useAnnotationStore.setState({ annotations: { n1: { ...noted, color: 'blue' }, a1: base } }));
+      expect(passages()).toBe(before);
+
+      act(() => useAnnotationStore.setState({ annotations: { n1: noted, a1: { ...base, note: 'two' } } }));
+      expect(passages()).toEqual([noted.cfiRange, CFI]);
     });
   });
 
