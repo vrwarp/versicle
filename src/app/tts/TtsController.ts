@@ -65,24 +65,13 @@ export class TtsController {
      * killed in-flight audio — the "TTS stops when I come back into the book from
      * the library" bug. Pinned by regression: reader re-entry keeps playing.
      *
-     * KNOWN GAP (audited, not closable from here): the engine can move off this
-     * provider on its own. `PlaybackController.recoverWithLocalProvider` swaps to
-     * 'local' when a cloud provider fails, and it is silent — it publishes no
-     * error (the fallback deliberately does not surface one) and
-     * {@link PlaybackSnapshot} carries no provider identity, so nothing on the
-     * subscription below reports it. The swap does reach the main thread, but
-     * only as `EngineHost.backendSetProviderById` into the TTSProviderManager
-     * that createWorkerEngineClient owns — no store, no host command, nothing
-     * this controller sees. So after a self-recovery this field still names the
-     * configured provider while the engine runs 'local', and the next
-     * `loadVoices()` skips the swap that would put the user's provider back.
-     * Closing it needs the engine to say which provider it has: one
-     * `readonly providerId` on PlaybackSnapshot, filled from
-     * `PlaybackController.currentProviderId` in `publishSnapshot()`/`snapshot()`
-     * (it rides the existing structured-clone channel — no new channel) and
-     * mirrored onto this field below. The API-key path must stop expressing
-     * "rebuild me" as `null` at the same time (a snapshot would overwrite it);
-     * an explicit force flag replaces it.
+     * This names the CONFIGURED provider, not necessarily the one speaking: when a
+     * cloud provider fails, `PlaybackController.recoverWithLocalProvider` moves the
+     * engine to 'local' silently (the fallback deliberately surfaces no error, and
+     * {@link PlaybackSnapshot} carries no provider identity). Putting the user's
+     * provider back is the engine's job too — its next explicit play() retries it
+     * (`PlaybackController.restoreConfiguredProvider`) — so skipping the swap here
+     * is safe after a fallback as well.
      */
     private appliedProviderId: string | null = null;
 
@@ -137,7 +126,11 @@ export class TtsController {
                     downloadProgress: snap.download.percent,
                     downloadStatus: snap.download.status,
                     downloadingVoiceId: snap.download.voiceId,
+                    // 'Failed' and 'Not Downloaded' (delete) arrive as 0%:
+                    // terminal states, not a download in flight.
                     isDownloading: snap.download.percent < 100
+                        && snap.download.status !== 'Failed'
+                        && snap.download.status !== 'Not Downloaded'
                 } : {})
             });
         });
@@ -271,6 +264,14 @@ export class TtsController {
         this.engine.setBookId(bookId);
     };
 
+    /**
+     * Stop and unload the audio session if it belongs to `bookId` (the book is
+     * going away). Audio for any other book is left alone.
+     */
+    releaseBook = (bookId: string): void => {
+        if (this.currentBookId === bookId) this.setBookId(null);
+    };
+
     loadSectionBySectionId = (sectionId: string, autoPlay = true, title?: string): void => {
         if (autoPlay) {
             // Autoplay is a play: same consent pre-flight as play().
@@ -356,14 +357,41 @@ export class TtsController {
         // The swap is DESTRUCTIVE (the engine stops playback before rebuilding the
         // provider), so it is issued only when something actually changed.
         const { providerId } = useTTSSettingsStore.getState();
-        if (this.appliedProviderId !== providerId) {
+        const swapped = this.appliedProviderId !== providerId;
+        if (swapped) {
             await this.engine.setProviderById(providerId);
             this.appliedProviderId = providerId;
         }
 
         await this.engine.init();
-        const voices = await this.engine.getVoices();
-        useTTSPlaybackStore.setState({ voices });
+        let voices: TTSVoice[] = [];
+        let loadError: unknown = null;
+        try {
+            voices = await this.engine.getVoices();
+        } catch (e) {
+            // A cloud voice list is a request (bad key, offline). Falling through
+            // with an empty list matters: throwing here left the PREVIOUS
+            // provider's voices on offer under the new provider's name.
+            loadError = e;
+            logger.warn(`Could not load voices for '${providerId}'`, e);
+        }
+        // The provider changed while the list was loading: that switch runs its own
+        // loadVoices(), and this answer belongs to the one the user left.
+        if (useTTSSettingsStore.getState().providerId !== providerId) return;
+
+        useTTSPlaybackStore.setState({
+            voices,
+            // With nothing listed, a voice still resolved here is the previous
+            // provider's. The saved profile id is retained (voice-recall regression).
+            ...(voices.length === 0 ? { voice: null } : {}),
+        });
+        // A plain refresh reports to its caller, who knows what the user asked for.
+        if (loadError !== null && !swapped) throw loadError;
+        if (loadError !== null) {
+            const reason = loadError instanceof Error ? loadError.message : String(loadError);
+            const { useToastStore } = await import('@store/useToastStore');
+            useToastStore.getState().showToast(`Could not load voices. ${reason}`, 'error');
+        }
 
         const settings = useTTSSettingsStore.getState();
         const currentVoice = useTTSPlaybackStore.getState().voice;

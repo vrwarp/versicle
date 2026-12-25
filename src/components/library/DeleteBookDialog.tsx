@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useToastStore } from '@store/useToastStore';
 import { useImportController } from '@app/library/useImportController';
+import { getTtsController } from '@app/tts/TtsController';
 import type { BookMetadata } from '~types/book';
 import { Dialog } from '../ui/Dialog';
 import { Button } from '../ui/Button';
@@ -29,6 +30,8 @@ export const DeleteBookDialog: React.FC<DeleteBookDialogProps> = ({ isOpen, onCl
         setIsDeleting(true);
 
         try {
+            // Audio keeps playing outside the reader; stop it before its book goes.
+            getTtsController().releaseBook(book.id);
             await removeBook(book.id);
             showToast(`Deleted "${book.title}"`, 'success');
             onClose();
