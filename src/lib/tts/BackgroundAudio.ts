@@ -70,6 +70,7 @@ export class BackgroundAudio {
         this.stopTimeout = setTimeout(() => {
             this.audio1.pause();
             this.audio2.pause();
+            this.cancelSecondaryStart();
             this.stopTimeout = null;
         }, delayMs);
     }
@@ -79,6 +80,11 @@ export class BackgroundAudio {
             clearTimeout(this.stopTimeout);
             this.stopTimeout = null;
         }
+    }
+
+    // Only a real stop may drop the staggered start: play() repeats on every
+    // status change and does not reschedule it while audio1 is running.
+    private cancelSecondaryStart() {
         if (this.secondaryTimeout) {
             clearTimeout(this.secondaryTimeout);
             this.secondaryTimeout = null;
@@ -87,6 +93,7 @@ export class BackgroundAudio {
 
     forceStop() {
         this.cancelDebounce();
+        this.cancelSecondaryStart();
         this.audio1.pause();
         this.audio1.currentTime = 0;
         this.audio2.pause();
