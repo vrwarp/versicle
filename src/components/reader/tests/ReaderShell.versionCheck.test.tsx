@@ -212,6 +212,7 @@ describe('ReaderShell version check (renamed from ReaderView_VersionCheck — D1
 
         await waitFor(() => {
             expect(mockNavigate).toHaveBeenCalledWith('/', {
+                replace: true,
                 state: { reprocessBookId: 'book-123' }
             });
         });
@@ -295,6 +296,7 @@ describe('ReaderShell version check (renamed from ReaderView_VersionCheck — D1
 
         await waitFor(() => {
             expect(mockNavigate).toHaveBeenCalledWith('/', {
+                replace: true,
                 state: { reprocessBookId: 'book-123' }
             });
         });
