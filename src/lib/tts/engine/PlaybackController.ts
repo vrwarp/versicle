@@ -618,13 +618,21 @@ export class PlaybackController implements TtsEngine {
         this.prerollEnabled = enabled;
     }
 
+    /**
+     * The newest provider swap. It waits its turn behind other commands, so provider
+     * queries wait for it: asked earlier, they would be answered by the old provider.
+     */
+    private providerSwap: Promise<unknown> = Promise.resolve();
+
     /** Swap the active provider by id — the uniform engine API on both transports. */
     public setProviderById(providerId: string) {
-        return this.enqueue('setProviderById', async () => {
+        const swap = this.enqueue('setProviderById', async () => {
             await this.stopInternal();
             this.providerManager.setProviderById(providerId);
             this.currentProviderId = providerId;
         });
+        this.providerSwap = swap.catch(() => {});
+        return swap;
     }
 
     /**
@@ -666,10 +674,12 @@ export class PlaybackController implements TtsEngine {
     }
 
     async init() {
+        await this.providerSwap;
         await this.providerManager.init();
     }
 
     async getVoices(): Promise<TTSVoice[]> {
+        await this.providerSwap;
         return this.providerManager.getVoices();
     }
 

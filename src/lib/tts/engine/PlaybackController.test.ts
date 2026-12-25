@@ -52,7 +52,7 @@ function makeEngine(ctx = new FakeEngineContext()) {
 }
 
 /** Run a private status/queue mutation INSIDE the sequencer (C4 dev-assert). */
-const sequenced = (svc: PlaybackController, fn: () => void) =>
+const sequenced = (svc: PlaybackController, fn: () => void | Promise<void>) =>
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (svc as any).taskSequencer.enqueue('test.sequenced', async () => fn()) as Promise<void>;
 
@@ -65,6 +65,27 @@ describe('PlaybackController', () => {
         for (const key of ['onPlay', 'onPause', 'onStop', 'onPrev', 'onNext', 'onSeek', 'onSeekTo'] as const) {
             expect(typeof events[key]).toBe('function');
         }
+    });
+
+    describe('regression: voices asked for during a provider swap', () => {
+        it('answers with the new provider\'s voices when a command is still ahead of the swap', async () => {
+            const { svc, backend } = makeEngine();
+            backend.getVoices = async () => [
+                { id: `${backend.currentProviderId}-voice`, name: 'Voice', lang: 'en-US', provider: 'local' },
+            ];
+            let finishCommand = () => {};
+            void sequenced(svc, () => new Promise<void>((resolve) => { finishCommand = resolve; }));
+
+            // The worker handle does not wait for the swap before it asks for the voices.
+            void svc.setProviderById('piper');
+            const ready = svc.init();
+            const voices = svc.getVoices();
+            await Promise.resolve();
+            finishCommand();
+
+            await ready;
+            expect((await voices).map((v) => v.id)).toEqual(['piper-voice']);
+        });
     });
 
     describe('regression: AudioPlayerService.test', () => {
