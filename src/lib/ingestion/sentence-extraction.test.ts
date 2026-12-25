@@ -766,3 +766,25 @@ describe('regression: printed page numbers were read in the middle of a sentence
       .toEqual(['A whole page of text.', 'It was 112 feet.']);
   });
 });
+
+describe('regression: heading lines set as block spans were read as one word', () => {
+  const extract = (html: string) => {
+    const div = document.createElement('div');
+    div.innerHTML = html;
+    document.body.appendChild(div);
+    try {
+      return extractSentencesFromNode(div, () => 'cfi').sentences.map(s => s.text);
+    } finally {
+      div.remove();
+    }
+  };
+
+  it('separates a number and a title on lines of their own', () => {
+    expect(extract('<h1><span style="display: block">Seven</span><span style="display: block">The Road</span></h1>'))
+      .toEqual(['Seven', 'The Road']);
+  });
+
+  it('keeps a floated drop cap and inline spans in their word', () => {
+    expect(extract('<p><span style="display: block; float: left">T</span>he <span>r</span>oad.</p>')).toEqual(['The road.']);
+  });
+});

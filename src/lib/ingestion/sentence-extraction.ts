@@ -544,6 +544,21 @@ function isPrintedPageNumber(el: Element): boolean {
     return PAGE_LABEL_RE.test((el.textContent ?? '').trim());
 }
 
+/** Inline tags books put on lines of their own with a stylesheet. */
+const LINE_TAGS = new Set(['SPAN', 'B', 'STRONG']);
+
+/** True when a stylesheet gives an inline element a line of its own, as the parts of a chapter title. */
+function isOwnLine(el: Element): boolean {
+    if (!LINE_TAGS.has(el.tagName.toUpperCase()) || el.closest('sup, sub')) return false;
+    try {
+        const style = el.ownerDocument.defaultView?.getComputedStyle(el);
+        // A floated drop cap also computes to `display: block`, but belongs to its word.
+        return style?.display === 'block' && (style.cssFloat || 'none') === 'none';
+    } catch {
+        return false;
+    }
+}
+
 /** Cooperative-yield seam for {@link extractSentencesFromNodeAsync}. */
 export interface ExtractionYieldControl {
     /**
@@ -590,6 +605,9 @@ function createExtractionRun(
      * highlighting and "play from here" land where they did.
      */
     let exponents: { start: number; end: number; spoken: string }[] = [];
+
+    /** Set at both edges of an inline element on a line of its own: the next text must not join the last. */
+    let startsNewLine = false;
 
     const flushBuffer = () => {
         if (!textBuffer.trim()) {
@@ -738,7 +756,10 @@ function createExtractionRun(
                 flushBuffer();
                 yield;
             } else {
+                const ownLine = isOwnLine(el);
+                if (ownLine) startsNewLine = true;
                 for (const child of node.childNodes) yield* traverse(child);
+                if (ownLine) startsNewLine = true;
             }
 
             if (isBlock) {
@@ -749,6 +770,12 @@ function createExtractionRun(
         } else if (node.nodeType === Node.TEXT_NODE) {
             const val = node.textContent || '';
             if (val.length > 0) {
+                // Where the markup has a space, the segmenter decides as in any other text.
+                if (startsNewLine && /\S$/.test(textBuffer) && /^\S/.test(val)) {
+                    flushBuffer();
+                    yield;
+                }
+                startsNewLine = false;
                 textBuffer += val;
                 textNodes.push({ node, length: val.length });
             }
