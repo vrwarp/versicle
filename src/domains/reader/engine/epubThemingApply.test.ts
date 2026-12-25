@@ -732,3 +732,16 @@ describe('regression: a two-character indent set as a length follows the text si
     expect(normalized('Once upon a time')).toEqual({ sheet: '21pt', inline: '32px' });
   });
 });
+
+describe('regression: the scrolled-mode space after a vertical chapter', () => {
+  it('is 150px wide, not a blank page', () => {
+    const contents = makeContents('<p>天地玄黃</p>');
+    const win = contents.document.defaultView as Window;
+    vi.spyOn(win, 'getComputedStyle').mockReturnValue({ writingMode: 'vertical-rl' } as CSSStyleDeclaration);
+
+    injectContentExtras(contents, { viewMode: 'scrolled', reapplyForcedStyles: () => undefined });
+
+    const spacer = contents.document.getElementById('reader-bottom-spacer') as HTMLElement;
+    expect([spacer.style.width, spacer.style.height]).toEqual(['150px', '100%']);
+  });
+});

@@ -601,8 +601,11 @@ export function injectContentExtras(
   if (opts.viewMode === 'scrolled' && !doc.getElementById(spacerId)) {
     const spacer = doc.createElement('div');
     spacer.id = spacerId;
-    spacer.style.height = '150px';
-    spacer.style.width = '100%';
+    // The space goes where the text continues: below, or in vertical writing
+    // to the side, where a 100% width would be a blank page.
+    const vertical = (doc.defaultView?.getComputedStyle(doc.documentElement).writingMode || '').startsWith('vertical');
+    spacer.style.height = vertical ? '100%' : '150px';
+    spacer.style.width = vertical ? '150px' : '100%';
     spacer.style.clear = 'both'; // Ensure it sits below floated content
     doc.body.appendChild(spacer);
   }
