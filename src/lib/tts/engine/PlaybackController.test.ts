@@ -284,6 +284,52 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: a book switch keeps the old book\'s audio position out of the new book', () => {
+        async function playingBook1() {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [{ sectionId: 's0', title: 'One', characterCount: 100 }];
+            ctx.sections['book2'] = [];
+            ctx.ttsContent['book1/s0'] = {
+                sentences: [0, 1, 2].map((i) => ({ text: `Book one sentence number ${i} is here.`, cfi: `b1-${i}` })),
+            };
+            const engine = makeEngine(ctx);
+            void engine.svc.setBookId('book1');
+            await engine.svc.loadSection(0, true);
+            engine.backend.fireStart();
+            await vi.waitFor(() => expect(engine.svc.snapshot().status).toBe('playing'));
+            return engine;
+        }
+
+        it('records the interrupted sentence against the book it came from', async () => {
+            const { svc, ctx } = await playingBook1();
+
+            await svc.setBookId('book2');
+
+            expect(ctx.completedRanges).toEqual([{ bookId: 'book1', cfiRange: 'b1-0', type: 'tts' }]);
+        });
+
+        it('keeps a sentence end that was already queued with the old book', async () => {
+            const { svc, ctx, backend } = await playingBook1();
+
+            backend.fireEnd();
+            await svc.setBookId('book2');
+
+            expect(ctx.ttsProgressWrites.at(-1)).toEqual({ bookId: 'book1', queueIndex: 1, sectionIndex: 0 });
+            expect(ctx.completedRanges.filter((r) => r.bookId === 'book2')).toEqual([]);
+            expect(ctx.persistedQueues.filter((q) => q.bookId === 'book2')).toEqual([]);
+        });
+
+        it('saves a stop that was queued before the switch under the old book', async () => {
+            const { svc, ctx } = await playingBook1();
+
+            void svc.stop();
+            await svc.setBookId('book2');
+
+            expect(ctx.playbackPositions.at(-1)).toEqual({ bookId: 'book1', lastPlayedCfi: 'b1-0' });
+            expect(ctx.persistedPauseTimes.filter((w) => w.bookId === 'book2')).toEqual([]);
+        });
+    });
+
     describe('session persistence (the SessionStore single owner; moved from QueueModel.test)', () => {
         it('persists queue content once per queueId; index moves do not re-save; masks do', async () => {
             const ctx = new FakeEngineContext();

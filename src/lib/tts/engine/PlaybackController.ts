@@ -105,6 +105,12 @@ export class PlaybackController implements TtsEngine {
      */
     private currentProviderId: string = 'local';
     private currentBookId: string | null = null;
+    /**
+     * The book the QUEUE was built from. It trails `currentBookId` between a
+     * setBookId call and its reset task, so anything recorded about the queue
+     * (progress, history, the saved session) must use this id.
+     */
+    private queueBookId: string | null = null;
     private currentCoverUrl: string | null = null;
     private playlist: SectionMetadata[] = [];
     private playlistPromise: Promise<void> | null = null;
@@ -242,9 +248,9 @@ export class PlaybackController implements TtsEngine {
         // Subscribe to state manager changes
         this.stateManager.subscribe((snapshot) => {
             // Update Yjs Progress
-            if (this.currentBookId && snapshot.currentSectionIndex !== -1) {
+            if (this.queueBookId && snapshot.currentSectionIndex !== -1) {
                 this.ctx.readingState.updateTTSProgress(
-                    this.currentBookId,
+                    this.queueBookId,
                     snapshot.currentIndex,
                     snapshot.currentSectionIndex
                 );
@@ -256,9 +262,9 @@ export class PlaybackController implements TtsEngine {
             // queue's content identity. Resets publish an EMPTY queue with a
             // fresh queueId and must NOT clobber the persisted session (the
             // restore that follows a book switch still reads it).
-            if (this.currentBookId && snapshot.queue.length > 0 && snapshot.queueId !== this.lastPersistedQueueId) {
+            if (this.queueBookId && snapshot.queue.length > 0 && snapshot.queueId !== this.lastPersistedQueueId) {
                 this.lastPersistedQueueId = snapshot.queueId;
-                this.ctx.session.persistQueue(this.currentBookId, snapshot.queue);
+                this.ctx.session.persistQueue(this.queueBookId, snapshot.queue);
             }
             this.metadata.updateMediaSessionMetadata();
             this.publishSnapshot({ activeCfi: snapshot.currentItem?.cfi || null });
@@ -415,6 +421,7 @@ export class PlaybackController implements TtsEngine {
                 this.platformIntegration.stop().catch(e => logger.error("Failed to stop platform integration", e));
             }
             this.stateManager.reset();
+            this.queueBookId = bookId;
         });
 
         if (bookId) {
@@ -1083,11 +1090,11 @@ export class PlaybackController implements TtsEngine {
         // the current sentence (playInternal treats 'paused' as resume).
         if (this.status === 'stopped' || this.status === 'paused') return;
 
-        if (this.currentBookId) {
+        if (this.queueBookId) {
             const item = this.stateManager.getCurrentItem();
             if (item && item.cfi && !item.isPreroll) {
                 try {
-                    this.ctx.readingState.addCompletedRange(this.currentBookId, item.cfi, 'tts');
+                    this.ctx.readingState.addCompletedRange(this.queueBookId, item.cfi, 'tts');
                 } catch (e) {
                     logger.error("Failed to update history", e);
                 }
@@ -1119,11 +1126,11 @@ export class PlaybackController implements TtsEngine {
         this.assertSequencedMutation('setStatus');
         const oldStatus = this.status;
         if ((oldStatus === 'playing' || oldStatus === 'loading') && (status === 'paused' || status === 'stopped')) {
-            if (this.currentBookId) {
+            if (this.queueBookId) {
                 const item = this.stateManager.getCurrentItem();
                 if (item && item.cfi && !item.isPreroll) {
                     try {
-                        this.ctx.readingState.addCompletedRange(this.currentBookId, item.cfi, 'tts');
+                        this.ctx.readingState.addCompletedRange(this.queueBookId, item.cfi, 'tts');
                     } catch (e) {
                         logger.error("Failed to update history", e);
                     }
@@ -1233,12 +1240,12 @@ export class PlaybackController implements TtsEngine {
 
     /** Persist queue content NOW (deduped on queueId; reset/empty never persists). */
     private persistQueueNow(): void {
-        if (!this.currentBookId) return;
+        if (!this.queueBookId) return;
         const queue = this.stateManager.queue;
         if (queue.length === 0) return;
         if (this.stateManager.queueId === this.lastPersistedQueueId) return;
         this.lastPersistedQueueId = this.stateManager.queueId;
-        this.ctx.session.persistQueue(this.currentBookId, queue);
+        this.ctx.session.persistQueue(this.queueBookId, queue);
     }
 
     /**
@@ -1403,19 +1410,19 @@ export class PlaybackController implements TtsEngine {
     }
 
     private async savePlaybackState(status: TTSStatus) {
-        if (!this.currentBookId) return;
+        if (!this.queueBookId) return;
 
         // updatePlaybackPosition in Yjs
         const currentItem = this.stateManager.getCurrentItem();
         const lastPlayedCfi = (currentItem && currentItem.cfi) ? currentItem.cfi : undefined;
 
         if (lastPlayedCfi) {
-            this.ctx.readingState.updatePlaybackPosition(this.currentBookId, lastPlayedCfi);
+            this.ctx.readingState.updatePlaybackPosition(this.queueBookId, lastPlayedCfi);
         }
 
         // Persist the pause timestamp through the SessionStore port (callers
         // detach this promise — the WebKit policy on the port).
         const isPaused = status === 'paused';
-        await this.ctx.session.persistPauseTime(this.currentBookId, isPaused ? Date.now() : null);
+        await this.ctx.session.persistPauseTime(this.queueBookId, isPaused ? Date.now() : null);
     }
 }
