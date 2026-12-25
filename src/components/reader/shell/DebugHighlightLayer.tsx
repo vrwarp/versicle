@@ -4,8 +4,7 @@
  * content-analysis repository) renders on the engine's 'debug' highlight
  * layer; disabling clears the layer.
  */
-import type React from 'react';
-import { useEffect } from 'react';
+import { memo, useEffect } from 'react';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import type { HighlightLayerManager } from '@domains/reader/engine/HighlightLayerManager';
 import { useGenAIStore } from '@store/useGenAIStore';
@@ -24,12 +23,13 @@ export interface DebugHighlightLayerProps {
   isReady: boolean;
 }
 
-export const DebugHighlightLayer: React.FC<DebugHighlightLayerProps> = ({
+/** Memoized: the shell re-renders on every page turn with the same props for this layer. */
+export const DebugHighlightLayer = memo<DebugHighlightLayerProps>(function DebugHighlightLayer({
   bookId,
   engine,
   highlights,
   isReady,
-}) => {
+}) {
   const isDebugModeEnabled = useGenAIStore(state => state.isDebugModeEnabled);
   const currentSectionId = useReaderUIStore(state => state.currentSectionId);
   const currentTheme = usePreferencesStore(state => state.currentTheme);
@@ -86,4 +86,4 @@ export const DebugHighlightLayer: React.FC<DebugHighlightLayerProps> = ({
   }, [engine, highlights, isReady, isDebugModeEnabled, bookId, currentSectionId, currentTheme]);
 
   return null;
-};
+});
