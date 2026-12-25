@@ -151,4 +151,43 @@ describe('AnalysisApplier', () => {
             expect(h.detectContentSkipMask).toHaveBeenCalledTimes(2);
         });
     });
+
+    describe('regression: re-applying analysis stalls the transport', () => {
+        it('keeps other commands running while skip-mask detection is still in flight', async () => {
+            const h = makeApplier();
+            h.ctx.genAISettings = GENAI_ON as never;
+            h.seedActiveSection();
+            let finishDetection: (mask: Set<number>) => void = () => {};
+            h.detectContentSkipMask.mockReturnValue(new Promise((r) => { finishDetection = r; }));
+
+            h.pushAnalysis({ status: 'success', generatedAt: 1 });
+            await h.settle();
+
+            const pause = vi.fn(async () => {});
+            void h.sequencer.enqueue('pause', pause);
+            await h.settle();
+            expect(pause).toHaveBeenCalled();
+
+            finishDetection(new Set([0]));
+            await h.settle();
+            expect(h.queue.queue[0].isSkipped).toBe(true);
+        });
+
+        it('drops a slow result that a newer update has overtaken', async () => {
+            const h = makeApplier();
+            h.ctx.genAISettings = GENAI_ON as never;
+            h.seedActiveSection();
+            let finishOld: (mask: Set<number>) => void = () => {};
+            h.detectContentSkipMask.mockReturnValueOnce(new Promise((r) => { finishOld = r; }));
+
+            h.pushAnalysis({ status: 'success', generatedAt: 1 });
+            h.ctx.genAISettings = { ...GENAI_ON, isContentAnalysisEnabled: false } as never;
+            h.pushAnalysis({ status: 'success', generatedAt: 2 });
+            await h.settle();
+            finishOld(new Set([0]));
+            await h.settle();
+
+            expect(h.queue.queue[0].isSkipped).not.toBe(true);
+        });
+    });
 });

@@ -11,8 +11,8 @@
  *    reactive update), all submitting queue mutations as SEQUENCED commands
  *    with the book/section guard evaluated inside the task.
  *
- * The applier never writes the queue itself — it hands masks/adaptations to
- * the controller-owned QueueModel inside sequenced tasks.
+ * The applier only writes the controller-owned QueueModel inside sequenced
+ * tasks.
  */
 import type { SectionAnalysisDriver } from '../SectionAnalysisDriver';
 import type { QueueModel } from '../QueueModel';
@@ -23,6 +23,9 @@ import type {
     TableAdaptation,
 } from './EngineContext';
 import type { SectionMetadata } from '~types/book';
+import { createLogger } from '../../logger';
+
+const logger = createLogger('AnalysisApplier');
 
 export interface AnalysisApplierDeps {
     ctx: EngineContext;
@@ -36,6 +39,7 @@ export interface AnalysisApplierDeps {
 export class AnalysisApplier {
     private lastAppliedAnalysisSectionId: string | null = null;
     private lastAppliedAnalysisTimestamp: number = 0;
+    private generation = 0;
 
     constructor(private readonly deps: AnalysisApplierDeps) {}
 
@@ -101,39 +105,56 @@ export class AnalysisApplier {
             this.lastAppliedAnalysisSectionId = section.sectionId;
             this.lastAppliedAnalysisTimestamp = analysis.generatedAt;
 
-            this.deps.enqueue('analysis.apply', async () => {
-                // Validate current context
-                if (this.deps.getBookId() !== bookId) return;
-                const activeSection = this.deps.getSection(this.deps.queue.currentSectionIndex);
-                if (!activeSection || activeSection.sectionId !== section.sectionId) return;
-
-                const genAISettings = this.deps.ctx.genAI.getSettings();
-
-                // 1. Apply or clear Skip Mask
-                if (genAISettings.isEnabled && genAISettings.isContentAnalysisEnabled && genAISettings.contentFilterSkipTypes.length > 0) {
-                    const mask = await this.deps.driver.detectContentSkipMask(bookId, section.sectionId, genAISettings.contentFilterSkipTypes);
-                    if (mask.size > 0 && this.deps.getBookId() === bookId && this.deps.queue.currentSectionIndex === sectionIndex) {
-                        this.deps.queue.applySkippedMask(mask, section.sectionId);
-                    }
-                } else {
-                    this.deps.queue.applySkippedMask(new Set(), section.sectionId);
-                }
-
-                // 2. Apply or clear Table Adaptations
-                if (genAISettings.isEnabled && genAISettings.isTableAdaptationEnabled && analysis.tableAdaptations) {
-                    const ttsContent = await this.deps.ctx.content.getTTSPreparation(bookId, section.sectionId);
-                    if (ttsContent && this.deps.getBookId() === bookId && this.deps.queue.currentSectionIndex === sectionIndex) {
-                        const adaptations = this.deps.driver.tableProcessor.mapSentencesToAdaptations(
-                            ttsContent.sentences,
-                            new Map(analysis.tableAdaptations.map((a: TableAdaptation) => [a.rootCfi, a.text]))
-                        );
-                        this.deps.queue.applyTableAdaptations(adaptations);
-                    }
-                } else {
-                    this.deps.queue.applyTableAdaptations([]);
-                }
-            });
+            void this.reapply(bookId, sectionIndex, section.sectionId, analysis, ++this.generation)
+                .catch((e) => logger.warn('Failed to apply content analysis', e));
         }
+    }
+
+    /**
+     * Detection can wait on a model call already in flight, so it is awaited
+     * OUTSIDE the sequencer and only the queue writes are sequenced. A task
+     * that awaited it would leave pause and skip unresponsive meanwhile.
+     */
+    private async reapply(
+        bookId: string,
+        sectionIndex: number,
+        sectionId: string,
+        analysis: SectionAnalysis,
+        generation: number,
+    ): Promise<void> {
+        const genAISettings = this.deps.ctx.genAI.getSettings();
+
+        // 1. Compute the Skip Mask (null = filtering is off: clear it)
+        const mask = genAISettings.isEnabled && genAISettings.isContentAnalysisEnabled && genAISettings.contentFilterSkipTypes.length > 0
+            ? await this.deps.driver.detectContentSkipMask(bookId, sectionId, genAISettings.contentFilterSkipTypes)
+            : null;
+
+        // 2. Compute the Table Adaptations
+        let adaptations: { indices: number[], text: string }[] = [];
+        if (genAISettings.isEnabled && genAISettings.isTableAdaptationEnabled && analysis.tableAdaptations) {
+            const ttsContent = await this.deps.ctx.content.getTTSPreparation(bookId, sectionId);
+            if (ttsContent) {
+                adaptations = this.deps.driver.tableProcessor.mapSentencesToAdaptations(
+                    ttsContent.sentences,
+                    new Map(analysis.tableAdaptations.map((a: TableAdaptation) => [a.rootCfi, a.text]))
+                );
+            }
+        }
+
+        await this.deps.enqueue('analysis.apply', async () => {
+            // A newer update owns the queue now.
+            if (generation !== this.generation) return;
+            // Validate current context
+            if (this.deps.getBookId() !== bookId) return;
+            if (this.deps.queue.currentSectionIndex !== sectionIndex) return;
+
+            if (!mask) {
+                this.deps.queue.applySkippedMask(new Set(), sectionId);
+            } else if (mask.size > 0) {
+                this.deps.queue.applySkippedMask(mask, sectionId);
+            }
+            this.deps.queue.applyTableAdaptations(adaptations);
+        });
     }
 
     /**
