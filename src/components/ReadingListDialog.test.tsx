@@ -239,6 +239,18 @@ describe('ReadingListDialog', () => {
         });
     });
 
+    describe('regression: volumes numbered in Chinese', () => {
+        it('keeps 第一卷, 第二卷 … 第十二卷 in volume order', () => {
+            const ordered = ['史记 第一卷', '史记 第二卷', '史记 第三卷', '史记 第十卷', '史记 第十二卷'];
+            expect(ascendingHanTitles([...ordered].reverse())).toEqual(ordered);
+        });
+
+        it('keeps 上, 中, 下 in reading order', () => {
+            const ordered = ['三国（上）', '三国（中）', '三国（下）'];
+            expect(ascendingHanTitles([ordered[2], ordered[0], ordered[1]])).toEqual(ordered);
+        });
+    });
+
     it('has accessible table headers', () => {
         render(<ReadingListDialog open={true} onOpenChange={vi.fn()} />);
 
