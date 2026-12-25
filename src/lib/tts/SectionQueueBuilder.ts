@@ -118,6 +118,9 @@ export function buildSectionQueue(
     return { queue, title };
 }
 
+/** A title that already ends its own sentence ("Who Goes There?"), inside a closing quote or not. */
+const ENDS_SENTENCE = /[.!?…。！？][\s\p{Pe}\p{Pf}"']*$/u;
+
 /**
  * Generates a spoken preroll message estimating the reading time.
  *
@@ -130,7 +133,7 @@ export function generatePreroll(chapterTitle: string, wordCount: number, speed: 
     const WORDS_PER_MINUTE = 180;
     const adjustedWpm = WORDS_PER_MINUTE * speed;
     const minutes = Math.max(1, Math.round(wordCount / adjustedWpm));
-    return `${chapterTitle}. Estimated reading time: ${minutes} minute${minutes === 1 ? '' : 's'}.`;
+    return `${chapterTitle}${ENDS_SENTENCE.test(chapterTitle) ? '' : '.'} Estimated reading time: ${minutes} minute${minutes === 1 ? '' : 's'}.`;
 }
 
 const isChinese = (language: string | undefined): boolean =>
@@ -146,5 +149,5 @@ const isChinese = (language: string | undefined): boolean =>
 function generateChinesePreroll(chapterTitle: string, characterCount: number, speed: number = 1.0): string {
     const CHARACTERS_PER_MINUTE = 300;
     const minutes = Math.max(1, Math.round(characterCount / (CHARACTERS_PER_MINUTE * speed)));
-    return `${chapterTitle}。預計朗讀時間：${minutes} 分鐘。`;
+    return `${chapterTitle}${ENDS_SENTENCE.test(chapterTitle) ? '' : '。'}預計朗讀時間：${minutes} 分鐘。`;
 }
