@@ -238,3 +238,67 @@ describe('regression: everyday polyphonic words left on the default reading', ()
     expect(reading(text, char)).toBe(expected);
   });
 });
+
+describe('regression: adverbial 地 read as the noun dì', () => {
+  beforeAll(async () => {
+    await ensurePinyin();
+  });
+
+  it.each([
+    ['他慢慢地走', '地', 'de'],
+    ['静静地看着', '地', 'de'],
+    ['她高兴地说', '地', 'de'],
+    ['認真地說', '地', 'de'],
+    ['小心翼翼地打开', '地', 'de'],
+    ['轻轻地点了点头', '地', 'de'],
+    ['认真地理解', '地', 'de'],
+    ['人人地位平等', '地', 'dì'],
+    ['仔细地图标注', '地', 'dì'],
+    ['妈妈地里干活', '地', 'dì'],
+    ['飞快地铁', '地', 'dì'],
+  ])('%s reads %s as %s', (text, char, expected) => {
+    expect(reading(text, char)).toBe(expected);
+  });
+});
+
+describe('regression: 得 as complement marker and modal read as dé', () => {
+  beforeAll(async () => {
+    await ensurePinyin();
+  });
+
+  it.each([
+    ['跑得很快', '得', 'de'],
+    ['说得对', '得', 'de'],
+    ['他高興得跳起來', '得', 'de'],
+    ['看得很清楚', '得', 'de'],
+    ['他得去上班', '得', 'děi'],
+    ['你得好好学习', '得', 'děi'],
+    ['還得看情況', '得', 'děi'],
+    ['我得到了', '得', 'dé'],
+    ['他得了病', '得', 'dé'],
+    ['获得很多', '得', 'dé'],
+    ['高兴得到了', '得', 'dé'],
+  ])('%s reads %s as %s', (text, char, expected) => {
+    expect(reading(text, char)).toBe(expected);
+  });
+});
+
+describe('regression: Traditional 著 for 着 read as zhù', () => {
+  beforeAll(async () => {
+    await ensurePinyin();
+  });
+
+  it.each([
+    ['他看著我', '著', 'zhe'],
+    ['看著手機', '著', 'zhe'],
+    ['沿著河走', '著', 'zhe'],
+    ['別著急', '著', 'zháo'],
+    ['睡著了', '著', 'zháo'],
+    ['為你著想', '著', 'zhuó'],
+    ['著名作家', '著', 'zhù'],
+    ['有著名的人', '著', 'zhù'],
+    ['名著', '著', 'zhù'],
+  ])('%s reads %s as %s', (text, char, expected) => {
+    expect(reading(text, char)).toBe(expected);
+  });
+});

@@ -97,6 +97,18 @@ export const POLYPHONIC_ENTRIES: readonly PolyphonicEntry[] = [
   { char: '參', base: 'shēn', alternates: [{ reading: 'cēn', words: ['參差'] }] },
   { char: '差', base: 'chà', alternates: [{ reading: 'cī', words: ['參差'] }] },
 
+  // 著 also writes Simplified 着; the verb senses pinyin-pro reads as zhù.
+  {
+    char: '著',
+    base: 'zhù',
+    alternates: [
+      { reading: 'zháo', words: ['著急', '著火', '著涼', '著迷', '睡著', '找不著', '用不著'] },
+      {
+        reading: 'zhuó',
+        words: ['著手', '著想', '著重', '著陸', '著落', '著實', '著眼', '衣著', '執著', '沉著', '附著'],
+      },
+    ],
+  },
   // --- Everyday words pinyin-pro leaves on the character's default reading ---
   // Triggers were checked against every CC-CEDICT headword containing them;
   // `except` lists the running-text collisions a headword list cannot show.
@@ -1343,6 +1355,74 @@ function getLookup(): Map<string, WordOverrides> {
   return lookup;
 }
 
+const charSet = (chars: string): ReadonlySet<string> => new Set(Array.from(chars));
+const wordSet = (words: string): ReadonlySet<string> => new Set(words.split(' '));
+
+/** Doubled nouns and measures after which 地 is the noun "ground" or starts one (人人/地位). */
+const DOUBLED_NOUNS = charSet('爸妈媽爷爺奶哥姐弟妹叔伯姑舅婶嬸公婆太娃宝寶人家处處天种種块塊片亩畝村乡鄉户戶国國城县縣省星扫掃拖');
+/** Two-character words that take adverbial 地. */
+const ADVERB_STEMS = wordSet(
+  '高兴 高興 飞快 飛快 认真 認真 突然 忽然 迅速 仔细 仔細 小心 安静 安靜 平静 平靜 冷静 冷靜 温柔 溫柔 愉快 快乐 快樂 ' +
+    '兴奋 興奮 激动 激動 愤怒 憤怒 生气 生氣 悲伤 悲傷 难过 難過 痛苦 惊讶 驚訝 吃惊 吃驚 焦急 着急 著急 紧张 緊張 ' +
+    '严肃 嚴肅 郑重 鄭重 诚恳 誠懇 真诚 真誠 热情 熱情 亲切 親切 骄傲 驕傲 得意 满意 滿意 坚定 堅定 坚决 堅決 勇敢 ' +
+    '努力 耐心 细心 細心 专心 專心 用力 使劲 使勁 拼命 不停 不断 不斷 不住 清楚 明显 明顯 慢慢 轻轻 輕輕 悄悄 ' +
+    '无奈 無奈 疯狂 瘋狂 猛烈 强烈 強烈 深深 顺利 順利 成功 简单 簡單 直接 随意 隨意 随便 隨便 惊恐 驚恐 恐惧 恐懼 ' +
+    '好奇 礼貌 禮貌 恭敬 虔诚 虔誠 翼翼 兴兴 興興',
+);
+/** Second characters of 地 nouns (地位, 地图), and the verbs that share them (理解, 主动). */
+const GROUND_NOUN_TAILS = charSet('位区區球铁鐵图圖震理形势勢质質主产產毯狱獄址方标標段域基界窖牢道铺鋪面板点點');
+const GROUND_TAIL_VERBS = wordSet(
+  '理解 理会 理會 理了 主动 主動 主张 主張 产生 產生 面对 面對 面向 质问 質問 质疑 質疑 区分 區分 区别 區別 ' +
+    '标出 標出 标明 標明 道歉 道谢 道謝 道别 道別 点头 點頭 点了 點了 点着 點著 点燃 點燃 点起 點起 形容 铺开 鋪開',
+);
+
+/** Verbs and adjectives that take a 得 complement, and what such a complement starts with. */
+const COMPLEMENT_HEADS = charSet('跑走飞飛说說看听聽写寫做睡吃喝玩活过過长長笑哭累忙热熱冷疼痛气氣吓嚇急穿站坐唱读讀打画畫变變来來');
+const COMPLEMENT_STARTS = charSet('很太更真不快慢对對多少早晚高远遠近清香漂美像非十极極特那这這满滿');
+const COMPLEMENT_STEMS = wordSet(
+  '高兴 高興 激动 激動 兴奋 興奮 难过 難過 紧张 緊張 感动 感動 惊讶 驚訝 害怕 愤怒 憤怒 疲倦 漂亮 清楚 安静 安靜',
+);
+/** Subjects and adverbs before modal 得 (děi), and the verbs that mark it as modal. */
+const MODAL_LEFT = charSet('我你您他她们們就也还還总總都又');
+const MODAL_VERBS = charSet('去走做把找想说說赶趕给給让讓跟等看问問用');
+
+/** Verbs before the Traditional durative 著 (Simplified 着). */
+const DURATIVE_VERBS = charSet('說聽看走沿接隨拿帶笑哭坐站躺抱想等跟望對朝向順含有活穿戴握指唱叫拉推騎開閉盯提扶背牽舉跪守圍靠藏');
+/** What follows 著 when it starts its own word instead (看/著名, 有/著作). */
+const DURATIVE_BLOCKERS = charSet('名作述稱書急火');
+
+/**
+ * The reading the neighbouring characters give a structural particle, or null
+ * when they do not settle it. pinyin-pro only knows 地/得/著 as particles
+ * inside the phrases of its dictionary; elsewhere they fall back to the
+ * content-word reading.
+ */
+function particleReading(cps: string[], i: number): string | null {
+  const prev = cps[i - 1] ?? '';
+  const stem = (cps[i - 2] ?? '') + prev;
+  const next = cps[i + 1] ?? '';
+  switch (cps[i]) {
+    case '地': {
+      const doubled = prev !== '' && prev === cps[i - 2] && /\p{Script=Han}/u.test(prev) && !DOUBLED_NOUNS.has(prev);
+      if (!doubled && !ADVERB_STEMS.has(stem)) return null;
+      if (GROUND_NOUN_TAILS.has(next) && !GROUND_TAIL_VERBS.has(next + (cps[i + 2] ?? ''))) return null;
+      return 'de';
+    }
+    case '得':
+      if (MODAL_LEFT.has(prev) && (MODAL_VERBS.has(next) || (next === '好' && cps[i + 2] === '好'))) return 'děi';
+      if (COMPLEMENT_HEADS.has(prev) && COMPLEMENT_STARTS.has(next)) return 'de';
+      if (COMPLEMENT_STEMS.has(stem) && next !== '到' && next !== '了') return 'de';
+      return null;
+    case '著':
+      return DURATIVE_VERBS.has(prev) && !DURATIVE_BLOCKERS.has(next) ? 'zhe' : null;
+    default:
+      return null;
+  }
+}
+
+/** The dictionary readings {@link particleReading} may replace. */
+const PARTICLE_FALLBACKS: ReadonlySet<string> = new Set(['dì', 'dé', 'zhù']);
+
 /**
  * Apply the curated polyphonic overrides to a per-code-point `pinyinArray`
  * (as produced by pinyin-pro for `text`). Returns a new array; the input is
@@ -1376,6 +1456,16 @@ export function applyPolyphonicOverrides(text: string, pinyinArray: string[]): s
         }
       }
     }
+  }
+
+  for (let i = 1; i < cps.length; i++) {
+    if (!PARTICLE_FALLBACKS.has(pinyinArray[i])) continue;
+    const reading = particleReading(cps, i);
+    if (!reading) continue;
+    if (!pending) pending = new Map();
+    // A particle belongs to the word on its left, so it beats a trigger that
+    // starts at it (看著/手機, not 著手).
+    pending.set(i, { reading, wordLen: 0 });
   }
 
   if (!pending) return pinyinArray;
