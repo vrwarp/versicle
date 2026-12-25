@@ -389,7 +389,6 @@ describe('regression: a response without audio is not cached as audio', () => {
   let sink: FakeAudioSink;
   let provider: TestProvider;
   const options: TTSOptions = { voiceId: 'v1', speed: 1 };
-  const segment = (text = 'audio'): SpeechSegment => ({ audio: new Blob([text], { type: 'audio/mp3' }) });
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -416,7 +415,6 @@ describe('regression: cached WAV audio keeps a WAV type', () => {
   let sink: FakeAudioSink;
   let provider: TestProvider;
   const options: TTSOptions = { voiceId: 'v1', speed: 1 };
-  const segment = (text = 'audio'): SpeechSegment => ({ audio: new Blob([text], { type: 'audio/mp3' }) });
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -439,7 +437,6 @@ describe('regression: cached WAV audio keeps a WAV type', () => {
 describe('regression: the first moments of a sentence play at the chosen speed', () => {
   let sink: FakeAudioSink;
   let provider: TestProvider;
-  const options: TTSOptions = { voiceId: 'v1', speed: 1 };
   const segment = (text = 'audio'): SpeechSegment => ({ audio: new Blob([text], { type: 'audio/mp3' }) });
 
   beforeEach(() => {
