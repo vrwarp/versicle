@@ -118,6 +118,13 @@ export class ChineseContentProcessor {
    * neighbors in quick succession).
    */
   private tokens = new Map<string, number>();
+  /**
+   * Documents whose last finished pass annotated no pinyin, mapped to the
+   * display script that pass left (`true` = Traditional). Moving geometry
+   * cannot change anything about them, so a remeasure skips them while the
+   * preferences still ask for that script and no pinyin.
+   */
+  private readonly unannotated = new WeakMap<Document, boolean>();
   private remeasureScheduled = false;
   private disposed = false;
   private unsubscribe: (() => void) | null = null;
@@ -186,13 +193,27 @@ export class ChineseContentProcessor {
 
   /** Re-run the full pass over every live view (preference change). */
   refresh(): void {
+    this.processViews(false);
+  }
+
+  private processViews(remeasureOnly: boolean): void {
     if (this.disposed) return;
+    const prefs = this.hooks.getPrefs();
+    const nothingToMeasure = remeasureOnly && !prefs.showPinyin;
     for (const view of this.views.values()) {
       if (!this.isViewLive(view)) {
         // The engine missed (or has not yet delivered) this section's
         // destroy — drop it here so detached documents never keep costing
         // a full pass per remeasure.
         this.dropView(view.sectionHref);
+        continue;
+      }
+      if (
+        nothingToMeasure &&
+        view.document &&
+        this.unannotated.get(view.document) === prefs.forceTraditionalChinese &&
+        !this.positionsBySection.get(view.sectionHref)?.length
+      ) {
         continue;
       }
       void this.processView(view, this.nextToken(view.sectionHref));
@@ -252,7 +273,7 @@ export class ChineseContentProcessor {
     // bursts (epub.js can emit several relocations per gesture).
     setTimeout(() => {
       this.remeasureScheduled = false;
-      if (!this.disposed) this.refresh();
+      if (!this.disposed) this.processViews(true);
     }, 0);
   }
 
@@ -274,6 +295,7 @@ export class ChineseContentProcessor {
       return;
     }
 
+    this.unannotated.delete(doc);
     const prefs = this.hooks.getPrefs();
 
     // Pre-load processors so the DOM loops below never await mid-node. OpenCC
@@ -372,6 +394,7 @@ export class ChineseContentProcessor {
     measureSince('chinese:process-section', passStart);
 
     if (this.isStale(view, token)) return;
+    if (!prefs.showPinyin) this.unannotated.set(doc, prefs.forceTraditionalChinese);
 
     if (streaming) {
       // Land the tail; an all-empty pass that never partial-emitted has

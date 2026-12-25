@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo, useCallback, useLayoutEffect, useRef } from 'react';
 import type { NavigationItem } from '~types/book';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/Tabs';
 import { Switch } from '../../ui/Switch';
@@ -46,7 +46,6 @@ export interface TOCPanelProps {
     // History tab
     bookId: string;
     engine?: ReaderEngine;
-    historyTick: number;
     onHistoryNavigate: (cfi: string, endCfi?: string) => void;
     /**
      * Content language of the book (`book.language`) — applied as `lang=`
@@ -56,23 +55,16 @@ export interface TOCPanelProps {
     contentLang?: string;
 }
 
-export const TOCPanel: React.FC<TOCPanelProps> = ({
-    toc,
-    syntheticToc,
-    useSyntheticToc,
-    onUseSyntheticTocChange,
-    activeTocId,
-    deviceMarkers,
-    onNavigate,
-    isEnhancing,
-    tocProgress,
-    onEnhanceTOC,
-    bookId,
-    engine,
-    historyTick,
-    onHistoryNavigate,
-    contentLang
-}) => {
+interface TocListProps extends Pick<TOCPanelProps, 'activeTocId' | 'deviceMarkers' | 'onNavigate' | 'contentLang'> {
+    items: NavigationItem[];
+    showEmptyHint: boolean;
+}
+
+/**
+ * The chapter entries. Memoized: the panel's owner re-renders on every
+ * relocation, and a long book lists hundreds or thousands of entries.
+ */
+const TocList = memo(function TocList({ items, showEmptyHint, activeTocId, deviceMarkers, contentLang, onNavigate }: TocListProps) {
     const showToast = useToastStore(state => state.showToast);
     // Labels follow the page into Traditional under "Force Traditional";
     // converted text needs a Traditional `lang` for matching glyph forms.
@@ -141,6 +133,40 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
     };
 
     return (
+        <ul className="space-y-2">
+            {items.map((item, index) => renderTOCItem(item, index))}
+            {showEmptyHint && (
+                <li className="text-sm text-muted-foreground">No generated titles available.</li>
+            )}
+        </ul>
+    );
+});
+
+export const TOCPanel: React.FC<TOCPanelProps> = ({
+    toc,
+    syntheticToc,
+    useSyntheticToc,
+    onUseSyntheticTocChange,
+    activeTocId,
+    deviceMarkers,
+    onNavigate,
+    isEnhancing,
+    tocProgress,
+    onEnhanceTOC,
+    bookId,
+    engine,
+    onHistoryNavigate,
+    contentLang
+}) => {
+    // A stable handler for the memoized list: the owner passes a new
+    // `onNavigate` on each of its renders.
+    const onNavigateRef = useRef(onNavigate);
+    useLayoutEffect(() => {
+        onNavigateRef.current = onNavigate;
+    });
+    const navigateTo = useCallback((href: string) => onNavigateRef.current(href), []);
+
+    return (
         <div data-testid="reader-toc-sidebar" className="w-64 shrink-0 bg-surface border-r border-border z-50 absolute inset-y-0 left-0 flex flex-col">
             <Tabs defaultValue="chapters" className="w-full h-full flex flex-col">
                 <div className="p-4 pb-0">
@@ -182,12 +208,14 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
                             )}
                         </div>
 
-                        <ul className="space-y-2">
-                            {(useSyntheticToc ? syntheticToc : toc).map((item, index) => renderTOCItem(item, index))}
-                            {useSyntheticToc && syntheticToc.length === 0 && (
-                                <li className="text-sm text-muted-foreground">No generated titles available.</li>
-                            )}
-                        </ul>
+                        <TocList
+                            items={useSyntheticToc ? syntheticToc : toc}
+                            showEmptyHint={useSyntheticToc && syntheticToc.length === 0}
+                            activeTocId={activeTocId}
+                            deviceMarkers={deviceMarkers}
+                            contentLang={contentLang}
+                            onNavigate={navigateTo}
+                        />
                     </div>
                 </TabsContent>
 
@@ -195,7 +223,6 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
                     <ReadingHistoryPanel
                         bookId={bookId}
                         engine={engine ?? null}
-                        trigger={historyTick}
                         onNavigate={onHistoryNavigate}
                     />
                 </TabsContent>

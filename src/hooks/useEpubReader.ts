@@ -557,7 +557,7 @@ export function useEpubReader(
       const currentLoc =
         openedAtRef.current ||
         (r.location as typeof r.location | undefined)?.start?.cfi ||
-        options.initialLocation;
+        optionsRef.current.initialLocation;
       if (currentLoc) {
         const redisplayStart = performance.now();
         markNavigationJump(); // still the opening of the book
@@ -581,7 +581,8 @@ export function useEpubReader(
     options.lineHeight,
     options.viewMode,
     options.shouldForceFont,
-    options.initialLocation,
+    // initialLocation is read through optionsRef: it feeds the first run only,
+    // and following a link inside the open book changes it.
     metadata?.baseFontSize,
     // showPinyin is a ReaderThemeSpec input (line-height floor).
     // forceTraditionalChinese / pinyinSize deliberately are NOT deps: neither

@@ -533,3 +533,16 @@ describe('regression: async destroy rejection on detach', () => {
     );
   });
 });
+
+describe('regression: a second attach leaves no orphaned provider', () => {
+  it('destroys the connection it replaces and reports no extra status', () => {
+    const first = makeConnection();
+    const second = makeConnection();
+    harness.provider.attach(backendFor(first), 'ws_1', OPTS);
+    harness.provider.attach(backendFor(second), 'ws_1', OPTS);
+
+    expect(first.destroyed).toBe(1);
+    expect(second.destroyed).toBe(0);
+    expect(harness.statuses).toEqual(['connecting', 'connected', 'connecting', 'connected']);
+  });
+});

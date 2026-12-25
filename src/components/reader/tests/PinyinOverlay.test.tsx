@@ -9,7 +9,7 @@
  *    before the vocabulary lookup, so a char known under its simplified key
  *    is suppressed when displayed as traditional.
  */
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { PinyinOverlay, type PinyinPosition } from '../PinyinOverlay';
 import { usePreferencesStore } from '@store/usePreferencesStore';
@@ -116,5 +116,47 @@ describe('characterization: PinyinOverlay (P6 entry gate)', () => {
 
     rerender(<PinyinOverlay positions={[]} pinyinSize={100} containerNode={container} />);
     expect(container.querySelectorAll('span').length).toBe(0);
+  });
+});
+
+describe('regression: marking a character known keeps the other spans mounted', () => {
+  it('reuses the DOM nodes of every span that stays visible', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    useVocabularyStore.setState({ knownCharacters: {} });
+    render(
+      <PinyinOverlay
+        positions={[pos('中', 'zhōng', 55), pos('文', 'wén', 65), pos('书', 'shū', 75)]}
+        pinyinSize={100}
+        containerNode={container}
+      />,
+    );
+    const before = [...container.querySelectorAll('span')];
+    expect(before.length).toBe(3);
+
+    act(() => useVocabularyStore.setState({ knownCharacters: { 中: 1 } }));
+
+    const after = [...container.querySelectorAll('span')];
+    expect(after.length).toBe(2);
+    expect(after[0]).toBe(before[1]);
+    expect(after[1]).toBe(before[2]);
+  });
+
+  it('does not rebuild any span when a character is toggled', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    useVocabularyStore.setState({ knownCharacters: {} });
+    let reads = 0;
+    const positions = ['中', '文', '书'].map((char, i) => {
+      const entry = pos(char, '', i);
+      return Object.defineProperty(entry, 'pinyin', { get: () => { reads++; return 'x'; } });
+    });
+    render(<PinyinOverlay positions={positions} pinyinSize={100} containerNode={container} />);
+    reads = 0;
+
+    act(() => useVocabularyStore.setState({ knownCharacters: { 中: 1 } }));
+
+    expect(container.querySelectorAll('span').length).toBe(2);
+    expect(reads).toBe(0);
   });
 });

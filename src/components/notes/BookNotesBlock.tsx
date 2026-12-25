@@ -16,7 +16,7 @@ interface BookNotesBlockProps {
     onOpenBook: (bookId: string) => void;
 }
 
-export const BookNotesBlock: React.FC<BookNotesBlockProps> = ({ group, onNavigate, onOpenBook }) => {
+const BookNotesBlockView: React.FC<BookNotesBlockProps> = ({ group, onNavigate, onOpenBook }) => {
     const book = useBook(group.bookId);
     // Scoped selector: one block per book in the Notes view — a bare
     // useAnnotationStore() call would re-render every block on any
@@ -28,6 +28,11 @@ export const BookNotesBlock: React.FC<BookNotesBlockProps> = ({ group, onNavigat
     const title = book?.title || 'Unknown Book';
     const author = book?.author || 'Unknown Author';
     const isUnknown = !book;
+
+    const navigateToAnnotation = React.useCallback(
+        (cfi: string) => onNavigate(group.bookId, cfi),
+        [onNavigate, group.bookId],
+    );
 
     const handleExport = (e: React.MouseEvent) => {
         e.stopPropagation();
@@ -110,7 +115,7 @@ export const BookNotesBlock: React.FC<BookNotesBlockProps> = ({ group, onNavigat
                         key={ann.id}
                         annotation={ann}
                         contentLang={book?.language}
-                        onNavigate={(cfi) => onNavigate(group.bookId, cfi)}
+                        onNavigate={navigateToAnnotation}
                     />
                 ))}
             </div>
@@ -125,3 +130,15 @@ export const BookNotesBlock: React.FC<BookNotesBlockProps> = ({ group, onNavigat
         </div>
     );
 };
+
+/**
+ * Grouping yields new group objects on every annotation write and every query
+ * change, so blocks compare what they show: the book and its annotations.
+ */
+export const BookNotesBlock = React.memo(BookNotesBlockView, (prev, next) =>
+    prev.onNavigate === next.onNavigate &&
+    prev.onOpenBook === next.onOpenBook &&
+    prev.group.bookId === next.group.bookId &&
+    prev.group.annotations.length === next.group.annotations.length &&
+    prev.group.annotations.every((annotation, i) => annotation === next.group.annotations[i]),
+);

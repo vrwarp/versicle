@@ -122,7 +122,7 @@ function dv(buf: ArrayBuffer): DataView {
 }
 
 /** Inflate a compressed entry (method 0 stored / 8 deflate). */
-async function inflate(bytes: Uint8Array, method: number): Promise<ArrayBuffer> {
+async function inflate(bytes: Uint8Array<ArrayBuffer>, method: number): Promise<ArrayBuffer> {
   if (method === 0) {
     // Stored: copy out to an owned buffer (bytes may be a view onto a larger one).
     return bytes.slice().buffer;
@@ -133,14 +133,10 @@ async function inflate(bytes: Uint8Array, method: number): Promise<ArrayBuffer> 
   try {
     const ds = new DecompressionStream('deflate-raw');
     const writer = ds.writable.getWriter();
-    // Copy into a fresh ArrayBuffer-backed view: the input may be a subarray of
-    // a larger (possibly SharedArrayBuffer-typed) buffer, which the stream
-    // writer's BufferSource typing rejects.
-    const chunk = new Uint8Array(bytes);
     // Corrupt input errors the stream: the failure surfaces through the
     // readable side below, so these write/close rejections are redundant and
     // would otherwise be reported as unhandled promise rejections.
-    writer.write(chunk).catch(() => undefined);
+    writer.write(bytes).catch(() => undefined);
     writer.close().catch(() => undefined);
     return await new Response(ds.readable).arrayBuffer();
   } catch (error) {
@@ -245,10 +241,18 @@ export async function readZipDirectory(port: RangeReader): Promise<ZipDirectory>
   const tail = await port.readRange(tailStart, port.size - 1);
   const { cdOffset, cdSize, entryCount, position } = parseEocd(tail);
 
-  const read = async (start: number): Promise<ArrayBuffer> =>
-    start >= tailStart
-      ? tail.slice(start - tailStart, start - tailStart + cdSize)
-      : port.readRange(start, start + cdSize - 1);
+  const read = async (start: number): Promise<ArrayBuffer> => {
+    const end = start + cdSize;
+    if (start >= tailStart) return tail.slice(start - tailStart, end - tailStart);
+    if (end <= tailStart) return port.readRange(start, end - 1);
+    // The directory of a book with many files begins in front of the tail: only that part is missing.
+    const front = await port.readRange(start, tailStart - 1);
+    const rest = tail.slice(0, end - tailStart);
+    const whole = new Uint8Array(front.byteLength + rest.byteLength);
+    whole.set(new Uint8Array(front));
+    whole.set(new Uint8Array(rest), front.byteLength);
+    return whole.buffer;
+  };
   // Bytes in front of the archive shift everything in it: the directory then
   // sits right before its end record rather than at the recorded offset.
   const recorded = await read(cdOffset);
@@ -279,7 +283,7 @@ export async function readZipEntry(port: RangeReader, entry: ZipEntry): Promise<
   const dataStart = 30 + nameLen + extraLen;
   const dataEnd = dataStart + entry.compressedSize;
 
-  let compressed: Uint8Array;
+  let compressed: Uint8Array<ArrayBuffer>;
   if (dataEnd <= headBuf.byteLength) {
     compressed = new Uint8Array(headBuf, dataStart, entry.compressedSize);
   } else {
@@ -288,6 +292,39 @@ export async function readZipEntry(port: RangeReader, entry: ZipEntry): Promise<
     compressed = new Uint8Array(exact);
   }
   return inflate(compressed, entry.method);
+}
+
+/**
+ * `port`, answering from the archive's tail whatever lies within it. The
+ * directory read fetches up to 64 KiB, which holds all of a small book and
+ * often the OPF of a large one; asking for those bytes again costs a request.
+ */
+function reusingTail(port: RangeReader): RangeReader {
+  let tail: { start: number; bytes: ArrayBuffer } | undefined;
+  return {
+    size: port.size,
+    async readRange(start, end) {
+      if (tail && start >= tail.start && end < port.size) return tail.bytes.slice(start - tail.start, end - tail.start + 1);
+      const bytes = await port.readRange(start, end);
+      // A reader that answers with more or less than asked is not to be indexed into.
+      if (!tail && end === port.size - 1 && bytes.byteLength === end - start + 1) tail = { start, bytes };
+      return bytes;
+    },
+  };
+}
+
+/** `read`, fetching each path once. A failed read is forgotten, so the next caller tries again. */
+function remembered<T>(read: (zipPath: string) => Promise<T>): (zipPath: string) => Promise<T> {
+  const reads = new Map<string, Promise<T>>();
+  return (zipPath) => {
+    let content = reads.get(zipPath);
+    if (!content) {
+      content = read(zipPath);
+      reads.set(zipPath, content);
+      content.catch(() => reads.delete(zipPath));
+    }
+    return content;
+  };
 }
 
 // ── The package ─────────────────────────────────────────────────────────────
@@ -304,7 +341,8 @@ interface RemoteEpub {
  * missing, sits one folder down, or misspells the OPF's path are read as
  * they are — see `locatePackage`.
  */
-async function openRemoteEpub(port: RangeReader): Promise<RemoteEpub> {
+async function openRemoteEpub(archive: RangeReader): Promise<RemoteEpub> {
+  const port = reusingTail(archive);
   const { entries } = await readZipDirectory(port);
   const byName = new Map(entries.map((entry) => [entry.name, entry]));
   const { CONTAINER_PATH, locatePackage } = await import('./structure/packageModel');
@@ -337,7 +375,7 @@ async function openPackage(port: RangeReader) {
   const { escapeStrayAmpersands, parsePackageDocument } = await import('./structure/packageModel');
   const { PackageIndex } = await import('./structure/packageIndex');
   const opf = parseMarkup(escapeStrayAmpersands(opfText));
-  return { epub, opfText, opf, index: new PackageIndex(parsePackageDocument(opf, epub.opfPath)) };
+  return { epub, opf, index: new PackageIndex(parsePackageDocument(opf, epub.opfPath)) };
 }
 
 /** `read`, answering `undefined` once `limit` files were fetched. Paths not in the archive are free. */
@@ -360,8 +398,7 @@ export async function readRemoteEpubPreview(
   port: RangeReader,
   options: { probe?: ImageProbe } = {},
 ): Promise<RemoteEpubPreview> {
-  const { epub, opfText, opf, index } = await openPackage(port);
-  const { opfPath } = epub;
+  const { epub, opf, index } = await openPackage(port);
   const { byLocalName } = await import('./structure/markup');
   const identifiers = byLocalName(opf, 'identifier')
     .map((el) => el.textContent?.trim())
@@ -370,7 +407,9 @@ export async function readRemoteEpubPreview(
   // 1. Title and author. Nearly every package states them; the exceptions
   //    may cost a few small reads of the book's own front matter.
   const { resolveTitleAndAuthor } = await import('./structure/copyrightPage');
-  const readFrontMatter = budgeted(MAX_IDENTITY_READS, epub.readText);
+  //    The cover search below opens the same first pages.
+  const readPackageText = remembered(epub.readText);
+  const readFrontMatter = budgeted(MAX_IDENTITY_READS, readPackageText);
   const { title, author } = await resolveTitleAndAuthor({
     index,
     readText: (path) => readFrontMatter(index.toZipPath(path)).catch(() => undefined),
@@ -387,23 +426,23 @@ export async function readRemoteEpubPreview(
   // 2. Cover — best effort; a missing/failed cover never fails the preview.
   //    The shared resolver (@lib/epub/structure) handles the malformed
   //    shapes (cover only in a cover page, meta naming an href, encoded
-  //    names, corrupt declared files). Reads are capped: the OPF is cached,
-  //    at most MAX_TEXT_READS documents and MAX_IMAGE_READS images are
+  //    names, corrupt declared files). Reads are capped: the OPF is parsed
+  //    once, at most MAX_TEXT_READS documents and MAX_IMAGE_READS images are
   //    fetched, so a pathological book costs a bounded number of ranges.
   try {
-    const { readBookStructure, resolveStructureCover } = await import('./structure/bookStructure');
-    const readText = budgeted(MAX_TEXT_READS, epub.readText);
+    const { resolveStructureCover } = await import('./structure/bookStructure');
+    const readText = budgeted(MAX_TEXT_READS, readPackageText);
     const readImage = budgeted(MAX_IMAGE_READS, epub.readBytes);
     const archive: ArchivePort = {
-      readText: async (zipPath) => (zipPath === opfPath ? opfText : readText(zipPath)),
+      readText,
       async readBlob(zipPath, mediaType) {
         const bytes = await readImage(zipPath);
         return bytes?.byteLength ? new Blob([bytes], { type: mediaType }) : undefined;
       },
     };
-    const structure = await readBookStructure(archive, opfPath, { toc: false });
-    const cover = structure ? await resolveStructureCover(structure, archive, options.probe) : undefined;
-    if (cover?.pick) {
+    // The nav and NCX are left unread: the cover search only gains landmarks from them, at a read each.
+    const cover = await resolveStructureCover({ index, nav: null, ncx: null, identifiers }, archive, options.probe);
+    if (cover.pick) {
       preview.cover = {
         bytes: await cover.pick.blob.arrayBuffer(),
         mediaType: cover.pick.candidate.mediaType || 'image/jpeg',

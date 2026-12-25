@@ -110,7 +110,17 @@ export function tolerateBadFiles<T>(book: T): T {
   const { getText, getBlob, handleResponse, request } = archive ?? {};
   if (!archive || !getText || !getBlob || !handleResponse || !request) return book;
 
-  const isPage = (url: string) => !!(book as BookLike).spine?.spineItems?.some((item) => item.url === url);
+  // Every file asks, and an import reads every page of the spine; the set is
+  // built again while the spine is still filling up.
+  let pages: { items: readonly unknown[]; count: number; urls: Set<string | undefined> } | undefined;
+  const isPage = (url: string): boolean => {
+    const items = (book as BookLike).spine?.spineItems;
+    if (!items) return false;
+    if (pages?.items !== items || pages.count !== items.length) {
+      pages = { items, count: items.length, urls: new Set(items.map((item) => item.url)) };
+    }
+    return pages.urls.has(url);
+  };
   const blank = new Map<string, 'lost' | 'scrambled'>();
   blankPages.set(book as object, blank);
 
@@ -127,7 +137,11 @@ export function tolerateBadFiles<T>(book: T): T {
   archive.handleResponse = (response, type) =>
     handleResponse.call(archive, /^html?$/i.test(type) && typeof response === 'string' ? closeRawTextElements(response) : response, type);
 
+  /** The text of the file `request` has just read, for the read epub.js then starts itself. */
+  let readAhead: { url: string; text: string } | undefined;
+
   archive.getText = (url) => {
+    if (readAhead?.url === url) return Promise.resolve(readAhead.text);
     const file = locate(url);
     if (file === undefined) return undefined;
     return getBlob.call(archive, file)?.then(async (blob) => {
@@ -148,8 +162,14 @@ export function tolerateBadFiles<T>(book: T): T {
   archive.request = async (url, type) => {
     if (type || !isPage(url)) {
       // Read ahead of epub.js, which does not notice when inflating fails.
-      if (type !== 'blob') await archive.getText?.(url);
-      return request.call(archive, url, type);
+      const text = type === 'blob' ? undefined : await archive.getText?.(url);
+      if (text !== undefined) readAhead = { url, text };
+      try {
+        // Asks for the text before it returns, so the file is inflated once.
+        return request.call(archive, url, type);
+      } finally {
+        readAhead = undefined;
+      }
     }
     if (IMAGE_FILE.test(url)) return imagePage(url);
     try {

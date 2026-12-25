@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAllBooks, type LibraryBook } from '@store/libraryViewStore';
 import { useSearchHistoryStore } from '@store/useSearchHistoryStore';
 import { useGenAIStore } from '@store/useGenAIStore';
@@ -92,7 +92,7 @@ interface QueryEmbeddingClientPort {
 interface GlobalSearchDeps {
   embeddingsRepo: {
     get(bookId: string): Promise<EmbeddedRowView | undefined>;
-    getJob(bookId: string): Promise<CacheEmbedJobsRow | undefined>;
+    getAllJobs(): Promise<CacheEmbedJobsRow[]>;
   };
   searchTextRepo: { get(bookId: string): Promise<CacheSearchTextRow | undefined> };
   queryEmbeddingsRepo: { get(key: string): Promise<unknown> };
@@ -167,6 +167,28 @@ function badgeFor(
   };
 }
 
+/**
+ * `groups` with the highlights set on one hit. Groups that do not hold the hit
+ * keep their identity (a book can own several), so the memoized rows of the
+ * view skip them.
+ */
+function withHighlights(
+  groups: GroupedBookMatches[],
+  bookId: string,
+  href: string,
+  charOffset: number,
+  sentenceHighlights: DetailedSearchResult['sentenceHighlights'],
+): GroupedBookMatches[] {
+  const isHit = (match: DetailedSearchResult) => match.href === href && match.charOffset === charOffset;
+  return groups.map((group) => {
+    if (group.bookId !== bookId || !group.matches.some(isHit)) return group;
+    return {
+      ...group,
+      matches: group.matches.map((match) => (isHit(match) ? { ...match, sentenceHighlights } : match)),
+    };
+  });
+}
+
 export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
   const books = useAllBooks();
   const recentQueries = useSearchHistoryStore((state) => state.recentQueries);
@@ -231,17 +253,25 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
     return activeHandleRef.current;
   }, []);
 
+  // The badge grid is shown only on the idle page. While results cover it, a
+  // library change (a progress write, a sync tick) does not re-read a job row
+  // per book; the list catches up when the page returns to idle.
+  const badgesVisible = status === 'idle';
+  const badgedBooksRef = useRef<LibraryBook[] | null>(null);
+
   // Load books indexing status
   useEffect(() => {
+    const badged = badgedBooksRef.current;
+    if (badged === books || (badged !== null && !badgesVisible)) return;
     let active = true;
     async function loadStatuses() {
       const { embeddingsRepo: embeddings, searchTextRepo: searchText } = depsRef.current;
-      const list: BookIndexingStatus[] = [];
       const sortedBooks = [...books].sort((a, b) => (b.lastRead || 0) - (a.lastRead || 0));
-      for (const book of sortedBooks) {
-        if (!active) return;
+      const list: BookIndexingStatus[] = new Array(sortedBooks.length);
 
-        const itemBase = {
+      const setBadge = (index: number, badge: ReturnType<typeof badgeFor>) => {
+        const book = sortedBooks[index];
+        list[index] = {
           bookId: book.id,
           title: book.title,
           author: book.author || '',
@@ -249,41 +279,50 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
           coverPalette: book.coverPalette,
           coverUrl: book.coverUrl,
           coverBlob: book.coverBlob,
+          ...badge,
         };
+      };
 
-        // The resume journal alone answers the badge: it lists the embedded
-        // sections and (since the indexer stamps it) how many sections CAN be
-        // embedded. Reading the whole search text AND the whole packed vector
-        // row of every book in the library just to render a badge is what this
-        // avoids.
-        const job = await embeddings.getJob(book.id);
-        if (!active) return;
+      // The resume journal alone answers the badge: it lists the embedded
+      // sections and (since the indexer stamps it) how many sections CAN be
+      // embedded. Reading the whole search text AND the whole packed vector
+      // row of every book in the library just to render a badge is what this
+      // avoids.
+      const unstamped: number[] = [];
+      const jobs = new Map((await embeddings.getAllJobs()).map((job) => [job.bookId, job]));
+      if (!active) return;
+      sortedBooks.forEach((book, index) => {
+        const job = jobs.get(book.id);
         if (job && typeof job.embeddableSections === 'number') {
-          list.push({ ...itemBase, ...badgeFor(job.sections.length, job.embeddableSections) });
-          continue;
-        }
-
-        // Fallback for books whose journal lacks the stamp (or is absent):
-        // read the full search-text and embeddings rows.
-        const text = await searchText.get(book.id);
-        if (!active) return;
-        const embed = await embeddings.get(book.id);
-        if (!active) return;
-
-        if (!text) {
-          list.push({ ...itemBase, status: 'unindexed' });
-        } else if (!embed || embed.sections.length === 0) {
-          list.push({ ...itemBase, status: 'unindexed' });
+          setBadge(index, badgeFor(job.sections.length, job.embeddableSections));
         } else {
-          // Only text-bearing sections can be embedded: a text-less spine item
-          // (image-only cover page, blank section-break page) yields zero
-          // chunks and never lands in the embeddings row, so counting it in the
-          // total would strand the book at N-1/N — perpetually one section shy.
-          const total = text.sections.filter((s) => sectionHasEmbeddableText(s.text)).length;
-          list.push({ ...itemBase, ...badgeFor(embed.sections.length, total) });
+          unstamped.push(index);
         }
-      }
+      });
+
+      // Fallback for books whose journal lacks the stamp (or is absent): read
+      // the embeddings row, then the search text. These rows are megabytes, so
+      // fewer are resident at once, and a never-embedded book is unindexed
+      // whatever its text says, so its text is not loaded.
+      await forEachWithConcurrency(unstamped, BOOK_CONCURRENCY, async (index) => {
+        if (!active) return;
+        const bookId = sortedBooks[index].id;
+        const embed = await embeddings.get(bookId);
+        if (!active) return;
+        const text = embed && embed.sections.length > 0 ? await searchText.get(bookId) : undefined;
+        if (!embed || !text) {
+          setBadge(index, { status: 'unindexed' });
+          return;
+        }
+        // Only text-bearing sections can be embedded: a text-less spine item
+        // (image-only cover page, blank section-break page) yields zero
+        // chunks and never lands in the embeddings row, so counting it in the
+        // total would strand the book at N-1/N — perpetually one section shy.
+        const total = text.sections.filter((s) => sectionHasEmbeddableText(s.text)).length;
+        setBadge(index, badgeFor(embed.sections.length, total));
+      });
       if (active) {
+        badgedBooksRef.current = books;
         setIndexingStatuses(list);
       }
     }
@@ -291,7 +330,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
     return () => {
       active = false;
     };
-  }, [books]);
+  }, [books, badgesVisible]);
 
   const executeSearch = useCallback(async (queryText: string) => {
     const trimmed = queryText.trim();
@@ -329,17 +368,17 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
     const embeddingDims = config.embeddingDims;
     const ports = depsRef.current;
 
-    // 1. Try to read from local DB cache directly first if offline:
-    const queryNorm = normalizeQueryKey(trimmed);
-    const globalDbKey = `${embeddingModel}|${embeddingDims}|${queryNorm}`;
-    const cachedRow = await ports.queryEmbeddingsRepo.get(globalDbKey);
-    if (!isCurrent()) return;
-    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-
-    if (!cachedRow && isOffline) {
-      setStatus('error');
-      setErrorType('offline');
-      return;
+    // 1. Offline, only a query whose vector is already stored can run. Online,
+    //    the query cache makes this lookup itself when the vector is needed.
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const queryNorm = normalizeQueryKey(trimmed);
+      const cachedRow = await ports.queryEmbeddingsRepo.get(`${embeddingModel}|${embeddingDims}|${queryNorm}`);
+      if (!isCurrent()) return;
+      if (!cachedRow) {
+        setStatus('error');
+        setErrorType('offline');
+        return;
+      }
     }
 
     requestedCardsRef.current.clear();
@@ -526,22 +565,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
               });
 
               if (isCurrent()) {
-                setResults((prevGrouped) => {
-                  return prevGrouped.map((group) => {
-                    if (group.bookId !== hit.bookId) return group;
-
-                    const updatedMatches = group.matches.map((match) => {
-                      if (match.href === hit.href && match.charOffset === hit.charOffset) {
-                        return {
-                          ...match,
-                          sentenceHighlights,
-                        };
-                      }
-                      return match;
-                    });
-                    return { ...group, matches: updatedMatches };
-                  });
-                });
+                setResults((prev) => withHighlights(prev, hit.bookId, hit.href, hit.charOffset, sentenceHighlights));
               }
             }
           }
@@ -572,9 +596,11 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
    * Re-run the active query when the library's MEMBERSHIP changes (a cold-open
    * projection hydrating, an import, a delete) — but NOT on the array-identity
    * churn of a progress write or a sync tick, which would otherwise re-run the
-   * whole query several times per second.
+   * whole query several times per second. The ids are sorted because the
+   * projection is ordered by last interaction, so a progress write reorders it;
+   * the memo keeps a keystroke in the view from rebuilding the key.
    */
-  const bookIdsKey = books.map((b) => b.id).join('|');
+  const bookIdsKey = useMemo(() => books.map((b) => b.id).sort().join('|'), [books]);
   useEffect(() => {
     if (!lastQueryRef.current) return;
     void executeSearch(lastQueryRef.current);
@@ -611,22 +637,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
           };
         });
 
-        setResults((prevGrouped) => {
-          return prevGrouped.map((group) => {
-            if (group.bookId !== bookId) return group;
-
-            const updatedMatches = group.matches.map((match) => {
-              if (match.href === href && match.charOffset === charOffset) {
-                return {
-                  ...match,
-                  sentenceHighlights,
-                };
-              }
-              return match;
-            });
-            return { ...group, matches: updatedMatches };
-          });
-        });
+        setResults((prev) => withHighlights(prev, bookId, href, charOffset, sentenceHighlights));
       }
     } catch (err) {
       console.error('Failed to trigger highlights dynamically:', err);

@@ -591,4 +591,35 @@ describe('QueueModel', () => {
             expect(newQueue[2].isSkipped).toBe(false);
         });
     });
+
+    describe('regression: applyTableAdaptations scans the queue once', () => {
+        it('reads each item once however many tables the section has', () => {
+            let reads = 0;
+            const items = Array.from({ length: 200 }, (_, i) => ({
+                text: `s${i}`,
+                cfi: `cfi${i}`,
+                get sourceIndices() { reads++; return [i]; },
+            }));
+            manager.setQueue(items, 0, 0);
+            reads = 0;
+            // No adaptation matches, so the only reads are the matching pass itself.
+            manager.applyTableAdaptations(
+                Array.from({ length: 40 }, (_, a) => ({ indices: [1000 + a], text: `t${a}` })),
+            );
+            expect(reads).toBe(200);
+        });
+
+        it('gives an item covered by two adaptations to the first one that covers it fully', () => {
+            manager.setQueue([
+                { text: 'a', cfi: 'a', sourceIndices: [0, 1] },
+                { text: 'b', cfi: 'b', sourceIndices: [2] },
+            ], 0, 0);
+            manager.applyTableAdaptations([
+                { indices: [0], text: 'partial' },
+                { indices: [0, 1, 2], text: 'full' },
+                { indices: [2], text: 'late' },
+            ]);
+            expect(manager.queue.map((i) => [i.text, !!i.isSkipped])).toEqual([['full', false], ['b', true]]);
+        });
+    });
 });

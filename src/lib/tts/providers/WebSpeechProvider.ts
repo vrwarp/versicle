@@ -19,6 +19,8 @@ export class WebSpeechProvider implements ITTSProvider {
   private voices: SpeechSynthesisVoice[] = [];
   private eventListeners: ((event: TTSEvent) => void)[] = [];
   private voicesLoaded = false;
+  /** A full wait for voices ended empty; play() must not repeat it per sentence. */
+  private voiceWaitTimedOut = false;
   private audioContext: AudioContext | null = null;
   private disposed = false;
   /** Counts cancels, so a late event of dropped speech cannot cancel newer speech. */
@@ -41,6 +43,7 @@ export class WebSpeechProvider implements ITTSProvider {
     return new Promise((resolve) => {
       let resolved = false;
       let timeoutId: ReturnType<typeof setTimeout> | null = null;
+      let detach = () => {};
 
       const finish = () => {
         if (resolved) return;
@@ -49,6 +52,9 @@ export class WebSpeechProvider implements ITTSProvider {
           clearTimeout(timeoutId);
           timeoutId = null;
         }
+        // Every settle path detaches, the timeout included: a device with no voices
+        // re-runs init() on each play().
+        detach();
         this.voices = this.synth.getVoices();
         if (this.voices.length > 0) this.voicesLoaded = true;
         resolve();
@@ -60,20 +66,25 @@ export class WebSpeechProvider implements ITTSProvider {
       }
       const onVoicesChanged = () => {
         finish();
-        this.synth.removeEventListener('voiceschanged', onVoicesChanged);
       };
       if (this.synth.addEventListener) {
           this.synth.addEventListener('voiceschanged', onVoicesChanged);
+          detach = () => this.synth.removeEventListener('voiceschanged', onVoicesChanged);
       } else {
           const original = this.synth.onvoiceschanged;
-          this.synth.onvoiceschanged = (e) => {
+          const wrapper = (e: Event) => {
               if (original) original.call(this.synth, e);
               onVoicesChanged();
+          };
+          this.synth.onvoiceschanged = wrapper;
+          detach = () => {
+              if (this.synth.onvoiceschanged === wrapper) this.synth.onvoiceschanged = original;
           };
       }
       timeoutId = setTimeout(() => {
           if (!resolved) {
               console.warn('WebSpeechProvider: Voice loading timed out or no voices available.');
+              this.voiceWaitTimedOut = true;
               finish();
           }
       }, 1000);
@@ -131,7 +142,15 @@ export class WebSpeechProvider implements ITTSProvider {
 
     this.cancel();
 
-    if (this.voices.length === 0) await this.init();
+    if (this.voices.length === 0) {
+      if (this.voiceWaitTimedOut) {
+        // Late voices are still picked up; the device default speaks until then.
+        this.voices = this.synth.getVoices();
+        this.voicesLoaded = this.voices.length > 0;
+      } else {
+        await this.init();
+      }
+    }
     const generation = this.generation;
 
     return new Promise((resolve, reject) => {

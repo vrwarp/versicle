@@ -14,6 +14,22 @@ interface TTSQueueItemProps {
 }
 
 /**
+ * The queue crosses the worker boundary as a structured clone, so a republished
+ * queue (e.g. a skip mask landing mid-chapter) carries fresh objects for every
+ * sentence. Rows compare the two item fields they render, not item identity.
+ */
+const rendersSame = (prev: Readonly<TTSQueueItemProps>, next: Readonly<TTSQueueItemProps>): boolean =>
+    prev.index === next.index &&
+    prev.isActive === next.isActive &&
+    prev.onJump === next.onJump &&
+    prev.contentLang === next.contentLang &&
+    prev.toDisplay === next.toDisplay &&
+    (prev.item === next.item ||
+        (prev.item.text === next.item.text &&
+            // The first skip mask turns an absent flag into an explicit false.
+            Boolean(prev.item.isSkipped) === Boolean(next.item.isSkipped)));
+
+/**
  * Individual queue item component.
  * Memoized to prevent re-renders of inactive items when the current index changes.
  */
@@ -40,6 +56,6 @@ export const TTSQueueItem = memo(forwardRef<HTMLButtonElement, TTSQueueItemProps
             </button>
         );
     }
-));
+), rendersSame);
 
 TTSQueueItem.displayName = 'TTSQueueItem';

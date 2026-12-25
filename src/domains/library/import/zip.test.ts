@@ -238,17 +238,13 @@ describe('regression: entries are handed off one at a time', () => {
     try {
       const entries = await listZipEpubEntries(zip);
       await entries[0].read();
-      // jszip reads the File itself, once, and serves entries out of views
-      // over that single buffer (`Uint8ArrayReader.readData` → `subarray`).
       const withoutProgress = readAsArrayBuffer.mock.calls.length;
       readAsArrayBuffer.mockClear();
 
       const watched = await listZipEpubEntries(zip, vi.fn());
       await watched[0].read();
 
-      // Watching the read does NOT add a pass: our FileReader replaces the
-      // one jszip would have run itself (`prepareContent`), and the
-      // ArrayBuffer it produces is wrapped in a VIEW, not copied.
+      // Watching the read does NOT add a pass.
       expect(readAsArrayBuffer.mock.calls.length).toBe(withoutProgress);
     } finally {
       readAsArrayBuffer.mockRestore();
@@ -257,8 +253,8 @@ describe('regression: entries are handed off one at a time', () => {
 });
 
 /**
- * Enumeration has to read the whole archive, so the lister keeps the
- * FileReader read-progress path: without it the batch importer's upload bar
+ * An archive that cannot be listed from its directory is read whole, so the
+ * lister keeps the FileReader read-progress path: without it the batch importer's upload bar
  * sits frozen for the entire read of a large archive (a 1.2 GB ZIP of many
  * EPUBs is seconds of nothing). Reading into an ArrayBuffer does not put a
  * second full copy of the archive in memory: jszip's `prepareContent` runs the
@@ -321,5 +317,54 @@ describe('regression: a batch zipped by Chinese software', () => {
     const files = await extractEpubsFromZip(new File([written as BlobPart], 'batch.zip'));
     expect(files.map((f) => f.name)).toEqual(['海边的灯塔.epub', '第二章.epub']);
     expect(await files[1].text()).toBe('2.epub');
+  });
+});
+
+describe('regression: an archive is not read whole to import its books', () => {
+  const filler = 'x'.repeat(400_000);
+
+  const watchReads = (zip: File) => {
+    let bytes = 0;
+    const slice = zip.slice.bind(zip);
+    vi.spyOn(zip, 'slice').mockImplementation((start = 0, end = zip.size, type) => {
+      bytes += Math.min(end, zip.size) - start;
+      return slice(start, end, type);
+    });
+    const whole = vi.spyOn(zip, 'arrayBuffer');
+    return { bytes: () => bytes, whole };
+  };
+
+  it('reads the tail to list the entries, then one entry per book', async () => {
+    const zip = await makeZip({ 'big.epub': filler, 'nested/small.epub': 'two', 'notes.txt': filler });
+    const reads = watchReads(zip);
+
+    const entries = await listZipEpubEntries(zip, vi.fn());
+    expect(entries.map((e) => e.name)).toEqual(['big.epub', 'small.epub']);
+    expect(reads.bytes()).toBeLessThan(70_000);
+
+    expect(await (await entries[1].read()).text()).toBe('two');
+    expect(reads.bytes()).toBeLessThan(71_000);
+    expect(reads.whole).not.toHaveBeenCalled();
+    expect(await (await entries[0].read()).text()).toBe(filler);
+  });
+
+  it('inflates a compressed entry', async () => {
+    const zip = new JSZip();
+    zip.file('a.epub', filler, { compression: 'DEFLATE' });
+    const file = new File([await zip.generateAsync({ type: 'blob' })], 'batch.zip');
+
+    const [entry] = await listZipEpubEntries(file);
+
+    expect(await (await entry.read()).text()).toBe(filler);
+  });
+
+  it('leaves an archive with an encrypted entry to jszip, which refuses it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const bytes = new Uint8Array(await (await makeZip({ 'a.epub': 'one' })).arrayBuffer());
+    const view = new DataView(bytes.buffer);
+    const directory = view.getUint32(bytes.length - 22 + 16, true);
+    view.setUint16(directory + 8, view.getUint16(directory + 8, true) | 1, true);
+
+    await expect(listZipEpubEntries(new File([bytes], 'locked.zip'))).rejects.toThrow('Failed to process ZIP file');
   });
 });

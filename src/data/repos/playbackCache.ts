@@ -244,9 +244,22 @@ class PlaybackCacheRepo {
    * Persist the last pause timestamp. `null` clears it.
    * Seeds the mirror from disk on first touch so the write cannot clobber a
    * persisted queue.
+   *
+   * Clearing a stamp the record does not have writes nothing: every stop and
+   * every chapter change clears, and the row carries the book's whole queue.
+   * A cold record cannot tell — the persisted row may still hold a stamp — so
+   * it always writes.
    */
   async savePauseTime(bookId: string, lastPauseTime: number | null): Promise<void> {
     const session = await this.loadSession(bookId);
+    if (
+      lastPauseTime === null &&
+      session.lastPauseTime === undefined &&
+      session.playbackQueue.length > 0 &&
+      !this.sessionUnseeded.has(bookId)
+    ) {
+      return;
+    }
     session.lastPauseTime = lastPauseTime === null ? undefined : lastPauseTime;
     session.updatedAt = Date.now();
     this.scheduleSessionWrite(bookId);

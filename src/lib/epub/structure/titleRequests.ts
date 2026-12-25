@@ -89,9 +89,14 @@ export function planTitleRequests(toc: readonly NavigationItem[], all = false): 
 export function openingExcerpt(text: string, bookTitle: string, limit: number): string {
   const running = titleKey(bookTitle);
   const lines = cleanText(text).split('\n').filter((line) => line.trim());
-  const own = running ? lines.filter((line) => titleKey(line) !== running) : lines;
+  let own = '';
+  // A chapter has thousands of lines, and the first few fill the excerpt.
+  for (const line of lines) {
+    if (own.length > limit) break;
+    if (!running || titleKey(line) !== running) own += `${line}\n`;
+  }
   // A title page may hold nothing but the book's name.
-  return (own.length > 0 ? own : lines).join('\n').slice(0, limit).trim();
+  return (own || lines.join('\n')).slice(0, limit).trim();
 }
 
 /**

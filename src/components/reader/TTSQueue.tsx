@@ -1,12 +1,57 @@
-import React, { useEffect, useRef } from 'react';
+import React, { memo, useEffect, useMemo, useRef } from 'react';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
 import { TTSQueueItem } from './TTSQueueItem';
 import { useTraditionalDisplay } from './useTraditionalDisplay';
 import { useShallow } from 'zustand/react/shallow';
 import { useReaderUIStore } from '@store/useReaderUIStore';
-import { useBook } from '@store/libraryViewStore';
+import { useBookStore } from '@store/useBookStore';
+import type { TTSQueueItem as TTSQueueItemType } from '~types/tts';
 import { useReducedMotion } from '@hooks/useReducedMotion';
+
+/** Rows per memoized chunk of the queue. */
+const CHUNK_SIZE = 50;
+
+interface TTSQueueChunkProps {
+    items: readonly TTSQueueItemType[];
+    /** Queue index of the first item. */
+    start: number;
+    /** The active queue index when it falls in this chunk, else -1. */
+    activeIndex: number;
+    onJump: (index: number) => void;
+    contentLang?: string;
+    /** Display-only script conversion of the sentence text. */
+    toDisplay?: ((text: string) => string) | null;
+    activeRef: React.RefObject<HTMLButtonElement | null>;
+}
+
+/**
+ * A run of rows. A chapter queue holds thousands of sentences, and the active
+ * index moves on every one of them: only the chunks it leaves and enters see a
+ * prop change, so the rest are not reconciled. Renders a fragment, so the rows
+ * stay direct children of the list.
+ */
+const TTSQueueChunk = memo(({ items, start, activeIndex, onJump, contentLang, toDisplay, activeRef }: TTSQueueChunkProps) => (
+    <>
+        {items.map((item, offset) => {
+            const index = start + offset;
+            const isActive = index === activeIndex;
+            return (
+                <TTSQueueItem
+                    key={index}
+                    item={item}
+                    index={index}
+                    isActive={isActive}
+                    onJump={onJump}
+                    contentLang={contentLang}
+                    toDisplay={toDisplay}
+                    ref={isActive ? activeRef : null}
+                />
+            );
+        })}
+    </>
+));
+TTSQueueChunk.displayName = 'TTSQueueChunk';
 
 /**
  * Displays the current TTS playback queue.
@@ -19,9 +64,10 @@ export const TTSQueue: React.FC = () => {
         queue: state.queue,
         currentIndex: state.currentIndex
     })));
-    // Content-language attribution for sentence text (i18n ADR §3).
+    // Content-language attribution for sentence text (i18n ADR §3). Selects the
+    // string alone: the full useBook join also changes on every progress write.
     const currentBookId = useReaderUIStore(state => state.currentBookId);
-    const contentLang = useBook(currentBookId)?.language;
+    const contentLang = useBookStore(state => currentBookId ? state.books?.[currentBookId]?.language : undefined);
     const toDisplay = useTraditionalDisplay(contentLang);
     // Converted text needs a Traditional `lang` for matching glyph forms.
     const displayLang = toDisplay && !/^zh[-_](tw|hk|mo|hant)/i.test(contentLang ?? '')
@@ -35,6 +81,14 @@ export const TTSQueue: React.FC = () => {
     const activeRef = useRef<HTMLButtonElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
     const prevIndexRef = useRef<number | null>(null);
+
+    const chunks = useMemo(() => {
+        const result: (readonly TTSQueueItemType[])[] = [];
+        for (let start = 0; start < queue.length; start += CHUNK_SIZE) {
+            result.push(queue.slice(start, start + CHUNK_SIZE));
+        }
+        return result;
+    }, [queue]);
 
     // Reset previous index when queue changes (e.g. new chapter)
     useEffect(() => {
@@ -80,7 +134,7 @@ export const TTSQueue: React.FC = () => {
             let prevVisible = false;
             // We use the lastIndex to find the previous element
             // This works even if we jumped (e.g. 5 -> 10), checking if 5 was visible.
-            const prevEl = container.querySelector(`[data-testid="tts-queue-item-${lastIndex}"]`) as HTMLElement;
+            const prevEl = container.children[lastIndex] as HTMLElement | undefined;
             if (prevEl) {
                 prevVisible = isElementInView(prevEl);
             }
@@ -116,18 +170,19 @@ export const TTSQueue: React.FC = () => {
                 ref={containerRef}
                 className="flex flex-col gap-1 flex-1 min-h-0 overflow-y-auto pr-1 scrollbar-thin scrollbar-thumb-muted"
             >
-                {queue.map((item, index) => {
-                    const isActive = index === currentIndex;
+                {chunks.map((items, chunk) => {
+                    const start = chunk * CHUNK_SIZE;
+                    const holdsActive = currentIndex >= start && currentIndex < start + items.length;
                     return (
-                        <TTSQueueItem
-                            key={index}
-                            item={item}
-                            index={index}
-                            isActive={isActive}
+                        <TTSQueueChunk
+                            key={start}
+                            items={items}
+                            start={start}
+                            activeIndex={holdsActive ? currentIndex : -1}
                             onJump={jumpTo}
                             contentLang={displayLang}
                             toDisplay={toDisplay}
-                            ref={isActive ? activeRef : null}
+                            activeRef={activeRef}
                         />
                     );
                 })}

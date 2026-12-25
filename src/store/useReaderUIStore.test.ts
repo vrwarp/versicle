@@ -1,5 +1,5 @@
 import { act } from '@testing-library/react';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useReaderUIStore } from './useReaderUIStore';
 import type { Annotation } from '~types/user-data';
 
@@ -115,6 +115,23 @@ describe('useReaderUIStore', () => {
       act(() => store().setCurrentSection('Chapter 4', 'chap04.html', 'chp25'));
       act(() => store().reset());
       expect(store().currentSectionAnchor).toBeNull();
+    });
+  });
+
+  describe('regression: a page turn inside the current section notifies nobody', () => {
+    it('keeps the state object for a repeated section and notifies for a new one', () => {
+      const store = () => useReaderUIStore.getState();
+      act(() => store().setCurrentSection('Chapter 3', 'chap03.html', 'chp12'));
+      const listener = vi.fn();
+      const unsubscribe = useReaderUIStore.subscribe(listener);
+
+      act(() => store().setCurrentSection('Chapter 3', 'chap03.html', 'chp12'));
+      act(() => store().setCurrentSection('Chapter 3', 'chap03.html'));
+      expect(listener).not.toHaveBeenCalled();
+
+      act(() => store().setCurrentSection('Chapter 3', 'chap03.html', 'chp13'));
+      expect(listener).toHaveBeenCalledTimes(1);
+      unsubscribe();
     });
   });
 

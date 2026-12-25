@@ -2,7 +2,7 @@
  * TraditionalConverter unit suite: the `_originalText` round-trip semantics
  * + the CH-7 length guard.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   __resetOpenCCForTests,
   __setOpenCCForTests,
@@ -217,5 +217,30 @@ describe('TraditionalConverter', () => {
   ])('regression: words the phrase table segments wrongly: %s', async (simplified, traditional) => {
     await ensureOpenCC();
     expect(toTraditional(simplified)).toBe(traditional);
+  });
+
+  describe('regression: OpenCC runs once per node, not once per page turn', () => {
+    it('reuses both conversions across passes and reconverts when the converter changes', () => {
+      const toTw = vi.fn((text: string) => text.replace('汉', '漢'));
+      const toCn = vi.fn((text: string) => text);
+      __setOpenCCForTests(toTw, toCn);
+      const node = makeTextNode('汉字');
+
+      const pass = () => {
+        expect(getPinyinSourceText(node)).toBe('汉字');
+        expect(applyDisplayScript(node, true)).toBe('漢字');
+      };
+      // The first pass also weighs which script the document is written in.
+      pass();
+      toTw.mockClear();
+      toCn.mockClear();
+      pass();
+      pass();
+      expect(toTw).not.toHaveBeenCalled();
+      expect(toCn).not.toHaveBeenCalled();
+
+      __setOpenCCForTests((text) => text.replace('字', '号'));
+      expect(applyDisplayScript(node, true)).toBe('汉号');
+    });
   });
 });

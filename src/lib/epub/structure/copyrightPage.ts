@@ -439,11 +439,13 @@ function chineseByline(line: string, lineAbove = ''): string[] | undefined {
 
 /** Who a title page says the book is by, if this is one: a short page with the title, or the editors' own page facing it. */
 function parseTitlePage(lines: readonly string[], title: string | undefined): TitlePageClaims | undefined {
+  // Whole chapters come through here too: their length alone settles it, without folding every line.
+  if (lines.length > MAX_TITLE_PAGE_LINES) return undefined;
   const titleWords = new Set(foldedWords(title ?? ''));
   const ofTitle = (line: string) => foldedWords(line).every((w) => titleWords.has(w));
   const [firstWord] = titleWords;
   const titleAt = firstWord ? lines.findIndex((l) => foldedWords(l).includes(firstWord) && ofTitle(l)) : -1;
-  if (lines.length > MAX_TITLE_PAGE_LINES || (titleAt < 0 && !(lines.length > 1 && EDITORS_LABEL.test(lines[0])))) return undefined;
+  if (titleAt < 0 && !(lines.length > 1 && EDITORS_LABEL.test(lines[0]))) return undefined;
 
   const namesOn = (line = ''): string[] => (line.length <= 60 && !ofTitle(line) && peopleIn(line)) || [];
   /** The run of name lines from `at` on, downwards or upwards. */
@@ -650,10 +652,9 @@ export async function resolveTitleAndAuthor(source: BookTextSource): Promise<Boo
   return { title, author: isWrong ? joinNames(front.cataloged!) : author };
 }
 
-/** Running text of a content document, near enough for counting words. */
-const bodyText = (markup: string): string =>
+/** Markup without its tags, near enough for counting words. */
+const stripMarkup = (markup: string): string =>
   markup
-    .slice(Math.max(0, markup.search(/<body\b/i)))
     .replace(/<[^<>]*\/>/g, ' ')
     .replace(/<(style|script)\b[\s\S]*?(?:<\/\1>|$)/gi, ' ')
     .replace(/<[^<>]*>/g, ' ')
@@ -664,6 +665,22 @@ const bodyText = (markup: string): string =>
     })
     .replace(/&\w+;/g, ' ')
     .replace(/\s+/g, ' ');
+
+/**
+ * The first `limit` characters of a content document's running text. A book
+ * may be one file of several megabytes, so only as much markup is read as it
+ * takes. Every piece ends right before a `<`: no tag, entity or word is cut,
+ * and the text of a piece is how the text of the whole begins.
+ */
+function openingText(markup: string, limit: number): string {
+  const start = Math.max(0, markup.search(/<body\b/i));
+  for (let size = limit * 4; start + size < markup.length; size *= 4) {
+    const end = markup.lastIndexOf('<', start + size);
+    const text = end > start ? stripMarkup(markup.slice(start, end)) : '';
+    if (text.length >= limit) return text.slice(0, limit);
+  }
+  return stripMarkup(markup.slice(start)).slice(0, limit);
+}
 
 /** Places in the book a language sample is taken from, and its size at each. */
 const LANGUAGE_SAMPLES = 3;
@@ -688,10 +705,10 @@ export async function resolveLanguage(source: BookTextSource, declared: string |
     let position = Math.max(next, Math.floor((spine.length * i) / (LANGUAGE_SAMPLES + 1)));
     for (; position < spine.length && reads < LANGUAGE_MAX_READS; position++) {
       reads++;
-      const text = bodyText((await source.readText(spine[position])) ?? '');
+      const text = openingText((await source.readText(spine[position])) ?? '', LANGUAGE_SAMPLE_CHARS);
       const han = text.match(/\p{Script=Han}/gu)?.length ?? 0;
       if (text.length + han * (LETTERS_PER_HAN - 1) < LANGUAGE_MIN_CHARS) continue;
-      sample += ` ${text.slice(0, LANGUAGE_SAMPLE_CHARS)}`;
+      sample += ` ${text}`;
       break;
     }
     next = position + 1;

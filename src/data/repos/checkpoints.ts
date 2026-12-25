@@ -5,6 +5,7 @@
 import { getConnection } from '../connection';
 import { runExclusiveIdbWrite, write } from '../write-gate';
 import { createLogger } from '@lib/logger';
+import type { SyncCheckpointSummary } from '~types/sync';
 import type { SyncCheckpointRow } from '../rows/app';
 
 const logger = createLogger('CheckpointsRepo');
@@ -99,11 +100,22 @@ class CheckpointsRepo {
     }, 'checkpoints.add');
   }
 
-  /** All checkpoints, sorted by timestamp descending. */
-  async list(): Promise<SyncCheckpointRow[]> {
+  /**
+   * All checkpoints, newest first, without their document copies. Reading a
+   * row reads its copy, so rows are taken one at a time and the copy is let go
+   * of at once: a list of ten never holds more than one. {@link get} reads the
+   * one that is wanted.
+   */
+  async list(): Promise<SyncCheckpointSummary[]> {
     const db = await getConnection();
-    const checkpoints = await db.getAll('checkpoints');
-    return checkpoints.sort((a, b) => b.timestamp - a.timestamp);
+    const summaries: SyncCheckpointSummary[] = [];
+    let cursor = await db.transaction('checkpoints').store.openCursor();
+    while (cursor) {
+      const { blob: _blob, ...summary } = cursor.value;
+      summaries.push(summary);
+      cursor = await cursor.continue();
+    }
+    return summaries.sort((a, b) => b.timestamp - a.timestamp);
   }
 
   async get(id: number): Promise<SyncCheckpointRow | undefined> {

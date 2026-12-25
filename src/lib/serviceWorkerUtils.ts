@@ -70,13 +70,27 @@ export async function waitForServiceWorkerController(
     let attempt = 0;
     let delay = initialDelay;
 
-    while (!navigatorArg.serviceWorker.controller) {
-        if (attempt >= maxAttempts) {
-            return;
+    // `controllerchange` ends the current wait: the backoff alone notices a
+    // worker that claims the page only at the next poll, up to 640ms late.
+    let wake: () => void = () => {};
+    const onControllerChange = () => wake();
+    navigatorArg.serviceWorker.addEventListener?.('controllerchange', onControllerChange);
+    try {
+        while (!navigatorArg.serviceWorker.controller) {
+            if (attempt >= maxAttempts) {
+                return;
+            }
+            let pollId: ReturnType<typeof setTimeout> | undefined;
+            await new Promise<void>((resolve) => {
+                wake = resolve;
+                pollId = setTimeout(resolve, delay);
+            });
+            clearTimeout(pollId);
+            delay *= 2;
+            attempt++;
         }
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        delay *= 2;
-        attempt++;
+    } finally {
+        navigatorArg.serviceWorker.removeEventListener?.('controllerchange', onControllerChange);
     }
 }
 

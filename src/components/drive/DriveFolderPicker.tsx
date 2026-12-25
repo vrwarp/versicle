@@ -29,13 +29,11 @@ export const DriveFolderPicker: React.FC<DriveFolderPickerProps> = ({ onSelect, 
     // Determine current folder name for display/selection
     const currentFolder = breadcrumbs[breadcrumbs.length - 1];
 
-    const handleSelect = async () => {
+    const handleSelect = () => {
         if (!currentFolderId || !currentFolder) return;
 
         setIsSelecting(true);
         try {
-            // Simulate a brief delay for UX (or perform validation if needed eventually)
-            await new Promise(resolve => setTimeout(resolve, 500));
             onSelect(currentFolderId, currentFolder.name);
             showToast(`Linked library to "${currentFolder.name}"`, 'success');
         } catch (error) {

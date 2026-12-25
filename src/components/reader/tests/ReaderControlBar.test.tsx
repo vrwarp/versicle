@@ -398,6 +398,19 @@ describe('ReaderControlBar', () => {
     expect(dispatchCompass).toHaveBeenCalledWith({ type: 'ACTION_COMMITTED' });
   });
 
+  describe('regression: the closed LexiconManager is not mounted', () => {
+    it('renders no manager until the pronounce action opens it', () => {
+      mockUseReaderUIStore.mockImplementation((selector: any) => selector(readerUIState({
+        compass: annotationMode(),
+      })));
+
+      render(<ReaderControlBar />);
+
+      expect(screen.queryByTestId('lexicon-manager-closed')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('lexicon-manager-mock')).not.toBeInTheDocument();
+    });
+  });
+
   describe('regression: focus survives the variant morph (a11y item 8)', () => {
     it('moves focus into the new pill when the focused control unmounts on morph', () => {
       // Start in annotation mode with focus on a toolbar button.

@@ -285,6 +285,25 @@ describe('regression: title, author and language are derived, identity is not', 
     expect((await extractPreamble(makeEpubFile(), { cover: 'raw' })).author).toBe('Unknown Author');
   });
 
+  describe('regression: a page is inflated once for all the checks that read it', () => {
+    it('shares the page between the author search and the language check', async () => {
+      bookShape.metadata = { title: 'The Tide', creator: 'unknown' };
+      const files = opf('<dc:title>The Tide</dc:title><dc:creator>unknown</dc:creator>');
+      const text = files['OEBPS/ch1.xhtml'];
+      let reads = 0;
+      Object.defineProperty(files, 'OEBPS/ch1.xhtml', {
+        get: () => {
+          reads++;
+          return text;
+        },
+      });
+      bookShape.files = files;
+
+      expect((await extractPreamble(makeEpubFile(), { cover: 'raw' })).language).toBe('en');
+      expect(reads).toBe(1);
+    });
+  });
+
   it.each([
     ['und', 'en'],
     ['fr-FR', 'en'],

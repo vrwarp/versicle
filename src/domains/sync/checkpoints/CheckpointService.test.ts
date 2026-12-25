@@ -128,6 +128,13 @@ function seedTriggerIndex(rows: Array<{ id: number; trigger: string; timestamp: 
     });
 }
 
+/** Back the store's row cursor with the given rows, in key order. */
+function seedRowCursor(rows: object[]): void {
+    const at = (i: number): object | null =>
+        i < rows.length ? { value: rows[i], continue: async () => at(i + 1) } : null;
+    mocks.openCursor.mockImplementation(async () => at(0));
+}
+
 describe('CheckpointService', () => {
     afterEach(() => {
         vi.restoreAllMocks();
@@ -204,11 +211,24 @@ describe('CheckpointService', () => {
     it('should list checkpoints sorted by timestamp', async () => {
         const cp1 = { id: 1, timestamp: 100 };
         const cp2 = { id: 2, timestamp: 200 };
-        mocks.getAll.mockResolvedValue([cp1, cp2]);
+        seedRowCursor([cp1, cp2]);
 
         const list = await CheckpointService.listCheckpoints();
         expect(list[0].id).toBe(2); // Newest first
         expect(list[1].id).toBe(1);
+    });
+
+    it('regression: the list does not hold every checkpoint\'s document copy', async () => {
+        seedRowCursor([
+            { id: 1, timestamp: 100, trigger: 'manual', size: 3, blob: new Uint8Array(3) },
+            { id: 2, timestamp: 200, trigger: 'pre-sync', size: 4, protected: true, blob: new Uint8Array(4) },
+        ]);
+
+        expect(await CheckpointService.listCheckpoints()).toEqual([
+            { id: 2, timestamp: 200, trigger: 'pre-sync', size: 4, protected: true },
+            { id: 1, timestamp: 100, trigger: 'manual', size: 3 },
+        ]);
+        expect(mocks.getAll).not.toHaveBeenCalled();
     });
 
     it('should restore a checkpoint by applying update and disconnecting firestore', async () => {
@@ -468,7 +488,7 @@ describe('CheckpointService', () => {
 
         it('loads legacy records without the protected field', async () => {
             const legacy = { id: 1, timestamp: 100, trigger: 'manual', blob: new Uint8Array(), size: 1 };
-            mocks.getAll.mockResolvedValue([legacy]);
+            seedRowCursor([legacy]);
             mocks.get.mockResolvedValue(legacy);
 
             const list = await CheckpointService.listCheckpoints();

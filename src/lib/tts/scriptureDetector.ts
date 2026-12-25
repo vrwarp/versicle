@@ -145,8 +145,9 @@ const CLOCK_SUFFIX = /^\s?[ap]\.?\s?m\b/i;
  */
 const CJK_CLOCK_OR_SCORE_SUFFIX =
     /^\s?(?:分(?![享别別析])|左右|前[后後](?!文)|上下(?!文)|[许許]|[时時]|[开開]始|出[发發]|到[达達]|抵[达達]|[离離][开開]|起床|入睡|[结結]束|[领領]先|落[后後]|[获獲][胜勝]|[击擊][败敗]|[战戰][胜勝]|的?(?:比[例分率]|[优優][势勢]))/;
-/** Up to four words ("Song of Solomon", "cf. 1 Cor") ending right before the chapter. */
-const LATIN_TAIL = /((?:[A-Za-z0-9]+\.?\s){0,3}[A-Za-z0-9]+)\.?\s{0,2}$/;
+/** Words of a book name inspected before the chapter ("Song of Solomon", "cf. 1 Cor"). */
+const MAX_NAME_WORDS = 4;
+const WHITESPACE = /\s/;
 const CJK_CHAR = /[\u4e00-\u9fff]/;
 /** Longest Latin run inspected before a verse pair ("Second Thessalonians" + slack). */
 const LOOKBEHIND_CHARS = 48;
@@ -159,16 +160,35 @@ function isPlausibleNumber(digits: string, max: number): boolean {
     return n >= 1 && n <= max;
 }
 
+function isLatinWordCode(code: number): boolean {
+    return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+/**
+ * The book named by the words that end `before`: up to four of them, each
+ * optionally abbreviated with a full stop, one whitespace apart, and at most
+ * two whitespace characters before the chapter. Read backwards by hand: a
+ * study Bible holds tens of thousands of verse pairs, and an end-anchored
+ * regex retries from every character of the context for each of them.
+ */
 function matchLatinBook(before: string, tables: BookTables): number | undefined {
-    const tail = LATIN_TAIL.exec(before);
-    if (!tail) return undefined;
-    const words = tail[1].split(/\.?\s/);
-    // Longest first: "1 John" must not be read as "John".
-    for (let take = words.length; take >= 1; take--) {
-        const id = tables.latin.get(words.slice(-take).join(''));
-        if (id !== undefined) return id;
+    let end = before.length;
+    for (let i = 0; i < 2 && end > 0 && WHITESPACE.test(before[end - 1]); i++) end--;
+
+    let book: number | undefined;
+    let name = '';
+    for (let words = 0; words < MAX_NAME_WORDS; words++) {
+        if (before[end - 1] === '.') end--;
+        let start = end;
+        while (start > 0 && isLatinWordCode(before.charCodeAt(start - 1))) start--;
+        if (start === end) break;
+        name = before.slice(start, end) + name;
+        // The longest name wins: "1 John" must not be read as "John".
+        book = tables.latin.get(name) ?? book;
+        if (start === 0 || !WHITESPACE.test(before[start - 1])) break;
+        end = start - 1;
     }
-    return undefined;
+    return book;
 }
 
 function matchCjkBook(text: string, tables: BookTables): number | undefined {

@@ -2,7 +2,7 @@
  * diagnostics repo contract suite: round-trip, metadata-only projection,
  * and the prune-at-cap invariant.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { diagnostics, MAX_SNAPSHOTS } from './diagnostics';
 import { getConnection } from '../connection';
 import { idbWriteLockIdle } from '../write-gate';
@@ -65,5 +65,25 @@ describe('data/repos/diagnostics', () => {
 
     await diagnostics.clearSnapshots();
     expect(await diagnostics.listSnapshots()).toEqual([]);
+  });
+
+  describe('regression: saving a snapshot does not read stored payloads', () => {
+    it('prunes at the cap without deserializing the rows it kept', async () => {
+      const reads = vi.spyOn(IDBObjectStore.prototype, 'get');
+      const cursors = vi.spyOn(IDBObjectStore.prototype, 'openCursor');
+      try {
+        for (let i = 0; i < MAX_SNAPSHOTS + 3; i++) {
+          await diagnostics.saveSnapshot(makeSnapshot(`p-${i}`, 5000 + i));
+        }
+        expect(reads).not.toHaveBeenCalled();
+        expect(cursors).not.toHaveBeenCalled();
+      } finally {
+        reads.mockRestore();
+        cursors.mockRestore();
+      }
+      const ids = (await diagnostics.listSnapshots()).map((s) => s.id);
+      expect(ids).toHaveLength(MAX_SNAPSHOTS);
+      expect(ids[ids.length - 1]).toBe('p-3');
+    });
   });
 });

@@ -15,6 +15,8 @@ import { ContentAnalysisReport } from './ContentAnalysisReport';
 import { formatBytes } from '@kernel/locale/format';
 import { useConfirm } from '../ui/ConfirmDialog';
 
+const NO_SECTIONS: ReturnType<typeof useContentAnalysisStore.getState>['sections'] = {};
+
 interface ContentAnalysisLegendProps {
     engine?: ReaderEngine | null;
 }
@@ -48,7 +50,9 @@ export const ContentAnalysisLegend: React.FC<ContentAnalysisLegendProps> = ({ en
     const [highlightedCfi, setHighlightedCfi] = useState<string | null>(null);
 
     const currentBookId = useReaderUIStore(state => state.currentBookId);
-    const sections = useContentAnalysisStore(state => state.sections);
+    // The legend is always mounted in the reader; it follows the analysis store
+    // only while debug mode shows it.
+    const sections = useContentAnalysisStore(state => isDebugModeEnabled ? state.sections : NO_SECTIONS);
 
     // OPTIMIZATION: Pre-compute table adaptations for the current book to O(1) map.
     // This prevents an O(N_sections * M_adaptations) nested loop on every render of the table images array.

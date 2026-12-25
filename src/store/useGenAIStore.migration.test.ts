@@ -348,6 +348,20 @@ describe('regression: addLog does not re-persist settings', () => {
     expect(writes()).toBe(1);
   });
 
+  it('log lines do not serialize the settings slice', async () => {
+    const useGenAIStore = await loadFreshStore();
+    useGenAIStore.getState().setModel('gemini-2.5-flash');
+
+    const stringify = vi.spyOn(JSON, 'stringify');
+    for (let i = 0; i < 10; i++) {
+      useGenAIStore.getState().addLog(makeLog(i));
+    }
+    expect(stringify).not.toHaveBeenCalled();
+
+    useGenAIStore.getState().setQuotaLimitsForPool('default', { rpm: 1, tpm: 2, rpd: 3 });
+    expect(JSON.parse(localStorage.getItem('genai-storage')!).state.quotaLimits).toEqual({ rpm: 1, tpm: 2, rpd: 3 });
+  });
+
   it('hydrateLogs and clearLogs still write nothing', async () => {
     const useGenAIStore = await loadFreshStore();
     useGenAIStore.getState().setModel('gemini-2.5-flash');

@@ -138,14 +138,30 @@ export type GenAIQuotaGovernor = Pick<QuotaGovernor, 'commit' | 'recordCooldown'
  * Chinese prompts past the tokens-per-minute limit.
  */
 function estTokens(prompt: GenAIPrompt): number {
-  const text = typeof prompt === 'string' ? prompt : JSON.stringify(prompt.contents);
+  const { text, inlineChars } =
+    typeof prompt === 'string' ? { text: prompt, inlineChars: 0 } : serializeWithoutImages(prompt.contents);
   let cjk = 0;
   let cjkUnits = 0;
   for (const [char] of text.matchAll(CJK_CHARACTER)) {
     cjk++;
     cjkUnits += char.length;
   }
-  return Math.ceil(cjk + (text.length - cjkUnits) / 4);
+  return Math.ceil(cjk + (text.length - cjkUnits + inlineChars) / 4);
+}
+
+/**
+ * `JSON.stringify(contents)` without copying the inline images: a table
+ * batch carries megabytes of base64, which needs no escaping, so its length
+ * can be added to that of the serialized remainder.
+ */
+function serializeWithoutImages(contents: unknown): { text: string; inlineChars: number } {
+  let inlineChars = 0;
+  const text = JSON.stringify(contents, (key, value) => {
+    if (key !== 'inlineData' || typeof value?.data !== 'string') return value;
+    inlineChars += value.data.length;
+    return { ...value, data: '' };
+  });
+  return { text, inlineChars };
 }
 
 /** Ideographs and kana, and the CJK and fullwidth punctuation (U+3000 block, U+FF00 block) set among them. */

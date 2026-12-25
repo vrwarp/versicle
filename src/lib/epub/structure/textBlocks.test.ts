@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MAX_BLOCK_TEXT, cleanText, collectTextBlocks, computedStyleReader } from './textBlocks';
 
 const parse = (html: string) => new DOMParser().parseFromString(`<html><body>${html}</body></html>`, 'text/html');
@@ -170,5 +170,29 @@ describe('regression: Chinese headings', () => {
 
   it('leaves out a ruby text container', () => {
     expect(texts('<h1><ruby>漢<rt>ㄏㄢˋ</rt><rtc>hàn</rtc></ruby>字</h1>')).toEqual(['漢字']);
+  });
+});
+
+describe('regression: the wrappers the blocks of a chapter share', () => {
+  /** How often the text of `selector` is read while the blocks are collected. */
+  const readsOf = (selector: string, html: string) => {
+    const doc = parse(html);
+    const shared = doc.querySelector(selector)!;
+    const text = shared.textContent;
+    const read = vi.fn(() => text);
+    Object.defineProperty(shared, 'textContent', { get: read });
+    return { blocks: collectTextBlocks(doc.body), read };
+  };
+
+  it('reads the text of a chapter wrapper once, not once per block', () => {
+    const { blocks, read } = readsOf('.chapter', `<div class="chapter">${'<p>The boat was in the harbor.</p>'.repeat(60)}</div>`);
+    expect(blocks).toHaveLength(40);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('looks for the text element of a container once, not once per loose line', () => {
+    const { blocks, read } = readsOf('.chapter', `<div class="chapter">${'The boat was in.<p>The harbor.</p>'.repeat(20)}</div>`);
+    expect(blocks).toHaveLength(40);
+    expect(read.mock.calls.length).toBeLessThanOrEqual(2);
   });
 });

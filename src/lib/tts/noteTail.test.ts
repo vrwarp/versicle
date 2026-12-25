@@ -2,7 +2,7 @@
  * noteTail unit suite. Every section here is synthetic; each models a markup
  * habit of real publishers (what extraction leaves of it, not the markup).
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { findNoteTail, findNumberedTail, hasNoteTraces } from './noteTail';
 
 const SECTION = 'OEBPS/Text/chapter_3.xhtml';
@@ -670,5 +670,41 @@ describe('regression: a Chinese link back to the text is no new part', () => {
 
     it('any other closing line stays', () => {
         expect(locate(rows('返回故乡的路很长'))).toBeNull();
+    });
+});
+
+describe('regression: a heading per chapter does not re-read every entry below it', () => {
+    /** Pattern tests run on a notes chapter whose entries are prose, so that no heading is accepted. */
+    function patternTests(chapters: number): number {
+        const rows = Array.from({ length: chapters }, (_, c) => [
+            `Notes to Chapter ${c + 1}`,
+            ...Array.from({ length: 20 }, (_, i) => `${i + 1}. The keeper wrote it down and nobody believed him.`),
+        ]).flat();
+        const test = vi.spyOn(RegExp.prototype, 'test');
+        try {
+            expect(locate([...body(4), ...rows])).toBeNull();
+            return test.mock.calls.length;
+        } finally {
+            test.mockRestore();
+        }
+    }
+
+    it('grows with the section, not with headings times entries', () => {
+        expect(patternTests(20)).toBeLessThan(patternTests(10) * 2.5);
+    });
+});
+
+describe('regression: one label shared by many notes', () => {
+    it('pairs each reference with the entry before its next use', () => {
+        const rows = Array.from({ length: 300 }, (_, i): Array<string | [string, Mark[]]> => [
+            [`Page ${i} of the text.`, [{ t: '*' }]], [`Hale, Quay Press, 19${10 + (i % 80)}.`, [{ t: '*', lead: true }]],
+        ]).flat();
+        // Notes under every paragraph are no block at the end of the section.
+        expect(locate(rows)).toBeNull();
+        const refs = Array.from({ length: 300 }, (_, i) => i);
+        expect(locate([
+            ...refs.map((i): [string, Mark[]] => [`Page ${i} of the text.`, [ref('*', `#n${i}`)]]),
+            ...refs.map((i): [string, Mark[]] => [`Hale, ${i}.`, [head('*', `#r${i}`)]]),
+        ])).toEqual({ start: 300, evidence: 'paired', pairs: 300 });
     });
 });

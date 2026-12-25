@@ -66,7 +66,7 @@ function makeClient(
     sleep: async () => {},
     ...deps,
   });
-  return { client, calls, logs };
+  return { client, calls, logs, egress };
 }
 
 describe('GeminiClient', () => {
@@ -734,5 +734,35 @@ describe('regression: the token estimate of a Chinese prompt', () => {
   it('keeps four characters per token for the Latin part of a mixed prompt', async () => {
     expect(await estimateOf('a'.repeat(400))).toBe(100);
     expect(await estimateOf(`${'a'.repeat(400)}${'三'.repeat(10)}`)).toBe(110);
+  });
+});
+
+describe('regression: the token estimate does not copy inline images', () => {
+  it('estimates the serialized length while stringifying the image once, for the body', async () => {
+    const image = 'A'.repeat(50_000);
+    const contents = [
+      { role: 'user' as const, parts: [{ inlineData: { data: image, mimeType: 'image/webp' } }] },
+    ];
+    const expected = Math.ceil(JSON.stringify(contents).length / 4);
+    const { client, egress } = makeClient([
+      new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{}' }] } }] })),
+    ]);
+    const stringify = vi.spyOn(JSON, 'stringify');
+    let copies: number;
+    try {
+      await client.generateStructured({
+        method: 'test',
+        prompt: { contents },
+        responseSchema: {},
+        validate: (raw) => raw,
+      });
+      copies = stringify.mock.results.filter(
+        (r) => typeof r.value === 'string' && r.value.length > image.length,
+      ).length;
+    } finally {
+      stringify.mockRestore();
+    }
+    expect(copies).toBe(1);
+    expect(vi.mocked(egress).mock.calls[0][3]?.estTokens).toBe(expected);
   });
 });

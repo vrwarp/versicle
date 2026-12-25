@@ -14,7 +14,7 @@
  *  - TTS highlight/keyboard        → ReaderTTSController (rides the
  *      ReaderCommands context)
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useParams } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
@@ -81,6 +81,8 @@ export const ReaderShell: React.FC = () => {
     const bookTitle = controller.bookMetadata?.title;
 
     const [syncPanelOpen, setSyncPanelOpen] = useState(false);
+    // Stable, so the memoized header can skip the shell's renders.
+    const openSyncPanel = useCallback(() => setSyncPanelOpen(true), []);
 
     // Any compass interaction collapses whenever a sidebar/immersive mode opens.
     useEffect(() => {
@@ -108,7 +110,7 @@ export const ReaderShell: React.FC = () => {
                 <ReaderChrome
                     title={inDisplayScript(currentSectionTitle || bookTitle || 'Reading')}
                     titleLang={currentSectionTitle || bookTitle ? (toDisplay ? 'zh-Hant' : controller.bookMetadata?.language) : undefined}
-                    onOpenSyncPanel={() => setSyncPanelOpen(true)}
+                    onOpenSyncPanel={openSyncPanel}
                 />
 
                 {/* Main Content — a real <main> landmark so the reader body
@@ -118,7 +120,6 @@ export const ReaderShell: React.FC = () => {
                         bookId={bookId}
                         engine={controller.engine}
                         bookMetadata={controller.bookMetadata}
-                        historyTick={controller.historyTick}
                         searchSession={controller.searchSession}
                         onSearchNavigate={(result) => {
                             void controller.navigateToSearchResult(result);

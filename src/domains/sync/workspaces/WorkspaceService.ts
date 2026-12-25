@@ -5,7 +5,7 @@
  * SyncStatePort, the connection hooks come from the orchestrator).
  *
  * `switchWorkspace` is the §D4 staged swap: pre-flight → protected backup →
- * download (pure read) → verify on scratch → durable staging → STAGED
+ * download (pure read) → verify the download → durable staging → STAGED
  * commit → reload. The destructive apply happens on the NEXT boot, in the
  * migration interceptor's STAGED arm (stagedSwap.applyStagedSwap), which is
  * idempotent and crash-resumable. Nothing destructive — and no state-machine
@@ -19,7 +19,7 @@ import { generateSecureId } from '@lib/crypto';
 import type { PurgeReport, SyncBackend } from '../backend/SyncBackend';
 import type { SyncEventBus } from '../events';
 import { downloadWorkspaceState } from '../core/downloadWorkspaceState';
-import { readUpdateSchemaVersion } from '../core/quarantine';
+import { readDocSchemaVersion } from '../core/quarantine';
 import type { CheckpointsPort, MigrationStatePort, SyncStatePort } from '../core/ports';
 import { stageWorkspaceState, pauseIfArmed } from './stagedSwap';
 
@@ -232,20 +232,24 @@ export class WorkspaceService {
       events.emit({ type: 'switch', phase: 'downloading' });
 
       const maxWaitTime = this.deps.debounceOverrideMs() || 2000;
+      let incomingVersion = 1;
       const remoteBlob = await downloadWorkspaceState(backend, targetWorkspaceId, {
         maxWaitTimeMs: maxWaitTime,
         maxUpdatesThreshold: this.deps.maxUpdatesThreshold(),
         timeoutMs: 15000,
         onAttachError: 'reject',
         onTimeout: 'reject',
+        // Read off the temp doc the blob is encoded from, so the library is
+        // not integrated into a second doc just for its version.
+        inspect: (doc) => {
+          incomingVersion = readDocSchemaVersion(doc);
+        },
       });
 
-      // Step 4: Verify on a scratch doc — quarantine layer 1 for the
+      // Step 4: Verify — quarantine layer 1 for the
       // switch path (§D4 step 4 / §D5.1): the schema-version gate runs
-      // BEFORE anything is staged or applied. A garbage blob throws here
-      // (same non-destructive catch).
+      // BEFORE anything is staged or applied.
       events.emit({ type: 'switch', phase: 'verifying' });
-      const incomingVersion = readUpdateSchemaVersion(remoteBlob);
       if (incomingVersion > this.deps.currentSchemaVersion) {
         this.deps.onObsolete(incomingVersion);
         throw new Error(

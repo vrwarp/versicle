@@ -59,6 +59,13 @@ export abstract class BaseCloudProvider implements ITTSProvider {
   protected cache: TTSCache;
   protected eventListeners: ((event: TTSEvent) => void)[] = [];
   protected requestRegistry: Map<string, Promise<SpeechSegment>> = new Map();
+  /**
+   * The latest preloaded segment, held so the play() that follows it does not read
+   * the same audio blob back out of IndexedDB. One slot only: memory stays bounded.
+   */
+  private preloaded: { cacheKey: string; segment: SpeechSegment } | null = null;
+  /** Identifies the newest preload, so a slower, older one cannot take the slot. */
+  private preloadSeq = 0;
   /** Whether the sink was injected (shared, manager-owned) or self-constructed. */
   private readonly ownsSink: boolean;
   private disposed = false;
@@ -125,17 +132,32 @@ export abstract class BaseCloudProvider implements ITTSProvider {
   }
 
   async preload(text: string, options: TTSOptions): Promise<void> {
+    const seq = ++this.preloadSeq;
     try {
-      await this.getOrFetch(text, options);
+      await this.getOrFetch(text, options, (cacheKey, segment) => {
+        if (seq === this.preloadSeq && !this.disposed) this.preloaded = { cacheKey, segment };
+      });
     } catch (e) {
       console.warn("Preload failed", e);
     }
   }
 
-  protected async getOrFetch(text: string, options: TTSOptions): Promise<SpeechSegment> {
+  protected async getOrFetch(
+    text: string,
+    options: TTSOptions,
+    onReady?: (cacheKey: string, segment: SpeechSegment) => void,
+  ): Promise<SpeechSegment> {
     // The cache key is speed-independent: synthesis always happens at 1.0 and the
     // playback rate is applied at the sink, so one cached blob serves every speed.
     const cacheKey = await this.cache.generateKey(text, options.voiceId);
+
+    const segment = await this.resolveSegment(cacheKey, text, options);
+    onReady?.(cacheKey, segment);
+    return segment;
+  }
+
+  private async resolveSegment(cacheKey: string, text: string, options: TTSOptions): Promise<SpeechSegment> {
+    if (this.preloaded?.cacheKey === cacheKey) return this.preloaded.segment;
 
     // 1. Permanent Cache Check
     const cached = await this.cache.get(cacheKey);
@@ -252,6 +274,7 @@ export abstract class BaseCloudProvider implements ITTSProvider {
       this.abortInFlight();
       this.eventListeners = [];
       this.requestRegistry.clear();
+      this.preloaded = null;
       if (this.ownsSink) {
           this.audioPlayer.destroy();
       }

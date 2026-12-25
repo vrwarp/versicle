@@ -24,8 +24,10 @@ export const SmartLinkDialog: React.FC<SmartLinkDialogProps> = ({ open, onOpenCh
     const [selectedMappings, setSelectedMappings] = useState<Set<string>>(new Set());
     const [error, setError] = useState<string | null>(null);
 
-    const readingListEntries = useReadingListStore(state => state.entries);
-    const libraryBooks = useBookStore(state => state.books);
+    // The dialog stays mounted under the reading list: closed, it ignores
+    // store writes so no matching runs for them.
+    const readingListEntries = useReadingListStore(state => (open ? state.entries : null));
+    const libraryBooks = useBookStore(state => (open ? state.books : null));
     const isGenAIEnabled = useGenAIStore(state => state.isEnabled);
 
     // BOLT OPTIMIZATION: Pre-compute sets of filenames for O(1) lookups
@@ -179,8 +181,8 @@ export const SmartLinkDialog: React.FC<SmartLinkDialogProps> = ({ open, onOpenCh
                     <div className="flex-1 flex flex-col items-center justify-center text-center text-muted-foreground">
                         <Link2 className="w-8 h-8 mb-4 opacity-50" />
                         <p className="text-sm">No suggested mappings found.</p>
-                        {unmappedEntries.length === 0 && <p className="text-xs mt-2 opacity-80">All reading list entries are already linked.</p>}
-                        {unmappedBooks.length === 0 && <p className="text-xs mt-2 opacity-80">All library books are already linked.</p>}
+                        {open && unmappedEntries.length === 0 && <p className="text-xs mt-2 opacity-80">All reading list entries are already linked.</p>}
+                        {open && unmappedBooks.length === 0 && <p className="text-xs mt-2 opacity-80">All library books are already linked.</p>}
                     </div>
                 ) : (
                     <div className="flex-1 overflow-auto">

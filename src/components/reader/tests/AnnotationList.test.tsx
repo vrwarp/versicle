@@ -7,8 +7,14 @@ import { usePreferencesStore } from '@store/usePreferencesStore';
 import type { UserInventoryItem } from '~types/user-data';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+const trashRender = vi.hoisted(() => vi.fn());
+
 vi.mock('lucide-react', () => ({
-  Trash2: () => <span data-testid="icon-trash" />,
+  // One trash icon per row: its render count is the row render count.
+  Trash2: () => {
+    trashRender();
+    return <span data-testid="icon-trash" />;
+  },
   StickyNote: () => <span data-testid="icon-note" />,
   PenLine: () => <span data-testid="icon-edit" />,
 }));
@@ -148,5 +154,32 @@ describe('AnnotationList', () => {
     expect(screen.getByText('滿紙荒唐言')).toHaveAttribute('lang', 'zh-Hant');
     usePreferencesStore.setState({ forceTraditionalChinese: false });
     useBookStore.setState({ books: {} });
+  });
+});
+
+describe('regression: list rows re-render only when their annotation changes', () => {
+  const seed = (n: number) =>
+    Object.fromEntries(
+      Array.from({ length: n }, (_, i) => [
+        `a${i}`,
+        { id: `a${i}`, bookId: 'b1', cfiRange: `cfi${i}`, text: `Annotation ${i}`, type: 'highlight' as const, color: 'yellow', created: i },
+      ]),
+    );
+
+  it('a note keystroke renders one row and a parent render renders none', () => {
+    useAnnotationStore.setState({ annotations: seed(20) });
+    const { rerender } = render(<AnnotationList onNavigate={() => {}} />);
+    fireEvent.click(screen.getAllByTitle('Edit Note')[3]);
+
+    trashRender.mockClear();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'x' } });
+    expect(trashRender.mock.calls.length).toBeLessThanOrEqual(1);
+
+    trashRender.mockClear();
+    const onNavigate = vi.fn();
+    rerender(<AnnotationList onNavigate={onNavigate} />);
+    expect(trashRender).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Annotation 5'));
+    expect(onNavigate).toHaveBeenCalledWith('cfi5');
   });
 });

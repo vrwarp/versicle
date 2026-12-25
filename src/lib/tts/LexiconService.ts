@@ -19,7 +19,7 @@
  * Text transformation stays in the yjs-free LexiconApplier (worker-safe).
  */
 import { bookContent } from '@data/repos/bookContent';
-import { useLexiconStore } from '@store/useLexiconStore';
+import { useLexiconStore, type NewLexiconRule } from '@store/useLexiconStore';
 import { waitForYjsSync } from '@store/yjs-provider';
 import type { LexiconRule } from '~types/user-data';
 import { effectiveBiblePreference, type BiblePreference } from './biblePreference';
@@ -45,6 +45,13 @@ async function scriptVariants(text: string): Promise<string[]> {
         return [];
     }
 }
+
+/** Rules match against NFKD text, so both sides are stored in that form. */
+const normalizeRule = <T extends NewLexiconRule>(rule: T): T => ({
+    ...rule,
+    original: rule.original ? rule.original.normalize('NFKD') : rule.original,
+    replacement: rule.replacement ? rule.replacement.normalize('NFKD') : rule.replacement,
+});
 
 /**
  * Service for managing pronunciation lexicon rules.
@@ -108,17 +115,22 @@ export class LexiconService {
         // Ensure Yjs is ready
         await waitForYjsSync();
 
-        const normalizedRule = {
-            ...rule,
-            original: rule.original ? rule.original.normalize('NFKD') : rule.original,
-            replacement: rule.replacement ? rule.replacement.normalize('NFKD') : rule.replacement
-        };
+        const normalizedRule = normalizeRule(rule);
 
         if (rule.id && useLexiconStore.getState().rules[rule.id]) {
             useLexiconStore.getState().updateRule(rule.id, normalizedRule);
         } else {
             useLexiconStore.getState().addRule(normalizedRule);
         }
+    }
+
+    /**
+     * Adds many new rules in one store write (a CSV import). See
+     * {@link deleteRules} for what each separate write costs.
+     */
+    async addRules(rules: readonly NewLexiconRule[]): Promise<void> {
+        await waitForYjsSync();
+        useLexiconStore.getState().addRules(rules.map(normalizeRule));
     }
 
     async setBibleLexiconPreference(bookId: string, preference: BiblePreference): Promise<void> {
@@ -135,7 +147,9 @@ export class LexiconService {
     async getEffectiveBiblePreference(bookId: string): Promise<BiblePreference> {
         await waitForYjsSync();
         const stored = useLexiconStore.getState().settings[bookId]?.bibleLexiconEnabled || 'default';
-        if (stored !== 'default') return stored;
+        // A disabled global flag settles an automatic book on its own; the scan
+        // behind citesScripture reads the whole book's text, so it is not asked.
+        if (stored !== 'default' || !this.assembler.isGlobalBibleEnabled()) return stored;
         return effectiveBiblePreference(stored, await this.citesScripture(bookId));
     }
 
@@ -164,8 +178,15 @@ export class LexiconService {
 
     async deleteRules(ids: string[]): Promise<void> {
         await waitForYjsSync();
-        const store = useLexiconStore.getState();
-        ids.forEach(id => store.deleteRule(id));
+        // One write for the whole list: every store write invalidates the
+        // assembler, tells the engine its lexicon went stale and re-renders the
+        // rule list, and each single delete copies the full rule map.
+        const removed = new Set(ids);
+        useLexiconStore.setState((state) => {
+            const entries = Object.entries(state.rules);
+            const kept = entries.filter(([id]) => !removed.has(id));
+            return kept.length === entries.length ? state : { rules: Object.fromEntries(kept) };
+        });
     }
 
     // Text transformation is delegated to the yjs-free LexiconApplier (so the engine can apply

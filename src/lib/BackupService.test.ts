@@ -275,6 +275,18 @@ describe('regression: full backup streams instead of accumulating', () => {
     expect(onProgress).toHaveBeenLastCalledWith(100, 'Done!');
   });
 
+  it('reports each whole compression percent at most once', async () => {
+    // Large enough that JSZip emits far more than 100 chunks.
+    vi.mocked(bookContent.getBookFile).mockResolvedValue(new Uint8Array(4_000_000).buffer);
+    const onProgress = vi.fn();
+
+    await service.createFullBackup(onProgress);
+
+    const compressing = onProgress.mock.calls.filter(([, message]) => message === 'Compressing...');
+    expect(compressing.length).toBeGreaterThan(0);
+    expect(compressing.length).toBeLessThanOrEqual(101);
+  });
+
   it('produces an archive the restore path reads back', async () => {
     const bytes = new Uint8Array([80, 75, 3, 4, 42, 7, 9]);
     vi.mocked(bookContent.getBookFile).mockResolvedValue(bytes.buffer);

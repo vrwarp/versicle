@@ -395,7 +395,6 @@ describe('SearchPanel', () => {
             });
         });
     });
-});
 
 
 describe('regression: results follow Force Traditional Characters', () => {
@@ -421,5 +420,51 @@ describe('regression: results follow Force Traditional Characters', () => {
         await waitFor(() => expect(result.textContent).toContain('他們在龍門客棧說話。'));
         expect(result.textContent).toContain('龍門 · Result 1');
         expect(result.querySelector('strong')?.textContent).toBe('客棧');
+    });
+});
+    describe('regression: typing does not re-render the result list', () => {
+        it('leaves the rows alone while the query changes, and navigates with the latest handler', async () => {
+            let reads = 0;
+            const result = {
+                href: 'ch1.xhtml',
+                charOffset: 0,
+                occurrence: 0,
+                get excerpt() { reads += 1; return 'a match'; },
+            };
+            const session = {
+                isIndexed: () => true,
+                getEmbeddingStatus: async () => null,
+                search: async () => ({ results: [result], truncated: false }),
+            } as unknown as SearchSession;
+            const { rerender } = renderPanel({ session });
+            await runSearch('match');
+            await screen.findByTestId('search-result-0');
+            const before = reads;
+
+            const onNavigate = vi.fn();
+            rerender(<SearchPanel bookId={BOOK_ID} session={session} onNavigate={onNavigate} />);
+            fireEvent.change(screen.getByTestId('search-input'), { target: { value: 'matches' } });
+
+            expect(reads).toBe(before);
+            fireEvent.click(screen.getByTestId('search-result-0'));
+            expect(onNavigate).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('regression: a fully embedded book is not polled', () => {
+        it('reads the embedding status once', async () => {
+            vi.useFakeTimers();
+            try {
+                const getEmbeddingStatus = vi.fn(async () => ({ embeddedSections: 2, totalSections: 2 }));
+                const session = { isIndexed: () => true, getEmbeddingStatus } as unknown as SearchSession;
+                renderPanel({ session });
+
+                await act(() => vi.advanceTimersByTimeAsync(10_000));
+
+                expect(getEmbeddingStatus).toHaveBeenCalledTimes(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
     });
 });

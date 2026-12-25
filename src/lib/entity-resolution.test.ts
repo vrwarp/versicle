@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { normalizeMetadata, generateMatchKey, generateWorkKey, isGenericTitle, primaryAuthorKey, volumesConflict } from './entity-resolution';
 import { parseMarkup } from './epub/structure/markup';
 import { parsePackageMetadata, principalAuthor } from './epub/structure/packageMetadata';
@@ -665,4 +665,18 @@ describe('regression: Traditional and Simplified copies of one book', () => {
     expect(primaryAuthorKey('劉慈欣 著')).toBe(primaryAuthorKey('刘慈欣'));
     expect(generateMatchKey('三體II', '劉慈欣')).not.toBe(generateMatchKey('三体', '刘慈欣'));
   });
+});
+
+describe('regression: match keys are not recomputed per projection pass', () => {
+    it('normalizes an author once across repeated work-key lookups', () => {
+        const spy = vi.spyOn(String.prototype, 'normalize');
+        try {
+            const first = generateWorkKey('Cached Work Title', 'Cached Q. Author');
+            const second = generateWorkKey('Cached Work Title', 'Cached Q. Author');
+            expect(second).toBe(first);
+            expect(spy).toHaveBeenCalledTimes(1);
+        } finally {
+            spy.mockRestore();
+        }
+    });
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { isPlaceholderTitle, resolveLanguage, resolveTitleAndAuthor } from './copyrightPage';
 import { parseMarkup } from './markup';
 import { PackageIndex } from './packageIndex';
@@ -464,6 +464,20 @@ describe('regression: hostile pages are read in no time', () => {
   });
 });
 
+describe('regression: whole chapters among the pages at the front', () => {
+  it('does not fold the lines of a chapter to see whether it is a title page', async () => {
+    const line = 'The Tide came in over the flats.';
+    const source = book('<dc:title>The Tide</dc:title>', { 'title.xhtml': p('The Tide') + p('by Jane Doe'), 'ch1.xhtml': p(line).repeat(400) });
+    const normalize = vi.spyOn(String.prototype, 'normalize');
+    try {
+      expect(await resolveTitleAndAuthor(source)).toEqual({ title: 'The Tide', author: 'Jane Doe' });
+      expect(normalize.mock.contexts.filter((text) => String(text) === line).length).toBe(0);
+    } finally {
+      normalize.mockRestore();
+    }
+  });
+});
+
 describe('resolveLanguage', () => {
   const ENGLISH = p('The boat was in the harbor and the men who had come with it were not at all sure that they would leave. '.repeat(20));
   const pages = { 'half.xhtml': p('The Tide'), 'a.xhtml': ENGLISH, 'b.xhtml': p('Part Two'), 'c.xhtml': ENGLISH };
@@ -484,6 +498,11 @@ describe('resolveLanguage', () => {
     // Languages it knows nothing about are taken at their word.
     expect(await resolve('cy')).toBe('cy');
     expect(await resolve('fr', { 'a.xhtml': p('Trop court.') })).toBe('fr');
+  });
+
+  it('finds the text of a long file behind styles and pictures that outweigh it', async () => {
+    const head = `<style>${'.der{und:nicht} '.repeat(20_000)}</style><img src="data:image/png;base64,${'A'.repeat(300_000)}"/>`;
+    expect(await resolve('fr', { 'a.xhtml': head + ENGLISH.repeat(40) })).toBe('en');
   });
 
   it('regression: a course in another script stays in the language it teaches in', async () => {

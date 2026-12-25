@@ -78,3 +78,31 @@ describe('probeImage', () => {
     expect(await probeImage(blob(JPEG, 'image/jpeg'))).toBe('undecodable');
   });
 });
+
+describe('regression: a JPEG with much metadata is measured without a full decode', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** SOI, `count` full APP2 segments, then the frame of {@link JPEG}. */
+  const withSegments = (count: number): Blob => {
+    const segment = new Uint8Array(2 + 0xffff);
+    segment.set([0xff, 0xe2, 0xff, 0xff]);
+    return new Blob([new Uint8Array(JPEG.slice(0, 2)), ...Array.from({ length: count }, () => segment), new Uint8Array(JPEG.slice(8))], { type: 'image/jpeg' });
+  };
+
+  it.each([1, 2, 20])('finds the frame behind %i segments', async (count) => {
+    expect(await readImageSize(withSegments(count))).toEqual({ width: 900, height: 1391 });
+  });
+
+  it('decodes only a thumbnail of it', async () => {
+    const decode = vi.fn(async () => ({ width: 64, height: 99, close: vi.fn() }));
+    vi.stubGlobal('createImageBitmap', decode);
+    const file = withSegments(3);
+    expect(await probeImage(file)).toEqual({ width: 900, height: 1391 });
+    expect(decode).toHaveBeenCalledExactlyOnceWith(file, expect.objectContaining({ resizeWidth: 64 }));
+  });
+
+  it('gives up on a file that never states its size', async () => {
+    expect(await readImageSize(new Blob([new Uint8Array(JPEG.slice(0, 2)), new Uint8Array(1_000_000)]))).toBeNull();
+    expect(await readImageSize(withSegments(100).slice(0, 5_000_000))).toBeNull();
+  });
+});

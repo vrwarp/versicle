@@ -61,15 +61,70 @@ export interface ZipEpubEntry {
   read(): Promise<File>;
 }
 
+/** An EPUB to import; macOS adds AppleDouble resource-fork stubs (`__MACOSX/._book.epub`) that are not. */
+const isEpubEntry = (path: string): boolean =>
+  path.toLowerCase().endsWith('.epub') && !path.startsWith('__MACOSX/');
+
+/** The path is flattened to its basename (collisions surface as duplicates downstream). */
+const entryBasename = (path: string): string => path.split('/').pop() || path;
+
+const FLAG_ENCRYPTED = 1 << 0;
+const ATTRIBUTE_DIRECTORY = 1 << 4;
+
+/**
+ * The EPUB entries by the archive's central directory alone: its tail is
+ * read here and each book's own byte range when that book is wanted, so an
+ * archive of any size is never in memory as a whole.
+ *
+ * Undefined for an archive that is out of the ordinary (ZIP64, encrypted,
+ * another compression method, names that are not UTF-8, a repeated path) or
+ * damaged: jszip decides what those are.
+ */
+async function listByDirectory(file: File, signal: AbortSignal | undefined): Promise<ZipEpubEntry[] | undefined> {
+  const { blobRangeReader, readZipDirectory, readZipEntry } = await import('@lib/epub/remoteEpub');
+  try {
+    const port = blobRangeReader(file);
+    const { entries } = await readZipDirectory(port);
+    const isOrdinary =
+      new Set(entries.map((entry) => entry.storedName)).size === entries.length &&
+      entries.every(
+        ({ flags, method, storedName }) =>
+          !(flags & FLAG_ENCRYPTED) && (method === 0 || method === 8) && !storedName.includes('\uFFFD'),
+      );
+    if (!isOrdinary) return undefined;
+    const books = entries.filter((entry) => isEpubEntry(entry.storedName));
+    if (books.some((entry) => entry.externalAttributes & ATTRIBUTE_DIRECTORY)) return undefined;
+    // Throws where the platform cannot inflate raw deflate data.
+    if (books.some((entry) => entry.method === 8)) new DecompressionStream('deflate-raw');
+
+    return books.map((entry) => {
+      const name = entryBasename(entry.storedName);
+      return {
+        name,
+        read: async () => {
+          throwIfAborted(signal);
+          const bytes = await readZipEntry(port, entry);
+          if (bytes.byteLength !== entry.uncompressedSize) {
+            throw new Error(`"${name}" is damaged inside the ZIP file.`);
+          }
+          return new File([bytes], name, { type: 'application/epub+zip' });
+        },
+      };
+    });
+  } catch (error) {
+    logger.debug(`Reading "${file.name}" as a whole:`, error);
+    return undefined;
+  }
+}
+
 /**
  * Enumerate the EPUB entries of a ZIP without decompressing any of them.
  *
- * Enumeration still has to read the whole archive (jszip parses the central
- * directory out of the bytes), which for a multi-GB batch is seconds of
- * nothing to look at. With `onProgress` the read goes through a FileReader
- * so that wait is visible; see {@link readArchiveWithProgress} for why that
- * does not cost a second copy. Without one, the File goes straight to
- * `loadAsync`, which reads it the same way internally.
+ * An ordinary archive is listed from its central directory (see
+ * {@link listByDirectory}). Any other is read whole by jszip, which for a
+ * multi-GB batch is seconds of nothing to look at: with `onProgress` that
+ * read goes through a FileReader so the wait is visible; see
+ * {@link readArchiveWithProgress} for why that does not cost a second copy.
  *
  * @param file - The ZIP file to enumerate.
  * @param onProgress - Optional READ progress (0-100); always ends at 100.
@@ -80,13 +135,18 @@ export async function listZipEpubEntries(
   onProgress?: (percent: number) => void,
   signal?: AbortSignal,
 ): Promise<ZipEpubEntry[]> {
-  const { default: JSZipCtor } = await import('jszip');
-  const { decodeEntryNames } = await import('@lib/epub/structure/textEncoding');
-  const zip = new JSZipCtor();
-
   try {
     throwIfAborted(signal);
 
+    const listed = await listByDirectory(file, signal);
+    if (listed) {
+      onProgress?.(100);
+      return listed;
+    }
+
+    const { default: JSZipCtor } = await import('jszip');
+    const { decodeEntryNames } = await import('@lib/epub/structure/textEncoding');
+    const zip = new JSZipCtor();
     const source = onProgress ? await readArchiveWithProgress(file, onProgress) : file;
     const zipContent = await zip.loadAsync(source, {
       // Asked only for names the archive does not mark as UTF-8. JSZip's own
@@ -97,15 +157,9 @@ export async function listZipEpubEntries(
 
     zipContent.forEach((_, zipEntry) => {
       if (zipEntry.dir) return; // Skip directories
-      if (!zipEntry.name.toLowerCase().endsWith('.epub')) return; // Skip non-epubs
-      // macOS Archive Utility adds AppleDouble resource-fork stubs
-      // (`__MACOSX/._book.epub`) that carry the .epub suffix but are not
-      // EPUBs; importing them would report a spurious failure per book.
-      if (zipEntry.name.startsWith('__MACOSX/')) return;
+      if (!isEpubEntry(zipEntry.name)) return;
 
-      // The full relative path is flattened to the basename (collisions
-      // surface as duplicates downstream).
-      const name = zipEntry.name.split('/').pop() || zipEntry.name;
+      const name = entryBasename(zipEntry.name);
       entries.push({
         name,
         read: async () => {

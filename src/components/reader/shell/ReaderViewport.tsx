@@ -5,7 +5,7 @@
  * 'tts-active'), and the engine's iframe keydown stream feeds the same
  * service through the ONE bridge.
  */
-import React from 'react';
+import React, { memo } from 'react';
 import { useReaderNavigation } from '@hooks/useReaderNavigation';
 import { useReaderCommands, useReaderEngine } from '@domains/reader/ui/ReaderCommands';
 import {
@@ -22,12 +22,16 @@ export interface ReaderViewportProps {
   direction?: 'ltr' | 'rtl';
 }
 
-export const ReaderViewport: React.FC<ReaderViewportProps> = ({
+/**
+ * Memoized: every prop is a stable ref or a string, while the shell above
+ * re-renders on every page turn.
+ */
+export const ReaderViewport = memo<ReaderViewportProps>(function ReaderViewport({
   viewerRef,
   scrollWrapperRef,
   readerViewMode,
   direction = 'ltr',
-}) => {
+}) {
   const commands = useReaderCommands();
   const engine = useReaderEngine();
 
@@ -66,4 +70,4 @@ export const ReaderViewport: React.FC<ReaderViewportProps> = ({
       )}
     </div>
   );
-};
+});

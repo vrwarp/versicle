@@ -623,6 +623,25 @@ describe('useReadingStateStore - Per-Device Progress', () => {
      * libraryViewStore subscribes to both stores — and the whole-entry rebuild
      * must not drop the `bookId` FK the v8 linker wrote.
      */
+    describe('regression: re-saving the same playback position writes nothing', () => {
+        it('notifies once for a pause followed by a stop on the same sentence', () => {
+            const store = useReadingStateStore.getState();
+            store.updateLocation('book-1', 'epubcfi(/6/4)', 0.5);
+            const listener = vi.fn();
+            const unsubscribe = useReadingStateStore.subscribe(listener);
+
+            store.updatePlaybackPosition('book-1', 'epubcfi(/6/4!/4/2)');
+            store.updatePlaybackPosition('book-1', 'epubcfi(/6/4!/4/2)');
+            expect(listener).toHaveBeenCalledTimes(1);
+
+            store.updatePlaybackPosition('book-1', 'epubcfi(/6/4!/4/4)');
+            expect(listener).toHaveBeenCalledTimes(2);
+            expect(useReadingStateStore.getState().progress['book-1']['test-device-id'].lastPlayedCfi)
+                .toBe('epubcfi(/6/4!/4/4)');
+            unsubscribe();
+        });
+    });
+
     describe('regression: the reading-list mirror is skipped when nothing visible changed', () => {
         const BOOK_ID = 'book-reading-list';
         const FILENAME = 'reading-list.epub';

@@ -60,6 +60,51 @@ describe('tolerateBadFiles', () => {
     expect(tolerateBadFiles({ archive: undefined })).toEqual({ archive: undefined });
   });
 
+  it('regression: a file that is no page is inflated once, not twice', async () => {
+    const inflated: string[] = [];
+    const book = tolerateBadFiles({
+      archive: {
+        getText: (url: string): Promise<string> | undefined => Promise.resolve(url),
+        getBlob: (url: string): Promise<Blob> | undefined => {
+          inflated.push(url);
+          return url === '/gone.ncx' ? undefined : Promise.resolve(new Blob([`text of ${url}`]));
+        },
+        handleResponse: (response: unknown): unknown => response,
+        request(url: string): Promise<unknown> {
+          return this.getText(url)?.then((text) => this.handleResponse(text)) ?? Promise.reject(new Error('File not found'));
+        },
+      },
+    }).archive;
+
+    // Files are read side by side, and one read again is read afresh.
+    await expect(Promise.all(['/book.opf', '/toc.ncx'].map((url) => book.request(url)))).resolves.toEqual([
+      'text of /book.opf',
+      'text of /toc.ncx',
+    ]);
+    expect(inflated).toEqual(['/book.opf', '/toc.ncx']);
+    await book.getText('/book.opf');
+    expect(inflated).toHaveLength(3);
+    await expect(book.request('/gone.ncx')).rejects.toThrow('File not found');
+  });
+
+  it('regression: reading every page does not go through the whole spine for each', async () => {
+    let looked = 0;
+    const urls = Array.from({ length: 40 }, (_, i) => `/p${i}.xhtml`);
+    const spineItems = urls.map((url) => ({
+      get url() {
+        looked += 1;
+        return url;
+      },
+    }));
+    const { archive, spine } = tolerateBadFiles({ archive: openBook(Object.fromEntries(urls.map((url) => [url, page('')]))), spine: { spineItems } });
+    for (const url of urls) expect(((await archive.request(url)) as Document).body.textContent).toBe('The harbor lamp.');
+    expect(looked).toBe(urls.length);
+
+    // A section the spine gains later counts as a page, so its absence is a blank one.
+    spine.spineItems.push({ url: '/late.xhtml' });
+    expect(((await archive.request('/late.xhtml')) as Document).body.textContent).toBe('');
+  });
+
   it('regression: a missing or damaged page is blank instead of blocking the book', async () => {
     for (const url of ['/a.xhtml', '/a.html', '/a.xml']) {
       const gone = (await openBook({}, [url]).request(url)) as Document;

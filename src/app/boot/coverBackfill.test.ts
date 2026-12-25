@@ -45,6 +45,25 @@ function deps(over: Partial<CoverBackfillDeps> = {}): CoverBackfillDeps & { save
 }
 
 describe('runCoverBackfill', () => {
+  describe('regression: an interrupted pass goes on where it stopped', () => {
+    it('skips the coverless books already examined and reports each one it finishes', async () => {
+      const examined: string[] = [];
+      const opened: string[] = [];
+      const d = deps({
+        listManifests: async () => [row('b1'), row('b2'), row('b3')],
+        getBookFile: async (id) => {
+          opened.push(id);
+          return new Blob([id]);
+        },
+        resumeAfter: 'b1',
+        onExamined: (id) => examined.push(id),
+      });
+      await runCoverBackfill(d);
+      expect(opened).toEqual(['b2', 'b3']);
+      expect(examined).toEqual(['b2', 'b3']);
+    });
+  });
+
   beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });

@@ -138,3 +138,24 @@ describe('SmartLinkDialog', () => {
         expect(mockRemoveEntry).toHaveBeenCalledWith('unmapped_entry_1');
     });
 });
+
+describe('regression: a closed Smart Link dialog ignores the stores', () => {
+    it('selects neither the reading list nor the library while closed', () => {
+        const picked: unknown[] = [];
+        const select = (selector: (state: object) => unknown) => {
+            const value = selector({ entries: {}, books: {} });
+            picked.push(value);
+            return value;
+        };
+        (useReadingListStore as unknown as Mock).mockImplementation(select);
+        (useBookStore as unknown as Mock).mockImplementation(select);
+        (useGenAIStore as unknown as Mock).mockImplementation(
+            (selector: (state: object) => unknown) => selector({ isEnabled: true })
+        );
+
+        render(<SmartLinkDialog open={false} onOpenChange={vi.fn()} />);
+
+        expect(picked.length).toBeGreaterThan(0);
+        expect(picked.every((value) => value === null)).toBe(true);
+    });
+});
