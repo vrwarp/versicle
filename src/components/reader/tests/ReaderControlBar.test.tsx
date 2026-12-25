@@ -99,7 +99,7 @@ vi.mock('@store/useLibraryStore', () => ({
 }));
 
 vi.mock('@store/useBookStore', () => ({
-  useBookStore: (selector: any) => selector({ books: {} }),
+  useBookStore: (selector: any) => selector({ books: { zh: { language: 'zh' } } }),
 }));
 
 vi.mock('@store/useToastStore', () => ({
@@ -617,5 +617,20 @@ describe('ReaderControlBar', () => {
       activeView.unmount();
       expect(setPillVisible).toHaveBeenLastCalledWith(false);
     });
+  });
+
+  it('regression: pills tag Chinese titles with the book language', () => {
+    mockUseLastReadBook.mockReturnValue({ bookId: 'zh', id: 'zh', title: '紅樓夢' });
+    const { unmount } = render(<ReaderControlBar />);
+    expect(screen.getByText('紅樓夢')).toHaveAttribute('lang', 'zh');
+    unmount();
+
+    mockUseReaderUIStore.mockImplementation((selector: any) => selector(readerUIState({
+      currentSectionTitle: '第一回',
+      currentBookId: 'zh',
+    })));
+    mockUseBookChrome.mockReturnValue({ bookId: 'zh', title: '紅樓夢' });
+    render(<ReaderControlBar />);
+    expect(screen.getByText('第一回')).toHaveAttribute('lang', 'zh');
   });
 });

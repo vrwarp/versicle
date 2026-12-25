@@ -252,7 +252,7 @@ export const AudioPill: React.FC<AudioPillProps> = ({
           ) : (
             <Play size={16} className="fill-current opacity-70 ml-0.5" data-testid="active-play-icon" />
           )}
-          <span className="truncate">{sectionTitle}</span>
+          <span lang={book?.language} className="truncate">{sectionTitle}</span>
         </div>
         <div className="text-xs font-mono text-muted-foreground">
           {formatTime(timeRemaining)}

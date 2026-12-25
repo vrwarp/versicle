@@ -13,6 +13,7 @@ import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useBookPercentage, useCurrentDevicePercentage } from '@store/useReadingStateStore';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useBookChrome, useLastReadBook } from '@store/libraryViewStore';
+import { useBookStore } from '@store/useBookStore';
 import { useAnnotationStore } from '@store/useAnnotationStore';
 import { AudioPill } from './pills/AudioPill';
 import { SummaryPill } from './pills/SummaryPill';
@@ -103,6 +104,7 @@ export const ReaderControlBar: React.FC = () => {
 
     // Select the most recently read book
     const lastReadBook = useLastReadBook();
+    const lastReadBookLanguage = useBookStore(state => lastReadBook ? state.books[lastReadBook.bookId]?.language : undefined);
     const lastReadBookPercentage = useCurrentDevicePercentage(lastReadBook?.bookId || null);
 
     // Select the current book if active
@@ -363,6 +365,7 @@ export const ReaderControlBar: React.FC = () => {
                 return (
                     <SummaryPill
                         title={title}
+                        contentLang={lastReadBookLanguage}
                         subtitle={subtitle}
                         progress={progress}
                         onClick={() => {
