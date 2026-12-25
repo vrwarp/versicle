@@ -12,6 +12,7 @@ import type { SentenceNode } from '~types/tts-content';
 import type { TTSQueueItem } from '~types/tts';
 import { chineseScriptOf, type ChineseScript } from './chineseScript';
 import { emptySectionMessage } from './emptySectionMessages';
+import { SPEECH_UNITS_PER_MINUTE, speechLength } from './speechLength';
 import { Sanitizer } from './processors/Sanitizer';
 
 export interface QueueBuildSettings {
@@ -85,7 +86,7 @@ export function buildSectionQueue(
 
         if (options.prerollEnabled) {
             const prerollText = script
-                ? generateChinesePreroll(title, options.characterCount, options.speed, script)
+                ? generateChinesePreroll(title, estimatedSpeechLength(sentences, options.characterCount), options.speed, script)
                 : generatePreroll(title, Math.round(options.characterCount / 5), options.speed);
             queue.push({
                 text: prerollText,
@@ -135,10 +136,25 @@ export function generatePreroll(chapterTitle: string, wordCount: number, speed: 
 }
 
 /**
+ * The spoken length of a section of `characterCount` characters that has the
+ * same mix of Chinese and Latin text as its sentences.
+ */
+function estimatedSpeechLength(sentences: ReadonlyArray<SentenceNode>, characterCount: number): number {
+    let characters = 0;
+    let length = 0;
+    for (const { text } of sentences) {
+        characters += text.length;
+        length += speechLength(text);
+    }
+    return characters > 0 ? characterCount * (length / characters) : characterCount;
+}
+
+/**
  * The stand-in names the app itself gives untitled files (`Section 4` here,
- * `Chapter 4` from the importer and the reader), in the language of the book.
+ * `Chapter 4` and `Cover` from the importer and the reader), in the language of the book.
  */
 function chineseTitle(title: string, script: ChineseScript): string {
+    if (title.trim() === 'Cover') return '封面';
     const [, kind, number] = /^(Section|Chapter) (\d+)$/.exec(title.trim()) ?? [];
     if (!kind) return title;
     if (kind === 'Chapter') return `第${number}章`;
@@ -149,13 +165,12 @@ function chineseTitle(title: string, script: ChineseScript): string {
  * The Chinese announcement. The English one was spoken by a zh voice in
  * Chinese books, and its estimate divided characters by 5 to get "words" —
  * a Chinese character is roughly a word, so the time came out several times
- * too short. 300 characters a minute matches the remaining-time estimate the
- * audio pill shows for CJK (useSectionDuration). The wording is in the book's
+ * too short. `length` is the section's spoken length, the measure behind the
+ * remaining time the audio pill shows (useSectionDuration). The wording is in the book's
  * own script, since the queue shows it.
  */
-function generateChinesePreroll(chapterTitle: string, characterCount: number, speed: number, script: ChineseScript): string {
-    const CHARACTERS_PER_MINUTE = 300;
-    const minutes = Math.max(1, Math.round(characterCount / (CHARACTERS_PER_MINUTE * speed)));
+function generateChinesePreroll(chapterTitle: string, length: number, speed: number, script: ChineseScript): string {
+    const minutes = Math.max(1, Math.round(length / (SPEECH_UNITS_PER_MINUTE * speed)));
     // A title that ends in its own stop (「他是誰？」) does not take a second one.
     const lead = /[。！？…!?.][」』”’）》]?\s*$/.test(chapterTitle) ? chapterTitle.trimEnd() : `${chapterTitle}。`;
     return script === 'simplified'
