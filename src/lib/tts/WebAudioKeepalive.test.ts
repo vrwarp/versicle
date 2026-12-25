@@ -195,6 +195,21 @@ describe('KeepaliveSelector', () => {
         expect(el.play).toHaveBeenCalledWith('silence');
         expect(sel.kind).toBe('element');
     });
+
+    describe('regression: status changes on the web read no storage', () => {
+        it('decides from the platform before touching the localStorage switch', () => {
+            const getItem = vi.spyOn(globalThis.localStorage, 'getItem');
+            try {
+                const el = fakeElement();
+                const sel = new KeepaliveSelector(el);
+                for (let i = 0; i < 5; i++) sel.play('silence');
+                expect(el.play).toHaveBeenCalledTimes(5);
+                expect(getItem).not.toHaveBeenCalled();
+            } finally {
+                getItem.mockRestore();
+            }
+        });
+    });
 });
 
 describe('keepaliveFlags', () => {
