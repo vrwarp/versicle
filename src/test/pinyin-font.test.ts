@@ -19,7 +19,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, matchesGlob } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -154,5 +154,19 @@ describe('pinyin font wiring', () => {
     expect(css).toContain('/fonts/VersicleSansNarrow-Bold.ttf');
     expect(css).not.toContain('PT Sans');
     expect(css).not.toContain('PT_Sans');
+  });
+});
+
+describe('regression: pinyin font is available offline before first use', () => {
+  it('the service worker precaches every pinyin font file', () => {
+    const config = readFileSync(join(repoRoot, 'vite.config.ts'), 'utf8');
+    const includeAssets = /includeAssets:\s*\[([^\]]*)\]/.exec(config)?.[1] ?? '';
+    const globs = [...includeAssets.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    for (const file of FONT_FILES) {
+      expect(
+        globs.some((glob) => matchesGlob(`fonts/${file}`, glob)),
+        `fonts/${file} is not in the precache`,
+      ).toBe(true);
+    }
   });
 });
