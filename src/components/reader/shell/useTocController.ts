@@ -54,8 +54,10 @@ export function useTocController(opts: {
   bookId: string | undefined;
   engine: ReaderEngine | null;
   bookMetadata: BookMetadata | null;
+  /** Whether the TOC panel is on screen; `activeTocId` is null while it is not. */
+  isTocOpen: boolean;
 }): TocController {
-  const { bookId, engine, bookMetadata } = opts;
+  const { bookId, engine, bookMetadata, isTocOpen } = opts;
 
   const toc = useReaderUIStore(state => state.toc);
   const currentSectionId = useReaderUIStore(state => state.currentSectionId);
@@ -81,29 +83,34 @@ export function useTocController(opts: {
     return tocEquals(healed, storedToc) ? storedToc : healed;
   }, [engine, toc, storedToc]);
 
+  const currentToc = useSyntheticToc ? syntheticToc : toc;
+
+  // The entry of the file being read. Shared by the highlight and the title
+  // sync below, so a section change walks the TOC for it once.
+  const sectionItem = useMemo(() => findTocItem(currentToc, currentSectionId), [currentToc, currentSectionId]);
+
   // Determine active TOC item based on currentSectionId (href), refined to
   // the sub-section entry (`file#anchor`) the reader has reached. A file
-  // without an entry goes on with the chapter before it.
+  // without an entry goes on with the chapter before it. Only an open TOC
+  // panel shows the highlight, and both refinements walk the whole TOC (the
+  // last one also resolves every listed file against the spine).
+  const fileItem = useMemo(() => {
+    if (!isTocOpen || !currentSectionId) return null;
+    return sectionItem ?? (engine ? continuedTocItem(currentToc, engine, currentSectionId) : null);
+  }, [isTocOpen, engine, currentToc, currentSectionId, sectionItem]);
   const activeTocId = useMemo(() => {
-    if (!currentSectionId) return null;
-    const currentToc = useSyntheticToc ? syntheticToc : toc;
+    if (!isTocOpen || !currentSectionId) return null;
     const anchored = currentSectionAnchor ? findTocItem(currentToc, `${currentSectionId}#${currentSectionAnchor}`) : null;
-    const resolvedItem =
-      anchored ??
-      findTocItem(currentToc, currentSectionId) ??
-      (engine ? continuedTocItem(currentToc, engine, currentSectionId) : null);
-    return resolvedItem ? resolvedItem.id : null;
-  }, [engine, toc, syntheticToc, useSyntheticToc, currentSectionId, currentSectionAnchor]);
+    return (anchored ?? fileItem)?.id ?? null;
+  }, [isTocOpen, currentToc, currentSectionId, currentSectionAnchor, fileItem]);
 
   // Keep currentSectionTitle in sync with the active TOC item when preference changes
   useEffect(() => {
     if (!currentSectionId) return;
-    const currentToc = useSyntheticToc ? syntheticToc : toc;
-    const resolvedItem = findTocItem(currentToc, currentSectionId);
-    if (resolvedItem && resolvedItem.label !== currentSectionTitle) {
-      setCurrentSection(resolvedItem.label, currentSectionId);
+    if (sectionItem && sectionItem.label !== currentSectionTitle) {
+      setCurrentSection(sectionItem.label, currentSectionId);
     }
-  }, [toc, syntheticToc, useSyntheticToc, currentSectionId, currentSectionTitle, setCurrentSection]);
+  }, [sectionItem, currentSectionId, currentSectionTitle, setCurrentSection]);
 
   // Smart TOC Hook
   const { enhanceTOC, isEnhancing, progress: tocProgress } = useSmartTOC(

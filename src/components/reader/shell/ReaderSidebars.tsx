@@ -36,7 +36,12 @@ export const ReaderSidebars: React.FC<ReaderSidebarsProps> = ({
 }) => {
   const { activeSidebar, setSidebar } = useSidebarState();
   const commands = useReaderCommands();
-  const tocController = useTocController({ bookId, engine, bookMetadata });
+  const tocController = useTocController({
+    bookId,
+    engine,
+    bookMetadata,
+    isTocOpen: activeSidebar === 'toc',
+  });
   const deviceMarkers = useDeviceMarkers(
     activeSidebar === 'toc' ? bookId : undefined,
     engine,
