@@ -13,6 +13,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import * as Comlink from 'comlink';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
 import { dictionary, DICT_DB_NAME, closeDictionaryConnection, type DictEntryTuple } from '@data/repos/dictionary';
 import { DictionaryService, type DictionaryProgress } from './DictionaryService';
 import {
@@ -535,5 +537,17 @@ describe('regression: Traditional variant forms CC-CEDICT does not key', () => {
     expect(await service.getEntry('説話')).toEqual(['shuō huà', 'to speak']);
     expect((await service.getEntry('裡'))?.[1]).toBe('inside');
     expect(await service.getCompound('他在説話', 2)).toMatchObject({ word: '説話' });
+  });
+});
+
+describe('regression: the compiler keeps Han headwords outside the basic CJK block', () => {
+  it('compiles 〇 and Extension A/B characters, and still drops non-Han lines', () => {
+    const { parse } = createRequire(resolve('package.json'))('./scripts/compile-dict.cjs') as {
+      parse(content: string): { dict: Record<string, DictEntryTuple> };
+    };
+    const { dict } = parse(
+      ['〇 〇 [ling2] /zero/', '㐄 㐄 [kua4] /component/', '𠀋 𠀋 [zhang4] /variant/', 'DNA DNA [D N A] /DNA/'].join('\n'),
+    );
+    expect(Object.keys(dict)).toEqual(['〇', '㐄', '𠀋']);
   });
 });
