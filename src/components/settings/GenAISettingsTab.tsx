@@ -84,7 +84,57 @@ function formatEtaWithPool(ms: number | null, poolKey: string | null): string {
     return timeStr;
 }
 
+/** The whole number `text` spells out, or null when it is empty, malformed or out of range. */
+function parseWholeNumber(text: string, min: number, max = Number.MAX_SAFE_INTEGER): number | null {
+    if (!/^\d+$/.test(text)) return null;
+    const value = Number(text);
+    return value >= min && value <= max ? value : null;
+}
 
+interface NumberSettingProps {
+    id: string;
+    'aria-label'?: string;
+    className?: string;
+    value: number;
+    min: number;
+    max?: number;
+    onChange: (value: number) => void;
+}
+
+/**
+ * A number setting that applies as soon as its text is a whole number in range,
+ * and never before: a cleared, negative or oversized field stays a draft (marked
+ * invalid) instead of being saved as some other number, and leaving the field
+ * puts the saved value back.
+ */
+const NumberSetting: React.FC<NumberSettingProps> = ({ value, min, max, onChange, ...input }) => {
+    const [draft, setDraft] = React.useState<string | null>(null);
+    return (
+        <Input
+            {...input}
+            type="number"
+            min={min}
+            max={max}
+            value={draft ?? value}
+            aria-invalid={draft !== null && parseWholeNumber(draft, min, max) === null}
+            onChange={(e) => {
+                setDraft(e.target.value);
+                const next = parseWholeNumber(e.target.value, min, max);
+                if (next !== null) onChange(next);
+            }}
+            onBlur={() => setDraft(null)}
+        />
+    );
+};
+
+/** The three limits of a pool, as the edit dialog's fields show them. */
+const LIMIT_FIELDS = [
+    { key: 'rpm', label: 'Requests / min' },
+    { key: 'tpm', label: 'Tokens / min' },
+    { key: 'rpd', label: 'Requests / day' },
+] as const;
+
+type LimitDrafts = Record<(typeof LIMIT_FIELDS)[number]['key'], string>;
 
 /**
  * How many log entries the 160px debug box actually renders (newest first).
@@ -225,15 +275,23 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
 
     // Modal state for editing a specific rate limit pool
     const [editingPoolKey, setEditingPoolKey] = React.useState<string | null>(null);
-    const [editRpm, setEditRpm] = React.useState<number>(0);
-    const [editTpm, setEditTpm] = React.useState<number>(0);
-    const [editRpd, setEditRpd] = React.useState<number>(0);
+    // Text, not numbers: a field being cleared or retyped must not turn into a
+    // limit of 0, which blocks every request through the pool.
+    const [limitDrafts, setLimitDrafts] = React.useState<LimitDrafts>({ rpm: '', tpm: '', rpd: '' });
+    const editedLimits = {
+        rpm: parseWholeNumber(limitDrafts.rpm, 0),
+        tpm: parseWholeNumber(limitDrafts.tpm, 0),
+        rpd: parseWholeNumber(limitDrafts.rpd, 0),
+    };
+    const canSaveLimits = Object.values(editedLimits).every((limit) => limit !== null);
 
     const handleStartEdit = (poolKey: string, currentLimits: QuotaLimits) => {
         setEditingPoolKey(poolKey);
-        setEditRpm(currentLimits.rpm);
-        setEditTpm(currentLimits.tpm);
-        setEditRpd(currentLimits.rpd);
+        setLimitDrafts({
+            rpm: String(currentLimits.rpm),
+            tpm: String(currentLimits.tpm),
+            rpd: String(currentLimits.rpd),
+        });
     };
 
     const handleCancelEdit = () => {
@@ -247,12 +305,9 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
     };
 
     const handleSaveEdit = () => {
-        if (!editingPoolKey) return;
-        onQuotaLimitsForPoolChange(editingPoolKey, {
-            rpm: editRpm,
-            tpm: editTpm,
-            rpd: editRpd,
-        });
+        const { rpm, tpm, rpd } = editedLimits;
+        if (!editingPoolKey || rpm === null || tpm === null || rpd === null) return;
+        onQuotaLimitsForPoolChange(editingPoolKey, { rpm, tpm, rpd });
         setEditingPoolKey(null);
     };
 
@@ -271,8 +326,10 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
             try {
                 const snap = getQuotaSnapshot(poolKey);
                 if (snap) {
-                    rpmUsage = snap.fg.rpm + snap.bg.rpm;
-                    tpmUsage = snap.fg.tpm + snap.bg.tpm;
+                    // Every lane spends the pool's minute budget, embedding of
+                    // the book being read (`fgd`) included.
+                    rpmUsage = snap.fg.rpm + snap.fgd.rpm + snap.bg.rpm;
+                    tpmUsage = snap.fg.tpm + snap.fgd.tpm + snap.bg.tpm;
                     rpdUsage = snap.fg.rpd;
                 }
             } catch (_e) {
@@ -458,15 +515,14 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                     <div className="flex flex-wrap items-center gap-2">
                                         <div className="flex items-center space-x-2">
                                             <Label htmlFor="max-logs" className="text-xs whitespace-nowrap">Max Logs:</Label>
-                                            <input
+                                            <NumberSetting
                                                 id="max-logs"
-                                                type="number"
                                                 aria-label="Max GenAI debug logs"
+                                                className="h-8 w-20 text-xs"
                                                 min={1}
                                                 max={1000}
-                                                className="flex h-8 w-20 rounded-md border border-input bg-transparent px-3 py-1 text-xs shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                                                 value={maxLogs}
-                                                onChange={(e) => onMaxLogsChange(parseInt(e.target.value) || 100)}
+                                                onChange={onMaxLogsChange}
                                             />
                                         </div>
                                         <Button variant="outline" size="sm" onClick={onClearLogs} disabled={logs.length === 0} aria-label="Clear GenAI debug logs">
@@ -655,7 +711,7 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                                     <Button variant="outline" size="sm" onClick={handleCancelEdit}>
                                                         Cancel
                                                     </Button>
-                                                    <Button size="sm" onClick={handleSaveEdit}>
+                                                    <Button size="sm" onClick={handleSaveEdit} disabled={!canSaveLimits}>
                                                         Save Changes
                                                     </Button>
                                                 </div>
@@ -663,36 +719,25 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                         }
                                     >
                                         <div className="space-y-4 py-2">
-                                            <div className="space-y-1">
-                                                <Label htmlFor="edit-quota-rpm" className="text-xs">Requests / min</Label>
-                                                <Input
-                                                    id="edit-quota-rpm"
-                                                    type="number"
-                                                    min={0}
-                                                    value={editRpm}
-                                                    onChange={(e) => setEditRpm(parseInt(e.target.value) || 0)}
-                                                />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <Label htmlFor="edit-quota-tpm" className="text-xs">Tokens / min</Label>
-                                                <Input
-                                                    id="edit-quota-tpm"
-                                                    type="number"
-                                                    min={0}
-                                                    value={editTpm}
-                                                    onChange={(e) => setEditTpm(parseInt(e.target.value) || 0)}
-                                                />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <Label htmlFor="edit-quota-rpd" className="text-xs">Requests / day</Label>
-                                                <Input
-                                                    id="edit-quota-rpd"
-                                                    type="number"
-                                                    min={0}
-                                                    value={editRpd}
-                                                    onChange={(e) => setEditRpd(parseInt(e.target.value) || 0)}
-                                                />
-                                            </div>
+                                            {LIMIT_FIELDS.map(({ key, label }) => (
+                                                <div key={key} className="space-y-1">
+                                                    <Label htmlFor={`edit-quota-${key}`} className="text-xs">{label}</Label>
+                                                    <Input
+                                                        id={`edit-quota-${key}`}
+                                                        type="number"
+                                                        min={0}
+                                                        value={limitDrafts[key]}
+                                                        aria-invalid={editedLimits[key] === null}
+                                                        aria-describedby={editedLimits[key] === null ? 'edit-quota-error' : undefined}
+                                                        onChange={(e) => setLimitDrafts({ ...limitDrafts, [key]: e.target.value })}
+                                                    />
+                                                </div>
+                                            ))}
+                                            {!canSaveLimits && (
+                                                <p id="edit-quota-error" role="alert" className="text-xs text-destructive">
+                                                    Enter a whole number for every limit. 0 blocks all requests through this pool.
+                                                </p>
+                                            )}
                                         </div>
                                     </Dialog>
                                 )}
@@ -700,15 +745,12 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <div className="space-y-1">
                                         <Label htmlFor="genai-bg-throttle" className="text-xs">Background Throttle (%)</Label>
-                                        <Input
+                                        <NumberSetting
                                             id="genai-bg-throttle"
-                                            type="number"
                                             min={0}
                                             max={100}
                                             value={bgThrottlePercent}
-                                            onChange={(e) =>
-                                                onBgThrottlePercentChange(parseInt(e.target.value) || 0)
-                                            }
+                                            onChange={onBgThrottlePercentChange}
                                         />
                                         <p className="text-xs text-muted-foreground">
                                             Share of the per-minute budget used to pre-embed <em>other</em> books in the background. The book you're reading now embeds at full speed and isn't throttled by this.
@@ -716,14 +758,11 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
                                     </div>
                                     <div className="space-y-1">
                                         <Label htmlFor="genai-fg-headroom" className="text-xs">Foreground RPD Headroom</Label>
-                                        <Input
+                                        <NumberSetting
                                             id="genai-fg-headroom"
-                                            type="number"
                                             min={0}
                                             value={fgRpdHeadroom}
-                                            onChange={(e) =>
-                                                onFgRpdHeadroomChange(parseInt(e.target.value) || 0)
-                                            }
+                                            onChange={onFgRpdHeadroomChange}
                                         />
                                         <p className="text-xs text-muted-foreground">
                                             Daily requests held back for interactive search. Embedding (any book) stops short of this reserve, so search keeps working.
