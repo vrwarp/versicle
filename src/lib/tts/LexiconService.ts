@@ -147,8 +147,14 @@ export class LexiconService {
 
     async deleteRules(ids: string[]): Promise<void> {
         await waitForYjsSync();
-        const store = useLexiconStore.getState();
-        ids.forEach(id => store.deleteRule(id));
+        // One write for the whole list: every store write invalidates the
+        // assembler, tells the engine its lexicon went stale and re-renders the
+        // rule list, and each single delete copies the full rule map.
+        const removed = new Set(ids);
+        useLexiconStore.setState((state) => {
+            const kept = Object.entries(state.rules).filter(([id]) => !removed.has(id));
+            return { rules: Object.fromEntries(kept) };
+        });
     }
 
     // Text transformation is delegated to the yjs-free LexiconApplier (so the engine can apply

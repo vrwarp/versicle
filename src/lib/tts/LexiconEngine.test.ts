@@ -10,6 +10,8 @@ import { LexiconAssembler, type LexiconStateView } from './LexiconEngine';
 import { bibleLexiconProvider, type SystemLexiconProvider } from './systemLexicon';
 import { lexiconApplier, processInitialisms, INITIALISMS_SYSTEM_RULE } from './LexiconApplier';
 import { loadBibleLexicon } from './bible-lexicon';
+import { LexiconService } from './LexiconService';
+import { useLexiconStore } from '@store/useLexiconStore';
 import type { LexiconRule } from '~types/user-data';
 
 /** Assembler over a mutable in-memory state with manual change events. */
@@ -476,5 +478,21 @@ describe('regression: LexiconService.test (applyLexicon semantics)', () => {
     it('still escapes default rules even if they look like regex', () => {
         const rules: LexiconRule[] = [{ id: '1', original: 'C++', replacement: 'C Plus Plus', created: 0 }];
         expect(lexiconApplier.applyLexicon('I love C++.', rules)).toBe('I love C Plus Plus.');
+    });
+});
+
+describe('regression: replacing a lexicon on import wrote the store once per deleted rule', () => {
+    it('deletes the listed rules, and only those, in one store write', async () => {
+        const rule = (id: string): LexiconRule => ({ id, original: id, replacement: 'x', created: 0, order: 0 });
+        const ids = Array.from({ length: 50 }, (_, i) => `rule-${i}`);
+        useLexiconStore.setState({ rules: Object.fromEntries([...ids, 'kept'].map((id) => [id, rule(id)])) });
+        const service = LexiconService.getInstance();
+        const versionBefore = service.assembler.getVersion();
+
+        await service.deleteRules(ids);
+
+        expect(Object.keys(useLexiconStore.getState().rules)).toEqual(['kept']);
+        expect(service.assembler.getVersion()).toBe(versionBefore + 1);
+        useLexiconStore.setState({ rules: {} });
     });
 });
