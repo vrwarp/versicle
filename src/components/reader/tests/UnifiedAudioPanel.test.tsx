@@ -92,3 +92,35 @@ describe('UnifiedAudioPanel Accessibility', () => {
     expect(slider).toHaveAttribute('aria-labelledby', 'speed-label');
   });
 });
+
+describe('regression: Chinese voices tagged cmn/yue/zho are offered', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.HTMLElement.prototype.scrollIntoView = vi.fn();
+  });
+
+  it('lists every Chinese voice for a zh profile', async () => {
+    const voice = (id: string, lang: string) => ({ id, name: id, lang, provider: 'webspeech' });
+    mockUseTTSStore.mockImplementation((selector: any) => selector({
+      isPlaying: false,
+      engineReady: true,
+      activeLanguage: 'zh',
+      profiles: { zh: { voiceId: null, rate: 1, minSentenceLength: 6 } },
+      voice: null,
+      voices: [voice('Google', 'cmn-CN'), voice('Android', 'zho-CHN'), voice('Sin-ji', 'yue-HK'), voice('Samantha', 'en-US')],
+      providerId: 'webspeech',
+    }));
+    render(
+      <Sheet open={true}>
+        <UnifiedAudioPanel />
+      </Sheet>
+    );
+    fireEvent.click(screen.getByTestId('tts-settings-tab-btn'));
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Select voice' }), { key: 'Enter' });
+
+    expect(await screen.findByRole('option', { name: 'Google' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Android' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Sin-ji' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Samantha' })).not.toBeInTheDocument();
+  });
+});

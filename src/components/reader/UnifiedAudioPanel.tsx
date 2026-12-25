@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useTTSSettingsStore, selectActiveRate } from '@store/useTTSSettingsStore';
 import { isDeviceProviderId } from '@lib/tts/providers/registry';
+import { voicesForLanguage } from '@lib/tts/providers/voiceLanguage';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
 import { useShallow } from 'zustand/react/shallow';
@@ -173,7 +174,7 @@ export const UnifiedAudioPanel = () => {
                        <SelectTrigger id="voice-select" aria-label="Select voice"><SelectValue placeholder="Select Voice" /></SelectTrigger>
                        <SelectContent>
                           <SelectItem value="default">Default</SelectItem>
-                          {voices.filter(v => v.lang.startsWith(activeLanguage)).map(v => (
+                          {voicesForLanguage(voices, activeLanguage).map(v => (
                               <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>
                           ))}
                        </SelectContent>
