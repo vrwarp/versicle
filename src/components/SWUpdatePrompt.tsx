@@ -90,6 +90,14 @@ export const SWUpdatePrompt: FC = () => {
     useToastStore.getState().showToast('app.updateReady', 'info', Infinity, {
       label: 'common.reload',
       onAction: () => {
+        // The plugin reloads only if a worker already controlled the page when
+        // it registered, so in the first-visit (or hard-reloaded) session the
+        // new build took over and nothing happened. Reload on the handover.
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload(), {
+            once: true,
+          });
+        }
         void updateServiceWorker(true);
       },
     });

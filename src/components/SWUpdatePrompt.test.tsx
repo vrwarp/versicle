@@ -161,3 +161,29 @@ describe('regression: sw.ts update-flow source contract (prep risk #1)', () => {
     }
   });
 });
+
+describe('regression: Reload did nothing when the page was uncontrolled at registration', () => {
+  it('reloads once the new worker takes control, whatever the plugin decides', () => {
+    const container = new EventTarget();
+    const reload = vi.fn();
+    vi.stubGlobal('navigator', { serviceWorker: container });
+    vi.stubGlobal('location', { hostname: 'reader.example', port: '', reload });
+    try {
+      useToastStore.getState().hideToast();
+      h.needRefresh = true;
+      render(
+        <>
+          <SWUpdatePrompt />
+          <ToastHost />
+        </>,
+      );
+      fireEvent.click(screen.getByTestId('toast-action'));
+      expect(reload).not.toHaveBeenCalled();
+      container.dispatchEvent(new Event('controllerchange'));
+      container.dispatchEvent(new Event('controllerchange'));
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
