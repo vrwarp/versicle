@@ -11,8 +11,11 @@ interface ReaderHighlightsStylesProps {
  * (src/domains/reader/engine/highlightStyles.ts) — these rules are the ones
  * that actually win for SVG `fill`/`fill-opacity`/`mix-blend-mode`, since
  * epub.js draws annotation SVGs in the parent document.
+ *
+ * Memoized: the shell re-renders on every page turn, and only a theme change
+ * alters this stylesheet.
  */
-export const ReaderHighlightsStyles: React.FC<ReaderHighlightsStylesProps> = ({ currentTheme }) => {
+export const ReaderHighlightsStyles: React.FC<ReaderHighlightsStylesProps> = React.memo(({ currentTheme }) => {
     return (
         <>
             {/* Striped highlight pattern */}
@@ -39,4 +42,5 @@ export const ReaderHighlightsStyles: React.FC<ReaderHighlightsStylesProps> = ({ 
             <style>{parentHighlightCss(currentTheme)}</style>
         </>
     );
-};
+});
+ReaderHighlightsStyles.displayName = 'ReaderHighlightsStyles';
