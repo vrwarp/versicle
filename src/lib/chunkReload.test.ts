@@ -102,3 +102,24 @@ describe('importWithChunkReload', () => {
     expect(reloadSpy).not.toHaveBeenCalled();
   });
 });
+
+describe('regression: offline chunk failure must not reload into the browser error page', () => {
+  const stubNetwork = (onLine: boolean, controller: object | null) =>
+    vi.stubGlobal('navigator', { onLine, serviceWorker: { controller } });
+
+  beforeEach(() => {
+    vi.stubGlobal('location', { hostname: 'reader.example', port: '', reload: reloadSpy });
+  });
+
+  it('does not reload offline without a controlling service worker', () => {
+    stubNetwork(false, null);
+    expect(reloadOnceForChunkError('settings-shell')).toBe(false);
+    expect(reloadSpy).not.toHaveBeenCalled();
+  });
+
+  it('still reloads offline when a service worker can serve the page', () => {
+    stubNetwork(false, {});
+    expect(reloadOnceForChunkError('settings-shell')).toBe(true);
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+  });
+});
