@@ -430,3 +430,37 @@ describe('DictionaryService', () => {
     expect(compounds.get(0)).toBeNull();
   });
 });
+
+describe('regression: CC-CEDICT numbered pinyin is shown with tone marks', () => {
+  const RAW: Record<string, DictEntryTuple> = {
+    银行: ['yin2 hang2', 'bank'],
+    女: ['nu:3', 'female'],
+    绿: ['lu:4 / lu4', 'green | used in 绿林'],
+    一点儿: ['yi1 dian3 r5', 'a bit'],
+    六: ['liu4', 'six'],
+    对: ['Dui4', 'right'],
+    呣: ['m2', 'interjection'],
+    嗯: ['ng4', 'interjection'],
+  };
+
+  beforeEach(async () => {
+    await closeDictionaryConnection();
+    await deleteDb();
+  });
+
+  it('formats every lookup path', async () => {
+    const service = new DictionaryService({
+      runImport: createInProcessDictionaryImport(async (url: string) =>
+        url === '/dict/cedict.json' ? jsonResponse(RAW) : jsonResponse(null, false, 404),
+      ),
+    });
+    await service.ensureReady();
+
+    const entries = await service.getEntries(Object.keys(RAW));
+    expect([...Object.keys(RAW)].map((word) => entries.get(word)?.[0])).toEqual([
+      'yín háng', 'nǚ', 'lǜ / lù', 'yī diǎn r', 'liù', 'Duì', 'ḿ', 'ǹg',
+    ]);
+    expect((await service.getEntry('银行'))?.[0]).toBe('yín háng');
+    expect((await service.getCompound('去银行', 1))?.pinyin).toBe('yín háng');
+  });
+});

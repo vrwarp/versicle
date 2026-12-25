@@ -36,6 +36,7 @@
 import { dictionary, type DictEntryTuple } from '@data/repos/dictionary';
 import { createLogger } from '@lib/logger';
 import { findCompoundWord, findCompoundWords, type CompoundHit } from './compoundLookup';
+import { formatEntry } from './formatEntry';
 import {
   META_ENTRY_COUNT,
   META_IMPORTED_AT,
@@ -124,17 +125,20 @@ export class DictionaryService {
 
   /** One headword (await ensureReady() first — the consumers gate on it). */
   async getEntry(word: string): Promise<DictEntryTuple | undefined> {
-    return dictionary.getEntry(word);
+    return (await this.getEntries([word])).get(word);
   }
 
   /** Batched lookup (one transaction). */
   async getEntries(words: readonly string[]): Promise<Map<string, DictEntryTuple>> {
-    return dictionary.getEntries(words);
+    const raw = await dictionary.getEntries(words);
+    const formatted = new Map<string, DictEntryTuple>();
+    for (const [word, entry] of raw) formatted.set(word, formatEntry(entry));
+    return formatted;
   }
 
   /** Longest compound covering `charIndex` (code-point index) in `text`. */
   async getCompound(text: string, charIndex: number): Promise<CompoundHit | null> {
-    return findCompoundWord(text, charIndex, (words) => dictionary.getEntries(words));
+    return findCompoundWord(text, charIndex, (words) => this.getEntries(words));
   }
 
   /**
@@ -146,7 +150,7 @@ export class DictionaryService {
     text: string,
     charIndices: readonly number[],
   ): Promise<Map<number, CompoundHit | null>> {
-    return findCompoundWords(text, charIndices, (words) => dictionary.getEntries(words));
+    return findCompoundWords(text, charIndices, (words) => this.getEntries(words));
   }
 
   private setProgress(next: DictionaryProgress): void {
