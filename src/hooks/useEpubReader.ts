@@ -332,28 +332,6 @@ export function useEpubReader(
 
         setIsReady(true);
 
-        // The TOC entry and fragments of the section being read. Finding them
-        // walks the whole TOC, and every page turn and followed sentence
-        // reports a location, nearly always in the same section. TOC arrays
-        // are replaced, never edited, so their identity is the key.
-        let sectionToc: {
-          source: NavigationItem[];
-          href: string;
-          label: string | undefined;
-          fragments: string[];
-        } | null = null;
-        const sectionTocFor = (source: NavigationItem[], href: string) => {
-          if (sectionToc?.source !== source || sectionToc.href !== href) {
-            sectionToc = {
-              source,
-              href,
-              label: findTocItem(source, href)?.label,
-              fragments: tocFragmentsFor(source, href),
-            };
-          }
-          return sectionToc;
-        };
-
         // Location reporting through the engine port: the title resolves
         // from the spine label → 'Chapter'/'Unknown' → findTocItem
         // improvement, and the percentage comes pre-computed on the
@@ -370,13 +348,16 @@ export function useEpubReader(
             const tocSource = (useSynthetic && optionsRef.current.metadata?.syntheticToc)
               ? optionsRef.current.metadata.syntheticToc
               : tocItems;
-            const { label, fragments } = sectionTocFor(tocSource, section.href);
-            if (label !== undefined) title = label;
+            const betterItem = findTocItem(tocSource, section.href);
+            if (betterItem) {
+              title = betterItem.label;
+            }
             // A long chapter is one spine file with its sub-sections as
             // TOC fragments; find the one being read for the highlight.
             // Measured at the END of the visible range: a heading on screen
             // counts as reached, so jumping to a section mid-page highlights
             // it rather than the section whose tail opens the page.
+            const fragments = tocFragmentsFor(tocSource, section.href);
             if (fragments.length) anchor = newEngine.anchorAt(section.href, location.endCfi, fragments);
           }
 
