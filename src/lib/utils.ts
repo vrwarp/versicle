@@ -35,3 +35,20 @@ export function formatToastBookTitle(fallbackFilename: string, bookTitle?: strin
   const stripped = fallbackFilename.replace(/\.epub$/i, '').trim();
   return stripped || fallbackFilename;
 }
+
+/**
+ * The words a selection covers, without the ruby printed over them. A DOM
+ * range runs through `<rt>` and `<rp>` like any other text, so in a book with
+ * printed pinyin it reads 床chuáng前qián, which no dictionary entry or search
+ * matches. `plain` is the text as the caller reads it from a range without
+ * ruby, and stands when the selection is inside an annotation.
+ */
+export function textWithoutRuby(range: Range, plain: string): string {
+  const covered = range.cloneContents();
+  const annotations = covered.querySelectorAll('rt, rp, rtc');
+  if (annotations.length === 0) return plain;
+  annotations.forEach((annotation) => annotation.remove());
+  // The markup around ruby is often indented, one character to a line.
+  const text = (covered.textContent ?? '').replace(/(?<=\p{Script=Han})\s*\n\s*(?=\p{Script=Han})/gu, '');
+  return text.trim() ? text : plain;
+}

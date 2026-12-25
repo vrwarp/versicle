@@ -267,3 +267,10 @@ describe('regression: a zh_TW or zho book reads at the Chinese font profile', ()
     expect(lookups).toEqual(['getBookBaseLanguage(bookLanguage)', 'getBookBaseLanguage(bookLanguage)']);
   });
 });
+
+describe('regression: selecting text in a book with printed pinyin', () => {
+  it('reads both the selection and its refinement without the ruby', () => {
+    expect(CONTROLLER).toContain('textWithoutRuby(range, range.toString())');
+    expect(CONTROLLER).toContain('textWithoutRuby(range, selection.toString())');
+  });
+});
