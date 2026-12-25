@@ -93,6 +93,10 @@ const RE_SPEAKABLE = /[\p{L}\p{N}]/u;
 const RE_HAN = /\p{Script=Han}/u;
 const RE_HAN_GLOBAL = /\p{Script=Han}/gu;
 
+/** A sentence that is only a list number: `2. ` or `２．`. */
+const RE_LIST_MARKER = /^\s*[0-9０-９]{1,3}[.．]\s*$/;
+const RE_STARTS_HAN = /^\p{Script=Han}/u;
+
 /** Longest Chinese sentence spoken as one utterance (about 40 seconds). */
 const MAX_HAN_SENTENCE = 160;
 
@@ -157,8 +161,12 @@ export class TextSegmenter {
                     quotesBefore--;
                 }
             }
-            const bounded = starts.flatMap((start, i) =>
-                TextSegmenter.splitLongHan(text, start, starts[i + 1] ?? text.length));
+            // `2. 第二项。`: the marker belongs to its item. Left on its own it
+            // could be joined to the end of the item before.
+            const joined = starts.filter((start, i) =>
+                i === 0 || !(RE_LIST_MARKER.test(text.slice(starts[i - 1], start)) && RE_STARTS_HAN.test(text.slice(start, start + 2))));
+            const bounded = joined.flatMap((start, i) =>
+                TextSegmenter.splitLongHan(text, start, joined[i + 1] ?? text.length));
             return bounded.map((index, i) => {
                 const raw = text.slice(index, bounded[i + 1]);
                 return { text: raw.normalize('NFKD'), index, length: raw.length };

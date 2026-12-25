@@ -1108,3 +1108,19 @@ describe('regression: a very long Chinese sentence is spoken in clauses', () => 
         }
     });
 });
+
+describe('regression: a list number stays with its Chinese item', () => {
+    it.each([
+        ['1. 第一项。2. 第二项。', ['1. 第一项。', '2. 第二项。']],
+        ['见图。２.第二项', ['见图。', '２.第二项']],
+        ['　　3. 𠮷野家。', ['　　3. 𠮷野家。']],
+    ])('%s', (text, expected) => {
+        const segments = new TextSegmenter('zh').segment(text);
+        expect(segments.map(s => text.slice(s.index, s.index + s.length))).toEqual(expected);
+    });
+
+    it('is not joined to the item before by the minimum length', () => {
+        const nodes = new TextSegmenter('zh').segment('1. 买菜。2. 做饭洗衣服。').map(s => ({ text: s.text, cfi: '' }));
+        expect(TextSegmenter.mergeByLength(nodes, 6, 'zh').map(s => s.text)).toEqual(['1. 买菜。', '2. 做饭洗衣服。']);
+    });
+});
