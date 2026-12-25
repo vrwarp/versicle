@@ -18,6 +18,7 @@ import {
   applySnapshot,
   readSnapshot,
   deleteYjsDatabase,
+  copyDeviceEntry,
   YJS_DB_NAME,
   YJS_STAGING_DB_NAME,
 } from './YjsSnapshotService';
@@ -177,6 +178,48 @@ describe('YjsSnapshotService', () => {
     await applying;
     expect(applied).toBe(true);
     expect(await readUpdateRows(name)).toHaveLength(1);
+  });
+
+  describe('copyDeviceEntry', () => {
+    /** A snapshot whose `preferences` map holds one entry per given device. */
+    const snapshotOf = (devices: Record<string, string>): Uint8Array => {
+      const doc = new Y.Doc();
+      for (const [device, theme] of Object.entries(devices)) {
+        const entry = new Y.Map();
+        entry.set('currentTheme', theme);
+        doc.getMap('preferences').set(device, entry);
+      }
+      return captureDoc(doc);
+    };
+    const preferencesIn = (update: Uint8Array): unknown => {
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, update);
+      return doc.getMap('preferences').toJSON();
+    };
+
+    it('gives the new device the entry of the named one and keeps the original', () => {
+      const update = snapshotOf({ phone: 'dark', tablet: 'sepia' });
+      expect(preferencesIn(copyDeviceEntry(update, { map: 'preferences', from: 'phone', to: 'laptop' }))).toEqual({
+        phone: { currentTheme: 'dark' },
+        tablet: { currentTheme: 'sepia' },
+        laptop: { currentTheme: 'dark' },
+      });
+    });
+
+    it('uses the only entry when the source is unknown, and does not guess between several', () => {
+      const single = snapshotOf({ phone: 'dark' });
+      expect(preferencesIn(copyDeviceEntry(single, { map: 'preferences', to: 'laptop' }))).toEqual({
+        phone: { currentTheme: 'dark' },
+        laptop: { currentTheme: 'dark' },
+      });
+      const several = snapshotOf({ phone: 'dark', tablet: 'sepia' });
+      expect(copyDeviceEntry(several, { map: 'preferences', to: 'laptop' })).toBe(several);
+    });
+
+    it('never overwrites an entry the target device already has', () => {
+      const update = snapshotOf({ phone: 'dark', laptop: 'light' });
+      expect(copyDeviceEntry(update, { map: 'preferences', from: 'phone', to: 'laptop' })).toBe(update);
+    });
   });
 
   describe('staged-swap primitives (Phase 4 §D4: readSnapshot / deleteYjsDatabase)', () => {

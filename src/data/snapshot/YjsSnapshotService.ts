@@ -70,6 +70,34 @@ export function validateSnapshot(update: Uint8Array): void {
 }
 
 /**
+ * Copy one device's entry of a device-keyed top-level map (say
+ * `preferences.<deviceId>`) to another device id inside `update`, on a
+ * scratch doc.
+ *
+ * `from` names the source entry; when it is unknown, the map's only entry is
+ * used and an ambiguous choice (several entries) is left alone. Returns
+ * `update` itself when `to` already has an entry or there is nothing to copy.
+ */
+export function copyDeviceEntry(
+  update: Uint8Array,
+  { map: mapName, from, to }: { map: string; from?: string; to: string },
+): Uint8Array {
+  const scratch = new Y.Doc();
+  try {
+    Y.applyUpdate(scratch, update);
+    const map = scratch.getMap(mapName);
+    if (map.has(to)) return update;
+    const source = from ?? (map.size === 1 ? Array.from(map.keys())[0] : undefined);
+    const entry = source === undefined ? undefined : map.get(source);
+    if (!(entry instanceof Y.Map)) return update;
+    map.set(to, entry.clone());
+    return Y.encodeStateAsUpdate(scratch);
+  } finally {
+    scratch.destroy();
+  }
+}
+
+/**
  * Replace the persisted Yjs state of `dbName` with `update`, durably: the
  * promise resolves only after the write transaction has COMMITTED, so the
  * caller may reload the page immediately afterwards.

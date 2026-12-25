@@ -11,10 +11,11 @@ import type { StaticManifestRow } from '@data/rows';
 import type { StaticBookManifest } from '~types/book';
 import type { UserInventoryItem } from '~types/user-data';
 import type { BookLocations } from '~types/cache';
-import { getYDoc, waitForYjsSync, getYjsPersistence } from '@store/yjs-provider';
-import { captureDoc, validateSnapshot, applySnapshot } from '@data/snapshot/YjsSnapshotService';
+import { getYDoc, waitForYjsSync, getYjsPersistence, CURRENT_SCHEMA_VERSION } from '@store/yjs-provider';
+import { captureDoc, validateSnapshot, applySnapshot, copyDeviceEntry } from '@data/snapshot/YjsSnapshotService';
 import { backupManifestEnvelopeSchema, backupStaticManifestRowSchema, bookLocationsRowSchema } from '@data/rows';
 import { createLogger } from './logger';
+import { getDeviceId } from './device-id';
 import { useLibraryStore } from '@store/useLibraryStore';
 
 
@@ -73,6 +74,11 @@ export interface BackupManifestV3 {
   version: 3;
   /** ISO timestamp of when the backup was created. */
   timestamp: string;
+  /**
+   * The device that made the backup: whose per-device preferences a restore
+   * onto another device takes over. Absent in older v3 files.
+   */
+  deviceId?: string;
 
   // === Deterministic Restore Payload (Active Execution) ===
   /** The entire Y.Doc state as a base64-encoded binary snapshot */
@@ -106,6 +112,22 @@ const RESTORE_CONCURRENCY = 2;
 
 /** Extension of each book file inside a full-backup archive's `files/` folder. */
 const EPUB_EXTENSION = '.epub';
+
+/** Said by every rejection that happens before anything local was replaced. */
+const UNTOUCHED = 'Your library was left as it was.';
+
+/** `what` names the version that is ahead of this build (the file format or the library format). */
+const madeByNewerVersion = (what: string) =>
+  `Invalid backup manifest: it was made by a newer version of Versicle (${what}). Update Versicle, then restore it. ${UNTOUCHED}`;
+
+/** JSON.parse whose failure tells the reader what is wrong with the file, not where the parser stopped. */
+function parseManifest(text: string): BackupManifest {
+  try {
+    return JSON.parse(text) as BackupManifest;
+  } catch (cause) {
+    throw new Error(`This backup file is damaged or incomplete. ${UNTOUCHED}`, { cause });
+  }
+}
 
 /** base64 window size (bytes on the encode side). */
 const BASE64_CHUNK_BYTES = 0x8000;
@@ -273,9 +295,11 @@ export class BackupService {
   async restoreBackup(file: File, onProgress?: (percent: number, message: string) => void): Promise<void> {
     onProgress?.(0, 'Analyzing file...');
 
-    if (file.name.endsWith('.json') || file.name.endsWith('.gz')) {
+    // File managers and memory cards may hand back an upper-case name (BACKUP.ZIP).
+    const name = file.name.toLowerCase();
+    if (name.endsWith('.json') || name.endsWith('.gz')) {
       await this.restoreLightBackup(file, onProgress);
-    } else if (file.name.endsWith('.zip') || file.name.endsWith('.vbackup')) {
+    } else if (name.endsWith('.zip') || name.endsWith('.vbackup')) {
       await this.restoreFullBackup(file, onProgress);
     } else {
       throw new Error('Unsupported file format. Please use .json, .json.gz or .zip files.');
@@ -324,6 +348,7 @@ export class BackupService {
     return {
       version: this.BACKUP_VERSION,
       timestamp: new Date().toISOString(),
+      deviceId: getDeviceId(),
       yjsSnapshot,
       staticManifests,
       locations,
@@ -333,13 +358,21 @@ export class BackupService {
 
   private async restoreLightBackup(file: File, onProgress?: (percent: number, message: string) => void): Promise<void> {
     const text = await readMaybeGzippedText(file);
-    const manifest = JSON.parse(text) as BackupManifest;
 
-    await this.processManifest(manifest, undefined, onProgress);
+    await this.processManifest(parseManifest(text), undefined, onProgress);
   }
 
   private async restoreFullBackup(file: File, onProgress?: (percent: number, message: string) => void): Promise<void> {
-    const zip = await JSZip.loadAsync(file);
+    let zip: JSZip;
+    try {
+      // The checksums are verified HERE, while nothing has been replaced yet:
+      // book files are stored uncompressed, so a damaged one would otherwise
+      // unpack without complaint and overwrite the good copy on this device.
+      zip = await JSZip.loadAsync(file, { checkCRC32: true });
+    } catch (cause) {
+      logger.error('Backup archive could not be read', cause);
+      throw new Error(`This .zip backup is damaged or incomplete. ${UNTOUCHED}`, { cause });
+    }
 
     const manifestFile = zip.file('manifest.json');
     if (!manifestFile) {
@@ -347,9 +380,8 @@ export class BackupService {
     }
 
     const manifestText = await manifestFile.async('string');
-    const manifest = JSON.parse(manifestText) as BackupManifest;
 
-    await this.processManifest(manifest, zip, onProgress);
+    await this.processManifest(parseManifest(manifestText), zip, onProgress);
   }
 
   /**
@@ -357,7 +389,8 @@ export class BackupService {
    *
    * Order of operations (validate-before-destroy):
    * 1. zod-validate the manifest envelope.
-   * 2. Decode the snapshot and dry-run Y.applyUpdate on a scratch Y.Doc.
+   * 2. Decode the snapshot, dry-run Y.applyUpdate on a scratch Y.Doc, and
+   *    refuse a library format this build could not open again.
    * 3. Write an automatic pre-restore checkpoint (CheckpointService).
    * 4. Only then perform the destructive replacement.
    * Any failure before step 4 leaves local data untouched.
@@ -368,7 +401,14 @@ export class BackupService {
     onProgress?: (percent: number, message: string) => void
   ): Promise<void> {
     // === Phase 1: Validation — nothing destructive may run until every check passes ===
-    if (!manifest || !manifest.yjsSnapshot) {
+    const version: unknown = (manifest as { version?: unknown } | null)?.version;
+    if (typeof version !== 'number') {
+      throw new Error(`This file is not a Versicle backup. ${UNTOUCHED}`);
+    }
+    if (version > this.BACKUP_VERSION) {
+      throw new Error(madeByNewerVersion(`backup format ${version}`));
+    }
+    if (!manifest.yjsSnapshot) {
       throw new Error("Fatal: yjsSnapshot is missing. Legacy V1 restoration is not supported.");
     }
 
@@ -400,6 +440,15 @@ export class BackupService {
       throw new Error('Invalid backup: yjsSnapshot is not a decodable Yjs update. Local data was left untouched.');
     }
 
+    // The library inside has a format of its own. One from a newer app would
+    // replace this library with one this build refuses to open: the next
+    // start ends at the "Update Required" lock, with no way back from there.
+    const { readUpdateSchemaVersion } = await import('@domains/sync/core/quarantine');
+    const libraryVersion = readUpdateSchemaVersion(stateUpdate);
+    if (libraryVersion > CURRENT_SCHEMA_VERSION) {
+      throw new Error(madeByNewerVersion(`library format ${libraryVersion}`));
+    }
+
     logger.debug(`Validated Yjs snapshot: ${stateUpdate.byteLength} bytes`);
 
     // === Phase 2: Safety net — automatic pre-restore checkpoint ===
@@ -427,7 +476,8 @@ export class BackupService {
       // (which reloads the page).
       logger.error('Restore failed after the library was replaced; rolling back to the pre-restore checkpoint', error);
       const reason = error instanceof Error ? error.message : String(error);
-      const outcome = `Restore failed (${reason}). Your previous library was put back.`;
+      // What happened to the library comes first: the toast shows two lines.
+      const outcome = `Restore failed. Your previous library was put back. ${reason}`;
       // Restoring the checkpoint RELOADS the page, which would wipe any
       // message shown now: leave it for the app to show once it is back.
       setPostReloadNotice(outcome);
@@ -469,8 +519,19 @@ export class BackupService {
     //    transaction has COMMITTED (the y-idb fork's writeSnapshot, through
     //    the cross-context write gate), so the reload after restore cannot
     //    lose it.
+    //    Preferences are kept per device. On another device — or this one
+    //    after "Clear All Data", which gives it a new id — the restored theme,
+    //    font and layout would sit under an id nobody reads, so this device
+    //    takes over the entry of the one that made the backup.
     logger.debug('Writing Yjs snapshot via YjsSnapshotService...');
-    await applySnapshot(stateUpdate);
+    const madeBy = (manifest as Partial<BackupManifestV3>).deviceId;
+    await applySnapshot(
+      copyDeviceEntry(stateUpdate, {
+        map: 'preferences',
+        from: typeof madeBy === 'string' ? madeBy : undefined,
+        to: getDeviceId(),
+      }),
+    );
 
     onProgress?.(30, 'Syncing stores...');
 
