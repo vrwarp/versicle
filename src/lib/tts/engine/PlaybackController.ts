@@ -924,6 +924,9 @@ export class PlaybackController implements TtsEngine {
         });
 
         if (!item) {
+            // A voice preview may be speaking even though there is no book audio.
+            this.providerManager.stop();
+            this.isPreviewing = false;
             this.setStatus('stopped');
             // the snapshot is published by setStatus
             return;

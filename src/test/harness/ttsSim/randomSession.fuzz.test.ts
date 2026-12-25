@@ -6,7 +6,7 @@
  * shortest session that still fails; pin it below once its cause is fixed.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { playSession, randomSession, shrinkSession, whatBreaks } from './randomSession';
+import { playSession, randomSession, shrinkSession, whatBreaks, type Session } from './randomSession';
 
 const SEEDS = Number(process.env.TTS_SIM_SEEDS ?? 120);
 const FIRST_SEED = Number(process.env.TTS_SIM_FIRST_SEED ?? 0);
@@ -30,4 +30,16 @@ describe('random listening sessions', () => {
         }
         expect(reports.join('\n\n')).toBe('');
     }, 30_000 + SEEDS * 100);
+});
+
+/** Shortened failures of earlier runs, by what the listener noticed. */
+const SOLVED: Record<string, Session> = {
+    'pressing play without an open book kept a voice preview talking while the player said stopped':
+        { speech: 'silent', steps: [{ do: 'preview' }, { do: 'play' }, { do: 'wait', ms: 1_000 }] },
+};
+
+describe('regression: sessions that once failed', () => {
+    it.each(Object.entries(SOLVED))('%s', async (_what, session) => {
+        await playSession(session);
+    });
 });
