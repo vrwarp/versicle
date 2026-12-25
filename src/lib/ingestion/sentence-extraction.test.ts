@@ -686,3 +686,16 @@ describe('regression: the source notation of an equation was read aloud', () => 
     expect(sentences.map(s => s.text)).toEqual(['Let x be given.']);
   });
 });
+
+describe('regression: neighbouring block elements were glued into one word', () => {
+  it.each([
+    ['center', '<center>Chapter One</center><center>The Road</center>', ['Chapter One', 'The Road']],
+    ['summary', '<details><summary>Hint</summary>Look closer</details>After', ['Hint', 'Look closer', 'After']],
+    ['legend', '<fieldset><legend>Quiz</legend>Name a river</fieldset>After', ['Quiz', 'Name a river', 'After']],
+  ])('separates the text of <%s> from what follows', (_tag, html, expected) => {
+    const div = document.createElement('div');
+    div.innerHTML = html;
+    const { sentences } = extractSentencesFromNode(div, () => 'cfi');
+    expect(sentences.map(s => s.text)).toEqual(expected);
+  });
+});

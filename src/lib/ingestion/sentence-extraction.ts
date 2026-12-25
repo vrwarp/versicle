@@ -497,7 +497,8 @@ const BLOCK_TAGS = new Set([
     'LI', 'BLOCKQUOTE', 'PRE', 'SECTION', 'ARTICLE',
     'MAIN', 'ASIDE', 'HEADER', 'FOOTER', 'FIGURE', 'FIGCAPTION',
     'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'TR', 'TD', 'TH', 'DL', 'DT', 'DD',
-    'NAV', 'ADDRESS', 'HR'
+    'NAV', 'ADDRESS', 'HR',
+    'CENTER', 'DETAILS', 'SUMMARY', 'FIELDSET', 'LEGEND'
 ]);
 
 /** Tags whose subtrees never contribute spoken text. */
