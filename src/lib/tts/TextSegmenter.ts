@@ -162,13 +162,14 @@ export class TextSegmenter {
 
     /**
      * Closing quotes/brackets that may follow a sentence's terminal punctuation:
-     * " ' ) ] } and ’ ” » plus the CJK closers 」 』 】 》 ）.
+     * " ' ) ] } and ’ ” » plus the CJK closers 」 』 】 》 ） 〉 〕 〗 〞 〟.
      */
     private static isClosingMark(code: number): boolean {
         return (
             code === 34 || code === 39 || code === 41 || code === 93 || code === 125 ||
             code === 0x2019 || code === 0x201d || code === 0xbb ||
-            code === 0x300d || code === 0x300f || code === 0x3011 || code === 0x300b || code === 0xff09
+            code === 0x300d || code === 0x300f || code === 0x3011 || code === 0x300b || code === 0xff09 ||
+            code === 0x3009 || code === 0x3015 || code === 0x3017 || code === 0x301e || code === 0x301f
         );
     }
 
@@ -214,7 +215,6 @@ export class TextSegmenter {
      * Uses manual scanning to avoid expensive trimEnd() and regex allocations.
      */
     private static mergeText(left: string, right: string, locale: string = 'en'): string {
-        const isCJK = locale.startsWith('zh') || locale.startsWith('ja') || locale.startsWith('ko');
         let i = left.length - 1;
         while (i >= 0) {
             const code = left.charCodeAt(i);
@@ -225,6 +225,10 @@ export class TextSegmenter {
             }
         }
 
+        // Chinese text takes a Chinese full stop even in a book tagged as
+        // another language (many Chinese EPUBs declare `en`).
+        const isCJK = locale.startsWith('zh') || locale.startsWith('ja') || locale.startsWith('ko') ||
+            RE_HAN.test(left.substring(i - 1, i + 1));
         let separator = isCJK ? '。' : '. ';
         if (i >= 0) {
             // A sentence that ends inside a quotation or bracket carries its
@@ -239,6 +243,10 @@ export class TextSegmenter {
                 code === 46 || code === 44 || code === 33 || code === 63 || code === 59 || code === 58 ||
                 code === 12290 || code === 65292 || code === 65281 || code === 65311 || code === 65307 || code === 65306
             ) {
+                separator = ' ';
+            } else if (isCJK && (code === 0x3001 || code === 0x2014 || code === 0x2015 || code === 0x2026)) {
+                // `一、` + `绪论`, `“可是——”` + `他停住了。`: the enumeration comma,
+                // dash and ellipsis are pauses already; `一、。绪论` is not Chinese.
                 separator = ' ';
             } else if (!isCJK && TextSegmenter.continuesAcrossBreak(left, i, right)) {
                 // One phrase the book broke across lines or elements — a

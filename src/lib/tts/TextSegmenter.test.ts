@@ -999,3 +999,25 @@ describe('regression: Chinese sentence breaks', () => {
         expect(split(text, 'en')).toEqual(expected);
     });
 });
+
+describe('regression: separator between merged Chinese segments', () => {
+    const merge = (left: string, right: string, locale = 'zh') =>
+        TextSegmenter.mergeByLength([{ text: left, cfi: '' }, { text: right, cfi: '' }], 1000, locale)[0].text;
+
+    it.each([
+        ['一、', '绪论', '一、 绪论'],
+        ['“可是——”', '他停住了。', '“可是——” 他停住了。'],
+        ['〈你好吗？〉', '他问。', '〈你好吗？〉 他问。'],
+        ['〝你好吗？〞', '他問。', '〝你好吗？〞 他問。'],
+        ['第一章', '开始', '第一章。开始'],
+    ])('zh: %s + %s', (left, right, expected) => {
+        expect(merge(left, right)).toBe(expected);
+        expect(merge(left, right, 'zh-TW')).toBe(expected);
+    });
+
+    it('uses a Chinese full stop for Chinese text in a book tagged as English', () => {
+        expect(merge('第一章', '开始', 'en')).toBe('第一章。开始');
+        expect(merge('𠮷', '开始', 'en')).toBe('𠮷。开始');
+        expect(merge('Chapter One', 'Start', 'en')).toBe('Chapter One. Start');
+    });
+});
