@@ -148,3 +148,24 @@ describe('TTSAbbreviationSettings', () => {
         vi.unstubAllGlobals();
     });
 });
+
+const importAbbreviations = (csv: string) => {
+    render(<><ConfirmHost /><TTSAbbreviationSettings /></>);
+    fireEvent.change(screen.getByTestId('csv-upload-abbreviations'), {
+        target: { files: [new File([csv], 'test.csv', { type: 'text/csv' })] },
+    });
+};
+
+describe('regression: CSV import with repeated rows', () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    it('imports each entry once', async () => {
+        importAbbreviations('Abbreviation\nNo.\nFig.\nNo.');
+
+        fireEvent.click(await screen.findByTestId('confirm-dialog-confirm'));
+
+        await waitFor(() => {
+            expect(mockSetCustomAbbreviations).toHaveBeenCalledWith(['No.', 'Fig.']);
+        });
+    });
+});

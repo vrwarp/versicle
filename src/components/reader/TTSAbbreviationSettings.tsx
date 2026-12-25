@@ -101,7 +101,8 @@ const StringListManager: React.FC<StringListManagerProps> = ({
             const text = e.target?.result as string;
             if (!text) return;
 
-            const lines = SimpleListCSV.parse(text, importHeader);
+            // A repeated row would render twice under one key and be removed together.
+            const lines = [...new Set(SimpleListCSV.parse(text, importHeader))];
 
             if (lines.length === 0) {
                 showToast('abbrev.import.empty', 'info');
