@@ -65,13 +65,18 @@ export function registerSanitizeHook(
   const env = opts.env ?? buildEnv();
   const bypassReachable = opts.allowTestBypass && (env.dev || env.e2e);
 
+  // A resize (rotation, the Android keyboard) or a layout switch renders the
+  // section on screen again from the same markup, so the last one is kept.
+  let last: { html: string; clean: string } | undefined;
+
   serialize.register((html: string) => {
     // E2E performance kill-switch — DEV/VITE_E2E builds only, opted-in
     // paths only. Unreachable in production by construction.
     if (bypassReachable && isSanitizationDisabled()) {
       return html;
     }
-    return sanitizeContent(html);
+    if (last?.html !== html) last = { html, clean: sanitizeContent(html) };
+    return last.clean;
   });
 }
 

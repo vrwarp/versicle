@@ -88,6 +88,24 @@ describe('registerSanitizeHook', () => {
   });
 });
 
+describe('regression: a section was sanitized again each time a resize re-rendered it', () => {
+  it('sanitizes the same markup once in a row, per book', () => {
+    sanitizeSpy.mockClear();
+    const { book, register } = makeBook();
+    registerSanitizeHook(book, { allowTestBypass: false });
+    const hook = register.mock.calls[0][0];
+
+    const first = hook(DIRTY);
+    expect(first).not.toContain('<script>');
+    expect(hook(DIRTY)).toBe(first);
+    expect(sanitizeSpy).toHaveBeenCalledTimes(1);
+
+    expect(hook('<i>Other</i>')).toContain('<i>Other</i>');
+    expect(hook(DIRTY)).toBe(first);
+    expect(sanitizeSpy).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe('patchIframeSandbox', () => {
   it('adds allow-scripts and allow-same-origin, preserving existing tokens', () => {
     const iframe = document.createElement('iframe');
