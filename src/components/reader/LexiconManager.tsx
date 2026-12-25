@@ -66,6 +66,16 @@ function describeBibleLexiconState(preference: BiblePreference, globalEnabled: b
     return auto.on === undefined ? chosen : `${chosen} Auto would be ${autoState} — ${auto.reason}.`;
 }
 
+/** Whether the lexicon engine can compile `pattern` as a user regex rule. */
+function isValidRegex(pattern: string): boolean {
+    try {
+        new RegExp(pattern.normalize('NFKD'), 'gi');
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 interface LexiconManagerProps {
     /** Whether the dialog is open. */
     open: boolean;
@@ -85,6 +95,8 @@ interface LexiconManagerProps {
 export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManagerProps) {
     const [editingRule, setEditingRule] = useState<Partial<LexiconRule> | null>(null);
     const [isAdding, setIsAdding] = useState(false);
+    // The draft whose save was refused; the message clears as soon as it is edited.
+    const [rejectedDraft, setRejectedDraft] = useState<Partial<LexiconRule> | null>(null);
     const lexiconService = LexiconService.getInstance();
     const audio = useAudioCommands();
 
@@ -176,6 +188,14 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
     const handleSave = async () => {
         if (!editingRule?.original || !editingRule?.replacement) return;
 
+        // The engine skips a pattern it cannot compile, so saving one would look
+        // successful and never change what is read.
+        const isRegexRule = editingRule.matchType === 'regex' || (!editingRule.matchType && editingRule.isRegex);
+        if (isRegexRule && !isValidRegex(editingRule.original)) {
+            setRejectedDraft(editingRule);
+            return;
+        }
+
         await lexiconService.saveRule({
             id: editingRule.id,
             original: editingRule.original,
@@ -190,6 +210,12 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
         setIsAdding(false);
         setEditingRule(null);
     };
+
+    const regexError = rejectedDraft !== null && rejectedDraft === editingRule && (
+        <p role="alert" className="text-xs text-destructive">
+            Not saved: the original is not a valid regular expression.
+        </p>
+    );
 
     const moveRule = async (index: number, direction: 'up' | 'down') => {
         const newRules = [...rules];
@@ -506,6 +532,7 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
                                                 />
                                             </div>
                                         </div>
+                                        {regexError}
                                         <div className="flex items-center justify-between gap-2 mt-2 flex-wrap">
                                             <div className="flex items-center gap-4 flex-wrap">
                                                 <div className="flex items-center gap-2">
@@ -637,6 +664,7 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
                                 />
                             </div>
                         </div>
+                        {regexError}
                         <div className="flex items-center justify-between gap-2 mt-2 flex-wrap">
                             <div className="flex items-center gap-4 flex-wrap">
                                 <div className="flex items-center gap-2">

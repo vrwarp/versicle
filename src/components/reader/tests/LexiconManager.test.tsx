@@ -118,6 +118,22 @@ describe('LexiconManager', () => {
     });
   });
 
+  describe('regression: a regex that cannot compile must not be saved silently', () => {
+    it('keeps the form open and says why the rule was not saved', async () => {
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(screen.getByTestId('lexicon-add-rule-btn'));
+      fireEvent.change(screen.getByTestId('lexicon-input-original'), { target: { value: '(unclosed' } });
+      fireEvent.change(screen.getByTestId('lexicon-input-replacement'), { target: { value: 'x' } });
+      fireEvent.change(screen.getByTestId('lexicon-match-type-select'), { target: { value: 'regex' } });
+
+      fireEvent.click(screen.getByTestId('lexicon-save-rule-btn'));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('not a valid regular expression');
+      expect(LexiconService.getInstance().saveRule).not.toHaveBeenCalled();
+      expect(screen.getByTestId('lexicon-input-original')).toHaveValue('(unclosed');
+    });
+  });
+
   describe('rule editing forms', () => {
     afterEach(() => {
       useLexiconStore.setState({ rules: {} });
