@@ -17,6 +17,13 @@ import { Sheet, SheetTrigger } from '../../ui/Sheet';
 import { UnifiedAudioPanel } from '../UnifiedAudioPanel';
 import { VisualSettings } from '../VisualSettings';
 
+/**
+ * Prop-less panels held as constant elements, so React skips them when the
+ * header re-renders (every page turn): they own their store subscriptions.
+ */
+const AUDIO_PANEL = <UnifiedAudioPanel />;
+const VISUAL_SETTINGS = <VisualSettings />;
+
 export interface ReaderChromeProps {
   /** Header title: section title → book title → 'Reading'. */
   title: string;
@@ -135,7 +142,7 @@ export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, onOpenSyncPan
               <Headphones className="w-5 h-5" />
             </Button>
           </SheetTrigger>
-          <UnifiedAudioPanel />
+          {AUDIO_PANEL}
         </Sheet>
         <Button
           variant="ghost"
@@ -159,7 +166,7 @@ export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, onOpenSyncPan
               <Type className="w-5 h-5" />
             </Button>
           </PopoverTrigger>
-          <VisualSettings />
+          {VISUAL_SETTINGS}
         </Popover>
         <Button
           variant="ghost"
