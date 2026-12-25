@@ -23,13 +23,15 @@ export function useReaderNavigation({
 }: UseReaderNavigationProps) {
     const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
-    // Wheel and Touch events for scrolled mode
+    // Wheel and Touch events for scrolled mode. Bound in that mode only: the
+    // wheel and touchmove listeners are non-passive, and while one is bound the
+    // browser waits for the main thread on every gesture over the reader.
     useEffect(() => {
+        if (readerViewMode !== 'scrolled') return;
         const wrapper = scrollWrapperRef.current;
         if (!wrapper) return;
 
         const handleWheel = (e: WheelEvent) => {
-            if (readerViewMode !== 'scrolled') return;
             const epubContainer = viewerRef.current?.firstElementChild as HTMLElement;
             if (epubContainer) {
                 breakAudioFollowOnUserScroll();
@@ -39,12 +41,11 @@ export function useReaderNavigation({
         };
 
         const handleTouchStart = (e: TouchEvent) => {
-            if (readerViewMode !== 'scrolled') return;
             touchStartRef.current = { y: e.touches[0].clientY, x: e.touches[0].clientX };
         };
 
         const handleTouchMove = (e: TouchEvent) => {
-            if (readerViewMode !== 'scrolled' || !touchStartRef.current) return;
+            if (!touchStartRef.current) return;
             const deltaY = touchStartRef.current.y - e.touches[0].clientY;
             const deltaX = touchStartRef.current.x - e.touches[0].clientX;
 
@@ -68,6 +69,7 @@ export function useReaderNavigation({
         wrapper.addEventListener('touchend', handleTouchEnd, { passive: true });
 
         return () => {
+            touchStartRef.current = null;
             wrapper.removeEventListener('wheel', handleWheel);
             wrapper.removeEventListener('touchstart', handleTouchStart);
             wrapper.removeEventListener('touchmove', handleTouchMove);
