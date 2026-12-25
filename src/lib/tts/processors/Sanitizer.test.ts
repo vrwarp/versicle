@@ -185,3 +185,10 @@ describe('regression: Chinese author-year citations', () => {
     }
   });
 });
+
+describe('regression: a season, term or white paper with a year is not a citation', () => {
+    it.each(['夏季，2019', '任期 2019', '白皮书，2019', '白皮書，2019'])('keeps （%s）', (inside) => {
+        const text = `报告已经发布（${inside}）。`;
+        expect(Sanitizer.sanitize(text)).toBe(text);
+    });
+});
