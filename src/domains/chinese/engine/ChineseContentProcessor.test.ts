@@ -421,5 +421,27 @@ describe('ChineseContentProcessor (CH-2 matrix)', () => {
       expect(positions).toEqual([]);
       processor.dispose();
     });
+
+    it('do not walk a converted chapter again while pinyin stays off', async () => {
+      prefs = { forceTraditionalChinese: true, showPinyin: false };
+      const engine = new StubEngine();
+      const view = makeView('ch1.xhtml', '你好');
+      engine.views = [view];
+      const processor = new ChineseContentProcessor(engine.asEngine(), hooks());
+      const walk = vi.spyOn(view.document, 'createTreeWalker');
+      processor.start();
+      await vi.waitFor(() => expect(walk).toHaveBeenCalledTimes(1));
+      await settle();
+
+      engine.emit({ type: 'resized' });
+      await settle();
+      expect(walk).toHaveBeenCalledTimes(1);
+
+      prefs.forceTraditionalChinese = false;
+      processor.refresh();
+      await settle();
+      expect(walk).toHaveBeenCalledTimes(2);
+      processor.dispose();
+    });
   });
 });

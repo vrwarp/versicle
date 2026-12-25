@@ -110,11 +110,12 @@ export class ChineseContentProcessor {
    */
   private tokens = new Map<string, number>();
   /**
-   * Documents whose last finished pass left the original script on display and
-   * no pinyin. Moving geometry cannot change anything about them, so a
-   * remeasure skips them until a full pass runs again.
+   * Documents whose last finished pass annotated no pinyin, mapped to the
+   * display script that pass left (`true` = Traditional). Moving geometry
+   * cannot change anything about them, so a remeasure skips them while the
+   * preferences still ask for that script and no pinyin.
    */
-  private readonly unannotated = new WeakSet<Document>();
+  private readonly unannotated = new WeakMap<Document, boolean>();
   private remeasureScheduled = false;
   private disposed = false;
   private unsubscribe: (() => void) | null = null;
@@ -189,8 +190,7 @@ export class ChineseContentProcessor {
   private processViews(remeasureOnly: boolean): void {
     if (this.disposed) return;
     const prefs = this.hooks.getPrefs();
-    const nothingToMeasure =
-      remeasureOnly && !prefs.showPinyin && !prefs.forceTraditionalChinese;
+    const nothingToMeasure = remeasureOnly && !prefs.showPinyin;
     for (const view of this.views.values()) {
       if (!this.isViewLive(view)) {
         // The engine missed (or has not yet delivered) this section's
@@ -202,7 +202,7 @@ export class ChineseContentProcessor {
       if (
         nothingToMeasure &&
         view.document &&
-        this.unannotated.has(view.document) &&
+        this.unannotated.get(view.document) === prefs.forceTraditionalChinese &&
         !this.positionsBySection.get(view.sectionHref)?.length
       ) {
         continue;
@@ -367,7 +367,7 @@ export class ChineseContentProcessor {
     measureSince('chinese:process-section', passStart);
 
     if (this.isStale(view, token)) return;
-    if (!prefs.showPinyin && !prefs.forceTraditionalChinese) this.unannotated.add(doc);
+    if (!prefs.showPinyin) this.unannotated.set(doc, prefs.forceTraditionalChinese);
 
     if (streaming) {
       // Land the tail; an all-empty pass that never partial-emitted has
