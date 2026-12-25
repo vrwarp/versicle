@@ -513,6 +513,14 @@ const IGNORED_TAGS = new Set([
     'ANNOTATION', 'ANNOTATION-XML',
 ]);
 
+/**
+ * Soft hyphens, zero-width spaces, word joiners and BOMs only guide line
+ * breaking; inside a word they split it for the voice and hide it from the
+ * pronunciation rules. The zero-width (non-)joiners stay: Persian and Indic
+ * spelling and emoji sequences need them.
+ */
+const TYPESETTING_CHARS_RE = /[\u00ad\u200b\u2060\ufeff]/g;
+
 /** Cooperative-yield seam for {@link extractSentencesFromNodeAsync}. */
 export interface ExtractionYieldControl {
     /**
@@ -611,6 +619,9 @@ function createExtractionRun(
                 processedText =
                     processedText.slice(0, from - segment.index) + spoken + processedText.slice(to - segment.index);
             }
+
+            // Only from the spoken text: ranges still count these characters.
+            processedText = processedText.replace(TYPESETTING_CHARS_RE, '');
 
             if (sanitizationEnabled) {
                 processedText = Sanitizer.sanitize(processedText);

@@ -699,3 +699,27 @@ describe('regression: neighbouring block elements were glued into one word', () 
     expect(sentences.map(s => s.text)).toEqual(expected);
   });
 });
+
+describe('regression: invisible typesetting characters reached the voice', () => {
+  const extract = (html: string) => {
+    const div = document.createElement('div');
+    div.innerHTML = html;
+    const cfiGenerator = (range: Range) => range.toString();
+    return extractSentencesFromNode(div, cfiGenerator).sentences;
+  };
+
+  it('drops soft hyphens and zero-width breaks from the text but not from the range', () => {
+    const [first, second] = extract('<p>Gan\u00addalf came\u200b.\u2060 He left.</p>');
+    expect(first.text).toBe('Gandalf came.');
+    expect(first.cfi).toContain('Gan\u00addalf came\u200b.');
+    expect(second.cfi).toBe('He left.');
+  });
+
+  it('makes no sentence of a spacer paragraph', () => {
+    expect(extract('<p>One.</p><p>\u200b</p><p>\u00ad</p><p>Two.</p>').map(s => s.text)).toEqual(['One.', 'Two.']);
+  });
+
+  it('keeps the joiners that spelling and emoji depend on', () => {
+    expect(extract('<p>می\u200cخواهم 👩\u200d🚀</p>')[0].text).toBe('می\u200cخواهم 👩\u200d🚀');
+  });
+});
