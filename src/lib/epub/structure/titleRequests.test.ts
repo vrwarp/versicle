@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { NavigationItem } from '~types/book';
 import { applyTitles, openingExcerpt, planTitleRequests } from './titleRequests';
 
@@ -119,5 +119,19 @@ describe('openingExcerpt', () => {
     expect(openingExcerpt('THE BOOK OF ROADS\n 7 \n\nSalt  and sand', 'The Book of Roads', 100)).toBe('7\nSalt and sand');
     expect(openingExcerpt('Salt and sand', '', 4)).toBe('Salt');
     expect(openingExcerpt('The Book of Roads', 'The Book of Roads', 100)).toBe('The Book of Roads');
+  });
+});
+
+describe('regression: an excerpt of a long chapter', () => {
+  it('compares no more lines with the running head than the excerpt holds', () => {
+    const line = 'The boat was in the harbor.';
+    const normalize = vi.spyOn(String.prototype, 'normalize');
+    try {
+      const text = `The Tide\n${`${line}\n`.repeat(500)}`;
+      expect(openingExcerpt(text, 'The Tide', 60)).toBe(`${line}\n${line}\nThe`);
+      expect(normalize.mock.contexts.filter((value) => String(value) === line).length).toBeLessThan(5);
+    } finally {
+      normalize.mockRestore();
+    }
   });
 });
