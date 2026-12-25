@@ -302,3 +302,44 @@ describe('regression: Traditional 著 for 着 read as zhù', () => {
     expect(reading(text, char)).toBe(expected);
   });
 });
+
+describe('regression: adverb 只 read as the measure word zhī', () => {
+  beforeAll(async () => {
+    await ensurePinyin();
+  });
+
+  it.each([
+    ['他只说了一句', '只', 'zhǐ'],
+    ['只剩下我', '只', 'zhǐ'],
+    ['我只想回家', '只', 'zhǐ'],
+    ['只听一声巨响', '只', 'zhǐ'],
+    ['两只眼睛', '只', 'zhī'],
+    ['100只羊', '只', 'zhī'],
+    ['只身一人', '只', 'zhī'],
+    ['船只', '只', 'zhī'],
+    ['这只猫', '只', 'zhī'],
+  ])('%s reads %s as %s', (text, char, expected) => {
+    expect(reading(text, char)).toBe(expected);
+  });
+});
+
+describe('regression: words split by a neighbouring polyphonic phrase', () => {
+  beforeAll(async () => {
+    await ensurePinyin();
+  });
+
+  it.each([
+    ['他是好学生', '好', 'hǎo'],
+    ['他的确认信', '的', 'de'],
+    ['我的士兵', '的', 'de'],
+    ['我真相信你', '相', 'xiāng'],
+    ['舍不得离开', '舍', 'shě'],
+    ['宿舍不得喧哗', '舍', 'shè'],
+    ['警方逮捕他', '逮', 'dài'],
+    ['值得一看', '得', 'de'],
+    ['以他为例', '为', 'wéi'],
+    ['为王子祝福', '为', 'wèi'],
+  ])('%s reads %s as %s', (text, char, expected) => {
+    expect(reading(text, char)).toBe(expected);
+  });
+});

@@ -1310,6 +1310,422 @@ export const POLYPHONIC_ENTRIES: readonly PolyphonicEntry[] = [
       ],
     }],
   },
+  {
+    char: '好',
+    base: 'hǎo',
+    alternates: [{
+      reading: 'hǎo',
+      words: [
+        '好学生', '好学校', '好战士', '好客人', '好色彩', '好动作', '好奇怪',
+      ],
+    }],
+  },
+  {
+    char: '的',
+    base: 'de',
+    alternates: [{
+      reading: 'de',
+      words: [
+        '的确认', '的确定', '的士兵',
+      ],
+    }],
+  },
+  {
+    char: '长',
+    base: 'cháng',
+    alternates: [{
+      reading: 'zhǎng',
+      words: [
+        '长着', '长成', '越长越',
+      ],
+      except: [
+        '特长成', '延长成',
+      ],
+    }],
+  },
+  {
+    char: '長',
+    base: 'cháng',
+    alternates: [{
+      reading: 'zhǎng',
+      words: [
+        '長著', '長成', '越長越',
+      ],
+      except: [
+        '特長成', '延長成',
+      ],
+    }],
+  },
+  {
+    char: '重',
+    base: 'zhòng',
+    alternates: [{
+      reading: 'chóng',
+      words: [
+        '重又',
+      ],
+    }],
+  },
+  {
+    char: '还',
+    base: 'hái',
+    alternates: [{
+      reading: 'huán',
+      words: [
+        '还款', '还了钱', '还了书', '还了债',
+      ],
+    }],
+  },
+  {
+    char: '中',
+    base: 'zhōng',
+    alternates: [{
+      reading: 'zhòng',
+      words: [
+        '中了一枪', '中了毒', '中了圈套', '中了计', '中了枪', '中了弹', '中了奖', '中了邪',
+      ],
+    }],
+  },
+  {
+    char: '中',
+    base: 'zhōng',
+    alternates: [{
+      reading: 'zhòng',
+      words: [
+        '中了一槍', '中了計', '中了槍', '中了彈', '中了獎',
+      ],
+    }],
+  },
+  {
+    char: '转',
+    base: 'zhuǎn',
+    alternates: [{
+      reading: 'zhuàn',
+      words: [
+        '转了转', '转个不停',
+      ],
+    }],
+  },
+  {
+    char: '轉',
+    base: 'zhuǎn',
+    alternates: [{
+      reading: 'zhuàn',
+      words: [
+        '轉了轉', '轉個不停',
+      ],
+    }],
+  },
+  {
+    char: '教',
+    base: 'jiào',
+    alternates: [{
+      reading: 'jiāo',
+      words: [
+        '教唱歌', '教会了我', '教会了他', '教会了你',
+      ],
+    }],
+  },
+  {
+    char: '教',
+    base: 'jiào',
+    alternates: [{
+      reading: 'jiāo',
+      words: [
+        '教會了我', '教會了他', '教會了你',
+      ],
+    }],
+  },
+  {
+    char: '发',
+    base: 'fā',
+    alternates: [{
+      reading: 'fā',
+      words: [
+        '明白发生', '头发现', '头发生', '长发生', '长发展', '长发育',
+      ],
+    }],
+  },
+  {
+    char: '相',
+    base: 'xiāng',
+    alternates: [{
+      reading: 'xiāng',
+      words: [
+        '真相信',
+      ],
+    }],
+  },
+  {
+    char: '背',
+    base: 'bèi',
+    alternates: [{
+      reading: 'bēi',
+      words: [
+        '背着孩子', '背着包', '背着行李',
+      ],
+    }],
+  },
+  {
+    char: '数',
+    base: 'shù',
+    alternates: [{
+      reading: 'shǔ',
+      words: [
+        '数到三', '数到十', '一数到',
+      ],
+    }],
+  },
+  {
+    char: '數',
+    base: 'shù',
+    alternates: [{
+      reading: 'shǔ',
+      words: [
+        '數到三', '數到十', '一數到',
+      ],
+    }],
+  },
+  {
+    char: '倒',
+    base: 'dǎo',
+    alternates: [{
+      reading: 'dào',
+      words: [
+        '倒了一杯', '倒了杯', '倒出', '倒进',
+      ],
+      except: [
+        '跌倒出', '摔倒进', '跌倒进',
+      ],
+    }],
+  },
+  {
+    char: '倒',
+    base: 'dǎo',
+    alternates: [{
+      reading: 'dào',
+      words: [
+        '倒進',
+      ],
+      except: [
+        '摔倒進', '跌倒進',
+      ],
+    }],
+  },
+  {
+    char: '干',
+    base: 'gān',
+    alternates: [{
+      reading: 'gàn',
+      words: [
+        '干得好', '干得不错', '干得漂亮', '干点什么', '干了什么', '干了些', '干了一件',
+      ],
+    }],
+  },
+  {
+    char: '为',
+    base: 'wèi',
+    alternates: [{
+      reading: 'wéi',
+      words: [
+        '不为所动', '称之为', '视之为', '为王', '为师', '为妻', '为荣', '为耻', '为伴', '为敌',
+      ],
+      except: [
+        '为王子', '为王后', '为王国', '为王室', '为王先', '为王位', '为王朝', '为王的', '为师父', '为师傅',
+        '为师生', '为师长', '为师母', '为荣誉', '为荣耀', '为敌人', '为敌军', '为敌方', '为伴侣', '为伴奏',
+        '为妻子', '为妻儿',
+      ],
+    }],
+  },
+  {
+    char: '血',
+    base: 'xuè',
+    alternates: [{
+      reading: 'xiě',
+      words: [
+        '血淋淋',
+      ],
+    }],
+  },
+  {
+    char: '露',
+    base: 'lù',
+    alternates: [{
+      reading: 'lòu',
+      words: [
+        '露了一手',
+      ],
+    }],
+  },
+  {
+    char: '逮',
+    base: 'dǎi',
+    alternates: [{
+      reading: 'dài',
+      words: [
+        '逮捕',
+      ],
+    }],
+  },
+  {
+    char: '茄',
+    base: 'qié',
+    alternates: [{
+      reading: 'jiā',
+      words: [
+        '雪茄',
+      ],
+    }],
+  },
+  {
+    char: '旋',
+    base: 'xuán',
+    alternates: [{
+      reading: 'xuàn',
+      words: [
+        '旋风',
+      ],
+    }],
+  },
+  {
+    char: '旋',
+    base: 'xuán',
+    alternates: [{
+      reading: 'xuàn',
+      words: [
+        '旋風',
+      ],
+    }],
+  },
+  {
+    char: '舍',
+    base: 'shè',
+    alternates: [{
+      reading: 'shě',
+      words: [
+        '舍不得', '舍己',
+      ],
+      except: [
+        '宿舍不得', '校舍不得',
+      ],
+    }],
+  },
+  {
+    char: '臭',
+    base: 'chòu',
+    alternates: [{
+      reading: 'xiù',
+      words: [
+        '乳臭未乾',
+      ],
+    }],
+  },
+  {
+    char: '粘',
+    base: 'nián',
+    alternates: [{
+      reading: 'zhān',
+      words: [
+        '粘着',
+      ],
+      except: [
+        '粘着剂', '粘着力', '粘着性',
+      ],
+    }],
+  },
+  {
+    char: '粘',
+    base: 'nián',
+    alternates: [{
+      reading: 'zhān',
+      words: [
+        '粘著',
+      ],
+      except: [
+        '粘著劑', '粘著力', '粘著性',
+      ],
+    }],
+  },
+  {
+    char: '呱',
+    base: 'guā',
+    alternates: [{
+      reading: 'gū',
+      words: [
+        '呱呱坠地',
+      ],
+    }],
+  },
+  {
+    char: '呱',
+    base: 'guā',
+    alternates: [{
+      reading: 'gū',
+      words: [
+        '呱呱墜地',
+      ],
+    }],
+  },
+  {
+    char: '尉',
+    base: 'wèi',
+    alternates: [{
+      reading: 'yù',
+      words: [
+        '尉迟',
+      ],
+    }],
+  },
+  {
+    char: '尉',
+    base: 'wèi',
+    alternates: [{
+      reading: 'yù',
+      words: [
+        '尉遲',
+      ],
+    }],
+  },
+  {
+    char: '圈',
+    base: 'quān',
+    alternates: [{
+      reading: 'juàn',
+      words: [
+        '圈养',
+      ],
+    }],
+  },
+  {
+    char: '圈',
+    base: 'quān',
+    alternates: [{
+      reading: 'juàn',
+      words: [
+        '圈養',
+      ],
+    }],
+  },
+  {
+    char: '得',
+    base: 'dé',
+    alternates: [{
+      reading: 'de',
+      words: [
+        '值得',
+      ],
+    }],
+  },
+  {
+    char: '应',
+    base: 'yìng',
+    alternates: [{
+      reading: 'yīng',
+      words: [
+        '不应以', '不应再', '不应被', '不应将', '不应把', '不应受', '不应成', '不应只', '不应在',
+      ],
+    }],
+  },
 ];
 
 /** word → (code-point index within the word → forced reading; null keeps pinyin-pro's). */
@@ -1391,9 +1807,14 @@ const DURATIVE_VERBS = charSet('說聽看走沿接隨拿帶笑哭坐站躺抱想
 /** What follows 著 when it starts its own word instead (看/著名, 有/著作). */
 const DURATIVE_BLOCKERS = charSet('名作述稱書急火');
 
+/** What stands before 只 when it is the measure word zhī (两只, 100只, 船只). */
+const MEASURE_LEFT = /[\p{N}一二两三四五六七八九十百千万亿几这那哪每各某半整数多些只船舰单双俩零另大小干]/u;
+/** 只身, 只言片语, 只字不提: zhī without a numeral. */
+const SINGLE_TAILS = charSet('身言字只');
+
 /**
  * The reading the neighbouring characters give a structural particle, or null
- * when they do not settle it. pinyin-pro only knows 地/得/著 as particles
+ * when they do not settle it. pinyin-pro only knows 地/得/著 and the adverb 只
  * inside the phrases of its dictionary; elsewhere they fall back to the
  * content-word reading.
  */
@@ -1413,6 +1834,8 @@ function particleReading(cps: string[], i: number): string | null {
       if (COMPLEMENT_HEADS.has(prev) && COMPLEMENT_STARTS.has(next)) return 'de';
       if (COMPLEMENT_STEMS.has(stem) && next !== '到' && next !== '了') return 'de';
       return null;
+    case '只':
+      return MEASURE_LEFT.test(prev) || SINGLE_TAILS.has(next) ? null : 'zhǐ';
     case '著':
       return DURATIVE_VERBS.has(prev) && !DURATIVE_BLOCKERS.has(next) ? 'zhe' : null;
     default:
@@ -1421,7 +1844,7 @@ function particleReading(cps: string[], i: number): string | null {
 }
 
 /** The dictionary readings {@link particleReading} may replace. */
-const PARTICLE_FALLBACKS: ReadonlySet<string> = new Set(['dì', 'dé', 'zhù']);
+const PARTICLE_FALLBACKS: ReadonlySet<string> = new Set(['dì', 'dé', 'zhù', 'zhī']);
 
 /**
  * Apply the curated polyphonic overrides to a per-code-point `pinyinArray`
@@ -1458,7 +1881,7 @@ export function applyPolyphonicOverrides(text: string, pinyinArray: string[]): s
     }
   }
 
-  for (let i = 1; i < cps.length; i++) {
+  for (let i = 0; i < cps.length; i++) {
     if (!PARTICLE_FALLBACKS.has(pinyinArray[i])) continue;
     const reading = particleReading(cps, i);
     if (!reading) continue;
