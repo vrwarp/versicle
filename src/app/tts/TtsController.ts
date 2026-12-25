@@ -98,6 +98,11 @@ export class TtsController {
      * an explicit force flag replaces it.
      */
     private appliedProviderId: string | null = null;
+    /**
+     * Counts provider swaps. A `loadVoices` that finishes after a newer swap was
+     * issued holds the previous provider's voices and must not publish them.
+     */
+    private providerSwaps = 0;
 
     constructor(engine: TtsEngine = getAudioPlayer()) {
         this.engine = engine;
@@ -378,13 +383,22 @@ export class TtsController {
         // The swap is DESTRUCTIVE (the engine stops playback before rebuilding the
         // provider), so it is issued only when something actually changed.
         const { providerId } = useTTSSettingsStore.getState();
-        if (this.appliedProviderId !== providerId) {
-            await this.engine.setProviderById(providerId);
+        const swapNeeded = this.appliedProviderId !== providerId;
+        const swap = swapNeeded ? ++this.providerSwaps : this.providerSwaps;
+        if (swapNeeded) {
+            // Marked before the await so an overlapping call does not swap again
+            // (each swap stops playback).
             this.appliedProviderId = providerId;
+            try {
+                await this.engine.setProviderById(providerId);
+            } catch (e) {
+                if (swap === this.providerSwaps) this.appliedProviderId = null;
+                throw e;
+            }
         }
-
         await this.engine.init();
         const voices = await this.engine.getVoices();
+        if (swap !== this.providerSwaps) return;
         useTTSPlaybackStore.setState({ voices });
 
         const settings = useTTSSettingsStore.getState();

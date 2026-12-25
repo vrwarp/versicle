@@ -605,6 +605,52 @@ describe('TtsController', () => {
         });
     });
 
+    describe('regression: overlapping voice loads', () => {
+        it('drops the voice list of a provider the user already switched away from', async () => {
+            const googleVoice = { ...VOICE_EN, id: 'g-en' };
+            const openaiVoice = { ...VOICE_EN, id: 'o-en' };
+            const { engine, raw } = makeFakeEngine();
+            const controller = new TtsController(engine);
+            controller.initialize();
+            let deliverGoogle: (v: TTSVoice[]) => void = () => {};
+            raw.getVoices
+                .mockImplementationOnce(() => new Promise((resolve) => { deliverGoogle = resolve; }))
+                .mockImplementationOnce(async () => [openaiVoice]);
+
+            settings().setProviderId('google');
+            await vi.waitFor(() => expect(raw.getVoices).toHaveBeenCalledTimes(1));
+            settings().setProviderId('openai');
+            await vi.waitFor(() => expect(playback().voice).toEqual(openaiVoice));
+
+            deliverGoogle([googleVoice]);
+            await new Promise((r) => setTimeout(r, 0));
+
+            expect(playback().voices).toEqual([openaiVoice]);
+            expect(settings().profiles['en'].voiceId).toBe('o-en');
+            expect(raw.setVoice).toHaveBeenLastCalledWith('o-en');
+        });
+
+        it('swaps the provider once when two loads start together', async () => {
+            const { engine, raw } = makeFakeEngine();
+            const controller = new TtsController(engine);
+
+            await Promise.all([controller.loadVoices(), controller.loadVoices()]);
+
+            expect(raw.setProviderById).toHaveBeenCalledTimes(1);
+        });
+
+        it('retries the swap after the engine refused it', async () => {
+            const { engine, raw } = makeFakeEngine();
+            const controller = new TtsController(engine);
+            raw.setProviderById.mockRejectedValueOnce(new Error('worker busy'));
+
+            await controller.loadVoices().catch(() => {});
+            await controller.loadVoices();
+
+            expect(raw.setProviderById).toHaveBeenCalledTimes(2);
+        });
+    });
+
     describe('playback + navigation commands route to the engine', () => {
         it('forwards the simple commands', async () => {
             const { engine, raw } = makeFakeEngine();
