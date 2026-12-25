@@ -26,6 +26,18 @@ interface PiperVoiceInfo {
   files: Record<string, { size_bytes: number; md5_digest: string }>;
 }
 
+/** Han in any plane; rare characters live outside the basic block. */
+const HAN = /\p{Script=Han}/u;
+
+/** Clause marks for non-Chinese text. */
+const CLAUSE_MARK = /[,;:—–，；：、。！？]/g;
+/**
+ * Clause marks for Chinese text. A closing quote or bracket belongs to the
+ * clause it closes (alone in a chunk it has no sound to synthesize), and an
+ * ASCII mark between digits is part of the number (1,500,000 or 12:30).
+ */
+const CHINESE_CLAUSE_MARK = /(?:[，；：、。！？…—–!?]+|[,;:](?!\d))[”’」』）》】〉]*/g;
+
 function splitLongSentence(text: string, maxLen: number): string[] {
     if (text.length <= maxLen) return [text];
 
@@ -36,16 +48,10 @@ function splitLongSentence(text: string, maxLen: number): string[] {
         let splitIndex = -1;
 
         // 1. Clause Boundary Scan
-        const clauseRegex = /[,;:—–，；：、。！？]/g;
-        let match;
-        const searchChunk = currentText.substring(0, maxLen);
-        while ((match = clauseRegex.exec(searchChunk)) !== null) {
-            if (match[0].length === 0) {
-                clauseRegex.lastIndex++;
-                continue;
-            }
-
-            splitIndex = match.index + 1; // Inclusive of punctuation
+        const clauseMark = HAN.test(text) ? CHINESE_CLAUSE_MARK : CLAUSE_MARK;
+        for (const match of currentText.matchAll(clauseMark)) {
+            if (match.index >= maxLen) break;
+            splitIndex = match.index + match[0].length; // Inclusive of punctuation
         }
 
         // 2. Lexical Boundary Scan
@@ -56,6 +62,8 @@ function splitLongSentence(text: string, maxLen: number): string[] {
         // 3. Pathological Hard Split
         if (splitIndex <= 0) {
             splitIndex = maxLen;
+            // Never through the middle of a surrogate pair.
+            if (/[\uD800-\uDBFF]/.test(currentText[splitIndex - 1])) splitIndex--;
         }
 
         chunks.push(currentText.substring(0, splitIndex).trim());
@@ -292,7 +300,7 @@ export class PiperProvider extends BaseCloudProvider {
     // Input sanitization:
     // Split long requests to prevent worker crashes
     // Chinese characters are semantically denser; use smaller chunks to prevent OOM
-    const isCJK = /[一-鿿]/.test(text);
+    const isCJK = HAN.test(text);
     const MAX_CHARS = isCJK ? 100 : 500;
 
     let segments: string[] = [];

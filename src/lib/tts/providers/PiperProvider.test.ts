@@ -211,6 +211,34 @@ describe('PiperProvider', () => {
         });
     });
 
+    describe('regression: long Chinese sentences are cut where a reader would pause', () => {
+        const chunksFor = async (text: string) => {
+            await provider.init();
+            // @ts-expect-error - accessing protected
+            await provider.fetchAudioData(text, { voiceId: 'piper:zh_CN-huayan-medium', speed: 1.0 });
+            return runtime.generated.map((req) => req.text);
+        };
+
+        it('keeps a closing quote with the sentence it closes', async () => {
+            const said = `「${'好'.repeat(98)}。`;
+            expect(await chunksFor(`${said}」他说`)).toEqual([`${said}」`, '他说']);
+        });
+
+        it('does not cut a number at its thousands separator', async () => {
+            const chunks = await chunksFor(`${'他'.repeat(80)}，${'花'.repeat(10)}1,500,000元${'买'.repeat(20)}`);
+            expect(chunks[0]).toMatch(/^他{80}[，,]$/);
+            expect(chunks[1]).toContain('1,500,000元');
+        });
+
+        it('never cuts a rare character in half', async () => {
+            const text = `好${'𠮷'.repeat(80)}`;
+            const chunks = await chunksFor(text);
+            expect(chunks.length).toBeGreaterThan(1);
+            expect(chunks.join('')).toBe(text);
+            for (const chunk of chunks) expect(chunk).not.toMatch(/\p{Surrogate}/u);
+        });
+    });
+
     describe('regression: idle teardown (PiperRuntime)', () => {
         // `PiperRuntime.dispose()` is only reached from `PiperProvider.dispose()` on a
         // PROVIDER SWAP, so without an idle timer stopping playback would leave the nested Piper
