@@ -246,13 +246,13 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
     // throws on reads of never-replicated slices — no silent defaults).
     let currentBookId: string | null = null;
     const slices = createReplicatedSlices({ getCurrentBookId: () => currentBookId });
-    for (const slice of slices) {
-        for (const update of slice.snapshot()) {
-            await engine.applyStateUpdate(update);
-        }
-    }
+    // Snapshots and live subscriptions start in one synchronous step: a store change that
+    // landed between the two would reach the worker through neither.
+    const bootSnapshots = slices.flatMap((slice) => slice.snapshot())
+        .map((update) => engine.applyStateUpdate(update));
     const sliceUnsubs = slices.map((slice) =>
         slice.subscribe((update) => { void engine.applyStateUpdate(update); }));
+    await Promise.all(bootSnapshots);
 
     // Readiness gate: refuse to hand out the engine unless every boot slice actually landed.
     const bootKinds = slices.filter((s) => s.replication === 'boot').map((s) => s.kind);

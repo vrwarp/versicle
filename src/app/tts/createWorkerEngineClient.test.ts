@@ -24,6 +24,7 @@ vi.mock('@lib/tts/TTSProviderManager', () => ({
 vi.mock('@lib/tts/PlatformIntegration', () => ({ PlatformIntegration: class {} }));
 
 import { createWorkerEngineClient } from './createWorkerEngineClient';
+import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 
 /** Records every message the main thread sends, in arrival order. */
 class RecordingEngine {
@@ -112,6 +113,27 @@ describe('createWorkerEngineClient', () => {
 
             await expect(client.setBook('b1')).rejects.toThrow('switch failed');
             client.dispose();
+        });
+    });
+
+    describe('regression: a store change during boot replication reaches the worker', () => {
+        it('replicates a language picked while the snapshots are still being sent', async () => {
+            const before = useTTSSettingsStore.getState().activeLanguage;
+            workerEngine.onUpdate = (update) => {
+                if (update.kind !== 'activeLanguage') return;
+                workerEngine.onUpdate = () => {};
+                useTTSSettingsStore.setState({ activeLanguage: 'fr' });
+            };
+
+            const client = await createWorkerEngineClient();
+            try {
+                await vi.waitFor(() => expect(
+                    workerEngine.updates.filter((u) => u.kind === 'activeLanguage').at(-1),
+                ).toEqual({ kind: 'activeLanguage', lang: 'fr' }));
+            } finally {
+                client.dispose();
+                useTTSSettingsStore.setState({ activeLanguage: before });
+            }
         });
     });
 });
