@@ -441,6 +441,20 @@ describe('TtsController', () => {
                 expect(playback().voice?.id).toBe('cmn-CN');
             });
 
+            it('replaces the saved English stand-in once a Chinese voice is installed', async () => {
+                const { engine, setVoices } = makeFakeEngine();
+                const controller = new TtsController(engine);
+                useChinese(null);
+                setVoices([tagged('en-US')]);
+                await controller.loadVoices();
+                expect(settings().profiles.zh.voiceId).toBe('en-US');
+
+                setVoices([tagged('en-US'), tagged('zh-CN')]);
+                await controller.loadVoices();
+                expect(playback().voice?.id).toBe('zh-CN');
+                expect(settings().profiles.zh.voiceId).toBe('zh-CN');
+            });
+
             it('keeps the OpenAI voice chosen for Chinese, which has no zh tag', () => {
                 new TtsController(makeFakeEngine().engine).initialize();
                 const openai = (id: string): TTSVoice => ({ id, name: id, lang: 'en', readsChinese: true, provider: 'openai' });

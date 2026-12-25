@@ -380,6 +380,12 @@ export class TtsController {
         // 2. Try the profile's saved voiceId for the active language
         else if (profileVoiceId) {
             targetVoice = voices.find(v => v.id === profileVoiceId) || null;
+            // Step 4 saves its English stand-in in the Chinese profile, and an
+            // English voice skips Chinese text: give way once a Chinese voice
+            // is installed.
+            if (targetVoice && activeLang === 'zh' && !voiceSpeaksLanguage(targetVoice, 'zh')) {
+                targetVoice = null;
+            }
         }
 
         // 3. Fallback to any voice matching the active language
