@@ -6,6 +6,7 @@ import type { SentenceNode } from '~types/tts-content';
 import type { TableLocation } from '@data/repos/bookContent';
 import type { EngineContext } from './engine/EngineContext';
 import { ensureGenAIReady } from './genaiReady';
+import { findTocItem } from '../reader/titleResolver';
 
 /**
  * A table root as the adaptation cache keys it: legacy Range CFIs (e.g. from the buggy
@@ -209,20 +210,7 @@ export class TableAdaptationProcessor {
                 const bookMetadata = await this.ctx.book.getMetadata(bookId);
                 const bookTitle = bookMetadata?.title || 'Unknown Book';
                 const structure = await this.ctx.content.getBookStructure(bookId);
-                const sectionMap = new Map<string, string>();
-                type TocLikeItem = { href: string; title?: string; subitems?: TocLikeItem[] };
-                const findSectionTitle = (items: TocLikeItem[]) => {
-                    for (const item of items) {
-                        if (item.href && item.href.split('#')[0] === sectionId) {
-                            sectionMap.set(sectionId, item.title || 'Unknown Section');
-                        }
-                        if (item.subitems) {
-                            findSectionTitle(item.subitems);
-                        }
-                    }
-                };
-                if (structure && structure.toc) findSectionTitle(structure.toc);
-                const sectionTitle = sectionMap.get(sectionId) || 'Unknown Section';
+                const sectionTitle = findTocItem(structure?.toc ?? [], sectionId)?.label || 'Unknown Section';
 
                 // bookId rides to the egress consent gate.
                 const results = await this.ctx.genAI.generateTableAdaptations(nodes, 512, { bookId, bookTitle, sectionTitle });

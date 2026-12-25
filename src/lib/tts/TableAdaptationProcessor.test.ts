@@ -354,3 +354,21 @@ describe('regression: a nested image judged "not a table" is not read after its 
         expect(result).toEqual([{ indices: [0, 1], text: 'The table, in words.' }]);
     });
 });
+
+describe('regression: the model is told which chapter the table is in', () => {
+    it('reads the chapter name from the TOC entry label', async () => {
+        const ctx = new FakeEngineContext();
+        ctx.genAISettings = { isEnabled: true, isTableAdaptationEnabled: true, apiKey: 'test-key' };
+        ctx.genAIConfigured = true;
+        ctx.tableLocations['book1'] = [{ id: 't1', cfi: 'epubcfi(/6/14!/4/2)', sectionId: 'ch3.xhtml' }];
+        vi.spyOn(ctx.content, 'getBookStructure').mockResolvedValue({
+            toc: [{ id: '3', href: 'ch3.xhtml', label: 'Trade Routes' }],
+        } as Awaited<ReturnType<typeof ctx.content.getBookStructure>>);
+        const generate = vi.spyOn(ctx.genAI, 'generateTableAdaptations');
+
+        await new TableAdaptationProcessor(ctx).processTableAdaptations(
+            'book1', 'ch3.xhtml', [{ text: 'Cell', cfi: 'epubcfi(/6/14!/4/2/1:0)' }], () => {});
+
+        expect(generate.mock.calls[0][2]).toMatchObject({ sectionTitle: 'Trade Routes' });
+    });
+});
