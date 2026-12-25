@@ -262,13 +262,14 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
 
     const setBook = async (bookId: string | null) => {
         currentBookId = bookId;
-        if (bookId) {
-            // Pre-push the per-book reads the engine performs synchronously inside setBookId.
-            for (const update of bookSnapshotUpdates(bookId)) {
-                await engine.applyStateUpdate(update);
-            }
-        }
-        engine.setBookId(bookId);
+        // Post everything in one go. The worker handles messages in posting order, so the
+        // per-book reads land before setBookId needs them; awaiting each reply instead would
+        // let a command issued right after setBook reach the worker ahead of the switch.
+        const updates = bookId ? bookSnapshotUpdates(bookId) : [];
+        await Promise.all([
+            ...updates.map((update) => engine.applyStateUpdate(update)),
+            engine.setBookId(bookId),
+        ]);
     };
 
     const subscribe = async (listener: SnapshotListener): Promise<() => void> => {
