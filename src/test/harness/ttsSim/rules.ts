@@ -6,6 +6,7 @@
  * Most rules allow a grace period. Starting a sentence takes a moment, and a
  * rule is broken only when the bad state LASTS.
  */
+import { lexiconApplier } from '@lib/tts/LexiconApplier';
 import type { TtsRig } from './rig';
 
 export interface Rule {
@@ -46,7 +47,9 @@ export const RULES: readonly Rule[] = [
             const audible = rig.audible;
             if (status !== 'playing' || audible === null || rig.previewing) return null;
             const current = queue?.[index]?.text;
-            return audible !== current ? `hears ${JSON.stringify(audible)} while the queue shows ${JSON.stringify(current)}` : null;
+            // The voice says what the pronunciation rules make of the sentence.
+            const said = current && lexiconApplier.applyLexicon(current, rig.host.ctx.lexiconRules);
+            return audible !== current && audible !== said ? `hears ${JSON.stringify(audible)} while the queue shows ${JSON.stringify(current)}` : null;
         },
     },
     {
