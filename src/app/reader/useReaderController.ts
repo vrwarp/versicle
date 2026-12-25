@@ -48,6 +48,7 @@ import { useBook } from '@store/libraryViewStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
 import { createSearchNavigator, type SearchNavigator } from '@app/reader/searchNavigation';
 import { ColdOpenResumeGuard } from '@app/reader/coldOpenResumeGuard';
+import { jumpToEnd } from '@app/reader/jumpToEnd';
 import { isYjsSyncSettled, flushYjsPersistence } from '@store/yjs-provider';
 import { getActiveReaderEngine } from '@domains/reader/engine/activeEngineRegistry';
 import { arrivedByJump, markNavigationJump } from '@domains/reader/session/navigationIntent';
@@ -72,16 +73,39 @@ const PLAY_FROM_HERE_QUEUE_WAIT_MS = 5000;
 const DEFAULT_CUSTOM_THEME = { bg: '#ffffff', fg: '#000000' };
 
 /**
- * Drop out of audio-follow mode on a manual page turn during playback (the
- * paginated counterpart to the scrolled-mode wheel/touch signal). No-op when
- * audio is idle or already not following, so plain reading never churns the
- * store. Chapter skips (next/prevChapter) deliberately KEEP following — the
- * user asked the audio to move, so the page should move with it.
+ * Drop out of audio-follow mode when the user moves the page during playback:
+ * a page turn (the paginated counterpart to the scrolled-mode wheel/touch
+ * signal) or a jump to a place they picked (contents, bookmark, search
+ * result). Still following, the next sentence would pull the page straight
+ * back out of the chapter they opened. No-op when audio is idle or
+ * already not following, so plain reading never churns the store. Chapter
+ * skips (next/prevChapter) deliberately KEEP following — the user asked the
+ * audio to move, so the page should move with it.
  */
 function breakAudioFollowOnManualNav() {
   if (useTTSPlaybackStore.getState().status === 'stopped') return;
   const ui = useReaderUIStore.getState();
   if (ui.followingAudio) ui.setFollowingAudio(false);
+}
+
+/**
+ * "Play from here" moves the audio to the page being looked at, so the page
+ * follows it again. (Left detached, the pill kept offering to re-center on a
+ * sentence already on screen, and the page stopped turning with the audio.)
+ * Waits until playback is at `index`: following any sooner would first pull
+ * the page back to the sentence being left.
+ */
+function followAudioOnceAt(index: number) {
+  const unsubscribe = useTTSPlaybackStore.subscribe((state) => {
+    if (state.currentIndex !== index) return;
+    stopWaiting();
+    useReaderUIStore.getState().setFollowingAudio(true);
+  });
+  const timer = setTimeout(unsubscribe, PLAY_FROM_HERE_QUEUE_WAIT_MS);
+  const stopWaiting = () => {
+    unsubscribe();
+    clearTimeout(timer);
+  };
 }
 
 // The int8 quantizer (SearchEngine.quantizeInt8PerVector) for the foreground
@@ -620,6 +644,7 @@ export function useReaderController(
   }
 
   const navigateToSearchResult = useCallback(async (result: DetailedSearchResult) => {
+    breakAudioFollowOnManualNav();
     try {
       await searchNavigatorRef.current?.navigate(result);
     } catch (e) {
@@ -642,6 +667,10 @@ export function useReaderController(
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const attempt = () => {
+      // "Don't allow" on the per-book AI prompt promises that this book's text
+      // stays on the device. The indexer runs as a reader gesture, which the
+      // egress consent gate lets through, so the refusal is honored here.
+      if (usePreferencesStore.getState().aiConsent[bookId] === false) return;
       const currentCfi = useReadingStateStore.getState().getProgress(bookId)?.currentCfi;
       void searchSession.enqueueEmbedding(bookId, currentCfi).catch((e) => {
         const delayMs = Math.max(EMBEDDING_RETRY_DELAY_MS, retryAfterMsOf(e) ?? 0);
@@ -662,6 +691,7 @@ export function useReaderController(
   // register too). Preference reads stay store-side here (domains-no-store):
   // injected as a thunk, read at run time. Preference CHANGES drive an
   // explicit, event-driven refresh rather than a React-deps re-run.
+  const chineseReadingRef = useRef<ReturnType<typeof registerChineseReading> | null>(null);
   useEffect(() => {
     if (!engine || getBookBaseLanguage(bookLanguage) !== 'zh') {
       pinyinFeed.set([]);
@@ -677,6 +707,7 @@ export function useReaderController(
       },
       onPositions: (positions) => pinyinFeed.set(positions),
     });
+    chineseReadingRef.current = registration;
     // pinyinSize is deliberately NOT a refresh trigger: it only scales the
     // overlay's font (positions are size-independent), so refreshing on it
     // re-ran the full chapter pass for a pure style change.
@@ -691,9 +722,18 @@ export function useReaderController(
     return () => {
       unsubscribePrefs();
       registration.dispose();
+      chineseReadingRef.current = null;
       pinyinFeed.set([]);
     };
   }, [engine, bookLanguage, pinyinFeed]);
+
+  // Text size, spacing and font move every glyph, but useEpubReader applies
+  // them as a pure style change: no relocation or resize follows, so without
+  // this the pinyin stayed where the characters used to be until the next page
+  // turn. Declared after useEpubReader, so its effect has applied the styles.
+  useEffect(() => {
+    chineseReadingRef.current?.refresh();
+  }, [readerOptions.fontSize, readerOptions.lineHeight, fontFamily, shouldForceFont]);
 
   // Check version and redirect if outdated. Keyed on the narrowed projection
   // so a progress-only write does not re-run it.
@@ -701,7 +741,8 @@ export function useReaderController(
     if (readerMetadata) {
       const effectiveVersion = readerMetadata.version ?? 0;
       if (effectiveVersion < CURRENT_BOOK_VERSION && bookId) {
-        navigate('/', { state: { reprocessBookId: bookId } });
+        // replace: Back must not return to a URL that only redirects again.
+        navigate('/', { replace: true, state: { reprocessBookId: bookId } });
       }
     }
   }, [readerMetadata, bookId, navigate]);
@@ -788,7 +829,8 @@ export function useReaderController(
   useEffect(() => {
     if (hookError) {
       if (hookError === 'Book file not found' && bookId) {
-        navigate('/', { state: { restoreBookId: bookId } });
+        // replace: Back must not return to a URL that only redirects again.
+        navigate('/', { replace: true, state: { restoreBookId: bookId } });
         return;
       }
       useToastStore.getState().showToast(hookError, 'error');
@@ -897,6 +939,7 @@ export function useReaderController(
     try {
       const bestIndex = indexForSelection(queue);
       if (bestIndex !== -1) {
+        followAudioOnceAt(bestIndex);
         audio.jumpTo(bestIndex);
         return;
       }
@@ -920,7 +963,10 @@ export function useReaderController(
         stopWaiting();
         try {
           const index = indexForSelection(state.queue);
-          if (index !== -1) audio.jumpTo(index);
+          if (index !== -1) {
+            followAudioOnceAt(index);
+            audio.jumpTo(index);
+          }
         } catch (e) {
           logger.error('Error matching CFI for playback', e);
         }
@@ -941,6 +987,7 @@ export function useReaderController(
       try {
         const engine = engineRef.current;
         if (!engine) return;
+        breakAudioFollowOnManualNav();
         void engine.display(cfi)
           .then(() => {
             requestAnimationFrame(() => {
@@ -958,52 +1005,14 @@ export function useReaderController(
       }
     },
     jumpToEnd: (cfi) => {
-      try {
-        const engine = engineRef.current;
-        if (!engine) return;
-
-        if (readerViewMode !== 'scrolled') {
-          commands.jumpTo(cfi);
-          return;
-        }
-
-        void engine.display(cfi)
-          .then(() => {
-            requestAnimationFrame(() => {
-              const currentEngine = engineRef.current;
-              if (!currentEngine) return;
-              void currentEngine.display(cfi)
-                .then(() => {
-                  requestAnimationFrame(() => {
-                    const stableEngine = engineRef.current;
-                    if (!stableEngine) return;
-                    const range = stableEngine.getRenderedRange(cfi);
-                    if (!range) return;
-
-                    const rect = range.getBoundingClientRect();
-                    const views = stableEngine.getContentViews();
-                    if (views.length === 0) return;
-
-                    const iframeWindow = views[0].window;
-                    const currentScroll = iframeWindow.pageYOffset || 0;
-                    const viewportHeight = iframeWindow.innerHeight;
-                    const absoluteBottom = currentScroll + rect.bottom;
-
-                    iframeWindow.scrollTo({
-                      top: absoluteBottom - viewportHeight,
-                      behavior: 'instant',
-                    });
-                  });
-                })
-                .catch(() => {});
-            });
-          })
-          .catch((e) => {
-            logger.error('Failed to jumpToEnd', e);
-          });
-      } catch (e) {
-        logger.error('Failed to jumpToEnd', e);
+      if (readerViewMode !== 'scrolled') {
+        commands.jumpTo(cfi);
+        return;
       }
+      void jumpToEnd(() => engineRef.current, cfi).catch((e) => {
+        logger.error('Failed to jumpToEnd', e);
+        useToastStore.getState().showToast("Couldn't open that location in the book.", 'error');
+      });
     },
     nextPage: () => { breakAudioFollowOnManualNav(); engineRef.current?.next(); },
     prevPage: () => { breakAudioFollowOnManualNav(); engineRef.current?.prev(); },

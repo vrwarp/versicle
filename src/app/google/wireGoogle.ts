@@ -251,7 +251,11 @@ export function wireGoogleDomain(): void {
       getConfig: (): EmbeddingConfig => {
         const s = useGenAIStore.getState();
         return {
-          apiKey: s.apiKey,
+          // With "Enable AI Features" off the client has no key, so it reports
+          // unconfigured and the reader-open indexer, the library backfill and
+          // semantic queries all stand down: a saved key alone is not permission
+          // to send a book's text.
+          apiKey: s.isEnabled ? s.apiKey : '',
           model: s.embeddingModel,
           dims: s.embeddingDims,
           // Opt-in batch-embedding probe flag, read per call; default-off.
