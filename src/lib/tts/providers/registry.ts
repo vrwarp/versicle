@@ -94,7 +94,13 @@ export const PROVIDERS = [
         platforms: ['native'],
         // localeAware: with no voice chosen it speaks in the book's language.
         capabilities: { downloadableVoices: false, localeAware: true },
-        build: () => new CapacitorTTSProvider(),
+        build: (ctx) => {
+            const provider = new CapacitorTTSProvider();
+            // The engine announces the language only when it CHANGES, so a
+            // provider built with a Chinese book open has to start out with it.
+            if (ctx.language === 'zh') provider.setLocale(ctx.language);
+            return provider;
+        },
     },
     {
         id: 'piper',

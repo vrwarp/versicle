@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { CapacitorTTSProvider } from './CapacitorTTSProvider';
+import { resolveDescriptor } from './registry';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
 
 // Mock the module
@@ -67,6 +68,15 @@ describe('CapacitorTTSProvider', () => {
       const options = vi.mocked(TextToSpeech.speak).mock.calls.at(-1)![0];
       expect(options.lang).toBe('zh');
       expect('voice' in options).toBe(false);
+    });
+  });
+
+  describe('regression: a provider built while a Chinese book is open knows its language', () => {
+    it('speaks Chinese by default without waiting for a language change', async () => {
+      const built = resolveDescriptor('capacitor').build({ language: 'zh' });
+      await built.play('你好', { voiceId: '', speed: 1 });
+      expect(TextToSpeech.speak).toHaveBeenLastCalledWith(expect.objectContaining({ text: '你好', lang: 'zh' }));
+      built.dispose();
     });
   });
 
