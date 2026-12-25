@@ -18,6 +18,7 @@ import { searchTextRepo } from '@data/repos/searchText';
 import { getExcerpt, SearchEngine } from '@lib/search-engine';
 import type { DetailedSearchResult } from '~types/search';
 import { LEGACY_CHARS_PER_TOKEN } from '@domains/search/chunker';
+import { normalizeQueryKey } from '@domains/search/queryEmbeddingCache';
 import { scoreSentences } from '@domains/search/sentenceScores';
 import type { EmbeddedRowView } from '@domains/search/embeddingPort';
 import type { CacheSearchTextRow, CacheEmbedJobsRow } from '@data/rows/cache';
@@ -330,7 +331,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
     const ports = depsRef.current;
 
     // 1. Try to read from local DB cache directly first if offline:
-    const queryNorm = trimmed.toLowerCase();
+    const queryNorm = normalizeQueryKey(trimmed);
     const globalDbKey = `${embeddingModel}|${embeddingDims}|${queryNorm}`;
     const cachedRow = await ports.queryEmbeddingsRepo.get(globalDbKey);
     if (!isCurrent()) return;

@@ -3,8 +3,8 @@
  * repeated search reuses the cached float32 vector with NO second `embed` call,
  * protecting the shared daily RPD budget (design §5.2/§8.1).
  *
- * Keyed by `model | dims | profile | bookId | query` (the query normalized:
- * trimmed + lowercased) so book-scoped, stamp-aware lookups never collide.
+ * Keyed by `model | dims | profile | bookId | query` (the query normalized
+ * by {@link normalizeQueryKey}) so book-scoped, stamp-aware lookups never collide.
  * The PROMISE is memoized — concurrent identical queries share one in-flight
  * `embed` call, and a resolved entry is reused without recomputing.
  *
@@ -14,6 +14,20 @@
  */
 import type { EmbeddingProfile } from './embeddingPort';
 import { queryEmbeddingsRepo } from '@data/repos/queryEmbeddings';
+
+/**
+ * The cache-key form of a query: trimmed, lowercased, and with fullwidth
+ * letters, digits, punctuation and the ideographic space folded to ASCII. A
+ * Chinese IME switches width freely, so `ＡＩ是什么？` and `AI是什么?` are the
+ * same question and must not spend a second daily request (or fail offline).
+ */
+export function normalizeQueryKey(query: string): string {
+  return query
+    .replace(/[\uff01-\uff5e]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/\u3000/g, ' ')
+    .trim()
+    .toLowerCase();
+}
 
 /** The fields that uniquely identify a query embedding (the cache key). */
 export interface QueryEmbeddingKeyParts {
@@ -31,9 +45,9 @@ export class QueryEmbeddingCache {
   /** Insertion-ordered (Map preserves it) so eviction is FIFO. */
   private readonly entries = new Map<string, Promise<Float32Array>>();
 
-  /** Normalized string key: query trimmed + lowercased, fields delimited. */
+  /** Normalized string key (see {@link normalizeQueryKey}), fields delimited. */
   keyOf(parts: QueryEmbeddingKeyParts): string {
-    const query = parts.query.trim().toLowerCase();
+    const query = normalizeQueryKey(parts.query);
     return [parts.model, String(parts.dims), parts.profile, parts.bookId, query].join(' ');
   }
 
@@ -58,7 +72,7 @@ export class QueryEmbeddingCache {
       // 1. Check persistent database cache if keyParts are provided
       let globalDbKey = '';
       if (keyParts) {
-        const queryNorm = keyParts.query.trim().toLowerCase();
+        const queryNorm = normalizeQueryKey(keyParts.query);
         globalDbKey = `${keyParts.model}|${keyParts.dims}|${queryNorm}`;
         try {
           const cached = await queryEmbeddingsRepo.get(globalDbKey);
