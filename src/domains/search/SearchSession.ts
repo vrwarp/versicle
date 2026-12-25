@@ -25,6 +25,7 @@ import { sectionHasEmbeddableText } from './chunker';
 import { effectiveSectionHash } from './sectionHash';
 import { QueryEmbeddingCache } from './queryEmbeddingCache';
 import { fuseRrf } from './rrf';
+import { scriptVariantsOf } from './scriptVariants';
 import { semanticRank } from './semanticRank';
 import type {
   SearchEngineProtocol,
@@ -224,7 +225,8 @@ export class SearchSession {
    */
   async search(bookId: string, query: string, opts?: { limit?: number }): Promise<SearchBatchResult> {
     const engine = this.engine();
-    const regex = await engine.searchDetailed(bookId, query, opts);
+    const variants = scriptVariantsOf(query);
+    const regex = await engine.searchDetailed(bookId, query, variants ? { ...opts, variants } : opts);
 
     const { embeddingClient, embeddingsSource, quantize, getSemanticConfig, textSource } = this.opts;
     if (!embeddingClient || !embeddingsSource || !quantize || !getSemanticConfig || !textSource) {

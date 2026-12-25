@@ -18,6 +18,9 @@ export function getExcerpt(text: string, index: number, length: number, context 
     return (start > 0 ? '...' : '') + text.substring(start, end) + (end < text.length ? '...' : '');
 }
 
+/** Characters typed one way and typeset another; each matches its whole group. */
+const EQUIVALENT_FORMS = ["'\u2018\u2019\u02bc", '"\u201c\u201d'];
+
 /**
  * In-memory full-text scan over a book's plain text (one entry per spine
  * section). Matching is a case-insensitive escaped-literal scan (quote- and
@@ -87,39 +90,52 @@ export class SearchEngine {
 
     /**
      * The query as an escaped LITERAL — user input is never interpreted as a
-     * pattern — loosened in exactly two typed-vs-typeset ways:
+     * pattern — loosened only in typed-vs-typeset ways:
      *  - a straight or curly quote matches any quote of its kind (books
      *    typeset `don’t`; keyboards type `don't`);
      *  - a run of whitespace matches any run of whitespace (a phrase that
-     *    wraps across a line break in the source still matches).
-     * Neither can backtrack: a character class is one character, and `\s+`
+     *    wraps across a line break in the source still matches);
+     *  - a character with `variants` matches any of those forms.
+     * None can backtrack: a character class is one character, and `\s+`
      * is always followed by a non-space literal or the end of the pattern.
      */
-    private static literalPattern(query: string): string {
-        return query
-            .replace(/\s+/gu, ' ')
-            .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-            .replace(/['\u2018\u2019\u02bc]/g, "['\u2018\u2019\u02bc]")
-            .replace(/["\u201c\u201d]/g, '["\u201c\u201d]')
-            .replace(/ /g, '\\s+');
+    private static literalPattern(query: string, variants: Record<string, string> = {}): string {
+        const chars = Array.from(query.replace(/\s+/gu, ' '));
+        return chars
+            .map((char) => (char === ' ' ? '\\s+' : SearchEngine.charPattern(char, variants)))
+            .join('');
+    }
+
+    /** One query character: itself, or a class of the forms it is typeset in. */
+    private static charPattern(char: string, variants: Record<string, string>): string {
+        const forms = new Set([char]);
+        const group = EQUIVALENT_FORMS.find((g) => g.includes(char));
+        for (const form of group ?? '') forms.add(form);
+        if (Object.prototype.hasOwnProperty.call(variants, char)) {
+            for (const form of variants[char]) forms.add(form);
+        }
+        const escaped = Array.from(forms, (form) => form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        return escaped.length === 1 ? escaped[0] : `[${escaped.join('')}]`;
     }
 
     /**
      * Per-occurrence search: every hit carries `charOffset`, `matchLength` and
      * a per-section `occurrence` ordinal so navigation can land on the EXACT
-     * match; `truncated` reports when the result cap was hit.
+     * match; `truncated` reports when the result cap was hit. `variants` maps
+     * a query character to other forms the text may store it as (the caller
+     * supplies Simplified/Traditional pairs; this layer holds no tables).
      */
     searchDetailed(
         bookId: string,
         query: string,
-        opts: { limit?: number } = {},
+        opts: { limit?: number; variants?: Record<string, string> } = {},
     ): SearchBatchResult {
         const bookStore = this.books.get(bookId);
         const trimmed = query.trim();
         if (!bookStore || !trimmed) return { results: [], truncated: false };
 
         const limit = opts.limit ?? SearchEngine.DEFAULT_LIMIT;
-        const pattern = new RegExp(SearchEngine.literalPattern(trimmed), 'giu');
+        const pattern = new RegExp(SearchEngine.literalPattern(trimmed, opts.variants), 'giu');
 
         const results: DetailedSearchResult[] = [];
         let truncated = false;

@@ -16,7 +16,8 @@ export interface SearchEngineProtocol {
   searchDetailed(
     bookId: string,
     query: string,
-    opts?: { limit?: number },
+    /** `variants`: other forms a query character may be stored as. */
+    opts?: { limit?: number; variants?: Record<string, string> },
   ): SearchBatchResult | Promise<SearchBatchResult>;
   /**
    * Rank packed int8 corpus rows by cosine against an int8 query vector

@@ -845,3 +845,39 @@ describe('SearchSession — hybrid semantic query path (Increment D)', () => {
   });
 });
 
+
+describe('regression: a query finds the other Chinese script', () => {
+  const find = async (text: string, query: string) => {
+    const session = new SearchSession({ engineFactory: makeFactory().factory });
+    await session.index('zh', [{ id: '1', href: 'c.xhtml', text }]);
+    const { results } = await session.search('zh', query);
+    return results.map((r) => text.slice(r.charOffset, r.charOffset + r.matchLength));
+  };
+
+  it('Simplified finds Traditional, and the reverse', async () => {
+    expect(await find('卻說劉姥姥進了榮國府。', '刘姥姥进了荣国府')).toEqual(['劉姥姥進了榮國府']);
+    expect(await find('却说刘姥姥进了荣国府。', '劉姥姥進了榮國府')).toEqual(['刘姥姥进了荣国府']);
+  });
+
+  it('finds every form in a text that mixes them', async () => {
+    expect(await find('台灣與台湾，臺灣。', '臺灣')).toEqual(['台灣', '台湾', '臺灣']);
+  });
+
+  it('reaches Simplified from characters the display table does not reverse', async () => {
+    expect(await find('屋子里面很黑', '裡面')).toEqual(['里面']);
+    expect(await find('他吃面条', '麵條')).toEqual(['面条']);
+  });
+
+  it('matches Hong Kong and Taiwan forms of one character', async () => {
+    expect(await find('在綫説明', '在線說明')).toEqual(['在綫説明']);
+  });
+
+  it('keeps words that Simplified merged apart in Traditional', async () => {
+    expect(await find('頭髮發白', '发')).toEqual(['髮', '發']);
+    expect(await find('頭髮發白', '髮')).toEqual(['髮']);
+  });
+
+  it('keeps offsets after a surrogate-pair character', async () => {
+    expect(await find('𠮷野家開門', '开门')).toEqual(['開門']);
+  });
+});

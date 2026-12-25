@@ -299,7 +299,7 @@ describe('SearchPanel', () => {
     });
 
     describe('regression: a Traditional query finds text stored in Simplified', () => {
-        it('retries in Simplified when the query as typed finds nothing', async () => {
+        it('finds the stored form from the displayed one', async () => {
             const zhRow: CacheSearchTextRow = {
                 bookId: BOOK_ID,
                 extractionVersion: 3,
