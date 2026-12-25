@@ -9,6 +9,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { LexiconAssembler, type LexiconStateView } from './LexiconEngine';
 import { bibleLexiconProvider, type SystemLexiconProvider } from './systemLexicon';
 import { lexiconApplier, processInitialisms, INITIALISMS_SYSTEM_RULE } from './LexiconApplier';
+import * as bibleLexicon from './bible-lexicon';
 import { loadBibleLexicon } from './bible-lexicon';
 import type { LexiconRule } from '~types/user-data';
 
@@ -488,5 +489,19 @@ describe('regression: "$" in a plain-text replacement is spoken literally', () =
     it('still expands capture groups for regex rules', () => {
         const rules: LexiconRule[] = [{ id: '1', original: '(\\d+)km', replacement: '$1 kilometres', isRegex: true, created: 0 }];
         expect(lexiconApplier.applyLexicon('run 5km', rules)).toBe('run 5 kilometres');
+    });
+});
+
+describe('regression: a failed Bible lexicon load is retried', () => {
+    it('loads the rules on the next request after a failure', async () => {
+        const spy = vi.spyOn(bibleLexicon, 'loadBibleLexicon').mockRejectedValueOnce(new Error('chunk load failed'));
+        try {
+            // A language key no other test has populated.
+            await expect(bibleLexiconProvider.load('en-x-retry')).rejects.toThrow('chunk load failed');
+            const rules = await bibleLexiconProvider.load('en-x-retry');
+            expect(rules.length).toBeGreaterThan(0);
+        } finally {
+            spy.mockRestore();
+        }
     });
 });
