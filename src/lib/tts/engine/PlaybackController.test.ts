@@ -187,6 +187,22 @@ describe('PlaybackController', () => {
         );
     });
 
+    describe('regression: the zh region tag still settles an ambiguous script', () => {
+        it('announces a zh-CN chapter in Simplified when its text cannot tell', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.bookLanguages['book1'] = 'zh-CN';
+            ctx.sections['book1'] = [{ sectionId: 'sec1', title: '第一章', characterCount: 300 }];
+            ctx.ttsContent['book1/sec1'] = { sentences: [{ text: '天地玄黄。', cfi: 'cfi_a' }] };
+            const { svc } = makeEngine(ctx);
+
+            svc.setPrerollEnabled(true);
+            void svc.setBookId('book1');
+            await svc.loadSection(0, false);
+
+            expect(svc.getQueue()[0].text).toContain('预计');
+        });
+    });
+
     describe('regression: changing the book language re-segments the loaded section', () => {
         const sentences = [
             { text: '今天天气很好。', cfi: 'cfi_a' },

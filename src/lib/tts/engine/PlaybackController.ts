@@ -1291,6 +1291,9 @@ export class PlaybackController implements TtsEngine {
             // The book store's language (the one the reader can change), not the
             // import-time manifest's; normalized because profiles are keyed 'en'/'zh'.
             const language = this.bookLanguage(bookId);
+            // A zh tag's region/script still breaks Simplified/Traditional ties.
+            const tag = this.ctx.book.getBookLanguage(bookId);
+            const queueLanguage = language === 'zh' && tag.startsWith('zh') ? tag : language;
 
             const title = await resolveSectionTitle(
                 { contentAnalysis: this.ctx.contentAnalysis, content: this.ctx.content },
@@ -1307,7 +1310,7 @@ export class PlaybackController implements TtsEngine {
                 sentenceStarters: settings.sentenceStarters,
                 minSentenceLength: settings.profiles[language]?.minSentenceLength
                     ?? this.ctx.config.getDefaultMinSentenceLength(language),
-                language,
+                language: queueLanguage,
                 sanitize: settings.sanitizationEnabled,
             }, {
                 sectionTitle: title,
