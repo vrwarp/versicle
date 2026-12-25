@@ -11,6 +11,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { SectionAnalysisDriver } from './SectionAnalysisDriver';
 import { FakeEngineContext } from './engine/FakeEngineContext';
+import { groupSegmentsByRoot } from '@kernel/cfi';
 import type { CitationMarker } from '~types/cache';
 import type { SectionMetadata } from '~types/book';
 
@@ -263,5 +264,70 @@ describe('regression: table locations are read once per book', () => {
         await driver.detectContentSkipMask('book1', 's1', ['reference']);
 
         expect(ctx.tableLocationReads).toEqual(['book1', 'book2', 'book1']);
+    });
+});
+
+describe('regression: a settled section is answered without reading its text', () => {
+    const playlist: SectionMetadata[] = [
+        { id: 'book1-s1', bookId: 'book1', sectionId: 's1', characterCount: 100, playOrder: 0 },
+        { id: 'book1-next', bookId: 'book1', sectionId: 'next', characterCount: 200, playOrder: 1 },
+    ];
+
+    function makeCountingDriver(genAISettings: Record<string, unknown> = { ...GENAI_ALL_ON }) {
+        const made = makeDriver(genAISettings);
+        made.ctx.ttsContent['book1/next'] = { sentences: [{ text: 'Two.', cfi: 'epubcfi(/6/6!/4/2/1:0)' }] };
+        return { ...made, reads: vi.spyOn(made.ctx.content, 'getTTSPreparation') };
+    }
+
+    it('neither the skip mask nor the prewarm reads a section known to hold no references', async () => {
+        const { ctx, driver, reads } = makeCountingDriver({ ...GENAI_ALL_ON, isTableAdaptationEnabled: false });
+        ctx.contentAnalyses['book1/next'] = { status: 'success' } as never;
+
+        expect((await driver.detectContentSkipMask('book1', 'next', ['reference'])).size).toBe(0);
+        await driver.prewarmNextSection('book1', 0, playlist);
+        await settle();
+
+        expect(reads).not.toHaveBeenCalled();
+        expect(ctx.tableLocationReads).toEqual([]);
+    });
+
+    it('still maps a stored reference start onto the sentences', async () => {
+        const { ctx, driver, reads } = makeCountingDriver();
+        ctx.ttsContent['book1/next'] = {
+            sentences: [
+                { text: 'Body.', cfi: 'epubcfi(/6/6!/4/2/1:0)', sourceIndices: [0] },
+                { text: 'Note.', cfi: 'epubcfi(/6/6!/4/4/1:0)', sourceIndices: [1] },
+            ],
+        };
+        ctx.genAISettings = { ...GENAI_ALL_ON, referenceDetectionStrategy: 'deterministic' } as never;
+        const groups = groupSegmentsByRoot(ctx.ttsContent['book1/next'].sentences);
+        ctx.contentAnalyses['book1/next'] = { status: 'success', referenceStartCfi: groups[1].rootCfi } as never;
+
+        expect(await driver.detectContentSkipMask('book1', 'next', ['reference'])).toEqual(new Set([1]));
+        expect(reads).toHaveBeenCalledTimes(1);
+    });
+
+    it('joins a detection in flight although its row already says loading', async () => {
+        const { ctx, driver } = makeCountingDriver();
+        ctx.ttsContent['book1/next'] = {
+            sentences: Array.from({ length: 8 }, (_, i) => ({
+                text: i < 6 ? 'Text' : `[${i - 5}] Hale, Quay Press, 1931`, cfi: `epubcfi(/6/6!/4/${2 * i + 2}/1:0)`, sourceIndices: [i],
+            })),
+        };
+        let fail: (e: Error) => void = () => {};
+        vi.spyOn(ctx.genAI, 'isConfigured').mockResolvedValue(true);
+        const model = vi.spyOn(ctx.genAI, 'detectContentTypes').mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
+
+        const first = driver.detectContentSkipMask('book1', 'next', ['reference']);
+        await vi.waitFor(() => expect(model).toHaveBeenCalled());
+        ctx.contentAnalyses['book1/next'] = { status: 'loading', lastAttempt: Date.now() } as never;
+        const second = driver.detectContentSkipMask('book1', 'next', ['reference']);
+        await settle();
+        fail(new Error('503'));
+
+        // The failed call's local answer is not persisted; only joining delivers it.
+        expect(await first).toEqual(new Set([6, 7]));
+        expect(await second).toEqual(new Set([6, 7]));
+        expect(model).toHaveBeenCalledTimes(1);
     });
 });

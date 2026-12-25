@@ -170,28 +170,36 @@ export class ReferenceSectionDetector {
         });
     }
 
-    private async detectInternal(bookId: string, sectionId: string, input: DetectionInput): Promise<string | undefined | null> {
-        const { groups, citationMarkers } = input;
-        const { contentAnalysis, genAI } = this.ports;
+    /**
+     * What {@link detect} answers without looking at the section's text: the
+     * persisted result, or null while an attempt is in flight or failed a
+     * moment ago. Resolves to undefined when only a detection run can tell,
+     * which includes a run of this detector still in flight: its caller must
+     * join it through {@link detect}, because its answer may not be persisted.
+     */
+    async recordedAnswer(bookId: string, sectionId: string): Promise<{ startCfi: string | undefined | null } | undefined> {
+        const recorded = await this.readRecordedAnswer(bookId, sectionId);
+        return this.detectionPromises.has(`${bookId}:${sectionId}`) ? undefined : recorded;
+    }
 
-        // 1. Check existing classification in DB
-        const persisted = await contentAnalysis.getContentAnalysis(bookId, sectionId);
+    private async readRecordedAnswer(bookId: string, sectionId: string): Promise<{ startCfi: string | undefined | null } | undefined> {
+        const persisted = await this.ports.contentAnalysis.getContentAnalysis(bookId, sectionId);
 
         // If we have stored reference start CFI, return it
         if (persisted?.referenceStartCfi !== undefined) {
-            return persisted.referenceStartCfi;
+            return { startCfi: persisted.referenceStartCfi };
         }
 
         // RETRY LOGIC: check status and timestamps (the persisted state machine)
         if (persisted?.status === 'success') {
-            return persisted.referenceStartCfi || undefined;
+            return { startCfi: undefined };
         }
 
         if (persisted?.status === 'loading') {
             const elapsed = Date.now() - (persisted.lastAttempt || 0);
             if (elapsed < LOADING_TIMEOUT) {
                 // Still loading, skip
-                return null;
+                return { startCfi: null };
             }
         }
 
@@ -199,9 +207,20 @@ export class ReferenceSectionDetector {
             const elapsed = Date.now() - (persisted.lastAttempt || 0);
             if (elapsed < RETRY_DELAY) {
                 console.warn(`Skipping analysis for ${bookId}/${sectionId}: Recent error (${Math.round(elapsed / 1000)}s ago)`);
-                return null;
+                return { startCfi: null };
             }
         }
+
+        return undefined;
+    }
+
+    private async detectInternal(bookId: string, sectionId: string, input: DetectionInput): Promise<string | undefined | null> {
+        const { groups, citationMarkers } = input;
+        const { contentAnalysis, genAI } = this.ports;
+
+        // 1. Check existing classification in DB
+        const recorded = await this.readRecordedAnswer(bookId, sectionId);
+        if (recorded) return recorded.startCfi;
 
         // 2. If not found, detect
         const strategy = genAI.getSettings().referenceDetectionStrategy;

@@ -111,13 +111,19 @@ export class SectionAnalysisDriver {
         // Fire and forget, but handle errors
         void (async () => {
             try {
+                // A section whose references are already settled needs its text
+                // for the table adaptations only.
+                const needsDetection = genAISettings.contentFilterSkipTypes.length > 0
+                    && !await this.detector.recordedAnswer(bookId, nextSection.sectionId);
+                if (!needsDetection && !genAISettings.isTableAdaptationEnabled) return;
+
                 const content = await this.fetchContent(bookId, nextSection.sectionId);
                 if (content.sentences.length === 0) return;
 
                 const analysisTasks: Promise<unknown>[] = [];
 
                 // 1. Reference Detection Analysis
-                if (genAISettings.contentFilterSkipTypes.length > 0) {
+                if (needsDetection) {
                     const groups = await this.buildGroups(bookId, nextSection.sectionId, content.sentences);
                     analysisTasks.push(
                         this.detector.detect(bookId, nextSection.sectionId, {
@@ -159,11 +165,16 @@ export class SectionAnalysisDriver {
         content?: SectionContent
     ): Promise<Set<number>> {
         try {
+            // Most sections are answered "no references" once and for all; that
+            // answer needs neither the section's text nor its groups.
+            const recorded = await this.detector.recordedAnswer(bookId, sectionId);
+            if (recorded && !(recorded.startCfi && skipTypes.includes('reference'))) return new Set<number>();
+
             const target = content ?? await this.fetchContent(bookId, sectionId);
             if (target.sentences.length === 0) return new Set<number>();
 
             const groups = await this.buildGroups(bookId, sectionId, target.sentences);
-            const referenceStartCfi = await this.detector.detect(bookId, sectionId, {
+            const referenceStartCfi = recorded ? recorded.startCfi : await this.detector.detect(bookId, sectionId, {
                 groups,
                 citationMarkers: target.citationMarkers,
             });
