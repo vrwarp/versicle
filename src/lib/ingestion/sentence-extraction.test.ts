@@ -545,6 +545,7 @@ describe('extraction v3 — raw at rest (5c-PR4; phase5-tts-strangler.md §5c.1)
 
   it('pins the version constant (rows written from here on are unrefined)', () => {
     // v4: exponents/subscripts spoken, ruby annotations skipped. v5: powers worded.
+    // v6: hidden text, page numbers and TeX copies left out.
     expect(TTS_EXTRACTION_VERSION).toBe(6);
   });
 
@@ -580,7 +581,7 @@ describe('extraction v3 — raw at rest (5c-PR4; phase5-tts-strangler.md §5c.1)
     const v1Row = { id: 'b-s', bookId: 'b', sectionId: 's', sentences: [] } as CacheTtsPreparation;
     const v3Row = { ...v1Row, extractionVersion: TTS_EXTRACTION_VERSION } as CacheTtsPreparation;
     expect(v1Row.extractionVersion).toBeUndefined();
-    expect(v3Row.extractionVersion).toBe(5);
+    expect(v3Row.extractionVersion).toBe(6);
   });
 });
 
