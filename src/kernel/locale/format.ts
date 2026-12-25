@@ -145,6 +145,9 @@ const HAN_DIGITS: Readonly<Record<string, number>> = {
 const HAN_UNITS: Readonly<Record<string, number>> = { 十: 10, 百: 100, 千: 1000 };
 const VOLUME_PARTS: Readonly<Record<string, number>> = { 上: 1, 中: 2, 下: 3 };
 
+const HAN_INITIAL_RE = /^\p{Script=Han}/u;
+/** 《三体》 files under 三: the bracket is not part of the name. */
+const LEADING_BRACKETS_RE = /^[\s《〈「『【]+/;
 const NUMERAL = '[零〇一二两兩三四五六七八九十百千]+';
 /** 第十卷, 卷二 (at a word end), （三）. */
 const HAN_ORDINAL_RE = new RegExp(
@@ -178,6 +181,7 @@ function hanNumeralValue(numeral: string): number {
  */
 function titleSortKey(title: string): string {
   return title
+    .replace(LEADING_BRACKETS_RE, '')
     .replace(HAN_ORDINAL_RE, (numeral) => String(hanNumeralValue(numeral)))
     .replace(VOLUME_PART_RE, (part) => String(VOLUME_PARTS[part]));
 }
@@ -186,14 +190,20 @@ function titleSortKey(title: string): string {
  * Title comparator for sorted lists — cached `Intl.Collator` with numeric
  * collation ("Book 2" before "Book 10"). UI locale on purpose: per the
  * two-locale rule this does NOT switch to pinyin collation by
- * `book.language` (ADR §4). Chinese volume numbers compare by value.
+ * `book.language` (ADR §4) — only two Han titles are ordered by the titles'
+ * own script. Chinese volume numbers compare by value.
  */
 export function compareTitles(a: string, b: string, locale?: string): number {
-  const loc = locale ?? getUILocale();
+  const keyA = titleSortKey(a);
+  const keyB = titleSortKey(b);
+  let loc = locale ?? getUILocale();
+  // Only Chinese collation orders Han by reading; elsewhere it is code-point
+  // order. Both titles must BEGIN in Han, or the order stops being transitive.
+  if (!loc.startsWith('zh') && HAN_INITIAL_RE.test(keyA) && HAN_INITIAL_RE.test(keyB)) loc = 'zh';
   let collator = collatorCache.get(loc);
   if (!collator) {
     collator = new Intl.Collator(loc, { numeric: true, sensitivity: 'base' });
     collatorCache.set(loc, collator);
   }
-  return collator.compare(titleSortKey(a), titleSortKey(b));
+  return collator.compare(keyA, keyB);
 }

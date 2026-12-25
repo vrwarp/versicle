@@ -163,3 +163,12 @@ describe('regression: Chinese volume numbers sort in reading order', () => {
     }
   });
 });
+
+describe('regression: Han titles sort by reading under a non-Chinese UI', () => {
+  it('orders 《三体》 after 活着 and before 《追风筝的人》, keeping Latin first', () => {
+    const titles = ['《追风筝的人》', 'Zebra', '三体', 'AI时代', '活着', 'Emma'];
+    titles.sort((a, b) => compareTitles(a, b, 'en-US'));
+    expect(titles.slice(0, 3)).toEqual(['AI时代', 'Emma', 'Zebra']);
+    expect(titles.filter((t) => !/[a-z]/i.test(t))).toEqual(['活着', '三体', '《追风筝的人》']);
+  });
+});
