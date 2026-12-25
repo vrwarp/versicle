@@ -195,6 +195,7 @@ function connectWorker({ host, backend: makeBackend, media: makeMedia }: RigPart
                     : [];
                 await Promise.all([...updates.map(replicate), engine.setBookId(bookId)]);
             },
+            checkAlive: () => {},
             dispose: () => {
                 port1.close();
                 port2.close();

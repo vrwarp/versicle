@@ -10,7 +10,7 @@ import type { EngineStateUpdate } from '@lib/tts/engine/WorkerEngineContext';
 import type { BackendEvent, EngineHost } from '@lib/tts/engine/WorkerTtsEngine';
 
 const { backendState } = vi.hoisted(() => ({
-    backendState: { events: undefined as undefined | TTSProviderEvents },
+    backendState: { events: undefined as undefined | TTSProviderEvents, stops: 0 },
 }));
 
 // The audio backend and media platform need browser media APIs jsdom does not have.
@@ -18,10 +18,16 @@ vi.mock('@lib/tts/TTSProviderManager', () => ({
     TTSProviderManager: class {
         constructor(events: TTSProviderEvents) { backendState.events = events; }
         async play() {}
-        stop() {}
+        stop() { backendState.stops++; }
     },
 }));
-vi.mock('@lib/tts/PlatformIntegration', () => ({ PlatformIntegration: class {} }));
+const { media } = vi.hoisted(() => ({ media: { states: [] as string[] } }));
+vi.mock('@lib/tts/PlatformIntegration', () => ({
+    PlatformIntegration: class {
+        async stop() {}
+        updatePlaybackState(status: string) { media.states.push(status); }
+    },
+}));
 
 import { createWorkerEngineClient } from './createWorkerEngineClient';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
@@ -56,6 +62,8 @@ let workerStarts = true;
 
 /** A `Worker` whose far side is {@link RecordingEngine} on a MessageChannel. */
 class FakeWorker extends EventTarget {
+    /** A killed worker: its messages go nowhere. */
+    dead = false;
     readonly terminate = vi.fn(() => { this.channel.port1.close(); this.channel.port2.close(); });
     private readonly channel = new MessageChannel();
 
@@ -67,7 +75,7 @@ class FakeWorker extends EventTarget {
             this.dispatchEvent(new MessageEvent('message', { data: e.data, ports: [...e.ports] }));
     }
     postMessage(message: unknown, transfer: Transferable[] = []): void {
-        this.channel.port2.postMessage(message, transfer);
+        if (!this.dead) this.channel.port2.postMessage(message, transfer);
     }
 }
 
@@ -146,6 +154,47 @@ describe('createWorkerEngineClient', () => {
             await expect(boot).rejects.toThrow('bad module');
             expect(workers[0].terminate).toHaveBeenCalled();
         }, 2000);
+    });
+
+    describe('regression: a worker that died after boot was only logged', () => {
+        afterEach(() => { vi.useRealTimers(); });
+
+        async function booted() {
+            const onLost = vi.fn();
+            const client = await createWorkerEngineClient({ onLost });
+            backendState.stops = 0;
+            media.states.length = 0;
+            vi.useFakeTimers();
+            return { client, onLost };
+        }
+
+        it.each<[string, () => void]>([
+            ['it reports an error', () => { workers[0].dispatchEvent(new ErrorEvent('error', { message: 'out of memory' })); }],
+            ['a sentence ends and nothing follows', () => { backendState.events!.onEnd(); }],
+        ])('stops the audio and says so when %s', async (_, sign) => {
+            const { onLost } = await booted();
+            workers[0].dead = true;
+            sign();
+            await vi.advanceTimersByTimeAsync(9_000);
+            expect(onLost).not.toHaveBeenCalled(); // one missed answer may be a page waking up
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(onLost).toHaveBeenCalledOnce();
+            expect(backendState.stops).toBe(1);
+            expect(media.states).toEqual(['stopped']);
+            expect(workers[0].terminate).toHaveBeenCalled();
+        });
+
+        it('carries on when the worker survived its error', async () => {
+            const { client, onLost } = await booted();
+            const probed = vi.spyOn(workerEngine, 'hasReplicated');
+            workers[0].dispatchEvent(new ErrorEvent('error', { message: 'one bad callback' }));
+            vi.useRealTimers();
+            await vi.waitFor(() => expect(probed).toHaveBeenCalledOnce());
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            expect(onLost).not.toHaveBeenCalled();
+            expect(workers[0].terminate).not.toHaveBeenCalled();
+            client.dispose();
+        });
     });
 
     it('stamps playback events with the last play/stop the backend received', async () => {

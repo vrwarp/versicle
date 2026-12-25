@@ -51,6 +51,9 @@ export class WorkerEngineHandle implements TtsEngine {
     readonly engineName: string = 'WorkerEngineHandle';
     /** Resolves once the worker is booted AND the snapshot subscription is live. */
     private booted: Promise<WorkerEngineClient>;
+    /** Rejects when a running worker dies, for the calls it will never answer. */
+    private readonly lost: Promise<never>;
+    private loseEngine: (error: Error) => void = () => {};
     private listeners = new Set<SnapshotListener>();
 
     // Latest FULL playback snapshot (queue always attached), kept current by the internal
@@ -65,6 +68,8 @@ export class WorkerEngineHandle implements TtsEngine {
     private readonly disabled = typeof Worker === 'undefined';
 
     constructor() {
+        this.lost = new Promise<never>((_, reject) => { this.loseEngine = reject; });
+        this.lost.catch(() => { /* reported by handleLoss and by the calls racing it */ });
         if (this.disabled) {
             // Never resolves; run()/call() short-circuit on `disabled`, so it's never awaited.
             this.booted = new Promise<WorkerEngineClient>(() => {});
@@ -78,7 +83,7 @@ export class WorkerEngineHandle implements TtsEngine {
         // handle already boots the worker as a fire-and-forget promise, so this
         // only moves WHERE the code is parsed, not when the worker spawns.
         this.booted = import('./createWorkerEngineClient')
-            .then(({ createWorkerEngineClient }) => createWorkerEngineClient())
+            .then(({ createWorkerEngineClient }) => createWorkerEngineClient({ onLost: () => this.handleLoss() }))
             .then(async (client) => {
             await client.subscribe((snap) => {
                 // Comlink deliveries can reorder; seq is monotonic worker-side, so a
@@ -113,24 +118,42 @@ export class WorkerEngineHandle implements TtsEngine {
      */
     private run(fn: (client: WorkerEngineClient) => unknown): void {
         if (this.disabled) return;
-        this.booted.then(fn).catch((e) => {
+        this.booted.then((client) => {
+            const result = fn(client);
+            client.checkAlive();
+            return result;
+        }).catch((e) => {
             logger.error('worker engine call failed', e);
-            const failed: PlaybackSnapshot = {
-                ...this.cachedSnapshot,
-                error: {
-                    code: 'TTS_COMMAND_FAILED',
-                    message: e instanceof Error ? e.message : String(e),
-                },
-            };
-            this.cachedSnapshot = failed;
-            this.listeners.forEach((l) => l(failed));
+            this.publishFailure(e);
         });
+    }
+
+    /** The running worker died. Say so, and fail later commands instead of leaving them unanswered. */
+    private handleLoss(): void {
+        const error = new Error('Read aloud stopped working. Reload the app to use it again.');
+        this.cachedSnapshot = { ...this.cachedSnapshot, status: 'stopped', activeCfi: null };
+        this.booted = Promise.reject(error);
+        this.booted.catch(() => { /* reported by each command that meets it */ });
+        this.loseEngine(error);
+        this.publishFailure(error);
+    }
+
+    private publishFailure(e: unknown): void {
+        const failed: PlaybackSnapshot = {
+            ...this.cachedSnapshot,
+            error: {
+                code: 'TTS_COMMAND_FAILED',
+                message: e instanceof Error ? e.message : String(e),
+            },
+        };
+        this.cachedSnapshot = failed;
+        this.listeners.forEach((l) => l(failed));
     }
 
     /** Await the worker, then call and return its result (or `fallback` if there's no Worker). */
     private async call<T>(fn: (client: WorkerEngineClient) => Promise<T>, fallback: T): Promise<T> {
         if (this.disabled) return fallback;
-        return fn(await this.booted);
+        return Promise.race([this.booted.then(fn), this.lost]);
     }
 
     // --- Playback control (fire-and-forget) ---
