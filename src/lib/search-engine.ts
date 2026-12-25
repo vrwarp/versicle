@@ -60,6 +60,22 @@ function otherWidth(char: string): string {
 }
 
 /**
+ * Scripts written without spaces, and their punctuation. Whitespace beside one
+ * is typography, not a word boundary: a wrapped source line, justified
+ * headings (`第　一　章`), or the thin gap set between Chinese and Latin.
+ */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff00-\uffef]/u;
+
+/** Zero-width characters and variation selectors, as regex class content. */
+const INVISIBLE = '\\u00ad\\u200b-\\u200d\\u2060\\ufe00-\\ufe0f\\u{e0100}-\\u{e01ef}';
+
+/**
+ * A gap the reader did not type: at most one line break, and none followed by
+ * an ideographic space, which starts an indented new paragraph.
+ */
+const UNTYPED_GAP = `(?:[^\\S\\n]|[${INVISIBLE}])*(?:\\n(?:[^\\S\\n\\u3000]|[${INVISIBLE}])*(?!\\u3000))?`;
+
+/**
  * In-memory full-text scan over a book's plain text (one entry per spine
  * section). Matching is a case-insensitive escaped-literal scan (quote- and
  * whitespace-tolerant, see `literalPattern`) against the
@@ -135,14 +151,22 @@ export class SearchEngine {
      *    wraps across a line break in the source still matches);
      *  - other quotes, dashes and dots match their typeset forms, and
      *    halfwidth matches fullwidth ({@link EQUIVALENT_FORMS});
+     *  - next to a Chinese character a space is optional on either side
+     *    ({@link UNSPACED}): one the reader typed, or one the book contains;
      *  - a character with `variants` matches any of those forms.
-     * None can backtrack: a character class is one character, and `\s+`
-     * is always followed by a non-space literal or the end of the pattern.
+     * None can backtrack: a character class is one character, and a run of
+     * whitespace is always followed by a non-space literal or the end of the
+     * pattern.
      */
     private static literalPattern(query: string, variants: Record<string, string> = {}): string {
         const chars = Array.from(query.replace(/\s+/gu, ' '));
         return chars
-            .map((char) => (char === ' ' ? '\\s+' : SearchEngine.charPattern(char, variants)))
+            .map((char, i) => {
+                const next = chars[i + 1] ?? '';
+                if (char === ' ') return UNSPACED.test(chars[i - 1] + next) ? `[\\s${INVISIBLE}]*` : '\\s+';
+                const gap = next && next !== ' ' && UNSPACED.test(char + next) ? UNTYPED_GAP : '';
+                return SearchEngine.charPattern(char, variants) + gap;
+            })
             .join('');
     }
 

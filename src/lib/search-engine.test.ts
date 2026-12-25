@@ -257,6 +257,26 @@ describe('SearchEngine', () => {
             expect(hit('“Hello” he said', '‘Hello')).toEqual([]);
         });
 
+        it('matches a word split by a line break or spacing in the book', () => {
+            expect(hit('今天的天\n    气很好', '天气')).toEqual(['天\n    气']);
+            expect(hit('第　一　章', '第一章')).toEqual(['第　一　章']);
+            expect(hit('我用 iPhone 手机', '用iPhone手机')).toEqual(['用 iPhone 手机']);
+            expect(hit('葛\u{e0100}城', '葛城')).toEqual(['葛\u{e0100}城']);
+        });
+
+        it('ignores a space typed between Chinese characters', () => {
+            expect(hit('张三丰来了', '张 三丰')).toEqual(['张三丰']);
+            expect(hit('张三丰来了', '张　三丰')).toEqual(['张三丰']);
+            expect(hit('我用iPhone', '用 iphone')).toEqual(['用iPhone']);
+        });
+
+        it('does not join two paragraphs, or two Latin words', () => {
+            expect(hit('他来了\n　　天黑了', '了天')).toEqual([]);
+            expect(hit('他来了\n\n天黑了', '了天')).toEqual([]);
+            expect(hit('ice cream 冰', 'icecream')).toEqual([]);
+            expect(hit('icecream 冰', 'ice cream')).toEqual([]);
+        });
+
         it('matches the name separator, dashes and ellipsis in any code point', () => {
             expect(hit('列夫‧托尔斯泰、列夫・托尔斯泰、列夫•托尔斯泰', '列夫·托尔斯泰')).toHaveLength(3);
             expect(hit('他说──算了⋯⋯', '——算了……')).toEqual(['──算了⋯⋯']);
