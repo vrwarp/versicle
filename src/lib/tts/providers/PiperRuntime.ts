@@ -465,6 +465,12 @@ export class PiperRuntime {
     /** One request: resolve the model pair, (re)create the worker, post `init`, await the reply. */
     private async runGenerate(req: PiperGenerateRequest): Promise<PiperGenerateResult> {
         const pair = await this.getModelPair(req.modelUrl, req.configUrl);
+        // dispose() may have run during the read. A worker created now would have no owner
+        // left to terminate it.
+        if (this.disposed) {
+            this.modelLru.clear();
+            throw new Error('PiperRuntime is disposed');
+        }
 
         const worker = this.ensureWorker();
         const id = ++this.requestSeq;
