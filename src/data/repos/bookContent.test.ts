@@ -234,6 +234,49 @@ describe('data/repos/bookContent', () => {
     });
   });
 
+  describe('regression: independent reads of one book share a round trip', () => {
+    it('issues every getManifestBundle request before the first one answers', async () => {
+      await bookContent.ingest(makeIngestData('bundle-1'), 'add');
+      const events: string[] = [];
+      const track = (request: IDBRequest) => {
+        events.push('issued');
+        request.addEventListener('success', () => events.push('answered'));
+        return request;
+      };
+      const { get, getKey } = IDBObjectStore.prototype;
+      const getSpy = vi.spyOn(IDBObjectStore.prototype, 'get')
+        .mockImplementation(function (this: IDBObjectStore, key) { return track(get.call(this, key)); });
+      const getKeySpy = vi.spyOn(IDBObjectStore.prototype, 'getKey')
+        .mockImplementation(function (this: IDBObjectStore, key) {
+          return track(getKey.call(this, key)) as IDBRequest<IDBValidKey | undefined>;
+        });
+      try {
+        const bundle = await bookContent.getManifestBundle('bundle-1');
+        expect(bundle?.manifest.bookId).toBe('bundle-1');
+        expect(bundle?.structure?.bookId).toBe('bundle-1');
+        expect(bundle?.hasResource).toBe(true);
+      } finally {
+        getSpy.mockRestore();
+        getKeySpy.mockRestore();
+      }
+      expect(events).toEqual(['issued', 'issued', 'issued', 'answered', 'answered', 'answered']);
+    });
+
+    it('collects a deleted book\'s derived row keys in one readonly transaction', async () => {
+      await bookContent.ingest(makeIngestData('del-1'), 'add');
+      const db = await getConnection();
+      const transactions = vi.spyOn(IDBDatabase.prototype, 'transaction');
+      try {
+        await bookContent.deleteBook('del-1');
+        expect(transactions.mock.calls.filter(([, mode]) => mode !== 'readwrite')).toHaveLength(1);
+      } finally {
+        transactions.mockRestore();
+      }
+      expect(await db.count('cache_tts_preparation')).toBe(0);
+      expect(await db.count('cache_table_images')).toBe(0);
+    });
+  });
+
   // Characterization of the ingest→read round-trip through the repo's public
   // surface.
   describe('characterization: ingest→read round-trip (absorbed from db/DBService.test.ts, P3-1 entry gate)', () => {

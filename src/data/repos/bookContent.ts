@@ -231,9 +231,11 @@ class BookContentRepo {
       const db = await getConnection();
       const tx = db.transaction(['static_manifests', 'static_resources', 'static_structure'], 'readonly');
 
-      const manifest = await tx.objectStore('static_manifests').get(id);
-      const resourceKey = await tx.objectStore('static_resources').getKey(id);
-      const structure = await tx.objectStore('static_structure').get(id);
+      const [manifest, resourceKey, structure] = await Promise.all([
+        tx.objectStore('static_manifests').get(id),
+        tx.objectStore('static_resources').getKey(id),
+        tx.objectStore('static_structure').get(id),
+      ]);
 
       await tx.done;
 
@@ -493,6 +495,22 @@ class BookContentRepo {
   // ── Writers (all through the gate, synchronous populate) ───────────────
 
   /**
+   * The keys of a book's `[TTS preparation, table image]` rows, for the
+   * writers that drop them. One readonly transaction OUTSIDE the gate, with
+   * both requests issued before the first await.
+   */
+  private async listDerivedRowKeys(bookId: string): Promise<[prepKeys: string[], tableKeys: string[]]> {
+    const db = await getConnection();
+    const tx = db.transaction(['cache_tts_preparation', 'cache_table_images'], 'readonly');
+    const keys = await Promise.all([
+      tx.objectStore('cache_tts_preparation').index('by_bookId').getAllKeys(bookId),
+      tx.objectStore('cache_table_images').index('by_bookId').getAllKeys(bookId),
+    ]);
+    await tx.done;
+    return keys;
+  }
+
+  /**
    * Ingests extracted book data (static + derived cache rows; user data is
    * Yjs's). Blob → ArrayBuffer normalization happens BEFORE the transaction
    * (WebKit's IDB structured clone does not support Blob), then all five
@@ -531,9 +549,7 @@ class BookContentRepo {
       let stalePrepKeys: string[] = [];
       let staleTableKeys: string[] = [];
       if (mode === 'overwrite') {
-        const db = await getConnection();
-        stalePrepKeys = await db.getAllKeysFromIndex('cache_tts_preparation', 'by_bookId', bookId);
-        staleTableKeys = await db.getAllKeysFromIndex('cache_table_images', 'by_bookId', bookId);
+        [stalePrepKeys, staleTableKeys] = await this.listDerivedRowKeys(bookId);
       }
 
       await write([
@@ -607,9 +623,7 @@ class BookContentRepo {
         }))
       );
 
-      const db = await getConnection();
-      const oldPrepKeys = await db.getAllKeysFromIndex('cache_tts_preparation', 'by_bookId', bookId);
-      const oldTableKeys = await db.getAllKeysFromIndex('cache_table_images', 'by_bookId', bookId);
+      const [oldPrepKeys, oldTableKeys] = await this.listDerivedRowKeys(bookId);
 
       await write([
         'static_manifests', 'static_structure', 'cache_tts_preparation', 'cache_table_images',
@@ -669,9 +683,7 @@ class BookContentRepo {
    */
   async deleteBook(id: string): Promise<void> {
     try {
-      const db = await getConnection();
-      const prepKeys = await db.getAllKeysFromIndex('cache_tts_preparation', 'by_bookId', id);
-      const tableKeys = await db.getAllKeysFromIndex('cache_table_images', 'by_bookId', id);
+      const [prepKeys, tableKeys] = await this.listDerivedRowKeys(id);
 
       await write([
         'static_manifests', 'static_resources', 'static_structure',
