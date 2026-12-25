@@ -1,10 +1,12 @@
 import React, { useEffect } from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
+import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
+import { useReadingStateStore } from '@store/useReadingStateStore';
 import { useImportJumpPrompt } from './ImportJumpPrompt';
 import type { BookMetadata } from '~types/book';
 
-const Harness: React.FC<{ areLocationsReady: boolean }> = ({ areLocationsReady }) => {
+const Harness: React.FC<{ areLocationsReady: boolean; engine?: ReaderEngine }> = ({ areLocationsReady, engine }) => {
   const bookMetadata: BookMetadata = {
     id: 'book-1',
     title: 'War and Peace',
@@ -14,7 +16,7 @@ const Harness: React.FC<{ areLocationsReady: boolean }> = ({ areLocationsReady }
   };
   const api = useImportJumpPrompt({
     bookId: 'book-1',
-    engine: null,
+    engine: engine ?? null,
     areLocationsReady,
     bookMetadata,
   });
@@ -46,6 +48,30 @@ describe('ImportJumpPrompt', () => {
         fireEvent.click(cancelBtn);
       });
       expect(screen.queryByText('Locating...')).not.toBeInTheDocument();
+    });
+  });
+
+  // The prompt withholds the save of the relocation it opened on, so a "No"
+  // that looked for a SAVED place found none, saved nothing, and the same
+  // question came back every time the book was opened.
+  describe('regression: "No, start from beginning" is remembered', () => {
+    beforeEach(() => useReadingStateStore.getState().reset());
+
+    it('saves the page on screen as the place in the book', () => {
+      const engine = {
+        currentLocation: () => ({ startCfi: 'epubcfi(/6/2!/4/2/1:0)', percentage: 0 }),
+      } as unknown as ReaderEngine;
+      render(<Harness areLocationsReady engine={engine} />);
+      expect(useReadingStateStore.getState().getProgress('book-1')).toBeNull();
+
+      act(() => {
+        fireEvent.click(screen.getByRole('button', { name: 'No, start from beginning' }));
+      });
+
+      expect(useReadingStateStore.getState().getProgress('book-1')).toMatchObject({
+        currentCfi: 'epubcfi(/6/2!/4/2/1:0)',
+        percentage: 0,
+      });
     });
   });
 });

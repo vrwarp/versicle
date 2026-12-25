@@ -92,14 +92,14 @@ export function useImportJumpPrompt(opts: {
   const handleJumpCancel = () => {
     setShowImportJumpDialog(false);
     setIsWaitingForJump(false);
-    // Explicitly save current position (0) to mark as "started"
-    if (bookId) {
-      const currentProgress = useReadingStateStore.getState().getProgress(bookId);
-      const currentCfi = currentProgress?.currentCfi;
+    // Explicitly save the position on screen (0) to mark as "started". The
+    // prompt withheld the save of the relocation it opened on, so the store
+    // has no place for this book yet: it has to come from the engine. Without
+    // it, the same question returned on every later open.
+    const location = engine?.currentLocation();
+    if (bookId && location) {
       // updateLocation handles saving to Yjs
-      if (currentCfi) {
-        useReadingStateStore.getState().updateLocation(bookId, currentCfi, currentProgress?.percentage || 0);
-      }
+      useReadingStateStore.getState().updateLocation(bookId, location.startCfi, location.percentage);
     }
   };
 
