@@ -14,7 +14,7 @@ const subtags = (tag: string): string[] => tag.trim().toLowerCase().split(/[-_]/
 /** Whether a voice can read text of the profile language `lang`. */
 export function voiceSpeaksLanguage(voice: TTSVoice, lang: string): boolean {
   if (!voice.lang) return false;
-  if (CHINESE_SUBTAGS.has(subtags(lang)[0])) return CHINESE_SUBTAGS.has(subtags(voice.lang)[0]);
+  if (CHINESE_SUBTAGS.has(subtags(lang)[0])) return !!voice.readsChinese || CHINESE_SUBTAGS.has(subtags(voice.lang)[0]);
   return voice.lang.startsWith(lang);
 }
 

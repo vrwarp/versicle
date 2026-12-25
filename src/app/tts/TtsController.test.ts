@@ -441,6 +441,15 @@ describe('TtsController', () => {
                 expect(playback().voice?.id).toBe('cmn-CN');
             });
 
+            it('keeps the OpenAI voice chosen for Chinese, which has no zh tag', () => {
+                new TtsController(makeFakeEngine().engine).initialize();
+                const openai = (id: string): TTSVoice => ({ id, name: id, lang: 'en', readsChinese: true, provider: 'openai' });
+                useTTSSettingsStore.setState({ profiles: { zh: { voiceId: 'nova', rate: 1, minSentenceLength: 6 } } });
+                useTTSPlaybackStore.setState({ voices: [openai('alloy'), openai('nova')] });
+                settings().setActiveLanguage('zh');
+                expect(playback().voice?.id).toBe('nova');
+            });
+
             it('does not pick a Cantonese voice listed before a Mandarin one', () => {
                 new TtsController(makeFakeEngine().engine).initialize();
                 useTTSPlaybackStore.setState({ voices: [tagged('zh-HK'), tagged('zh-CN')] });

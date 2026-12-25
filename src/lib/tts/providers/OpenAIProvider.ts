@@ -15,12 +15,12 @@ export class OpenAIProvider extends BaseCloudProvider {
       super(audioSink, cache);
       if (apiKey) this.apiKey = apiKey;
       this.voices = [
-          { id: 'alloy', name: 'Alloy', lang: 'en', provider: 'openai' },
-          { id: 'echo', name: 'Echo', lang: 'en', provider: 'openai' },
-          { id: 'fable', name: 'Fable', lang: 'en', provider: 'openai' },
-          { id: 'onyx', name: 'Onyx', lang: 'en', provider: 'openai' },
-          { id: 'nova', name: 'Nova', lang: 'en', provider: 'openai' },
-          { id: 'shimmer', name: 'Shimmer', lang: 'en', provider: 'openai' },
+          { id: 'alloy', name: 'Alloy', lang: 'en', readsChinese: true, provider: 'openai' },
+          { id: 'echo', name: 'Echo', lang: 'en', readsChinese: true, provider: 'openai' },
+          { id: 'fable', name: 'Fable', lang: 'en', readsChinese: true, provider: 'openai' },
+          { id: 'onyx', name: 'Onyx', lang: 'en', readsChinese: true, provider: 'openai' },
+          { id: 'nova', name: 'Nova', lang: 'en', readsChinese: true, provider: 'openai' },
+          { id: 'shimmer', name: 'Shimmer', lang: 'en', readsChinese: true, provider: 'openai' },
       ];
   }
 

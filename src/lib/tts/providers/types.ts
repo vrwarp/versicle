@@ -18,6 +18,8 @@ export interface TTSVoice {
   name: string;
   /** Language code (e.g., 'en-US'). */
   lang: string;
+  /** A voice not tied to `lang` that also reads Chinese (OpenAI's detect the text's language). */
+  readsChinese?: boolean;
   /** The provider that owns this voice ('local', 'google', 'openai', 'lemonfox', 'piper'). */
   provider: 'local' | 'google' | 'openai' | 'lemonfox' | 'piper';
 }
