@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import type { NavigationItem } from '~types/book';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/Tabs';
 import { Switch } from '../../ui/Switch';
@@ -46,6 +46,8 @@ export interface TOCPanelProps {
      * carries the content language, never the UI locale).
      */
     contentLang?: string;
+    /** Escape inside the panel closes it. */
+    onClose?: () => void;
 }
 
 export const TOCPanel: React.FC<TOCPanelProps> = ({
@@ -63,9 +65,39 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
     engine,
     historyTick,
     onHistoryNavigate,
-    contentLang
+    contentLang,
+    onClose
 }) => {
     const showToast = useToastStore(state => state.showToast);
+    const panelRef = useRef<HTMLDivElement>(null);
+    const clickedByPointer = useRef(false);
+
+    // Keyboard and screen-reader users land in the panel when it opens and
+    // go back to its button when it closes. Focus that already moved to some
+    // other control (another header button) is left where it is, and so is
+    // focus after a mouse or touch pick: Space must stay play/pause there.
+    useEffect(() => {
+        panelRef.current?.focus({ preventScroll: true });
+        return () => {
+            if (clickedByPointer.current) return;
+            if (document.activeElement && document.activeElement !== document.body) return;
+            document.querySelector<HTMLElement>('[data-testid="reader-toc-button"]')?.focus({ preventScroll: true });
+        };
+    }, []);
+
+    // Bring the chapter being read into view: a long book opened the list at
+    // its top, with the highlighted entry far below. Only the list scrolls
+    // (scrollIntoView would also drag the reader's clipped ancestors).
+    useEffect(() => {
+        const active = panelRef.current?.querySelector('[aria-current="location"]');
+        const scroller = active?.closest('[role="tabpanel"]');
+        if (!active || !scroller) return;
+        const entry = active.getBoundingClientRect();
+        const view = scroller.getBoundingClientRect();
+        if (entry.top < view.top || entry.bottom > view.bottom) {
+            scroller.scrollTop += entry.top - view.top - (view.height - entry.height) / 2;
+        }
+    }, [activeTocId, useSyntheticToc, syntheticToc, toc]);
 
     const renderTOCItem = (item: NavigationItem, index: number, level: number = 0, parentId: string = 'toc-item') => {
         // Every level renders: a five-level book (part › chapter › section ›
@@ -90,6 +122,7 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
                     variant="ghost"
                     data-testid={currentId}
                     data-unresolved={isBroken ? 'true' : undefined}
+                    aria-current={isActive ? 'location' : undefined}
                     aria-disabled={isBroken || undefined}
                     title={isBroken ? BROKEN_TOC_LINK_MESSAGE : undefined}
                     className={cn(
@@ -122,7 +155,22 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
     };
 
     return (
-        <div data-testid="reader-toc-sidebar" className="w-64 shrink-0 bg-surface border-r border-border z-50 absolute inset-y-0 left-0 flex flex-col">
+        <div
+            ref={panelRef}
+            tabIndex={-1}
+            // A click made with Enter or Space reports detail 0.
+            onClickCapture={(event) => { clickedByPointer.current = event.detail > 0; }}
+            role="region"
+            aria-label="Table of contents and history"
+            onKeyDown={(event) => {
+                if (event.key !== 'Escape' || event.defaultPrevented || !onClose) return;
+                // Closing the panel is all this Escape does (not "stop audio" too).
+                event.stopPropagation();
+                onClose();
+            }}
+            data-testid="reader-toc-sidebar"
+            className="w-64 shrink-0 bg-surface border-r border-border z-50 absolute inset-y-0 left-0 flex flex-col outline-none"
+        >
             <Tabs defaultValue="chapters" className="w-full h-full flex flex-col">
                 <div className="p-4 pb-0">
                     <TabsList className="grid w-full grid-cols-2">
