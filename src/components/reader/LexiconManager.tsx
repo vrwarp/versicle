@@ -394,17 +394,15 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                     await lexiconService.deleteRules(rulesToDelete.map(r => r.id));
                 }
 
-                for (const r of newRules) {
-                    await lexiconService.saveRule({
-                        original: r.original,
-                        replacement: r.replacement,
-                        isRegex: r.isRegex,
-                        matchType: r.matchType,
-                        bookId: scope === 'book' ? (currentBookId || undefined) : undefined,
-                        applyBeforeGlobal: r.applyBeforeGlobal,
-                        language: r.language
-                    });
-                }
+                await lexiconService.addRules(newRules.map((r) => ({
+                    original: r.original,
+                    replacement: r.replacement,
+                    isRegex: r.isRegex,
+                    matchType: r.matchType,
+                    bookId: scope === 'book' ? (currentBookId || undefined) : undefined,
+                    applyBeforeGlobal: r.applyBeforeGlobal,
+                    language: r.language
+                })));
             }
             // Reset input
             if (fileInputRef.current) fileInputRef.current.value = '';

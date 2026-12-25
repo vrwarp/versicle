@@ -15,6 +15,9 @@ export const LEXICON_STORE_DEF: SyncedStoreDef<'rules' | 'settings'> = {
     scopedDiff: true,
 };
 
+/** A rule before the store gives it its id, creation time and place in the order. */
+export type NewLexiconRule = Omit<LexiconRule, 'id' | 'created' | 'order'>;
+
 export interface LexiconState {
     // === SYNCED STATE (Yjs Map 'lexicon') ===
 
@@ -35,7 +38,9 @@ export interface LexiconState {
     }>;
 
     // === ACTIONS ===
-    addRule: (rule: Omit<LexiconRule, 'id' | 'created' | 'order'>) => void;
+    addRule: (rule: NewLexiconRule) => void;
+    /** Appends the rules in the given order, in one write. */
+    addRules: (rules: readonly NewLexiconRule[]) => void;
     updateRule: (id: string, updates: Partial<LexiconRule>) => void;
     deleteRule: (id: string) => void;
     reorderRules: (updates: { id: string; order: number }[]) => void;
@@ -45,12 +50,14 @@ export interface LexiconState {
 export const useLexiconStore = create<LexiconState>()(
     defineSyncedStore(
         LEXICON_STORE_DEF,
-        (set) => ({
+        (set, get) => ({
             rules: {},
             settings: {},
 
-            addRule: (rule) => set((state) => {
-                const id = uuidv4();
+            addRule: (rule) => get().addRules([rule]),
+
+            addRules: (added) => set((state) => {
+                if (added.length === 0) return state;
                 // Determine order: max(existing) + 1
                 let maxOrder = -1;
                 for (const key in state.rules) {
@@ -61,19 +68,14 @@ export const useLexiconStore = create<LexiconState>()(
                     }
                 }
 
-                const newRule: LexiconRule = {
-                    ...rule,
-                    id,
-                    created: Date.now(),
-                    order: maxOrder + 1
-                };
-
-                return {
-                    rules: {
-                        ...state.rules,
-                        [id]: newRule
-                    }
-                };
+                const rules = { ...state.rules };
+                const created = Date.now();
+                for (const rule of added) {
+                    const id = uuidv4();
+                    maxOrder += 1;
+                    rules[id] = { ...rule, id, created, order: maxOrder };
+                }
+                return { rules };
             }),
 
             // Every notification of this store tells the TTS worker that its

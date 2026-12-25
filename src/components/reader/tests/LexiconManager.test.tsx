@@ -13,6 +13,7 @@ vi.mock('@lib/tts/LexiconService', () => {
   const mockService = {
     getRules: vi.fn().mockResolvedValue([]),
     saveRule: vi.fn().mockResolvedValue(undefined),
+    addRules: vi.fn().mockResolvedValue(undefined),
     deleteRule: vi.fn().mockResolvedValue(undefined),
     deleteRules: vi.fn().mockResolvedValue(undefined),
      
@@ -75,21 +76,26 @@ describe('LexiconManager', () => {
       });
       useLexiconStore.setState({ rules: { 'en-1': rule('en-1', 'en'), 'zh-1': rule('zh-1', 'zh') } });
       const service = LexiconService.getInstance() as unknown as {
-        getRules: ReturnType<typeof vi.fn>; deleteRules: ReturnType<typeof vi.fn>; saveRule: ReturnType<typeof vi.fn>;
+        getRules: ReturnType<typeof vi.fn>; deleteRules: ReturnType<typeof vi.fn>; addRules: ReturnType<typeof vi.fn>;
       };
       // What the service's compiled set looks like: user rules of every
       // language plus the shipped Bible rules.
       service.getRules.mockResolvedValue([rule('en-1', 'en'), rule('zh-1', 'zh'), rule('bible-0', 'en')]);
 
       render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
-      const csv = LexiconCSV.generate([rule('new', 'en')]);
+      const csv = LexiconCSV.generate([rule('new', 'en'), rule('newer', 'en')]);
       fireEvent.change(screen.getByTestId('lexicon-import-input'), {
         target: { files: [new File([csv], 'rules.csv', { type: 'text/csv' })] },
       });
 
-      await waitFor(() => expect(service.saveRule).toHaveBeenCalledTimes(1));
+      // One call for the whole file: each store write recompiles the lexicon.
+      await waitFor(() => expect(service.addRules).toHaveBeenCalledTimes(1));
+      expect(service.addRules).toHaveBeenCalledWith([
+        expect.objectContaining({ original: 'new', language: 'en' }),
+        expect.objectContaining({ original: 'newer', language: 'en' }),
+      ]);
       expect(mockConfirm).toHaveBeenCalledWith(
-        expect.objectContaining({ params: { oldCount: 1, newCount: 1 } }),
+        expect.objectContaining({ params: { oldCount: 1, newCount: 2 } }),
       );
       expect(service.deleteRules).toHaveBeenCalledWith(['en-1']);
     });

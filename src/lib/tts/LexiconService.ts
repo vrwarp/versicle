@@ -19,7 +19,7 @@
  * Text transformation stays in the yjs-free LexiconApplier (worker-safe).
  */
 import { bookContent } from '@data/repos/bookContent';
-import { useLexiconStore } from '@store/useLexiconStore';
+import { useLexiconStore, type NewLexiconRule } from '@store/useLexiconStore';
 import { waitForYjsSync } from '@store/yjs-provider';
 import type { LexiconRule } from '~types/user-data';
 import { effectiveBiblePreference, type BiblePreference } from './biblePreference';
@@ -29,6 +29,13 @@ import { LexiconAssembler, type CompiledLexicon } from './LexiconEngine';
 import { citesScripture, type ScriptureProfile } from './scriptureProfile';
 
 export type { CompiledLexicon };
+
+/** Rules match against NFKD text, so both sides are stored in that form. */
+const normalizeRule = <T extends NewLexiconRule>(rule: T): T => ({
+    ...rule,
+    original: rule.original ? rule.original.normalize('NFKD') : rule.original,
+    replacement: rule.replacement ? rule.replacement.normalize('NFKD') : rule.replacement,
+});
 
 /**
  * Service for managing pronunciation lexicon rules.
@@ -91,17 +98,22 @@ export class LexiconService {
         // Ensure Yjs is ready
         await waitForYjsSync();
 
-        const normalizedRule = {
-            ...rule,
-            original: rule.original ? rule.original.normalize('NFKD') : rule.original,
-            replacement: rule.replacement ? rule.replacement.normalize('NFKD') : rule.replacement
-        };
+        const normalizedRule = normalizeRule(rule);
 
         if (rule.id && useLexiconStore.getState().rules[rule.id]) {
             useLexiconStore.getState().updateRule(rule.id, normalizedRule);
         } else {
             useLexiconStore.getState().addRule(normalizedRule);
         }
+    }
+
+    /**
+     * Adds many new rules in one store write (a CSV import). See
+     * {@link deleteRules} for what each separate write costs.
+     */
+    async addRules(rules: readonly NewLexiconRule[]): Promise<void> {
+        await waitForYjsSync();
+        useLexiconStore.getState().addRules(rules.map(normalizeRule));
     }
 
     async setBibleLexiconPreference(bookId: string, preference: BiblePreference): Promise<void> {

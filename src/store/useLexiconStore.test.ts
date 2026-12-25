@@ -133,4 +133,26 @@ describe('useLexiconStore', () => {
             unsubscribe();
         });
     });
+
+    describe('regression: many rules are added in one write', () => {
+        it('keeps their order after the existing rules and notifies once', () => {
+            useLexiconStore.getState().addRule({ original: 'first', replacement: '1' });
+            const listener = vi.fn();
+            const unsubscribe = useLexiconStore.subscribe(listener);
+
+            useLexiconStore.getState().addRules([
+                { original: 'second', replacement: '2' },
+                { original: 'third', replacement: '3' },
+            ]);
+            useLexiconStore.getState().addRules([]);
+            unsubscribe();
+
+            expect(listener).toHaveBeenCalledTimes(1);
+            const rules = Object.entries(useLexiconStore.getState().rules);
+            expect(rules.every(([key, rule]) => key === rule.id)).toBe(true);
+            expect(rules.map(([, rule]) => [rule.original, rule.order])).toEqual([
+                ['first', 0], ['second', 1], ['third', 2],
+            ]);
+        });
+    });
 });
