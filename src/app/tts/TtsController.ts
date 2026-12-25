@@ -49,11 +49,33 @@ import { createLogger } from '@lib/logger';
 
 const logger = createLogger('TtsController');
 
+/**
+ * Statuses the provider reports at 0% once a download is over. Their snapshot can
+ * arrive after the command itself settled, so the mirror cannot rely on the
+ * command to clear the progress bar.
+ */
+const ENDED_DOWNLOAD_STATUSES: ReadonlySet<string> = new Set(['Failed', 'Not Downloaded']);
+
+/**
+ * The voice to speak with when the provider has none for the active language:
+ * the saved one if it is offered, then English, then the first. It must never be
+ * written to the profile: that would replace the user's choice for the language
+ * and outlive the shortage.
+ */
+function pickStandInVoice(voices: readonly TTSVoice[], savedVoiceId: string | null | undefined): TTSVoice | null {
+    return voices.find((v) => v.id === savedVoiceId)
+        ?? voices.find((v) => v.lang.startsWith('en'))
+        ?? voices[0]
+        ?? null;
+}
+
 export class TtsController {
     private readonly engine: TtsEngine;
     private initialized = false;
     /** Mirror of the last setBookId — the consent prompt's subject. */
     private currentBookId: string | null = null;
+    /** Bumped by whatever cancels a play still waiting on the consent prompt. */
+    private playIntent = 0;
     /**
      * The provider id `loadVoices` has already applied to the engine. `null` means
      * "must (re-)apply" — the initial state, and what the settings watchers reset it
@@ -65,26 +87,16 @@ export class TtsController {
      * killed in-flight audio — the "TTS stops when I come back into the book from
      * the library" bug. Pinned by regression: reader re-entry keeps playing.
      *
-     * KNOWN GAP (audited, not closable from here): the engine can move off this
-     * provider on its own. `PlaybackController.recoverWithLocalProvider` swaps to
-     * 'local' when a cloud provider fails, and it is silent — it publishes no
-     * error (the fallback deliberately does not surface one) and
-     * {@link PlaybackSnapshot} carries no provider identity, so nothing on the
-     * subscription below reports it. The swap does reach the main thread, but
-     * only as `EngineHost.backendSetProviderById` into the TTSProviderManager
-     * that createWorkerEngineClient owns — no store, no host command, nothing
-     * this controller sees. So after a self-recovery this field still names the
-     * configured provider while the engine runs 'local', and the next
-     * `loadVoices()` skips the swap that would put the user's provider back.
-     * Closing it needs the engine to say which provider it has: one
-     * `readonly providerId` on PlaybackSnapshot, filled from
-     * `PlaybackController.currentProviderId` in `publishSnapshot()`/`snapshot()`
-     * (it rides the existing structured-clone channel — no new channel) and
-     * mirrored onto this field below. The API-key path must stop expressing
-     * "rebuild me" as `null` at the same time (a snapshot would overwrite it);
-     * an explicit force flag replaces it.
+     * The engine can move off this provider on its own: a failing cloud voice is
+     * replaced by the local one. The snapshot says so (`providerFellBack`), and the
+     * next `loadVoices()` that finds playback at rest puts the user's provider back.
      */
     private appliedProviderId: string | null = null;
+    /**
+     * Counts provider swaps. A `loadVoices` that finishes after a newer swap was
+     * issued holds the previous provider's voices and must not publish them.
+     */
+    private providerSwaps = 0;
 
     constructor(engine: TtsEngine = getAudioPlayer()) {
         this.engine = engine;
@@ -116,7 +128,19 @@ export class TtsController {
 
         // Engine readiness: the worker handle resolves once the worker has booted
         // and subscribed. UI gates on this.
-        void this.engine.whenReady().then(() => useTTSPlaybackStore.setState({ engineReady: true }));
+        void this.engine.whenReady().then(
+            () => useTTSPlaybackStore.setState({ engineReady: true }),
+            (e) => logger.error('TTS engine did not become ready', e),
+        );
+
+        // Some browsers announce their voices only after the local provider gave up
+        // waiting, which would leave the voice list empty for the whole session.
+        // `appliedProviderId` is null until someone has asked for voices.
+        window.speechSynthesis?.addEventListener?.('voiceschanged', () => {
+            if (this.appliedProviderId !== null && useTTSPlaybackStore.getState().voices.length === 0) {
+                void this.loadVoices();
+            }
+        });
 
         // Engine → store mirror (the single PlaybackSnapshot channel), writing
         // into the EPHEMERAL playback store. The handle delivers
@@ -133,11 +157,13 @@ export class TtsController {
                 currentIndex: snap.index,
                 ...(snap.queue ? { queue: snap.queue } : {}),
                 lastError: snap.error?.message ?? null,
+                providerFellBack: snap.providerFellBack,
                 ...(snap.download ? {
                     downloadProgress: snap.download.percent,
                     downloadStatus: snap.download.status,
                     downloadingVoiceId: snap.download.voiceId,
                     isDownloading: snap.download.percent < 100
+                        && !ENDED_DOWNLOAD_STATUSES.has(snap.download.status)
                 } : {})
             });
         });
@@ -157,7 +183,9 @@ export class TtsController {
                 void this.engine.setSpeed(rate);
             }
             const voiceId = selectActiveVoiceId(s);
-            if (voiceId !== selectActiveVoiceId(prev)) {
+            // A language switch is owned by resolveActiveVoice above. `s` predates
+            // the voice it recorded, so pushing from here would undo it.
+            if (s.activeLanguage === prev.activeLanguage && voiceId !== selectActiveVoiceId(prev)) {
                 // '' is the engine's "provider default" — pushed explicitly, or
                 // picking Default left the previous voice speaking.
                 void this.engine.setVoice(voiceId ?? '');
@@ -193,11 +221,11 @@ export class TtsController {
     }
 
     /**
-     * The voice-fallback algorithm for a language change: prefer the
-     * profile's saved voice for the active language, else the first voice
-     * matching the language; RETAIN the saved id when the list is not loaded
-     * yet (the voice-recall regression). Warns when the loaded list has no
-     * voice for the language at all.
+     * Re-select the voice for a language change: the profile's saved voice for
+     * the new language, else the first voice matching it. When the loaded list has
+     * no voice for the language at all, warn and speak with a voice the provider
+     * does have. RETAIN the saved id when the list is not loaded yet (the
+     * voice-recall regression).
      */
     private resolveActiveVoice(): void {
         const settings = useTTSSettingsStore.getState();
@@ -205,24 +233,30 @@ export class TtsController {
         const voices = useTTSPlaybackStore.getState().voices;
         const profileVoiceId = selectActiveVoiceId(settings);
 
-        const languageVoices = voices.filter((v) => v.lang.startsWith(lang));
-        const selected = languageVoices.find((v) => v.id === profileVoiceId) ?? languageVoices[0] ?? null;
+        if (voices.length === 0) {
+            useTTSPlaybackStore.setState({ voice: null });
+            void this.engine.setVoice(profileVoiceId ?? '');
+            return;
+        }
 
-        if (languageVoices.length === 0 && voices.length > 0) {
+        const languageVoices = voices.filter((v) => v.lang.startsWith(lang));
+        if (languageVoices.length === 0) {
             // Warn user if no voices for this language
             import('@store/useToastStore').then(({ useToastStore }) => {
                 useToastStore.getState().showToast(`No voices found for ${lang}. Audio playback may not work.`, 'error');
             }).catch((e) => logger.warn('Could not show the no-voices toast', e));
+
+            const standIn = pickStandInVoice(voices, profileVoiceId);
+            useTTSPlaybackStore.setState({ voice: standIn });
+            void this.engine.setVoice(standIn?.id ?? '');
+            return;
         }
 
+        const selected = languageVoices.find((v) => v.id === profileVoiceId) ?? languageVoices[0];
+        // Record the resolution in the profile.
+        this.recordProfileVoice(lang, selected.id);
         useTTSPlaybackStore.setState({ voice: selected });
-        if (selected) {
-            // Record the resolution in the profile (triggers the voiceId watcher,
-            // which pushes setVoice to the engine). When no list is loaded the
-            // saved profile id is retained untouched.
-            this.recordProfileVoice(lang, selected.id);
-            void this.engine.setVoice(selected.id);
-        }
+        void this.engine.setVoice(selected.id);
     }
 
     /**
@@ -246,21 +280,27 @@ export class TtsController {
         void this.withAiConsent(() => void this.engine.play());
     };
 
-    /** Resolve the per-book AI consent prompt, then run; failures never block. */
+    /**
+     * Resolve the per-book AI consent prompt, then run; failures never block. A
+     * pause, stop or book switch issued while the prompt was open wins over it.
+     */
     private async withAiConsent(run: () => void): Promise<void> {
+        const intent = this.playIntent;
         try {
             await ensureAiConsentForBook(this.currentBookId);
         } catch (e) {
             logger.warn('AI consent prompt failed; continuing without an answer', e);
         }
-        run();
+        if (intent === this.playIntent) run();
     }
 
     pause = (): void => {
+        this.playIntent++;
         void this.engine.pause();
     };
 
     stop = (): void => {
+        this.playIntent++;
         void this.engine.stop();
     };
 
@@ -279,6 +319,7 @@ export class TtsController {
     // --- Book / section navigation ---
 
     setBookId = (bookId: string | null): void => {
+        if (bookId !== this.currentBookId) this.playIntent++;
         this.currentBookId = bookId;
         this.engine.setBookId(bookId);
     };
@@ -355,12 +396,31 @@ export class TtsController {
      * (Re-)apply the configured provider on the engine, load its voice list into
      * the playback store, and re-select the best voice for the active language
      * (saved profile voice → language match → English → first). The resolved
-     * voice lands in the playback store and its id in the settings profile.
+     * voice lands in the playback store; its id is saved in the settings profile
+     * only when it speaks the active language.
      *
      * Safe to call while audio is playing: the provider swap is skipped when the
      * requested provider is already the applied one (see {@link appliedProviderId}).
+     *
+     * Never rejects: most callers do not await it, so a failure (a rejected API
+     * key, no network) is reported through `lastError` instead.
      */
     loadVoices = async (): Promise<void> => {
+        try {
+            await this.applyProviderAndLoadVoices();
+        } catch (e) {
+            logger.warn('Loading voices failed', e);
+            useTTSPlaybackStore.setState({ lastError: e instanceof Error ? e.message : 'Loading voices failed' });
+        }
+    };
+
+    /** Put the chosen provider back after the engine fell back to the local voice. Stops playback. */
+    retryProvider = (): Promise<void> => {
+        this.appliedProviderId = null;
+        return this.loadVoices();
+    };
+
+    private async applyProviderAndLoadVoices(): Promise<void> {
         // Ensure provider is set on player (in case of fresh load). The id is plain
         // data on both engine paths; the main-thread backend constructs the live
         // provider (with API keys + active language) via the shared factory.
@@ -368,49 +428,57 @@ export class TtsController {
         // The swap is DESTRUCTIVE (the engine stops playback before rebuilding the
         // provider), so it is issued only when something actually changed.
         const { providerId } = useTTSSettingsStore.getState();
-        if (this.appliedProviderId !== providerId) {
-            await this.engine.setProviderById(providerId);
+        const { providerFellBack, status } = useTTSPlaybackStore.getState();
+        const atRest = status === 'stopped' || status === 'completed';
+        const swapNeeded = this.appliedProviderId !== providerId || (providerFellBack && atRest);
+        const swap = swapNeeded ? ++this.providerSwaps : this.providerSwaps;
+        if (swapNeeded) {
+            // Marked before the await so an overlapping call does not swap again
+            // (each swap stops playback).
             this.appliedProviderId = providerId;
+            useTTSPlaybackStore.setState({ providerFellBack: false });
+            try {
+                await this.engine.setProviderById(providerId);
+            } catch (e) {
+                if (swap === this.providerSwaps) this.appliedProviderId = null;
+                throw e;
+            }
         }
-
-        await this.engine.init();
-        const voices = await this.engine.getVoices();
+        let voices: TTSVoice[];
+        try {
+            await this.engine.init();
+            voices = await this.engine.getVoices();
+        } catch (e) {
+            // The provider this load was for is gone; its failure is not news.
+            if (swap !== this.providerSwaps) return;
+            throw e;
+        }
+        if (swap !== this.providerSwaps) return;
         useTTSPlaybackStore.setState({ voices });
 
         const settings = useTTSSettingsStore.getState();
         const currentVoice = useTTSPlaybackStore.getState().voice;
         const activeLang = settings.activeLanguage;
         const profileVoiceId = settings.profiles[activeLang]?.voiceId;
+        const languageVoices = voices.filter(v => v.lang.startsWith(activeLang));
 
-        let targetVoice: TTSVoice | null = null;
-
-        // 1. If we have a current voice and it still exists in the new list, AND it matches the active language, keep it
-        if (currentVoice && voices.find(v => v.id === currentVoice.id) && currentVoice.lang.startsWith(activeLang)) {
-            targetVoice = currentVoice;
-        }
-        // 2. Try the profile's saved voiceId for the active language
-        else if (profileVoiceId) {
-            targetVoice = voices.find(v => v.id === profileVoiceId) || null;
-        }
-
-        // 3. Fallback to any voice matching the active language
-        if (!targetVoice && voices.length > 0) {
-            targetVoice = voices.find(v => v.lang.startsWith(activeLang)) || null;
-        }
-
-        // 4. Ultimate fallback to English, then the first available voice
-        if (!targetVoice && voices.length > 0) {
-            targetVoice = voices.find(v => v.lang.startsWith('en')) || voices[0];
-        }
+        // Keep the current voice if it is still offered and speaks the active
+        // language, else the profile's saved voice, else any voice of the language.
+        const languageVoice = languageVoices.find(v => v.id === currentVoice?.id)
+            ?? languageVoices.find(v => v.id === profileVoiceId)
+            ?? languageVoices[0];
+        const targetVoice = languageVoice ?? pickStandInVoice(voices, profileVoiceId);
 
         if (targetVoice) {
             // Re-set voice to ensure player knows about it (idempotent — the
             // engine guards on identity).
             void this.engine.setVoice(targetVoice.id);
             useTTSPlaybackStore.setState({ voice: targetVoice });
-            this.recordProfileVoice(activeLang, targetVoice.id);
         }
-    };
+        if (languageVoice) {
+            this.recordProfileVoice(activeLang, languageVoice.id);
+        }
+    }
 
     downloadVoice = async (voiceId: string): Promise<void> => {
         try {

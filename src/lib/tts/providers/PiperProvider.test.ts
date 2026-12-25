@@ -140,6 +140,33 @@ describe('PiperProvider', () => {
         });
     });
 
+    describe('regression: voice list survives a bad network', () => {
+        it('does not overwrite the cached catalog with a page that is not JSON', async () => {
+            runtime.catalogJson = mockVoicesJson;
+            const cachePut = vi.spyOn(runtime, 'cachePut');
+            // A captive portal answers every URL with its own 200 login page.
+            const text = vi.fn(async () => '<html>Sign in to WiFi</html>');
+            global.fetch = vi.fn().mockResolvedValue({ ok: true, text });
+
+            await provider.init();
+            await vi.waitFor(() => expect(text).toHaveBeenCalled());
+            await new Promise((resolve) => setTimeout(resolve, 0));
+
+            expect(cachePut).not.toHaveBeenCalled();
+        });
+
+        it('lists downloaded voices again when the offline list is reloaded', async () => {
+            runtime.downloadedModelUrls = [`${HF_BASE}en/en_US/ryan/high/en_US-ryan-high.onnx`];
+            global.fetch = vi.fn().mockRejectedValue(new TypeError('network down'));
+
+            await provider.init();
+            await provider.init();
+
+            expect((await provider.getVoices()).map((v) => v.id)).toEqual(['piper:en_US-ryan-high']);
+        });
+    });
+
+
     describe('regression: repeated init() does not reload the catalog', () => {
         // init() runs on every reader mount.
         it('warm cache: refreshes once, applies the refreshed copy once, then does nothing', async () => {
@@ -207,6 +234,114 @@ describe('PiperProvider', () => {
             await provider.deleteVoice('piper:en_US-ryan-high');
             const modelUrl = `${HF_BASE}en/en_US/ryan/high/en_US-ryan-high.onnx`;
             expect(runtime.deletedModels).toContainEqual([modelUrl, `${modelUrl}.json`]);
+        });
+    });
+
+    describe('regression: splitting a very long sentence', () => {
+        it('does not cut a number in two at its thousands separator', async () => {
+            await provider.init();
+            const text = `${'word '.repeat(90)}cost 12,500 dollars ${'more '.repeat(30)}`.trim();
+
+            // @ts-expect-error - accessing protected
+            await provider.fetchAudioData(text, { voiceId: 'piper:en_US-ryan-high', speed: 1.0 });
+
+            const spoken = runtime.generated.map((req) => req.text);
+            expect(spoken.length).toBeGreaterThan(1);
+            expect(spoken.some((chunk) => chunk.includes('12,500'))).toBe(true);
+            expect(spoken.join(' ')).toBe(text);
+        });
+    });
+
+    describe('regression: a voice counts as downloaded only when it is complete', () => {
+        const voiceId = 'piper:en_US-ryan-high';
+
+        beforeEach(async () => {
+            await provider.init();
+            global.fetch = vi.fn().mockResolvedValue({ ok: true, blob: async () => new Blob(['bytes']) });
+        });
+
+        it('is not reported as downloaded when the app closes between the two saves', async () => {
+            const save = runtime.saveModel.bind(runtime);
+            // The first file is written, then the page goes away: nothing after it runs.
+            vi.spyOn(runtime, 'saveModel')
+                .mockImplementationOnce(save)
+                .mockImplementation(() => new Promise(() => {}));
+
+            void provider.downloadVoice(voiceId);
+            await vi.waitFor(() => expect(runtime.savedModels.size).toBe(1));
+
+            expect(await provider.isVoiceDownloaded(voiceId)).toBe(false);
+        });
+    });
+
+    describe('regression: stopping while speech is being synthesized', () => {
+        const options = { voiceId: 'piper:en_US-ryan-high', speed: 1.0 };
+        /** 800 characters, over the 500 that go to the worker in one request. */
+        const LONG_TEXT = 'Seven words are in this short sentence. '.repeat(20);
+        let sink: FakeAudioSink;
+        let requested: string[];
+        let finish: Array<() => void>;
+
+        beforeEach(async () => {
+            runtime = new FakePiperRuntime();
+            sink = new FakeAudioSink();
+            provider = new PiperProvider('en', sink, new InMemoryTTSCache(), runtime.asRuntime());
+            await provider.init();
+            requested = [];
+            finish = [];
+            const generate = runtime.generate.bind(runtime);
+            vi.spyOn(runtime, 'generate').mockImplementation(async (req) => {
+                requested.push(req.text);
+                await new Promise<void>((resolve) => { finish.push(resolve); });
+                return generate(req);
+            });
+        });
+
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+        it('rejects as an interruption, plays nothing and skips the remaining chunks', async () => {
+            const playBlob = vi.spyOn(sink, 'playBlob');
+            const outcome = provider.play(LONG_TEXT, options).then(() => 'played', (e: Error) => e.name);
+            await vi.waitFor(() => expect(requested).toHaveLength(1));
+
+            provider.stop();
+            finish[0]();
+            await settle();
+            finish[1]?.();
+
+            expect(await outcome).toBe('AbortError');
+            expect(requested).toHaveLength(1);
+            expect(playBlob).not.toHaveBeenCalled();
+        });
+
+        it('reuses the chunk still in the worker when the same text is wanted after the stop', async () => {
+            // @ts-expect-error - accessing protected
+            const abandoned = provider.fetchAudioData('Next sentence.', options);
+            const interrupted = expect(abandoned).rejects.toMatchObject({ name: 'AbortError' });
+            provider.stop();
+            // @ts-expect-error - accessing protected
+            const wanted = provider.fetchAudioData('Next sentence.', options);
+            finish.forEach((done) => done());
+
+            await interrupted;
+            expect((await wanted).audio).toBeInstanceOf(Blob);
+            expect(requested).toEqual(['Next sentence.']);
+        });
+
+        it('reports a provider swap as an interruption, not as a Piper failure', async () => {
+            // The real runtime rejects its pending request from inside dispose().
+            let failPending: (e: Error) => void = () => {};
+            vi.spyOn(runtime, 'generate').mockImplementation((req) => new Promise((_, reject) => {
+                requested.push(req.text);
+                failPending = reject;
+            }));
+            vi.spyOn(runtime, 'dispose').mockImplementation(() => failPending(new Error('PiperRuntime is disposed')));
+            const outcome = provider.play('Hello.', options).then(() => 'played', (e: Error) => e.name);
+            await vi.waitFor(() => expect(requested).toHaveLength(1));
+
+            provider.dispose();
+
+            expect(await outcome).toBe('AbortError');
         });
     });
 

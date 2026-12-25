@@ -34,18 +34,21 @@ export const LexiconCSV = {
         // We need at least original and replacement
         if (row.length >= 2) {
              let matchType: 'ignore_case' | 'match_case' | 'regex' = 'ignore_case';
-             const matchTypeVal = row[2]?.toLowerCase();
+             const matchTypeVal = row[2]?.trim().toLowerCase();
+             const priorityVal = row[3]?.trim().toLowerCase();
 
              if (matchTypeVal === 'regex' || matchTypeVal === 'match_case' || matchTypeVal === 'ignore_case') {
                  matchType = matchTypeVal as 'ignore_case' | 'match_case' | 'regex';
-             } else if (matchTypeVal === 'true' || row[2] === '1') {
+             } else if (matchTypeVal === 'true' || matchTypeVal === '1') {
                  matchType = 'regex';
              }
 
              // Optional 5th column: ISO 639-1 language scope. Empty/missing
              // means the rule applies to all languages (undefined), keeping
              // the legacy 4-column format backward-compatible.
-             const language = row[4]?.trim() || undefined;
+             // Rules are matched on the bare lowercase code, so "EN" or
+             // "zh-CN" kept as typed would never apply to any book.
+             const language = row[4]?.trim().toLowerCase().split(/[-_]/)[0] || undefined;
 
              parsedRules.push({
                  original: row[0],
@@ -53,7 +56,7 @@ export const LexiconCSV = {
                  // Default to false if missing
                  isRegex: matchType === 'regex',
                  matchType,
-                 applyBeforeGlobal: row[3]?.toLowerCase() === 'true' || row[3] === '1',
+                 applyBeforeGlobal: priorityVal === 'true' || priorityVal === '1',
                  language
              });
         }

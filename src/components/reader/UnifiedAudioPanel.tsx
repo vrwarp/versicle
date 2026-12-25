@@ -4,6 +4,7 @@ import { isDeviceProviderId } from '@lib/tts/providers/registry';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useToastStore } from '@store/useToastStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
+import { offersPause } from '@lib/tts/engine/TtsEngine';
 import { useShallow } from 'zustand/react/shallow';
 import { SheetContent, SheetHeader, SheetTitle, SheetDescription } from '../ui/Sheet';
 import { Button } from '../ui/Button';
@@ -48,9 +49,9 @@ export const UnifiedAudioPanel = () => {
     activeLanguage: state.activeLanguage
   })));
 
-  const { status, isPlaying, engineReady, voice, voices } = useTTSPlaybackStore(useShallow(state => ({
+  const { status, showPause, engineReady, voice, voices } = useTTSPlaybackStore(useShallow(state => ({
     status: state.status,
-    isPlaying: state.isPlaying,
+    showPause: offersPause(state),
     engineReady: state.engineReady,
     voice: state.voice,
     voices: state.voices
@@ -139,8 +140,8 @@ export const UnifiedAudioPanel = () => {
              <Button data-testid="tts-rewind-button" variant="ghost" size="icon" className="h-11 w-11" onClick={() => seek(-1)} aria-label="Previous sentence" title="Previous sentence">
                 <SkipBack className="h-6 w-6" aria-hidden="true" />
              </Button>
-             <Button data-testid="tts-play-pause-button" size="icon" className="relative h-12 w-12 rounded-full" disabled={!engineReady} aria-busy={showBusy} onClick={isPlaying ? pause : play} aria-label={isPlaying ? "Pause" : "Play"}>
-                {isPlaying ? <Pause className="h-6 w-6" /> : <Play className="h-6 w-6" />}
+             <Button data-testid="tts-play-pause-button" size="icon" className="relative h-12 w-12 rounded-full" disabled={!engineReady} aria-busy={showBusy} onClick={showPause ? pause : play} aria-label={showPause ? "Pause" : "Play"}>
+                {showPause ? <Pause className="h-6 w-6" /> : <Play className="h-6 w-6" />}
                 {showBusy && (
                    <span data-testid="tts-busy" aria-hidden="true" className="absolute -inset-1.5 rounded-full border-2 border-primary border-t-transparent animate-spin" />
                 )}

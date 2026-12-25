@@ -53,7 +53,7 @@ function makeEngine(ctx = new FakeEngineContext()) {
 }
 
 /** Run a private status/queue mutation INSIDE the sequencer (C4 dev-assert). */
-const sequenced = (svc: PlaybackController, fn: () => void) =>
+const sequenced = (svc: PlaybackController, fn: () => void | Promise<void>) =>
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (svc as any).taskSequencer.enqueue('test.sequenced', async () => fn()) as Promise<void>;
 
@@ -66,6 +66,27 @@ describe('PlaybackController', () => {
         for (const key of ['onPlay', 'onPause', 'onStop', 'onPrev', 'onNext', 'onSeek', 'onSeekTo'] as const) {
             expect(typeof events[key]).toBe('function');
         }
+    });
+
+    describe('regression: voices asked for during a provider swap', () => {
+        it('answers with the new provider\'s voices when a command is still ahead of the swap', async () => {
+            const { svc, backend } = makeEngine();
+            backend.getVoices = async () => [
+                { id: `${backend.currentProviderId}-voice`, name: 'Voice', lang: 'en-US', provider: 'local' },
+            ];
+            let finishCommand = () => {};
+            void sequenced(svc, () => new Promise<void>((resolve) => { finishCommand = resolve; }));
+
+            // The worker handle does not wait for the swap before it asks for the voices.
+            void svc.setProviderById('piper');
+            const ready = svc.init();
+            const voices = svc.getVoices();
+            await Promise.resolve();
+            finishCommand();
+
+            await ready;
+            expect((await voices).map((v) => v.id)).toEqual(['piper-voice']);
+        });
     });
 
     describe('regression: AudioPlayerService.test', () => {
@@ -234,6 +255,265 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: stop and pause cancel a start that is still synthesising', () => {
+        /** A backend whose next play() hangs like a slow cloud synthesis until stop() aborts it. */
+        async function startSlowPlayback(abortError: Error = new DOMException('TTS playback stopped', 'AbortError')) {
+            const eng = makeEngine();
+            await eng.svc.setQueue([{ text: 'One', cfi: '1' }, { text: 'Two', cfi: '2' }]);
+            let abort: (() => void) | null = null;
+            const play = vi.spyOn(eng.backend, 'play').mockImplementationOnce(() =>
+                new Promise<void>((_, reject) => { abort = () => reject(abortError); }));
+            const realStop = eng.backend.stop.bind(eng.backend);
+            vi.spyOn(eng.backend, 'stop').mockImplementation(() => { realStop(); abort?.(); });
+            const errors: string[] = [];
+            eng.svc.subscribe((s) => { if (s.error) errors.push(s.error.message); });
+            void eng.svc.play();
+            await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(1));
+            return { ...eng, errors, play };
+        }
+
+        it('stop() takes effect without waiting for the network', async () => {
+            const { svc, errors } = await startSlowPlayback();
+            void svc.stop();
+            await vi.waitFor(() => expect(svc.snapshot().status).toBe('stopped'));
+            expect(errors).toEqual([]);
+        });
+
+        it('pause() takes effect, and play() then starts the same sentence', async () => {
+            const { svc, backend, errors } = await startSlowPlayback();
+            void svc.pause();
+            await vi.waitFor(() => expect(svc.snapshot().status).toBe('paused'));
+            await svc.play();
+            expect(backend.played.map((p) => p.text)).toEqual(['One']);
+            expect(errors).toEqual([]);
+        });
+
+        it('reports no error when the cancelled start rejects with a plain failure', async () => {
+            const { svc, errors } = await startSlowPlayback(new Error('SpeechSynthesisError: canceled'));
+            void svc.stop();
+            await vi.waitFor(() => expect(svc.snapshot().status).toBe('stopped'));
+            expect(errors).toEqual([]);
+        });
+
+        it('does not start a sentence whose lexicon was still loading when stop() was called', async () => {
+            const { svc, ctx, backend } = makeEngine();
+            await svc.setQueue([{ text: 'One', cfi: '1' }]);
+            let release: () => void = () => {};
+            const original = ctx.lexicon.getCompiled.bind(ctx.lexicon);
+            const compiled = vi.spyOn(ctx.lexicon, 'getCompiled').mockImplementationOnce(async (...args) => {
+                await new Promise<void>((resolve) => { release = resolve; });
+                return original(...args);
+            });
+            void svc.play();
+            await vi.waitFor(() => expect(compiled).toHaveBeenCalled());
+            const stopped = svc.stop();
+            release();
+            await stopped;
+            expect(backend.played).toEqual([]);
+        });
+
+        it('opening another book takes effect without waiting for the network', async () => {
+            const { svc, ctx, errors } = await startSlowPlayback();
+            ctx.sections['book2'] = [];
+            void svc.setBookId('book2');
+            await vi.waitFor(() => expect(svc.snapshot().status).toBe('stopped'));
+            expect(errors).toEqual([]);
+        });
+
+        it('leaves loading when the start is interrupted from outside the engine', async () => {
+            const { svc, backend } = makeEngine();
+            await svc.setQueue([{ text: 'One', cfi: '1' }]);
+            vi.spyOn(backend, 'play').mockRejectedValueOnce(new DOMException('interrupted', 'AbortError'));
+            await svc.play();
+            expect(svc.snapshot().status).toBe('paused');
+        });
+    });
+
+    describe('regression: the end of superseded audio does not skip a sentence', () => {
+        const THREE = [{ text: 'One', cfi: '1' }, { text: 'Two', cfi: '2' }, { text: 'Three', cfi: '3' }];
+
+        async function startPlaying() {
+            const eng = makeEngine();
+            await eng.svc.setQueue(THREE);
+            await eng.svc.play();
+            eng.backend.fireStart();
+            await vi.waitFor(() => expect(eng.svc.snapshot().status).toBe('playing'));
+            return eng;
+        }
+
+        it('ignores an end that lands just behind a next()', async () => {
+            const { svc, backend } = await startPlaying();
+            void svc.next();
+            backend.fireEnd();
+            await sequenced(svc, () => {});
+            expect(svc.snapshot().index).toBe(1);
+            expect(backend.played.map((p) => p.text)).toEqual(['One', 'Two']);
+        });
+
+        it('ignores the old sentence ending while the next one is synthesised', async () => {
+            const { svc, backend } = await startPlaying();
+            let started: () => void = () => {};
+            const play = vi.spyOn(backend, 'play').mockImplementationOnce(() =>
+                new Promise<void>((resolve) => { started = resolve; }));
+            void svc.next();
+            await vi.waitFor(() => expect(play).toHaveBeenCalled());
+            backend.fireEnd();
+            backend.fireStart();
+            started();
+            await sequenced(svc, () => {});
+            expect(svc.snapshot().index).toBe(1);
+        });
+    });
+
+    describe('regression: a late provider error does not restart paused playback', () => {
+        it('stays paused when a cloud error arrives after the pause', async () => {
+            const { svc, backend } = makeEngine();
+            await svc.setProviderById('openai');
+            await svc.setQueue([{ text: 'One', cfi: '1' }]);
+            await svc.play();
+            await svc.pause();
+            backend.fireError({ message: 'Media error 2' });
+            await sequenced(svc, () => {});
+            expect(svc.snapshot().status).toBe('paused');
+            expect(backend.played).toHaveLength(1);
+        });
+    });
+
+    describe('regression: an error of replaced audio does not disturb the next sentence', () => {
+        it('stays on the cloud voice when the error lands just behind a next()', async () => {
+            const { svc, backend } = makeEngine();
+            await svc.setProviderById('openai');
+            await svc.setQueue([{ text: 'One', cfi: '1' }, { text: 'Two', cfi: '2' }]);
+            await svc.play();
+            backend.fireStart();
+            void svc.next();
+            backend.fireError({ message: 'Media error 2' });
+            await sequenced(svc, () => {});
+            expect(backend.currentProviderId).toBe('openai');
+            expect(backend.played.map((p) => p.text)).toEqual(['One', 'Two']);
+        });
+
+        it('stays on the cloud voice when the old audio fails while the next one is synthesised', async () => {
+            const { svc, backend } = makeEngine();
+            await svc.setProviderById('openai');
+            await svc.setQueue([{ text: 'One', cfi: '1' }, { text: 'Two', cfi: '2' }]);
+            await svc.play();
+            backend.fireStart();
+            let synthesised: () => void = () => {};
+            const play = vi.spyOn(backend, 'play').mockImplementationOnce(() =>
+                new Promise<void>((resolve) => { synthesised = resolve; }));
+            void svc.next();
+            await vi.waitFor(() => expect(play).toHaveBeenCalled());
+            backend.fireError({ message: 'Media error 2' });
+            synthesised();
+            await sequenced(svc, () => {});
+            expect(backend.currentProviderId).toBe('openai');
+            expect(play).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('regression: a voice preview stays separate from book playback', () => {
+        async function startPreview(providerId = 'local') {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [];
+            const completed = vi.spyOn(ctx.readingState, 'addCompletedRange');
+            const eng = makeEngine(ctx);
+            void eng.svc.setBookId('book1');
+            await eng.svc.setProviderById(providerId);
+            await eng.svc.setQueue([{ text: 'One', cfi: '1' }, { text: 'Two', cfi: '2' }]);
+            await eng.svc.preview('Sample');
+            return { ...eng, completed };
+        }
+        const texts = (backend: FakePlaybackBackend) => backend.played.map((p) => p.text);
+
+        it('keeps reading after the first sentence when play() follows a preview', async () => {
+            const { svc, backend } = await startPreview();
+            await svc.play();
+            backend.fireStart();
+            backend.fireEnd();
+            await vi.waitFor(() => expect(texts(backend)).toEqual(['Sample', 'One', 'Two']));
+        });
+
+        it('does not start the book when the voice or speed changes mid-preview', async () => {
+            const { svc, backend } = await startPreview();
+            await svc.setVoice('other');
+            await svc.setSpeed(1.5);
+            expect(texts(backend)).toEqual(['Sample']);
+        });
+
+        it('does not speak a sample that was stopped before its turn', async () => {
+            const { svc, backend } = makeEngine();
+            void svc.preview('Sample');
+            await svc.stop();
+            expect(texts(backend)).toEqual([]);
+            expect(svc.snapshot().status).toBe('stopped');
+        });
+
+        it('reports a cloud failure mid-preview instead of reading the book aloud', async () => {
+            const { svc, backend } = await startPreview('openai');
+            const errors: string[] = [];
+            svc.subscribe((s) => { if (s.error) errors.push(s.error.message); });
+            backend.fireError({ message: 'Media error 2' });
+            await sequenced(svc, () => {});
+            expect(texts(backend)).toEqual(['Sample']);
+            expect(svc.snapshot().status).toBe('stopped');
+            expect(errors).toEqual(['Playback Error: Media error 2']);
+        });
+
+        it('does not start the book when the book language syncs mid-preview', async () => {
+            const { svc, ctx, backend } = await startPreview();
+            ctx.bookLanguages['book1'] = 'fr';
+            ctx.emitBookChange();
+            await sequenced(svc, () => {});
+            expect(texts(backend)).toEqual(['Sample']);
+        });
+
+        it('shows no error when the preview is interrupted from outside the engine', async () => {
+            const { svc, backend } = makeEngine();
+            const errors: string[] = [];
+            svc.subscribe((s) => { if (s.error) errors.push(s.error.message); });
+            vi.spyOn(backend, 'play').mockRejectedValueOnce(new DOMException('interrupted', 'AbortError'));
+            await svc.preview('Sample');
+            expect(svc.snapshot().status).toBe('stopped');
+            expect(errors).toEqual([]);
+        });
+
+        it('does not mark the current book sentence as heard', async () => {
+            const { svc, backend, completed } = await startPreview();
+            backend.fireEnd();
+            await vi.waitFor(() => expect(svc.snapshot().status).toBe('stopped'));
+            await svc.preview('Sample');
+            await svc.stop();
+            expect(completed).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('regression: preload targets the sentence that plays next', () => {
+        it('steps over skipped items', async () => {
+            const { svc, backend } = makeEngine();
+            await svc.setQueue([
+                { text: 'One', cfi: '1' }, { text: '[1]', cfi: '2', isSkipped: true }, { text: 'Three', cfi: '3' },
+            ]);
+            await svc.play();
+            expect(backend.preloaded.map((p) => p.text)).toEqual(['Three']);
+        });
+    });
+
+    describe('regression: a sentence that never sounded is not marked as heard', () => {
+        it('records nothing when the start fails', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [];
+            const completed = vi.spyOn(ctx.readingState, 'addCompletedRange');
+            const { svc, backend } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.setQueue([{ text: 'One', cfi: '1' }]);
+            vi.spyOn(backend, 'play').mockRejectedValueOnce(new Error('no voice'));
+            await svc.play();
+            expect(svc.snapshot().status).toBe('stopped');
+            expect(completed).not.toHaveBeenCalled();
+        });
+    });
+
     describe('regression: a paused position survives browsing to another chapter and back', () => {
         it('reloads the chapter at the sentence it was paused on, not sentence 1', async () => {
             const ctx = new FakeEngineContext();
@@ -264,6 +544,139 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: rewinding into the previous chapter keeps the media session alive', () => {
+        it('plays the last sentence without a stop in between', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = ['s0', 's1'].map((id) => ({ sectionId: id, title: id, characterCount: 100 }));
+            ctx.ttsContent['book1/s0'] = { sentences: [{ text: 'First of one.', cfi: 'a' }, { text: 'Last of one.', cfi: 'b' }] };
+            ctx.ttsContent['book1/s1'] = { sentences: [{ text: 'Text of two.', cfi: 'c' }] };
+            const { svc, backend, platform, playbackStates } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.loadSection(1);
+            backend.fireStart();
+            await vi.waitFor(() => expect(svc.snapshot().status).toBe('playing'));
+            platform.stop.mockClear();
+            playbackStates.length = 0;
+
+            await svc.seek(-1);
+
+            expect(svc.snapshot()).toMatchObject({ sectionIndex: 0, index: 1, status: 'loading' });
+            expect(backend.played.at(-1)!.text).toBe('Last of one.');
+            expect(platform.stop).not.toHaveBeenCalled();
+            expect(playbackStates).not.toContain('stopped');
+        });
+    });
+
+    describe('regression: opening another book cancels navigation of the previous one', () => {
+        function twoBooks() {
+            const ctx = new FakeEngineContext();
+            for (const book of ['book1', 'book2']) {
+                ctx.sections[book] = [0, 1, 2].map((i) => ({ sectionId: `${book}-s${i}`, title: `${book} ${i}`, characterCount: 100 }));
+                for (const { sectionId } of ctx.sections[book]) {
+                    ctx.ttsContent[`${book}/${sectionId}`] = {
+                        sentences: [{ text: `One of ${sectionId}.`, cfi: `${sectionId}-0` }, { text: `Two of ${sectionId}.`, cfi: `${sectionId}-1` }],
+                    };
+                }
+            }
+            return ctx;
+        }
+
+        it('a chapter still loading is not saved, shown or played as the new book', async () => {
+            const ctx = twoBooks();
+            const { svc, backend } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.loadSection(0, false);
+            const read = ctx.content.getTTSPreparation;
+            let release = () => {};
+            const gate = new Promise<void>((resolve) => { release = resolve; });
+            let reading = false;
+            ctx.content.getTTSPreparation = async (bookId, sectionId) => {
+                reading = true;
+                await gate;
+                return read(bookId, sectionId);
+            };
+
+            const skip = svc.skipToNextSection();
+            await vi.waitFor(() => expect(reading).toBe(true));
+            const titlesBefore = ctx.sectionTitles.length;
+            const switched = svc.setBookId('book2');
+            release();
+            expect(await skip).toBe(false);
+            await switched;
+
+            expect(ctx.persistedQueues.filter((p) => p.bookId === 'book2')).toEqual([]);
+            expect(ctx.ttsProgressWrites.filter((p) => p.bookId === 'book2')).toEqual([]);
+            expect(ctx.sectionTitles.length).toBe(titlesBefore);
+            expect(backend.played).toEqual([]);
+        });
+
+        it.each<[string, (svc: PlaybackController) => unknown]>([
+            ['skipToNextSection', (svc) => svc.skipToNextSection()],
+            ['skipToPreviousSection', (svc) => svc.skipToPreviousSection()],
+            ['jumpTo', (svc) => svc.jumpTo(1)],
+            ['seek', (svc) => svc.seek(1)],
+        ])('a %s still waiting its turn does not touch the new book', async (_name, command) => {
+            const ctx = twoBooks();
+            const { svc, backend } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.loadSection(1, false);
+
+            const pending = command(svc);
+            await svc.setBookId('book2');
+            await pending;
+
+            expect(ctx.ttsProgressWrites.filter((p) => p.bookId === 'book2')).toEqual([]);
+            expect(ctx.persistedQueues.filter((p) => p.bookId === 'book2')).toEqual([]);
+            expect(backend.played).toEqual([]);
+        });
+    });
+
+    describe('regression: a skip queued before a context switch is dropped', () => {
+        it.each(['next', 'prev'] as const)('%s() does not move or play once stop() was called', async (command) => {
+            const { svc, backend } = makeEngine();
+            await svc.setQueue([{ text: 'One', cfi: '1' }, { text: 'Two', cfi: '2' }, { text: 'Three', cfi: '3' }], 1);
+            void svc[command]();
+            await svc.stop();
+            expect(svc.snapshot().index).toBe(1);
+            expect(backend.played).toEqual([]);
+        });
+    });
+
+    describe('regression: a sentence picked before the first play is not undone by the restore', () => {
+        it.each<[string, (svc: PlaybackController) => unknown]>([
+            ['seek(-1)', (svc) => svc.seek(-1)],
+            ['prev()', (svc) => svc.prev()],
+            ['jumpTo(0)', (svc) => svc.jumpTo(0)],
+            ['a drag to 0', (svc) => { svc.seekTo(0); return svc.play(); }],
+        ])('%s plays sentence 1, not the last played one', async (_name, command) => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [];
+            ctx.bookMetadata['book1'] = { lastPlayedCfi: 'b' } as never;
+            const { svc, backend } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.setQueue([{ text: 'One', cfi: 'a' }, { text: 'Two', cfi: 'b' }], 1);
+
+            await command(svc);
+
+            expect(svc.snapshot().index).toBe(0);
+            expect(backend.played.map((p) => p.text)).toEqual(['One']);
+        });
+    });
+
+    describe('regression: a voice sample does not use up the first-play restore', () => {
+        it('play() during a preview resumes at the last played sentence', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [];
+            ctx.bookMetadata['book1'] = { lastPlayedCfi: 'b' } as never;
+            const { svc, backend } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.setQueue([{ text: 'One', cfi: 'a' }, { text: 'Two', cfi: 'b' }]);
+            await svc.preview('Sample');
+            await svc.play();
+            expect(backend.played.map((p) => p.text)).toEqual(['Sample', 'Two']);
+        });
+    });
+
     describe('regression: a restored queue index from another device is kept in range', () => {
         it('starts at the first item instead of pointing past the end of the local queue', async () => {
             const ctx = new FakeEngineContext();
@@ -282,6 +695,182 @@ describe('PlaybackController', () => {
 
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             expect((svc as any).stateManager.currentIndex).toBe(0);
+        });
+    });
+
+    describe('regression: a book switch keeps the old book\'s audio position out of the new book', () => {
+        async function playingBook1() {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [{ sectionId: 's0', title: 'One', characterCount: 100 }];
+            ctx.sections['book2'] = [];
+            ctx.ttsContent['book1/s0'] = {
+                sentences: [0, 1, 2].map((i) => ({ text: `Book one sentence number ${i} is here.`, cfi: `b1-${i}` })),
+            };
+            const engine = makeEngine(ctx);
+            void engine.svc.setBookId('book1');
+            await engine.svc.loadSection(0, true);
+            engine.backend.fireStart();
+            await vi.waitFor(() => expect(engine.svc.snapshot().status).toBe('playing'));
+            return engine;
+        }
+
+        it('records the interrupted sentence against the book it came from', async () => {
+            const { svc, ctx } = await playingBook1();
+
+            await svc.setBookId('book2');
+
+            expect(ctx.completedRanges).toEqual([{ bookId: 'book1', cfiRange: 'b1-0', type: 'tts' }]);
+        });
+
+        it('keeps a sentence end that was already queued with the old book', async () => {
+            const { svc, ctx, backend } = await playingBook1();
+
+            backend.fireEnd();
+            await svc.setBookId('book2');
+
+            expect(ctx.ttsProgressWrites.at(-1)).toEqual({ bookId: 'book1', queueIndex: 1, sectionIndex: 0 });
+            expect(ctx.completedRanges.filter((r) => r.bookId === 'book2')).toEqual([]);
+            expect(ctx.persistedQueues.filter((q) => q.bookId === 'book2')).toEqual([]);
+        });
+
+        it('saves a stop that was queued before the switch under the old book', async () => {
+            const { svc, ctx } = await playingBook1();
+
+            void svc.stop();
+            await svc.setBookId('book2');
+
+            expect(ctx.playbackPositions.at(-1)).toEqual({ bookId: 'book1', lastPlayedCfi: 'b1-0' });
+            expect(ctx.persistedPauseTimes.filter((w) => w.bookId === 'book2')).toEqual([]);
+        });
+    });
+
+    describe('regression: switching books while playing saves where the old book was', () => {
+        const bookWith = (ctx: FakeEngineContext) => {
+            ctx.sections['book1'] = [];
+            ctx.sections['book2'] = [];
+        };
+
+        it('saves the interrupted sentence as the last played position', async () => {
+            const ctx = new FakeEngineContext();
+            bookWith(ctx);
+            const { svc, backend } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.setQueue([{ text: 'One', cfi: 'a' }, { text: 'Two', cfi: 'b' }], 1);
+            await svc.play();
+            backend.fireStart();
+
+            await svc.setBookId('book2');
+
+            expect(ctx.playbackPositions.at(-1)).toEqual({ bookId: 'book1', lastPlayedCfi: 'b' });
+            expect(ctx.persistedPauseTimes.at(-1)).toEqual({ bookId: 'book1', lastPauseTime: null });
+        });
+
+        it('leaves the pause time of a paused book alone', async () => {
+            const ctx = new FakeEngineContext();
+            bookWith(ctx);
+            const { svc } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.setQueue([{ text: 'One', cfi: 'a' }]);
+            await svc.play();
+            await svc.pause();
+
+            await svc.setBookId('book2');
+
+            expect(ctx.persistedPauseTimes.filter((w) => w.bookId === 'book1').at(-1)?.lastPauseTime)
+                .toEqual(expect.any(Number));
+        });
+    });
+
+    describe('regression: a book switch ends a voice preview', () => {
+        it('does not take the first sentence of the new book for the preview', async () => {
+            const ctx = new FakeEngineContext();
+            const { svc, backend } = makeEngine(ctx);
+            await svc.preview('Voice sample');
+            ctx.sections['book2'] = [{ sectionId: 's0', title: 'One', characterCount: 100 }];
+            ctx.ttsContent['book2/s0'] = {
+                sentences: [0, 1].map((i) => ({ text: `This is the new book, sentence number ${i}.`, cfi: `n-${i}` })),
+            };
+            void svc.setBookId('book2');
+            await svc.loadSection(0, true);
+            backend.fireStart();
+            backend.fireEnd();
+
+            await vi.waitFor(() => expect(backend.played.at(-1)?.text).toBe('This is the new book, sentence number 1.'));
+            expect(svc.snapshot().status).not.toBe('stopped');
+        });
+    });
+
+    describe('regression: the saved session is restored before anything else runs on the new book', () => {
+        function savedSession() {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [
+                { sectionId: 's0', title: 'One', characterCount: 100 },
+                { sectionId: 's1', title: 'Two', characterCount: 100 },
+            ];
+            const sentences = (id: string) =>
+                [0, 1, 2].map((i) => ({ text: `This is sentence number ${i} of section ${id}.`, cfi: `${id}-${i}` }));
+            ctx.ttsContent['book1/s0'] = { sentences: sentences('s0') };
+            ctx.ttsContent['book1/s1'] = { sentences: sentences('s1') };
+            ctx.sessions['book1'] = { bookId: 'book1', playbackQueue: sentences('s0'), updatedAt: 1 } as never;
+            ctx.progress['book1'] = { currentQueueIndex: 2, currentSectionIndex: 0 } as never;
+            return makeEngine(ctx);
+        }
+        /** Runs after everything enqueued so far, and what that enqueued. */
+        const drained = async (svc: PlaybackController) => {
+            for (let i = 0; i < 5; i++) await sequenced(svc, () => {});
+        };
+
+        it('does not cut off a section that was asked to play right after the book opened', async () => {
+            const { svc, backend } = savedSession();
+
+            void svc.setBookId('book1');
+            void svc.loadSection(1, true);
+            await vi.waitFor(() => expect(backend.played).toHaveLength(1));
+            backend.fireStart();
+            await drained(svc);
+
+            expect(svc.snapshot()).toMatchObject({ status: 'playing', sectionIndex: 1 });
+            expect(svc.getQueue()[0].cfi).toBe('s1-0');
+        });
+
+        it('keeps the saved sentence when the reader gets the same section ready at once', async () => {
+            const { svc, ctx } = savedSession();
+
+            void svc.setBookId('book1');
+            await svc.loadSectionBySectionId('s0', false);
+            await drained(svc);
+
+            expect(svc.snapshot()).toMatchObject({ sectionIndex: 0, index: 2 });
+            expect(ctx.ttsProgressWrites.at(-1)).toEqual({ bookId: 'book1', queueIndex: 2, sectionIndex: 0 });
+            expect(ctx.ttsProgressWrites.filter((w) => w.queueIndex === 0)).toEqual([]);
+        });
+
+        it('speaks the saved sentence when play is pressed right after the book opened', async () => {
+            const { svc, backend } = savedSession();
+
+            void svc.setBookId('book1');
+            await svc.play();
+
+            expect(backend.played.map((p) => p.text)).toEqual(['This is sentence number 2 of section s0.']);
+        });
+    });
+
+    describe('regression: a book whose section list fails to load does not use the previous one', () => {
+        it('has no sections instead of the last book\'s', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [{ sectionId: 's0', title: 'One', characterCount: 100 }];
+            const { svc, backend } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.loadSection(0, false);
+
+            ctx.content.getSections = async () => { throw new Error('read failed'); };
+            void svc.setBookId('book2');
+            await svc.loadSection(0, true);
+
+            // With book 1's list still in place this announced "One" as book 2.
+            expect(svc.getQueue()).toEqual([]);
+            expect(ctx.sectionTitles.map((t) => t.title)).toEqual(['One']);
+            expect(backend.played).toEqual([]);
         });
     });
 
@@ -355,6 +944,23 @@ describe('PlaybackController', () => {
             await svc.stop();
             await vi.waitFor(() =>
                 expect(ctx.persistedPauseTimes.at(-1)).toEqual({ bookId: 'book1', lastPauseTime: null }));
+        });
+    });
+
+    describe('regression: a book tagged with a regional language uses the rules of its base language', () => {
+        it('asks for the en lexicon and applies the en profile when the book says en-US', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [{ sectionId: 'sec1', title: 'One', characterCount: 20 }];
+            ctx.ttsContent['book1/sec1'] = { sentences: [{ text: 'Short one.', cfi: 'a' }, { text: 'Short two.', cfi: 'b' }] };
+            ctx.bookMetadata['book1'] = { language: 'en-US' } as never;
+            vi.spyOn(ctx.book, 'getBookLanguage').mockReturnValue('en-US');
+            const defaults = vi.spyOn(ctx.config, 'getDefaultMinSentenceLength');
+            const compiled = vi.spyOn(ctx.lexicon, 'getCompiled');
+            const { svc } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.loadSection(0);
+            expect(compiled).toHaveBeenCalledWith('book1', 'en');
+            expect(defaults).not.toHaveBeenCalled();
         });
     });
 
@@ -569,6 +1175,46 @@ describe('PlaybackController', () => {
             expect((svc as any).stateManager.currentIndex).toBe(0); // guard bailed (would be 3)
             expect(backend.played.length).toBe(playedBefore); // no stale re-synthesis
         });
+
+        it('regression: dragging to the start of the current sentence replays it instead of skipping ahead', async () => {
+            const { svc, backend } = await startPlaying();
+
+            svc.seekTo(0);
+            await vi.waitFor(() => expect(backend.played.length).toBe(2));
+
+            expect(svc.snapshot().index).toBe(0);
+            expect(backend.played.at(-1)!.text).toBe('A'.repeat(30));
+        });
+
+        it('regression: dragging to the end while paused does not start the next chapter', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = ['s0', 's1'].map((id) => ({ sectionId: id, title: id, characterCount: 100 }));
+            ctx.ttsContent['book1/s0'] = { sentences: [{ text: 'Text of one.', cfi: 'a' }] };
+            ctx.ttsContent['book1/s1'] = { sentences: [{ text: 'Text of two.', cfi: 'b' }] };
+            const { svc, backend } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.loadSection(0);
+            await svc.pause();
+
+            svc.seekTo(9999);
+            await new Promise((r) => setTimeout(r, SEEK_SETTLE_MS + 60));
+            await sequenced(svc, () => {});
+
+            expect(svc.snapshot()).toMatchObject({ status: 'paused', sectionIndex: 0 });
+            expect(backend.played.map((p) => p.text)).toEqual(['Text of one.']);
+        });
+
+        it('regression: a sentence picked right after a drag wins over the unsettled drag', async () => {
+            const { svc, backend } = await startPlaying();
+
+            svc.seekTo(7);
+            await svc.jumpTo(1);
+            await new Promise((r) => setTimeout(r, SEEK_SETTLE_MS + 60));
+            await sequenced(svc, () => {});
+
+            expect(svc.snapshot().index).toBe(1);
+            expect(backend.played.at(-1)!.text).toBe('B'.repeat(30));
+        });
     });
 
     describe('regression: preload targets the sentence that plays next', () => {
@@ -659,10 +1305,17 @@ describe('PlaybackController', () => {
             expect(backend.played.slice(1)).toEqual([{ text: 'One.', voiceId: 'c', speed: 1 }]);
         });
 
-        it('still restarts when a drag returns to the speed it started from', async () => {
+        it('leaves the sentence alone when a drag returns to the speed it is spoken at', async () => {
             const { svc, backend } = await playing();
             await Promise.all([svc.setSpeed(1.5), svc.setSpeed(1)]);
-            expect(backend.played.slice(1)).toEqual([{ text: 'One.', voiceId: '', speed: 1 }]);
+            expect(backend.played).toEqual([{ text: 'One.', voiceId: '', speed: 1 }]);
+        });
+
+        it('restarts at the first speed when the sentence was already restarted at another', async () => {
+            const { svc, backend } = await playing();
+            await svc.setSpeed(1.5);
+            await svc.setSpeed(1);
+            expect(backend.played.slice(1).map((p) => p.speed)).toEqual([1.5, 1]);
         });
     });
 

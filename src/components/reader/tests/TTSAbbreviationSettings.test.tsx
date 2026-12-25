@@ -4,6 +4,7 @@ import { ConfirmHost } from '@components/ui/ConfirmDialog';
 import { useToastStore } from '@store/useToastStore';
 import { exportFile } from '@lib/export';
 import { vi } from 'vitest';
+import { captureToasts, resetStore } from '@test/harness';
 
 vi.mock('@lib/export', async (importOriginal) => ({
     ...await importOriginal<typeof import('@lib/export')>(),
@@ -206,5 +207,59 @@ describe('TTSAbbreviationSettings', () => {
             expect(screen.getByRole('textbox', { name: 'New abbreviations' })).toHaveValue('St');
             expect(chipIconRenders.count).toBe(before);
         });
+    });
+});
+
+const importAbbreviations = (csv: string) => {
+    render(<><ConfirmHost /><TTSAbbreviationSettings /></>);
+    fireEvent.change(screen.getByTestId('csv-upload-abbreviations'), {
+        target: { files: [new File([csv], 'test.csv', { type: 'text/csv' })] },
+    });
+};
+
+describe('regression: CSV import with repeated rows', () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    it('imports each entry once', async () => {
+        importAbbreviations('Abbreviation\nNo.\nFig.\nNo.');
+
+        fireEvent.click(await screen.findByTestId('confirm-dialog-confirm'));
+
+        await waitFor(() => {
+            expect(mockSetCustomAbbreviations).toHaveBeenCalledWith(['No.', 'Fig.']);
+        });
+    });
+});
+
+describe('regression: CSV import where every row is invalid', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        resetStore(useToastStore);
+    });
+
+    it('keeps the current list instead of offering to replace it with nothing', async () => {
+        const toasts = captureToasts();
+        importAbbreviations('Abbreviation\none two three\nfour five six');
+
+        await waitFor(() => expect(toasts.toasts).toHaveLength(1));
+
+        expect(screen.queryByTestId('confirm-dialog-confirm')).not.toBeInTheDocument();
+        expect(mockSetCustomAbbreviations).not.toHaveBeenCalled();
+    });
+});
+
+describe('regression: re-importing the same CSV file', () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    it('clears the file input even when the file yields nothing', () => {
+        render(<TTSAbbreviationSettings />);
+        const input = screen.getByTestId('csv-upload-abbreviations');
+        const setValue = vi.fn();
+        // A file input only fires `change` again for the same file once cleared.
+        Object.defineProperty(input, 'value', { get: () => '', set: setValue, configurable: true });
+
+        fireEvent.change(input, { target: { files: [new File([''], 'test.csv')] } });
+
+        expect(setValue).toHaveBeenCalledWith('');
     });
 });

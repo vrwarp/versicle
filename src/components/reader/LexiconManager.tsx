@@ -541,11 +541,20 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
         const opposite = direction === 'up' ? 'down' : 'up';
         focusNext.current = `[data-move-rule="${atEnd ? opposite : direction}:${temp.id}"]`;
 
-        // Persist order
-        const updates = newRules.map((rule, idx) => ({ id: rule.id, order: idx }));
+        // Renumber the whole scope, not just the rows the language filter shows,
+        // so hidden rules keep their slots and never tie with a moved one.
+        const inScope = (r: LexiconRule) => scope === 'global'
+            ? !r.bookId || r.bookId === 'global'
+            : r.bookId === currentBookId;
+        const visible = new Set(rules.map(r => r.id));
+        let next = 0;
+        const updates = Object.values(rulesMap)
+            .filter(inScope)
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+            .map((r, idx) => ({ id: visible.has(r.id) ? newRules[next++].id : r.id, order: idx }));
         await lexiconService.reorderRules(updates)
             .catch(() => showToast('lexicon.change.failed', 'error'));
-    }, [rules, lexiconService, showToast]);
+    }, [rules, rulesMap, scope, currentBookId, lexiconService, showToast]);
 
     const handleDelete = useCallback(async (rule: LexiconRule, index: number) => {
         const proceed = await confirm({
@@ -806,6 +815,10 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                         <option value="all">All Languages</option>
                         <option value="en">English</option>
                         <option value="zh">Chinese</option>
+                        {/* The filter starts on the book's language, which needs an option to be shown. */}
+                        {bookLanguage !== 'en' && bookLanguage !== 'zh' && (
+                            <option value={bookLanguage}>This book ({bookLanguage})</option>
+                        )}
                         <option value="unscoped">No language set</option>
                     </select>
                 </div>

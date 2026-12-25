@@ -21,7 +21,7 @@ export type AudioCommands = Pick<TtsController,
     | 'play' | 'pause' | 'stop' | 'jumpTo' | 'seek' | 'preview'
     | 'setBookId' | 'loadSectionBySectionId'
     | 'skipToNextSection' | 'skipToPreviousSection'
-    | 'loadVoices' | 'downloadVoice' | 'deleteVoice' | 'checkVoiceDownloaded'
+    | 'loadVoices' | 'retryProvider' | 'downloadVoice' | 'deleteVoice' | 'checkVoiceDownloaded'
     | 'exportDiagnostics' | 'triggerDiagnosticsSnapshot'
     | 'listDiagnosticSnapshots' | 'deleteDiagnosticSnapshot'
     | 'clearDiagnosticSnapshots' | 'shareDiagnosticSnapshot'

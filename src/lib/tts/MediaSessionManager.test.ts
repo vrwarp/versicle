@@ -276,6 +276,30 @@ describe('MediaSessionManager', () => {
 
   });
 
+  describe('regression: slow artwork from an earlier update', () => {
+    it('does not overwrite newer metadata when the older cover finishes last', async () => {
+      (Capacitor.isNativePlatform as Mock).mockReturnValue(false);
+      global.Image = class {
+        onload: () => void = () => { };
+        onerror: () => void = () => { };
+        width = 100;
+        height = 100;
+        set src(value: string) {
+          setTimeout(() => this.onload(), value === 'slow.jpg' ? 30 : 1);
+        }
+      } as unknown as typeof Image;
+      const manager = new MediaSessionManager(callbacks);
+      const base = { artist: 'a', album: 'b' };
+
+      await Promise.all([
+        manager.setMetadata({ ...base, title: 'Old', artwork: [{ src: 'slow.jpg' }] }),
+        manager.setMetadata({ ...base, title: 'New', artwork: [] }),
+      ]);
+
+      expect(mediaSessionMock.metadata.init.title).toBe('New');
+    });
+  });
+
   describe('Native Environment', () => {
     beforeEach(() => {
       (Capacitor.isNativePlatform as Mock).mockReturnValue(true);
@@ -358,6 +382,19 @@ describe('MediaSessionManager', () => {
         expect(MediaSession.setActionHandler).toHaveBeenCalledWith({ action: 'pause' }, expect.any(Function));
         expect(MediaSession.setActionHandler).toHaveBeenCalledWith({ action: 'nexttrack' }, expect.any(Function));
         expect(MediaSession.addListener).toHaveBeenCalledWith('artworkload', expect.any(Function));
+      });
+    });
+
+    describe('regression: a failed bookmark action registration', () => {
+      it('still subscribes to the sessionunavailable notice', async () => {
+        (MediaSession.setActionHandler as Mock).mockImplementation(async ({ action }: { action: string }) => {
+          if (action === 'bookmark') throw new Error('unsupported');
+        });
+
+        new MediaSessionManager({ ...callbacks, onBookmark: vi.fn(), onSessionUnavailable: vi.fn() });
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(MediaSession.addListener).toHaveBeenCalledWith('sessionunavailable', expect.any(Function));
       });
     });
 

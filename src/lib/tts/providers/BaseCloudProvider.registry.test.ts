@@ -233,6 +233,233 @@ describe('regression: cached alignment survives the cache-read path', () => {
   });
 });
 
+describe('regression: a superseded play never reaches the shared sink', () => {
+  let sink: FakeAudioSink;
+  let provider: TestProvider;
+  const options: TTSOptions = { voiceId: 'v1', speed: 1 };
+  const segment = (text = 'audio'): SpeechSegment => ({ audio: new Blob([text], { type: 'audio/mp3' }) });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mockGenerateKey.mockImplementation((text) => Promise.resolve(`key-${text}`));
+    mockGet.mockResolvedValue(undefined);
+    sink = new FakeAudioSink();
+    provider = new TestProvider(sink, spyCache);
+  });
+
+  it.each(['stop', 'pause', 'dispose'] as const)('rejects as an interruption when %s() lands during the cache read', async (command) => {
+    let finishRead!: (row: { audio: ArrayBuffer }) => void;
+    mockGet.mockReturnValue(new Promise((resolve) => { finishRead = resolve; }));
+    const outcome = provider.play('old', options).then(() => 'started', (e) => e);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    provider[command]();
+    finishRead({ audio: new ArrayBuffer(4) });
+
+    expect(await outcome).toMatchObject({ name: 'AbortError' });
+    expect(sink.playedBlobs).toHaveLength(0);
+  });
+
+  it('starts no paid synthesis for a request stopped during its cache read', async () => {
+    let finishRead!: () => void;
+    mockGet.mockReturnValue(new Promise<void>((resolve) => { finishRead = resolve; }));
+    provider.fetchAudioDataMock.mockResolvedValue(segment());
+    const outcome = provider.play('old', options).then(() => 'started', (e) => e);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    provider.stop();
+    finishRead();
+
+    expect(await outcome).toMatchObject({ name: 'AbortError' });
+    expect(provider.fetchAudioDataMock).not.toHaveBeenCalled();
+  });
+
+  it('plays only the newest of two overlapping plays, whichever loads last', async () => {
+    let finishOld!: (value: SpeechSegment) => void;
+    const newest = segment('new');
+    provider.fetchAudioDataMock.mockImplementation((text: string) =>
+      text === 'old' ? new Promise((resolve) => { finishOld = resolve; }) : Promise.resolve(newest));
+    const old = provider.play('old', options).then(() => 'started', (e) => e);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await provider.play('new', options);
+    finishOld(segment('old'));
+
+    expect(await old).toMatchObject({ name: 'AbortError' });
+    expect(sink.playedBlobs).toEqual([newest.audio]);
+  });
+
+  it('emits no start when stopped while the sink is still starting', async () => {
+    provider.fetchAudioDataMock.mockResolvedValue(segment());
+    let sinkStarted!: () => void;
+    sink.playBlob = () => new Promise<void>((resolve) => { sinkStarted = resolve; });
+    const events: string[] = [];
+    provider.on((event) => events.push(event.type));
+    const outcome = provider.play('old', options).then(() => 'started', (e) => e);
+    await vi.waitFor(() => expect(sinkStarted).toBeDefined());
+    provider.stop();
+    sinkStarted();
+
+    expect(await outcome).toMatchObject({ name: 'AbortError' });
+    expect(events).toEqual([]);
+  });
+});
+
+describe('regression: sink events while the next sentence loads are not its own', () => {
+  let sink: FakeAudioSink;
+  let provider: TestProvider;
+  const options: TTSOptions = { voiceId: 'v1', speed: 1 };
+  const segment = (text = 'audio'): SpeechSegment => ({ audio: new Blob([text], { type: 'audio/mp3' }) });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mockGenerateKey.mockImplementation((text) => Promise.resolve(`key-${text}`));
+    mockGet.mockResolvedValue(undefined);
+    sink = new FakeAudioSink();
+    provider = new TestProvider(sink, spyCache);
+  });
+
+  it('does not report the outgoing sentence ending as the end of the new one', async () => {
+    provider.fetchAudioDataMock.mockResolvedValueOnce(segment('first'));
+    await provider.play('first', options);
+    const events: string[] = [];
+    provider.on((event) => events.push(event.type));
+
+    let finish!: (value: SpeechSegment) => void;
+    provider.fetchAudioDataMock.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const second = provider.play('second', options);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    sink.fireEnded();
+    finish(segment('second'));
+    await second;
+    sink.fireEnded();
+
+    expect(events).toEqual(['start', 'end']);
+  });
+
+  it('signals a failure to start by the rejection only, never also as an error event', async () => {
+    provider.fetchAudioDataMock.mockResolvedValue(segment());
+    // A media element fires `error` as well as rejecting play() for an undecodable source.
+    sink.playBlob = async () => {
+      sink.fireError();
+      throw new DOMException('no supported source', 'NotSupportedError');
+    };
+    const events: string[] = [];
+    provider.on((event) => events.push(event.type));
+
+    await expect(provider.play('bad audio', options)).rejects.toMatchObject({ name: 'NotSupportedError' });
+    expect(events).toEqual([]);
+  });
+});
+
+describe('regression: a play after stop() survives the aborted request it joined', () => {
+  let sink: FakeAudioSink;
+  let provider: TestProvider;
+  const options: TTSOptions = { voiceId: 'v1', speed: 1 };
+  const segment = (text = 'audio'): SpeechSegment => ({ audio: new Blob([text], { type: 'audio/mp3' }) });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mockGenerateKey.mockImplementation((text) => Promise.resolve(`key-${text}`));
+    mockGet.mockResolvedValue(undefined);
+    sink = new FakeAudioSink();
+    provider = new TestProvider(sink, spyCache);
+  });
+
+  it('synthesizes again instead of inheriting the old AbortError', async () => {
+    let abortOld!: (reason: unknown) => void;
+    provider.fetchAudioDataMock
+      .mockReturnValueOnce(new Promise((_resolve, reject) => { abortOld = reject; }))
+      .mockResolvedValue(segment());
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const preload = provider.preload('next', options);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    provider.stop();
+    const play = provider.play('next', options);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    abortOld(new DOMException('TTS playback stopped', 'AbortError'));
+
+    await expect(play).resolves.toBeUndefined();
+    await preload;
+    expect(sink.playedBlobs).toHaveLength(1);
+    expect(provider.fetchAudioDataMock).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+  });
+});
+
+describe('regression: a response without audio is not cached as audio', () => {
+  let sink: FakeAudioSink;
+  let provider: TestProvider;
+  const options: TTSOptions = { voiceId: 'v1', speed: 1 };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mockGenerateKey.mockImplementation((text) => Promise.resolve(`key-${text}`));
+    mockGet.mockResolvedValue(undefined);
+    sink = new FakeAudioSink();
+    provider = new TestProvider(sink, spyCache);
+  });
+
+  it.each([
+    ['an empty body', new Blob([], { type: 'audio/mpeg' })],
+    ['a JSON error body', new Blob(['{"error":"quota"}'], { type: 'application/json' })],
+    ['an HTML page', new Blob(['<html></html>'], { type: 'text/html; charset=utf-8' })],
+  ])('rejects %s and leaves the cache empty', async (_name, audio) => {
+    provider.fetchAudioDataMock.mockResolvedValue({ audio });
+
+    await expect(provider.play('sentence', options)).rejects.toThrow('No audio returned from provider');
+    expect(mockPut).not.toHaveBeenCalled();
+    expect(sink.playedBlobs).toHaveLength(0);
+  });
+});
+
+describe('regression: cached WAV audio keeps a WAV type', () => {
+  let sink: FakeAudioSink;
+  let provider: TestProvider;
+  const options: TTSOptions = { voiceId: 'v1', speed: 1 };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mockGenerateKey.mockImplementation((text) => Promise.resolve(`key-${text}`));
+    mockGet.mockResolvedValue(undefined);
+    sink = new FakeAudioSink();
+    provider = new TestProvider(sink, spyCache);
+  });
+
+  it.each([
+    ['RIFF....WAVE', 'audio/wav'],
+    ['ID3 mp3 data', 'audio/mp3'],
+  ])('types a cached %s row as %s', async (bytes, type) => {
+    mockGet.mockResolvedValue({ audio: new TextEncoder().encode(bytes).buffer });
+    await provider.play('cached', options);
+    expect(sink.playedBlobs[0].type).toBe(type);
+  });
+});
+
+describe('regression: the first moments of a sentence play at the chosen speed', () => {
+  let sink: FakeAudioSink;
+  let provider: TestProvider;
+  const segment = (text = 'audio'): SpeechSegment => ({ audio: new Blob([text], { type: 'audio/mp3' }) });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mockGenerateKey.mockImplementation((text) => Promise.resolve(`key-${text}`));
+    mockGet.mockResolvedValue(undefined);
+    sink = new FakeAudioSink();
+    provider = new TestProvider(sink, spyCache);
+  });
+
+  it('sets the rate before waiting for playback to start', async () => {
+    provider.fetchAudioDataMock.mockResolvedValue(segment());
+    let sinkStarted!: () => void;
+    sink.playBlob = () => new Promise<void>((resolve) => { sinkStarted = resolve; });
+    const play = provider.play('fast', { voiceId: 'v1', speed: 2 });
+    await vi.waitFor(() => expect(sinkStarted).toBeDefined());
+    const rateAtStart = sink.rate;
+    sinkStarted();
+    await play;
+    expect(rateAtStart).toBe(2);
+  });
+});
+
 describe('regression: a preloaded segment is not read back from the cache', () => {
   const options: TTSOptions = { voiceId: 'v1', speed: 1.0 };
   let provider: TestProvider;

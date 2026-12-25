@@ -118,6 +118,8 @@ export const ReaderTTSController: React.FC<ReaderTTSControllerProps> = ({
         // their position across a background → foreground round-trip.
         if (useReaderUIStore.getState().followingAudio) {
           engine.display(freshCfi).catch((err: unknown) => console.warn("Reconciliation failed", err));
+          // As in syncVisuals: audio carrying the page along is reading.
+          if (freshStatus === 'playing') markNavigationReading();
         }
 
         // Ensure the highlight is present: remove-then-add through the
@@ -156,6 +158,7 @@ export const ReaderTTSController: React.FC<ReaderTTSControllerProps> = ({
         // A user who scrolled away keeps the page epub.js restores.
         if (!useReaderUIStore.getState().followingAudio) return;
         engine.display(freshCfi).catch((err: unknown) => console.warn("[TTS] Resize re-center failed", err));
+        if (freshStatus === 'playing') markNavigationReading();
       });
     });
     return () => {

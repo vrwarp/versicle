@@ -182,4 +182,45 @@ describe('TtsAnnouncements (adapter: playback transitions → announcements)', (
       expect(polite()).toHaveTextContent('Finished reading aloud');
     });
   });
+
+  describe('regression: section announcement pending when playback halts', () => {
+    it.each([
+      ['paused', 'Paused'],
+      ['stopped', 'Stopped'],
+    ] as const)('does not say Playing after %s', (status, expected) => {
+      renderAdapter();
+      act(() => { useTTSPlaybackStore.setState({ status: 'playing' }); });
+      flushAnnouncementFrame();
+      act(() => { useReaderUIStore.setState({ currentSectionTitle: 'Chapter 2' }); });
+      act(() => { useTTSPlaybackStore.setState({ status }); });
+      flushAnnouncementFrame();
+
+      act(() => { vi.advanceTimersByTime(1100); });
+      flushAnnouncementFrame();
+      expect(screen.getByTestId('live-announcer-polite')).toHaveTextContent(expected);
+    });
+  });
+
+  describe('regression: stop while a resume is still loading', () => {
+    it('announces Stopped for a session the listener already heard about', () => {
+      renderAdapter();
+      const set = (status: 'playing' | 'paused' | 'loading' | 'stopped') => {
+        act(() => { useTTSPlaybackStore.setState({ status }); });
+        flushAnnouncementFrame();
+      };
+      set('playing');
+      set('paused');
+      set('loading');
+      set('stopped');
+      expect(screen.getByTestId('live-announcer-polite')).toHaveTextContent('Stopped');
+    });
+
+    it('stays silent when a start never got as far as playing', () => {
+      renderAdapter();
+      act(() => { useTTSPlaybackStore.setState({ status: 'loading' }); });
+      act(() => { useTTSPlaybackStore.setState({ status: 'stopped' }); });
+      flushAnnouncementFrame();
+      expect(screen.getByTestId('live-announcer-polite')).toHaveTextContent('');
+    });
+  });
 });

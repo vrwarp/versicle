@@ -47,17 +47,18 @@ const TTSPanel: React.FC = () => {
 
   // Runtime engine state (voice list, resolved voice, download progress) lives
   // in the ephemeral playback store.
-  const { voice, voices, downloadProgress, downloadStatus, downloadingVoiceId, isDownloading } = useTTSPlaybackStore(useShallow(state => ({
+  const { voice, voices, downloadProgress, downloadStatus, downloadingVoiceId, isDownloading, providerFellBack } = useTTSPlaybackStore(useShallow(state => ({
     voice: state.voice,
     voices: state.voices,
     downloadProgress: state.downloadProgress,
     downloadStatus: state.downloadStatus,
     downloadingVoiceId: state.downloadingVoiceId,
-    isDownloading: state.isDownloading
+    isDownloading: state.isDownloading,
+    providerFellBack: state.providerFellBack
   })));
 
   // Engine commands come from the TtsController facade (stable identities).
-  const { downloadVoice, deleteVoice, checkVoiceDownloaded, loadVoices } = useAudioCommands();
+  const { downloadVoice, deleteVoice, checkVoiceDownloaded, loadVoices, retryProvider } = useAudioCommands();
 
   // The language chosen in the tab can differ from the active one, so the
   // download state must describe the voice on screen, not the active voice.
@@ -150,6 +151,8 @@ const TTSPanel: React.FC = () => {
       profiles={profiles}
       providerId={providerId}
       onProviderChange={setProviderId}
+      providerFellBack={providerFellBack}
+      onRetryProvider={() => void retryProvider()}
       apiKeys={apiKeys}
       onApiKeyChange={setApiKey}
       onTestApiKey={handleTestApiKey}

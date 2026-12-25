@@ -11,6 +11,15 @@
 // whole TTS sequencer (and made the audio-bookmarking journey WebKit-flaky). Running the
 // engine inline avoids the worker message channel entirely, so the events fire
 // deterministically.
+//
+// The engine behaves like SimSpeechSynthesis (src/test/harness/ttsSim/webSpeech.ts),
+// the double the unit tests use; polyfill.test.ts holds the two together. Browsers
+// disagree about cancel() and pause(), so a spec can pick a behaviour by name before
+// this file loads, with an init script added ahead of this one:
+//
+//     window.__mockTTSBehaviour = 'strictPaused';
+//
+// The names are those of SPEECH_ENGINES; the default is 'polite'.
 
 (function () {
     if (window.__mockTTSLoaded) return;
@@ -20,6 +29,31 @@
 
     const WPM = 150;
     const BASE_MS_PER_WORD = (60 / WPM) * 1000; // 400ms/word at rate 1
+
+    // The fields mean what they do in SpeechEngineProfile.
+    const POLITE = {
+        startLatencyMs: 20,
+        voicesAfterMs: 0,
+        onCancel: 'error',
+        cancelEventDelayMs: 0,
+        cancelKeepsPaused: false,
+        pauseWorks: true,
+        onSilentText: 'start-end',
+        boundaries: true
+    };
+    const BEHAVIOURS = {
+        polite: POLITE,
+        lateCancelError: { ...POLITE, voicesAfterMs: 150, cancelEventDelayMs: 5 },
+        lateCancelEnd: { ...POLITE, onCancel: 'end', cancelEventDelayMs: 40, boundaries: false },
+        silent: { ...POLITE, onCancel: 'nothing', onSilentText: 'nothing', boundaries: false },
+        strictPaused: { ...POLITE, cancelKeepsPaused: true, cancelEventDelayMs: 5 },
+        noPause: { ...POLITE, pauseWorks: false, onSilentText: 'end', startLatencyMs: 250 }
+    };
+    const behaviourName = window.__mockTTSBehaviour || 'polite';
+    const behaviour = BEHAVIOURS[behaviourName];
+    if (!behaviour) {
+        throw new Error('[MockTTS] unknown __mockTTSBehaviour: ' + behaviourName);
+    }
 
     // Create debug element
     function ensureDebugElement() {
@@ -89,28 +123,34 @@
     class MockSpeechSynthesis extends EventTarget {
         constructor() {
             super();
-            this.speaking = false;
             this.paused = false;
-            this.pending = false;
             this._voices = [
                 { name: 'Mock Voice 1', lang: 'en-US', default: true, localService: true, voiceURI: 'mock-1' },
                 { name: 'Mock Voice 2', lang: 'en-GB', default: false, localService: true, voiceURI: 'mock-2' }
             ];
+            this._voicesReady = behaviour.voicesAfterMs === 0;
 
-            // Main-thread speech engine state.
-            this._state = 'IDLE'; // IDLE | SPEAKING | PAUSED
-            this._queue = [];     // pending utterances
-            this._current = null; // { utterance, words: [{word, index}], wordIndex }
-            this._timer = null;
+            // Main-thread speech engine state. A job is one utterance on its way
+            // through: its words, and the wait it is in (kept so pause() can
+            // hold on to what is left of it).
+            this._queue = [];
+            this._current = null;
+        }
+
+        get speaking() {
+            return this._current !== null;
+        }
+
+        get pending() {
+            return this._queue.length > 0;
         }
 
         getVoices() {
-            return this._voices;
+            return this._voicesReady ? this._voices : [];
         }
 
         speak(utterance) {
             console.log('🗣️ [MockTTS] speak called:', (utterance.text || '').substring(0, 50));
-            this.speaking = true;
 
             // Update debug element with rate for test verification
             const debugEl = ensureDebugElement();
@@ -118,124 +158,140 @@
                 debugEl.setAttribute('data-rate', String(utterance.rate));
             }
 
-            this._queue.push(utterance);
-            if (this._state === 'IDLE') {
-                this._processNext();
-            }
+            const words = Array.from((utterance.text || '').matchAll(/[\p{L}\p{N}]+/gu),
+                (match) => ({ word: match[0], index: match.index }));
+            this._queue.push({
+                utterance, words, wordIndex: 0, started: false,
+                step: null, remainingMs: 0, waitingSince: 0, timer: null
+            });
+            this._pump();
         }
 
         cancel() {
             console.log('🗣️ [MockTTS] cancel called');
-            if (this._timer) {
-                clearTimeout(this._timer);
-                this._timer = null;
-            }
-            this._queue = [];
+            const removed = (this._current ? [this._current] : []).concat(this._queue);
             this._current = null;
-            this._state = 'IDLE';
-            this.speaking = false;
-            this.paused = false;
-            this.pending = false;
-
-            const debugEl = ensureDebugElement();
-            if (debugEl) {
-                debugEl.textContent = '[[CANCELED]]';
-                debugEl.setAttribute('data-status', 'canceled');
-            }
+            this._queue = [];
+            if (!behaviour.cancelKeepsPaused) this.paused = false;
+            this._show('[[CANCELED]]', 'canceled');
+            removed.forEach((job) => this._cut(job));
         }
 
         pause() {
             console.log('🗣️ [MockTTS] pause called');
+            if (!behaviour.pauseWorks) {
+                this.cancel();
+                return;
+            }
+            if (this.paused) return;
+            // The flag sticks even with nothing to say: what is spoken next waits.
             this.paused = true;
-            if (this._state === 'SPEAKING') {
-                this._state = 'PAUSED';
-                if (this._timer) {
-                    clearTimeout(this._timer);
-                    this._timer = null;
-                }
+            this._show('[[PAUSED]]', 'paused');
+            const job = this._current;
+            if (!job) return;
+            if (job.timer !== null) {
+                clearTimeout(job.timer);
+                job.timer = null;
+                job.remainingMs = Math.max(0, job.remainingMs - (Date.now() - job.waitingSince));
             }
-            const debugEl = ensureDebugElement();
-            if (debugEl) {
-                debugEl.textContent = '[[PAUSED]]';
-                debugEl.setAttribute('data-status', 'paused');
-            }
+            if (job.started) this._dispatch(job.utterance, 'pause');
         }
 
         resume() {
             console.log('🗣️ [MockTTS] resume called');
-            if (this.paused) {
-                this.paused = false;
-                const debugEl = ensureDebugElement();
-                if (debugEl) {
-                    debugEl.textContent = '[[RESUMED]]';
-                    debugEl.setAttribute('data-status', 'resumed');
-                }
-                if (this._state === 'PAUSED') {
-                    this._state = 'SPEAKING';
-                    this._scheduleNextWord();
-                }
+            if (!this.paused) return;
+            this.paused = false;
+            this._show('[[RESUMED]]', 'resumed');
+            const job = this._current;
+            if (job) {
+                if (job.started) this._dispatch(job.utterance, 'resume');
+                if (job.step) this._wait(job, job.remainingMs, job.step);
             }
+            this._pump();
         }
 
-        _processNext() {
-            if (this._queue.length === 0) {
-                this._state = 'IDLE';
-                return;
-            }
-
-            this._state = 'SPEAKING';
-            const utterance = this._queue.shift();
-            const text = utterance.text || '';
-            const tokens = text.match(/\S+/g) || [];
-
-            const words = [];
-            let searchIndex = 0;
-            for (const token of tokens) {
-                const index = text.indexOf(token, searchIndex);
-                words.push({ word: token, index });
-                searchIndex = index + token.length;
-            }
-
-            this._current = { utterance, words, wordIndex: 0 };
-
-            this._dispatch(utterance, 'start', { charIndex: 0 });
-            this._scheduleNextWord();
+        _pump() {
+            if (this._current || this.paused) return;
+            const job = this._queue.shift();
+            if (!job) return;
+            this._current = job;
+            this._wait(job, behaviour.startLatencyMs, () => this._begin(job));
         }
 
-        _scheduleNextWord() {
-            const cur = this._current;
-            if (!cur) return;
+        _wait(job, ms, step) {
+            job.step = step;
+            job.remainingMs = ms;
+            job.waitingSince = Date.now();
+            job.timer = setTimeout(() => {
+                job.timer = null;
+                job.step = null;
+                step();
+            }, ms);
+        }
 
-            if (cur.wordIndex >= cur.words.length) {
-                const utterance = cur.utterance;
-                this._current = null;
-                this._dispatch(utterance, 'end', { charIndex: (utterance.text || '').length });
-                this._processNext();
+        _begin(job) {
+            if (job.words.length === 0) {
+                if (behaviour.onSilentText === 'start-end') this._dispatch(job.utterance, 'start');
+                this._finish(job, behaviour.onSilentText !== 'nothing');
                 return;
             }
+            job.started = true;
+            this._dispatch(job.utterance, 'start');
+            // A start handler may have cancelled us.
+            if (this._current === job) this._sayNextWord(job);
+        }
 
-            const wordObj = cur.words[cur.wordIndex];
-            const rate = cur.utterance.rate || 1;
-            const delay = BASE_MS_PER_WORD / rate;
-
-            this._timer = setTimeout(() => {
-                this._timer = null;
-                // Guard against cancel()/pause() that cleared current mid-timeout.
-                if (this._state !== 'SPEAKING' || this._current !== cur) return;
-
-                this._dispatch(cur.utterance, 'boundary', {
-                    charIndex: wordObj.index,
-                    charLength: wordObj.word.length,
+        _sayNextWord(job) {
+            const word = job.words[job.wordIndex];
+            if (!word) {
+                this._finish(job, true);
+                return;
+            }
+            if (behaviour.boundaries) {
+                this._dispatch(job.utterance, 'boundary', {
+                    charIndex: word.index,
+                    charLength: word.word.length,
                     name: 'word',
-                    text: wordObj.word
+                    text: word.word
                 });
-
-                cur.wordIndex++;
-                this._scheduleNextWord();
-            }, delay);
+                if (this._current !== job) return;
+            }
+            job.wordIndex++;
+            this._wait(job, BASE_MS_PER_WORD / (job.utterance.rate || 1), () => this._sayNextWord(job));
         }
 
-        _dispatch(utterance, type, data) {
+        _finish(job, announce) {
+            this._current = null;
+            if (announce) {
+                this._dispatch(job.utterance, 'end', { charIndex: (job.utterance.text || '').length });
+            }
+            this._pump();
+        }
+
+        // What an utterance removed by cancel() fires. It leaves the readout alone,
+        // which by then says CANCELED or already belongs to the next utterance.
+        _cut(job) {
+            if (job.timer !== null) clearTimeout(job.timer);
+            const report = () => {
+                if (behaviour.onCancel === 'error') {
+                    this._fire(job.utterance, 'error', { error: job.started ? 'interrupted' : 'canceled' });
+                } else if (behaviour.onCancel === 'end') {
+                    this._fire(job.utterance, 'end');
+                }
+            };
+            if (behaviour.cancelEventDelayMs === 0) report();
+            else setTimeout(report, behaviour.cancelEventDelayMs);
+        }
+
+        _show(text, status) {
+            const debugEl = ensureDebugElement();
+            if (debugEl) {
+                debugEl.textContent = text;
+                debugEl.setAttribute('data-status', status);
+            }
+        }
+
+        _dispatch(utterance, type, data = {}) {
             const debugEl = ensureDebugElement();
             if (debugEl) {
                 debugEl.setAttribute('data-last-event', type);
@@ -250,20 +306,14 @@
                     debugEl.setAttribute('data-status', 'end');
                 }
             }
+            this._fire(utterance, type, data);
+        }
 
-            let event;
-            if (type === 'boundary') {
-                event = new SpeechSynthesisEvent('boundary', { utterance, charIndex: data.charIndex, name: data.name, charLength: data.charLength });
-                if (utterance.onboundary) utterance.onboundary(event);
-            } else if (type === 'start') {
-                event = new SpeechSynthesisEvent('start', { utterance, charIndex: 0 });
-                if (utterance.onstart) utterance.onstart(event);
-            } else if (type === 'end') {
-                event = new SpeechSynthesisEvent('end', { utterance, charIndex: data.charIndex });
-                if (utterance.onend) utterance.onend(event);
-            }
-
-            if (event) utterance.dispatchEvent(event);
+        _fire(utterance, type, data = {}) {
+            const event = new window.SpeechSynthesisEvent(type, { ...data, utterance });
+            const handler = utterance['on' + type];
+            if (handler) handler.call(utterance, event);
+            utterance.dispatchEvent(event);
         }
     }
 
@@ -276,6 +326,7 @@
             this.elapsedTime = init.elapsedTime || 0;
             this.name = init.name || '';
             this.charLength = init.charLength || 0;
+            this.error = init.error || '';
         }
     }
 
@@ -294,10 +345,11 @@
         console.log('🗣️ [MockTTS] window.speechSynthesis overwritten');
 
         setTimeout(() => {
+            mockSynth._voicesReady = true;
             console.log('🗣️ [MockTTS] Dispatching voiceschanged');
             mockSynth.dispatchEvent(new Event('voiceschanged'));
             if (mockSynth.onvoiceschanged) mockSynth.onvoiceschanged(new Event('voiceschanged'));
-        }, 500);
+        }, behaviour.voicesAfterMs || 500);
 
     } catch (e) {
         console.error('🗣️ [MockTTS] Failed to overwrite window.speechSynthesis', e);

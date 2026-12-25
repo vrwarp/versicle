@@ -167,4 +167,24 @@ describe('BackgroundAudio', () => {
             expect(mockAudio2.volume).toBeCloseTo(0.008);
       });
   });
+
+  describe('regression: second loop element dropped by a repeated play', () => {
+      it('still starts the second element when play() repeats within 5s', () => {
+          backgroundAudio.play('noise');
+          mockAudio1.paused = false; // a real element flips this synchronously
+
+          backgroundAudio.play('noise'); // 'loading' -> 'playing'
+          vi.advanceTimersByTime(5000);
+
+          expect(mockAudio2.play).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not start the second element after a debounced stop', () => {
+          backgroundAudio.play('noise');
+          backgroundAudio.stopWithDebounce(500);
+          vi.advanceTimersByTime(5000);
+
+          expect(mockAudio2.play).not.toHaveBeenCalled();
+      });
+  });
 });

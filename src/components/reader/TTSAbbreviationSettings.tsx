@@ -131,15 +131,14 @@ const StringListManager: React.FC<StringListManagerProps> = ({
         const input = event.target;
         const file = input.files?.[0];
         if (!file) return;
+        // Cleared up front so that every outcome lets the same file be picked again.
+        input.value = '';
 
         const reader = new FileReader();
         reader.onerror = () => {
             showToast('abbrev.import.failed', 'error');
-            input.value = '';
         };
         reader.onload = async (e) => {
-            // Cleared first, so choosing the same file again is still a change.
-            input.value = '';
             const lines = [...new Set(SimpleListCSV.parse((e.target?.result as string) || '', importHeader))];
             const validLines = validateItem ? lines.filter(item => validateItem(item) === null) : lines;
             const skipped = lines.length - validLines.length;

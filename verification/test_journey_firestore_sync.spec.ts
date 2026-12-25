@@ -245,7 +245,7 @@ test('Firestore Book Sync and Restore', async ({ browser }) => {
   await expect(offloadIndicator).toBeVisible({ timeout: 5000 });
 
   console.log('========== DEVICE B: Restore Book File ==========');
-  await bookCardAlice.dispatchEvent("click");
+  await bookCardAlice.getByTestId("book-title").getByRole("button").dispatchEvent("click");
 
   const restoreFilePath = path.resolve(__dirname, 'alice.epub');
   // The ContentMissingDialog mounts the hidden restore input lazily; wait for it to
@@ -277,7 +277,7 @@ test('Firestore Book Sync and Restore', async ({ browser }) => {
     await expect(pageB.getByTestId('library-view')).toBeVisible({ timeout: 15000 });
   }
   await expect(pageB.locator("div[data-state='open'].bg-black\\/50")).toHaveCount(0, { timeout: 10000 });
-  await bookCardAlice.dispatchEvent("click");
+  await bookCardAlice.getByTestId("book-title").getByRole("button").dispatchEvent("click");
   await expect(pageB.getByTestId('reader-iframe-container')).toBeVisible({ timeout: 10000 });
 
   await pageB.close();

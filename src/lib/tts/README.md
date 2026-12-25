@@ -1,16 +1,16 @@
 # Text-to-Speech (TTS) Engine
 
 This directory contains the implementation of the Text-to-Speech system, handling
-everything from text segmentation to audio playback and caching. It is mid-strangler
-(Phase 5 of the overhaul, `plan/overhaul/prep/phase5-tts-strangler.md`): 5a (providers)
-is landed; 5b (engine decomposition) and 5c (content pipeline) follow.
+everything from text segmentation to audio playback and caching. The Phase 5
+decomposition (`plan/overhaul/prep/phase5-tts-strangler.md`) is complete.
 
 ## Directories
 
 *   **`engine/`**: The engine isolation boundary — ports (`EngineContext`,
     `PlaybackBackend`, `AudioSink`), fakes, the worker host (`WorkerTtsEngine`), and the
-    **behavioral parity suite** (`engineParityScenarios.ts`, 23 scenarios run over BOTH
-    transports). See `engine/README.md`.
+    **behavioral parity suite** (`engineParityScenarios.ts`, run over BOTH
+    transports). See `engine/README.md`. To test what a listener hears over time, use the
+    TTS simulator (`src/test/harness/ttsSim/README.md`).
 *   **`providers/`**: The TTS providers, the `ProviderDescriptor` registry (single source
     of truth for ids/capabilities/construction), the cross-provider contract suite, and
     the Piper WASM runtime. See `providers/README.md`.
@@ -21,7 +21,7 @@ is landed; 5b (engine decomposition) and 5c (content pipeline) follow.
 *   **`engine/PlaybackController.ts`**: The orchestration "brain" — queue management, playback
     FSM, provider routing (incl. the single sequenced local-provider fallback task),
     section navigation, restore, media-session updates. Runs inside the TTS worker in
-    production (`WorkerTtsEngine`); decomposed and ultimately deleted at 5b.
+    production (`WorkerTtsEngine`).
     *   Behavioral pins live in `engine/engineParityScenarios.ts`. Per-bug suites are
         being absorbed into its named `describe('regression: …')` blocks — see
         `plan/overhaul/prep/phase5-absorption-ledger.md` before adding a new one-off file.
@@ -30,9 +30,9 @@ is landed; 5b (engine decomposition) and 5c (content pipeline) follow.
     normalizes events (interruption filtering), and rethrows play failures as typed
     `ProviderPlaybackError`s. It performs NO fallback itself — recovery policy is the
     engine's (`PlaybackController.recoverWithLocalProvider`).
-*   **`TaskSequencer.ts`**: Serializes engine commands (cancellation/epochs arrive at 5b).
-*   **`PlaybackStateManager.ts`**: Queue + index state (becomes the immutable `QueueModel`
-    at 5b).
+*   **`TaskSequencer.ts`**: Serializes engine commands, with epoch-based cancellation for
+    context switches.
+*   **`QueueModel.ts`**: The immutable queue and position model.
 *   **`SectionQueueBuilder.ts`** (pure `{queue, title}` builder; the host orchestrates),
     **`SectionAnalysisDriver.ts`** + **`ReferenceSectionDetector.ts`** (strategy:
     deterministic | GenAI with deterministic shadow; injected `DetectionTelemetry`):
@@ -59,7 +59,7 @@ is landed; 5b (engine decomposition) and 5c (content pipeline) follow.
     stored on its manifest (`scriptureProfile`).
 *   **`MediaSessionManager.ts` / `PlatformIntegration.ts` / `BackgroundAudio.ts`**:
     lock-screen metadata, hardware keys, background keep-alive (main-thread side).
-*   **`TTSFlightRecorder.ts`**: Ring-buffer diagnostics (worker export surface at 5b).
+*   **`TTSFlightRecorder.ts`**: Ring-buffer diagnostics, exportable over the engine handle.
 
 ## Utilities
 
