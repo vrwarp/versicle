@@ -85,6 +85,18 @@ describe('regression: does not re-commit the Drive index to localStorage on unre
         expect(useDriveStore.getState().index).toHaveLength(1000);
     });
 
+    it('clearing an already-cleared scanning flag does not serialize the index', () => {
+        useDriveStore.getState().setScanning(true);
+        useDriveStore.getState().setScannedFiles(bigIndex());
+        const stringify = vi.spyOn(JSON, 'stringify');
+
+        // DriveLibrarySync.scanAndIndex ends every scan with this call.
+        useDriveStore.getState().setScanning(false);
+
+        expect(stringify).not.toHaveBeenCalled();
+        expect(useDriveStore.getState().isScanning).toBe(false);
+    });
+
     it('a real index change is still persisted', () => {
         useDriveStore.getState().setScannedFiles(bigIndex());
 
