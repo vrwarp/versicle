@@ -9,6 +9,7 @@
 import { z } from 'zod';
 import { GenAIInvalidResponseError } from '../errors';
 import { SchemaType, type GenAIClient } from '../contract';
+import { echoedIdResolver } from './echoedIds';
 
 export interface UnmappedEntry {
   filename: string;
@@ -80,9 +81,13 @@ export function validateLibraryMappings(
     );
   }
   // A missing `mappings` array means "no matches".
-  return (parsed.data.mappings ?? []).filter(
-    (m) => entryIds.has(m.readingListFilename) && bookIds.has(m.libraryBookId),
-  );
+  const entryId = echoedIdResolver(entryIds);
+  return (parsed.data.mappings ?? []).flatMap((m) => {
+    const readingListFilename = entryId(m.readingListFilename);
+    return readingListFilename !== undefined && bookIds.has(m.libraryBookId)
+      ? [{ readingListFilename, libraryBookId: m.libraryBookId }]
+      : [];
+  });
 }
 
 export async function mapReadingListToLibrary(

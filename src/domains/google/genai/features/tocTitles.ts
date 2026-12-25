@@ -12,6 +12,7 @@
 import { z } from 'zod';
 import { GenAIInvalidResponseError } from '../errors';
 import { SchemaType, type GenAIClient } from '../contract';
+import { echoedIdResolver } from './echoedIds';
 import { createLogger } from '@lib/logger';
 
 const logger = createLogger('tocTitles');
@@ -97,7 +98,11 @@ export function validateTocTitles(
       issues: parsed.error.issues.slice(0, 5).map((i) => i.message),
     });
   }
-  return parsed.data.filter((entry) => inputIds.has(entry.id));
+  const inputId = echoedIdResolver(inputIds);
+  return parsed.data.flatMap(({ id: echoed, title }) => {
+    const id = inputId(echoed);
+    return id === undefined ? [] : [{ id, title }];
+  });
 }
 
 /** Entries per request: enough for the model to see a run of chapters, few enough to answer in full. */

@@ -437,3 +437,27 @@ describe('regression: tableAdaptation image read failure', () => {
     expect(loadendThrew).toBeUndefined();
   });
 });
+
+describe('regression: ids with fullwidth characters echoed in ASCII', () => {
+  const books = new Set(['book1']);
+  const mapping = (readingListFilename: string) => ({ mappings: [{ readingListFilename, libraryBookId: 'book1' }] });
+
+  it('links a reading-list file whose fullwidth brackets the model rewrote', () => {
+    const entries = new Set(['三体（全集）.epub', '活着.epub']);
+    expect(validateLibraryMappings(mapping('三体(全集).epub'), entries, books)).toEqual([
+      { readingListFilename: '三体（全集）.epub', libraryBookId: 'book1' },
+    ]);
+  });
+
+  it('drops an echo that could name two files, and one that names none', () => {
+    const entries = new Set(['三体（全集）.epub', '三体（全集).epub']);
+    expect(validateLibraryMappings(mapping('三体(全集).epub'), entries, books)).toEqual([]);
+    expect(validateLibraryMappings(mapping('三體.epub'), entries, books)).toEqual([]);
+  });
+
+  it('keeps the title of a section whose id has fullwidth digits', () => {
+    expect(validateTocTitles([{ id: '第12章', title: '海岸' }], new Set(['第１２章']))).toEqual([
+      { id: '第１２章', title: '海岸' },
+    ]);
+  });
+});
