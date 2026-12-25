@@ -138,6 +138,36 @@ describe('impatient listeners on a slow server', () => {
         await session.close();
     });
 
+    it('skips at once although the first sentence never arrives', async () => {
+        session = await CloudSession.open('openai', oneChapter);
+        const { rig, server } = session;
+        server.inject('hang');
+        await rig.open('A');
+        await rig.loadChapter(0);
+        await rig.advance(500);
+        await rig.next();
+        await rig.advance(1_000);
+        expect(rig.audible).toBe(sentence(2));
+        expect(rig.begun).toEqual([sentence(2)]);
+        await session.close();
+    });
+
+    it('leaves the book at once although its first sentence never arrives', async () => {
+        session = await CloudSession.open();
+        const { rig, server } = session;
+        server.inject('hang');
+        await rig.open('A');
+        await rig.loadChapter(0);
+        await rig.advance(500);
+        await rig.open('B');
+        await rig.advance(1_000);
+        expect(rig.status).toBe('stopped');
+        await rig.loadChapter(0);
+        await rig.advance(1_000);
+        expect(rig.begun).toEqual(['Book B chapter 1 sentence 1.']);
+        await session.close();
+    });
+
     it('takes a speed change before the first sound', async () => {
         const rig = await slowStart();
         await rig.setSpeed(2);

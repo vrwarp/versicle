@@ -1116,12 +1116,13 @@ export class PlaybackController implements TtsEngine {
     }
 
     next() {
+        this.announceHalt(); // whatever is still starting is no longer wanted
         return this.enqueue('next', async (ctx) => {
+            this.pendingHalts--; // before the checkpoint: a skip that went stale is over too
             ctx.checkpoint();
             this.sessionRestored = true; // the listener chose the position (see jumpTo)
             flightRecorder.record('APS', 'next', { hasNext: this.stateManager.hasNext() });
             if (this.stateManager.hasNext()) {
-                this.sessionRestored = true; // the listener chose the position (see jumpTo)
                 this.stateManager.next();
                 if (this.status === 'paused') this.setStatus('stopped');
                 await this.playInternal();
@@ -1137,7 +1138,6 @@ export class PlaybackController implements TtsEngine {
             this.sessionRestored = true; // the listener chose the position (see jumpTo)
             flightRecorder.record('APS', 'prev', { hasPrev: this.stateManager.hasPrev() });
             if (this.stateManager.hasPrev()) {
-                this.sessionRestored = true; // the listener chose the position (see jumpTo)
                 this.stateManager.prev();
                 if (this.status === 'paused') this.setStatus('stopped');
                 await this.playInternal();
