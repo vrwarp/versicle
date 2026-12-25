@@ -48,6 +48,18 @@ describe.each(engines)('changing settings on a %s speech engine', (speech) => {
             await rig.close();
         });
 
+    it('a slider dragged through ten speeds restarts the sentence once', async () => {
+        await start(speech);
+        await listenTo(2, 600);
+        const before = rig.speech.records.length;
+        for (let step = 1; step <= 10; step++) void rig.setSpeed(1 + step / 10);
+        await rig.advance(200);
+        expect(rig.speech.records.slice(before).map((r) => [r.text, r.rate])).toEqual([[sentence(2), 2]]);
+        await nextChapter();
+        expect(rig.heard).toEqual(chapter);
+        await rig.close();
+    });
+
     it.each(['stopped', 'paused', 'completed'] as const)('makes no sound when %s', async (state) => {
         await start(speech);
         if (state === 'paused') {

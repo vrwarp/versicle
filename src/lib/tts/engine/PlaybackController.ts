@@ -95,6 +95,8 @@ export class PlaybackController implements TtsEngine {
     private lastPersistedQueueId: string | null = null;
     /** The assembled lexicon handle: null → refetch on next sentence. */
     private activeLexicon: CompiledLexicon | null = null;
+    /** Speed and voice of the latest sentence sent to the provider. */
+    private spokenWith = '';
     private speed: number = 1.0;
     private voiceId: string | null = null;
     /**
@@ -940,6 +942,7 @@ export class PlaybackController implements TtsEngine {
             // The stop or pause queued behind this task sets the status.
             if (this.pendingHalts > 0) return;
 
+            this.spokenWith = `${this.speed} ${this.voiceId}`;
             await this.providerManager.play(processedText, {
                 voiceId,
                 speed: this.speed
@@ -1091,6 +1094,7 @@ export class PlaybackController implements TtsEngine {
         this.speed = speed;
         return this.enqueue('setSpeed', async () => {
             if (this.isPreviewing) return; // applies to the next utterance
+            if (this.isAlreadySpoken()) return;
             if (this.status === 'playing' || this.status === 'loading') {
                 this.providerManager.stop();
                 await this.playInternal();
@@ -1188,11 +1192,21 @@ export class PlaybackController implements TtsEngine {
         });
     }
 
+    /**
+     * True when the sentence was last started with the present speed and voice.
+     * Changes queue up while a sentence starts (a dragged slider sends many):
+     * the first restart picks up the newest values, so the rest have no work.
+     */
+    private isAlreadySpoken(): boolean {
+        return this.spokenWith === `${this.speed} ${this.voiceId}`;
+    }
+
     setVoice(voiceId: string) {
         if (this.voiceId === voiceId) return;
         this.voiceId = voiceId;
         return this.enqueue('setVoice', async () => {
             if (this.isPreviewing) return; // applies to the next utterance
+            if (this.isAlreadySpoken()) return;
             if (this.status === 'playing' || this.status === 'loading') {
                 this.providerManager.stop();
                 await this.playInternal();
