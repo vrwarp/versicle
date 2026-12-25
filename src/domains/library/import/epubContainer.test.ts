@@ -237,3 +237,17 @@ describe('regression: files named in GBK or Big5 are found', () => {
     expect(await repairEpubContainer(repaired)).toBe(repaired);
   });
 });
+
+describe('regression: a book with links epub.js cannot decode opens', () => {
+  it.each([
+    ['escaped in GBK', '%B5%DA%D2%BB%D5%C2.xhtml', '第一章.xhtml'],
+    ['with a bare percent sign', '进度100%.xhtml', '进度100%.xhtml'],
+  ])('%s', async (_, href, name) => {
+    const opf = `<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>海</dc:title></metadata><manifest><item id="a" href="${href}" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>`;
+    const repaired = await repairEpubContainer(await epubFile({ ...book(), 'OEBPS/content.opf': opf, [`OEBPS/${name}`]: CHAPTER }));
+    expect(await titleInEpubJs(repaired)).toBe('海');
+    const stored = /href="([^"]*)"/.exec(await (await open(repaired)).file('OEBPS/content.opf')!.async('string'))![1];
+    expect(decodeURIComponent(stored)).toBe(name);
+    expect(await repairEpubContainer(repaired)).toBe(repaired);
+  }, 15_000);
+});

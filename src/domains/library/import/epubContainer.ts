@@ -20,7 +20,7 @@
  * after a look at its tail, whatever else is odd about it: changing its
  * bytes would change its identity.
  */
-import { CONTAINER_PATH, escapeStrayAmpersands, isArchiveJunk, locatePackage } from '@lib/epub/structure/packageModel';
+import { CONTAINER_PATH, escapeStrayAmpersands, isArchiveJunk, locatePackage, repairLinkEscapes } from '@lib/epub/structure/packageModel';
 import { blobRangeReader, readZipDirectory, readZipEntry, type ZipEntry } from '@lib/epub/remoteEpub';
 import { decodeText } from '@lib/epub/structure/textEncoding';
 import { createLogger } from '@lib/logger';
@@ -149,7 +149,7 @@ export async function repairEpubContainer(file: File): Promise<File> {
     const location = await locatePackage([...byName.keys()], readText);
     if (!location) return file;
     const packageText = (await readText(location.opf)) ?? '';
-    const packageXml = escapeStrayAmpersands(packageText);
+    const packageXml = repairLinkEscapes(escapeStrayAmpersands(packageText));
     const asStored = (name: string) => byName.get(name)?.storedName === name;
     // A name in GBK or Big5 comes out of epub.js's zip reader as garbage no link matches.
     const isMisnamed = (e: ZipEntry) => e.name !== e.storedName.replace(/\\/g, '/') && !isArchiveJunk(e.name);

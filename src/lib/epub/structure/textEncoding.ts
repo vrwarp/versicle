@@ -125,3 +125,15 @@ export function decodeEntryNames(names: readonly Uint8Array[]): string[] {
   const decoder = new TextDecoder(encoding);
   return names.map((name, i) => (asUtf8[i].includes('\uFFFD') ? decoder.decode(name) : asUtf8[i]));
 }
+
+/**
+ * A URL whose percent escapes are the bytes of a Chinese encoding, decoded;
+ * undefined when they are not.
+ */
+export function decodeChineseEscapes(url: string): string | undefined {
+  const bytes = url
+    .split(/%([\da-f]{2})/i)
+    .flatMap((part, i) => (i % 2 ? [parseInt(part, 16)] : Array.from(new TextEncoder().encode(part))));
+  const encoding = guessChineseEncoding(Uint8Array.from(bytes));
+  return encoding && new TextDecoder(encoding).decode(Uint8Array.from(bytes));
+}
