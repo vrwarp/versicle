@@ -417,4 +417,21 @@ describe('SearchPanel', () => {
             expect(onNavigate).toHaveBeenCalledTimes(1);
         });
     });
+
+    describe('regression: a fully embedded book is not polled', () => {
+        it('reads the embedding status once', async () => {
+            vi.useFakeTimers();
+            try {
+                const getEmbeddingStatus = vi.fn(async () => ({ embeddedSections: 2, totalSections: 2 }));
+                const session = { isIndexed: () => true, getEmbeddingStatus } as unknown as SearchSession;
+                renderPanel({ session });
+
+                await act(() => vi.advanceTimersByTimeAsync(10_000));
+
+                expect(getEmbeddingStatus).toHaveBeenCalledTimes(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+    });
 });

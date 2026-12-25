@@ -97,9 +97,6 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
     const [isSearching, setIsSearching] = useState(false);
     const [embedStatus, setEmbedStatus] = useState<EmbeddingStatus | null>(null);
 
-    const embedStatusRef = useRef<EmbeddingStatus | null>(null);
-    embedStatusRef.current = embedStatus;
-
     // Indexing State
     const [isIndexing, setIsIndexing] = useState(false);
 
@@ -168,13 +165,14 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                         }
                     }
                 }
+                return status;
             } catch (e) {
                 logger.error('Failed to fetch embedding status', e);
             }
         };
 
-        void fetchStatus().then(() => {
-            const currentStatus = embedStatusRef.current;
+        // Decide from the fetched value: React has not rendered it yet.
+        void fetchStatus().then((currentStatus) => {
             if (
                 mounted &&
                 (!currentStatus || currentStatus.embeddedSections < currentStatus.totalSections)
