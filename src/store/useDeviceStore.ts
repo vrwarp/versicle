@@ -14,7 +14,7 @@ export const DEVICES_STORE_DEF: SyncedStoreDef<'devices'> = {
     hydration: 'merge-defaults',
     scopedDiff: true,
 };
-import packageJson from '../../package.json';
+import { version } from '../../package.json';
 
 /**
  * Store for managing known devices in the sync mesh.
@@ -112,7 +112,7 @@ export const useDeviceStore = create<DeviceState>()(
                                 browser: result.browser.name || 'Unknown',
                                 model: result.device.model || null,
                                 userAgent: result.ua,
-                                appVersion: packageJson.version,
+                                appVersion: version,
                                 created: existing ? existing.created : now,
                                 lastActive: now,
                                 profile,
