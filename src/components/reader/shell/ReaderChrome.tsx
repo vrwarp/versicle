@@ -3,7 +3,7 @@
  * the WebKit flushSync navigation workaround (load-bearing — see the inline
  * comment).
  */
-import React from 'react';
+import { memo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { List, Settings, ArrowLeft, X, Search, Highlighter, Maximize, Minimize, Type, Headphones, Monitor } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
@@ -30,7 +30,11 @@ export interface ReaderChromeProps {
   onOpenSyncPanel: () => void;
 }
 
-export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, onOpenSyncPanel }) => {
+/**
+ * Memoized: the shell re-renders on every page turn and saved sentence, and the
+ * header changes only with its title or its own subscriptions.
+ */
+export const ReaderChrome = memo<ReaderChromeProps>(function ReaderChrome({ title, onOpenSyncPanel }) {
   const navigate = useNavigate();
   const { id: bookId } = useParams<{ id: string }>();
   const { activeSidebar, setSidebar } = useSidebarState();
@@ -196,4 +200,4 @@ export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, onOpenSyncPan
       </div>
     </header>
   );
-};
+});
