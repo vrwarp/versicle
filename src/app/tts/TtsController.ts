@@ -49,6 +49,19 @@ import { createLogger } from '@lib/logger';
 
 const logger = createLogger('TtsController');
 
+/**
+ * The voice to speak with when the provider has none for the active language:
+ * the saved one if it is offered, then English, then the first. It must never be
+ * written to the profile: that would replace the user's choice for the language
+ * and outlive the shortage.
+ */
+function pickStandInVoice(voices: readonly TTSVoice[], savedVoiceId: string | null | undefined): TTSVoice | null {
+    return voices.find((v) => v.id === savedVoiceId)
+        ?? voices.find((v) => v.lang.startsWith('en'))
+        ?? voices[0]
+        ?? null;
+}
+
 export class TtsController {
     private readonly engine: TtsEngine;
     private initialized = false;
@@ -220,11 +233,9 @@ export class TtsController {
                 useToastStore.getState().showToast(`No voices found for ${lang}. Audio playback may not work.`, 'error');
             }).catch((e) => logger.warn('Could not show the no-voices toast', e));
 
-            const fallback = voices.find((v) => v.id === profileVoiceId)
-                ?? voices.find((v) => v.lang.startsWith('en'))
-                ?? voices[0];
-            useTTSPlaybackStore.setState({ voice: fallback });
-            void this.engine.setVoice(fallback.id);
+            const standIn = pickStandInVoice(voices, profileVoiceId);
+            useTTSPlaybackStore.setState({ voice: standIn });
+            void this.engine.setVoice(standIn?.id ?? '');
             return;
         }
 
@@ -353,7 +364,8 @@ export class TtsController {
      * (Re-)apply the configured provider on the engine, load its voice list into
      * the playback store, and re-select the best voice for the active language
      * (saved profile voice → language match → English → first). The resolved
-     * voice lands in the playback store and its id in the settings profile.
+     * voice lands in the playback store; its id is saved in the settings profile
+     * only when it speaks the active language.
      *
      * Safe to call while audio is playing: the provider swap is skipped when the
      * requested provider is already the applied one (see {@link appliedProviderId}).
@@ -379,34 +391,23 @@ export class TtsController {
         const currentVoice = useTTSPlaybackStore.getState().voice;
         const activeLang = settings.activeLanguage;
         const profileVoiceId = settings.profiles[activeLang]?.voiceId;
+        const languageVoices = voices.filter(v => v.lang.startsWith(activeLang));
 
-        let targetVoice: TTSVoice | null = null;
-
-        // 1. If we have a current voice and it still exists in the new list, AND it matches the active language, keep it
-        if (currentVoice && voices.find(v => v.id === currentVoice.id) && currentVoice.lang.startsWith(activeLang)) {
-            targetVoice = currentVoice;
-        }
-        // 2. Try the profile's saved voiceId for the active language
-        else if (profileVoiceId) {
-            targetVoice = voices.find(v => v.id === profileVoiceId) || null;
-        }
-
-        // 3. Fallback to any voice matching the active language
-        if (!targetVoice && voices.length > 0) {
-            targetVoice = voices.find(v => v.lang.startsWith(activeLang)) || null;
-        }
-
-        // 4. Ultimate fallback to English, then the first available voice
-        if (!targetVoice && voices.length > 0) {
-            targetVoice = voices.find(v => v.lang.startsWith('en')) || voices[0];
-        }
+        // Keep the current voice if it is still offered and speaks the active
+        // language, else the profile's saved voice, else any voice of the language.
+        const languageVoice = languageVoices.find(v => v.id === currentVoice?.id)
+            ?? languageVoices.find(v => v.id === profileVoiceId)
+            ?? languageVoices[0];
+        const targetVoice = languageVoice ?? pickStandInVoice(voices, profileVoiceId);
 
         if (targetVoice) {
             // Re-set voice to ensure player knows about it (idempotent — the
             // engine guards on identity).
             void this.engine.setVoice(targetVoice.id);
             useTTSPlaybackStore.setState({ voice: targetVoice });
-            settings.setVoiceId(targetVoice.id, activeLang);
+        }
+        if (languageVoice) {
+            settings.setVoiceId(languageVoice.id, activeLang);
         }
     };
 

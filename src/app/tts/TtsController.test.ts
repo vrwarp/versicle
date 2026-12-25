@@ -569,6 +569,42 @@ describe('TtsController', () => {
         });
     });
 
+    describe('regression: a stand-in voice never becomes the saved choice', () => {
+        it('keeps the saved voice while the provider has none for the language, then uses the language voice', async () => {
+            useTTSSettingsStore.setState({
+                activeLanguage: 'zh',
+                profiles: { zh: { voiceId: 'v-zh', rate: 1, minSentenceLength: 6 } },
+            });
+            const { engine, raw, setVoices } = makeFakeEngine();
+            const controller = new TtsController(engine);
+            controller.initialize();
+
+            setVoices([VOICE_EN]);
+            await controller.loadVoices();
+            expect(raw.setVoice).toHaveBeenLastCalledWith('v-en');
+            expect(settings().profiles['zh'].voiceId).toBe('v-zh');
+
+            const otherZh = { ...VOICE_ZH, id: 'v-zh-0' };
+            setVoices([VOICE_EN, otherZh, VOICE_ZH]);
+            await controller.loadVoices();
+            expect(raw.setVoice).toHaveBeenLastCalledWith('v-zh');
+            expect(playback().voice).toEqual(VOICE_ZH);
+        });
+
+        it('prefers a voice of the language over a saved voice of another one', async () => {
+            useTTSSettingsStore.setState({
+                activeLanguage: 'zh',
+                profiles: { zh: { voiceId: 'v-en', rate: 1, minSentenceLength: 6 } },
+            });
+            const { engine, setVoices } = makeFakeEngine();
+            setVoices([VOICE_EN, VOICE_ZH]);
+
+            await new TtsController(engine).loadVoices();
+
+            expect(playback().voice).toEqual(VOICE_ZH);
+        });
+    });
+
     describe('playback + navigation commands route to the engine', () => {
         it('forwards the simple commands', async () => {
             const { engine, raw } = makeFakeEngine();
