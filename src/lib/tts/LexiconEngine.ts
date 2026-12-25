@@ -166,14 +166,17 @@ export class LexiconAssembler {
 
     /**
      * Follow each literal Chinese rule with a copy per other-script spelling
-     * of its original. Regex rules are left as the user wrote them.
+     * of its original. Regex rules are left as the user wrote them, as are
+     * single characters: conversion merges unrelated words (乾 and 幹 are both
+     * 干), so only a longer term has the context to stay the same word.
      */
     private async withScriptVariants(rules: LexiconRule[]): Promise<LexiconRule[]> {
         const variantsOf = this.deps.scriptVariants;
         if (!variantsOf) return rules;
         const expanded = await Promise.all(rules.map(async (rule) => {
             const isRegex = rule.matchType ? rule.matchType === 'regex' : !!rule.isRegex;
-            if (isRegex || !/\p{Script=Han}/u.test(rule.original ?? '')) return [rule];
+            const original = rule.original ?? '';
+            if (isRegex || !/\p{Script=Han}/u.test(original) || [...original].length < 2) return [rule];
             const others = new Set(await variantsOf(rule.original));
             others.delete(rule.original);
             return [rule, ...[...others].map((original) => ({ ...rule, original }))];

@@ -522,6 +522,16 @@ describe('regression: a rule typed in one Chinese script applies to the other', 
         expect(await speak({}, '他在重庆')).toBe('他在崇庆');
     });
 
+    it('does not convert a single character, which stands for several words', async () => {
+        // 乾 and 干 share a Simplified form: a rule for 乾 must not reword 干部.
+        const h = makeAssembler({
+            rules: [{ id: 'r', original: '乾', replacement: '钱', created: 0 }],
+            systemProviders: NO_SYSTEM,
+            scriptVariants: async (t) => [t, t.replace('乾', '干')],
+        });
+        expect(lexiconApplier.applyLexicon('干部', (await h.assembler.getCompiled('b', 'zh')).rules)).toBe('干部');
+    });
+
     it('leaves regex and Latin rules as written', async () => {
         expect(await speak({ matchType: 'regex' }, '他在重慶')).toBe('他在重慶');
         const h = makeAssembler({
