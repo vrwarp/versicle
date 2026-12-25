@@ -284,7 +284,7 @@ construction all derive from this registry:
 
 | Id | Name | Kind | API key | Platforms | Capabilities |
 | --- | --- | --- | --- | --- | --- |
-| `webspeech` | Web Speech (Local) | device | no | web | — |
+| `webspeech` | Web Speech (Local) | device | no | web | locale-aware |
 | `capacitor` | System Speech (Local) | device | no | native | locale-aware |
 | `piper` | Piper (High Quality Local) | wasm | no | all | downloadable voices, locale-aware |
 | `google` | Google Cloud TTS | cloud | yes | all | — |
