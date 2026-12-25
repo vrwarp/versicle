@@ -107,6 +107,7 @@ export const ReaderShell: React.FC = () => {
 
                 <ReaderChrome
                     title={inDisplayScript(currentSectionTitle || bookTitle || 'Reading')}
+                    titleLang={currentSectionTitle || bookTitle ? (toDisplay ? 'zh-Hant' : controller.bookMetadata?.language) : undefined}
                     onOpenSyncPanel={() => setSyncPanelOpen(true)}
                 />
 

@@ -187,6 +187,7 @@ describe('renderer-swap smoke: ReaderView boots on FakeReaderEngine', () => {
         await waitFor(() =>
           expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('第一章 學習'),
         );
+        expect(screen.getByRole('heading', { level: 1 })).toHaveAttribute('lang', 'zh-Hant');
       } finally {
         bookState.current = undefined;
       }

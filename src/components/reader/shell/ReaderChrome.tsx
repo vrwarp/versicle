@@ -20,10 +20,12 @@ import { VisualSettings } from '../VisualSettings';
 export interface ReaderChromeProps {
   /** Header title: section title → book title → 'Reading'. */
   title: string;
+  /** Language of a title that comes from the book; absent for our own wording. */
+  titleLang?: string;
   onOpenSyncPanel: () => void;
 }
 
-export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, onOpenSyncPanel }) => {
+export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, titleLang, onOpenSyncPanel }) => {
   const navigate = useNavigate();
   const { id: bookId } = useParams<{ id: string }>();
   const { activeSidebar, setSidebar } = useSidebarState();
@@ -119,7 +121,7 @@ export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, onOpenSyncPan
           <Search className="w-5 h-5" />
         </Button>
       </div>
-      <h1 className="text-sm font-medium truncate max-w-xs text-foreground hidden md:block">
+      <h1 lang={titleLang} className="text-sm font-medium truncate max-w-xs text-foreground hidden md:block">
         {title}
       </h1>
       <div className="flex items-center gap-1 md:gap-2">
