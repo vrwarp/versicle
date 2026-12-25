@@ -95,6 +95,7 @@ export class AudioElementPlayer implements AudioSink {
     const url = URL.createObjectURL(blob);
     this.currentObjectUrl = url;
     this.audio.src = url;
+    this.resumeAudioContext();
     return this.audio.play();
   }
 
@@ -108,6 +109,7 @@ export class AudioElementPlayer implements AudioSink {
     this.stopped = false;
     this.revokeCurrentUrl();
     this.audio.src = url;
+    this.resumeAudioContext();
     return this.audio.play();
   }
 
@@ -125,6 +127,7 @@ export class AudioElementPlayer implements AudioSink {
    */
   public resume(): Promise<void> {
     this.stopped = false;
+    this.resumeAudioContext();
     return this.audio.play();
   }
 
@@ -233,7 +236,16 @@ export class AudioElementPlayer implements AudioSink {
         this.gainNode.connect(this.audioContext.destination);
       }
     }
-    if (this.audioContext && this.audioContext.state === 'suspended') {
+    this.resumeAudioContext();
+  }
+
+  /**
+   * After the first earcon the element is heard only through the context, so a
+   * context the OS suspended (or interrupted, on iOS) would mute all speech.
+   */
+  private resumeAudioContext() {
+    const state = this.audioContext?.state;
+    if (this.audioContext && (state === 'suspended' || state === 'interrupted')) {
       // resume() rejects on a closed context; ducking is best-effort.
       void Promise.resolve(this.audioContext.resume()).catch(() => { /* best-effort */ });
     }
