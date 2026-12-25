@@ -44,7 +44,14 @@ export interface SectionQueue {
 }
 
 /** Scene breaks ("* * *") and stray punctuation: an utterance of these is silence, or stalls the voice. */
-const NOTHING_TO_SAY = /^[\s\p{P}]*$/u;
+const NOTHING_TO_SAY = new RegExp(
+    // Ornaments a voice would name ("tilde", "black diamond"): rules, geometric shapes, stars,
+    // florets. Ticks, crosses and emoji carry meaning and stay.
+    String.raw`^(?:[\s\p{P}~∼～]|(?!\p{Emoji})[\u2500-\u25ff\u2605\u2606\u2720-\u2775\u{1f650}-\u{1f67f}])*$`, 'u',
+);
+
+/** The arrow back to the text that closes a note ("See Smith, p. 12. ↩"). In "press ↩" it is a key, and stays. */
+const RETURN_ARROWS = /(^|[.!?…][\p{Pe}\p{Pf}"']*)(?:\s*↩[\ufe0e\ufe0f]?)+\s*$/u;
 
 /**
  * Builds the playable queue for one section from its prepared sentences.
@@ -69,6 +76,7 @@ export function buildSectionQueue(
             return text === s.text ? s : { ...s, text };
         });
     }
+    sentences = sentences.map((s) => (s.text.includes('↩') ? { ...s, text: s.text.replace(RETURN_ARROWS, '$1') } : s));
     sentences = sentences.filter((s) => !NOTHING_TO_SAY.test(s.text));
 
     if (sentences.length > 0) {

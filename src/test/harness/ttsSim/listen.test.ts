@@ -92,3 +92,14 @@ describe('regression: web addresses with a query', () => {
         expect((await listenTo(chapter, { skipUrls: false }))[0]).toBe('Watch https://www.youtube.com/watch?v=dQw4&t=5.');
     });
 });
+
+describe('regression: ornaments and return arrows', () => {
+    it.each(['~ ~ ~', '◆', '❦', '★ ★ ★', '───'])('does not name the scene break %s', async (ornament) => {
+        expect(await listenTo(`<p>He slept.</p><p>${ornament}</p><p>He woke.</p>`, { minSentenceLength: 36 })).toEqual(['He slept. He woke.']);
+    });
+
+    it('does not name the arrow that leads from a note back to the text', async () => {
+        expect(await listenTo('<ol><li>See Smith. <a href="#r1">↩\ufe0e</a></li><li>And <i>Jones</i>.<a href="#r2">↩</a> <a href="#r3">↩</a></li></ol><p>Press ↩ to go on.</p>', { minSentenceLength: 36 }))
+            .toEqual(['See Smith. And Jones. Press ↩ to go on.']);
+    });
+});
