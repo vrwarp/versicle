@@ -690,3 +690,23 @@ describe('injectContentExtras — per-section normalization', () => {
     );
   });
 });
+
+describe('regression: Chinese text in a book whose pages run right to left', () => {
+  const directionRules = (html: string, rootDirection: string) => {
+    const contents = makeContents(html);
+    contents.document.documentElement.style.direction = rootDirection;
+    injectContentExtras(contents, { viewMode: 'paginated', reapplyForcedStyles: () => undefined });
+    return Array.from(contents.document.styleSheets)
+      .flatMap((sheet) => Array.from(sheet.cssRules))
+      .filter((rule) => (rule as CSSStyleRule).style?.direction === 'ltr').length;
+  };
+
+  it('reads left to right again, keeping its punctuation at the end of the line', () => {
+    expect(directionRules('<p>版權所有。翻印必究。</p>', 'rtl')).toBe(1);
+  });
+
+  it('leaves Arabic text, and books that page left to right, alone', () => {
+    expect(directionRules('<p>جميع الحقوق محفوظة</p>', 'rtl')).toBe(0);
+    expect(directionRules('<p>版权所有。</p>', '')).toBe(0);
+  });
+});

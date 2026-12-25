@@ -450,6 +450,31 @@ export function applyReaderTheme(
   return applyStyles;
 }
 
+const CJK_LETTER_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
+/** How much of a section is read to tell what it is written in. */
+const SCRIPT_SAMPLE_LENGTH = 4000;
+
+/** Whether most letters of a section are Chinese or Japanese ones, whatever language it declares. */
+function isCjkSection(doc: Document): boolean {
+  const sample = (doc.body?.textContent ?? '').slice(0, SCRIPT_SAMPLE_LENGTH);
+  const letters = sample.match(/\p{L}/gu)?.length ?? 0;
+  return (sample.match(CJK_LETTER_RE)?.length ?? 0) * 2 > letters;
+}
+
+/**
+ * epub.js turns a book whose PAGES run right to left into right-to-left TEXT
+ * (`direction: rtl` on the root, which the columns need). Chinese set
+ * horizontally in such a book — the copyright page of a Taiwanese novel —
+ * then has its full stops at the wrong end of the line. The columns belong to
+ * <body>, so its children can go back to left-to-right; `:where` lets any
+ * rule of the book's own win.
+ */
+const CJK_DIRECTION_STYLES = `
+body > :where(:not([dir])) {
+  direction: ltr;
+}
+`;
+
 /**
  * Rewrites every absolute font-size / line-height a section declares — in
  * its stylesheets and in inline `style` attributes — to rem (see
@@ -555,7 +580,8 @@ export function injectContentExtras(
   opts.reapplyForcedStyles();
 
   // Inject static styles (e.g. note markers)
-  safeInjectStyles(doc, STATIC_READER_STYLES, STATIC_STYLE_ID);
+  const direction = doc.documentElement.style.direction === 'rtl' && isCjkSection(doc) ? CJK_DIRECTION_STYLES : '';
+  safeInjectStyles(doc, STATIC_READER_STYLES + direction, STATIC_STYLE_ID);
 
   // Inject empty div for scrolling space
   const spacerId = 'reader-bottom-spacer';
