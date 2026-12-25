@@ -570,6 +570,24 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: preload targets the sentence that plays next', () => {
+        it('skips masked items instead of synthesizing one that is never spoken', async () => {
+            const { svc, backend } = makeEngine();
+            await svc.setQueue([
+                { text: 'One.', cfi: '1' },
+                { text: 'Skipped a.', cfi: '2', isSkipped: true },
+                { text: 'Skipped b.', cfi: '3', isSkipped: true },
+                { text: 'Four.', cfi: '4' },
+            ]);
+            await svc.play();
+            expect(backend.preloaded.map((p) => p.text)).toEqual(['Four.']);
+
+            backend.fireEnd();
+            await vi.waitFor(() => expect(backend.played.at(-1)?.text).toBe('Four.'));
+            expect(backend.preloaded).toHaveLength(1);
+        });
+    });
+
     describe('regression: the reader moves on while a section is still loading', () => {
         const SECTIONS = ['one', 'two', 'three'];
         /** Far above what any case needs, so an endless exchange ends in a failure and not a hang. */

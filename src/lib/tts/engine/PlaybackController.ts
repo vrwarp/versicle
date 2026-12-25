@@ -857,8 +857,14 @@ export class PlaybackController implements TtsEngine {
                 speed: this.speed
             });
 
-            if (this.stateManager.hasNext()) {
-                const nextItem = this.stateManager.queue[this.stateManager.currentIndex + 1];
+            // Preload the sentence next() lands on, which is past any skipped
+            // items: synthesizing a skipped one is wasted work, and leaves the
+            // sentence that does follow to be synthesized during the gap.
+            const { queue } = this.stateManager;
+            let nextIndex = this.stateManager.currentIndex + 1;
+            while (queue[nextIndex]?.isSkipped) nextIndex++;
+            const nextItem = queue[nextIndex];
+            if (nextItem) {
                 const nextProcessed = lexiconApplier.applyLexicon(nextItem.text, rules);
                 this.providerManager.preload(nextProcessed, {
                     voiceId,
