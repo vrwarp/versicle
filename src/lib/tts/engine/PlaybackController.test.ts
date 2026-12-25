@@ -263,6 +263,29 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: rewinding into the previous chapter keeps the media session alive', () => {
+        it('plays the last sentence without a stop in between', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = ['s0', 's1'].map((id) => ({ sectionId: id, title: id, characterCount: 100 }));
+            ctx.ttsContent['book1/s0'] = { sentences: [{ text: 'First of one.', cfi: 'a' }, { text: 'Last of one.', cfi: 'b' }] };
+            ctx.ttsContent['book1/s1'] = { sentences: [{ text: 'Text of two.', cfi: 'c' }] };
+            const { svc, backend, platform, playbackStates } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.loadSection(1);
+            backend.fireStart();
+            await vi.waitFor(() => expect(svc.snapshot().status).toBe('playing'));
+            platform.stop.mockClear();
+            playbackStates.length = 0;
+
+            await svc.seek(-1);
+
+            expect(svc.snapshot()).toMatchObject({ sectionIndex: 0, index: 1, status: 'loading' });
+            expect(backend.played.at(-1)!.text).toBe('Last of one.');
+            expect(platform.stop).not.toHaveBeenCalled();
+            expect(playbackStates).not.toContain('stopped');
+        });
+    });
+
     describe('regression: a restored queue index from another device is kept in range', () => {
         it('starts at the first item instead of pointing past the end of the local queue', async () => {
             const ctx = new FakeEngineContext();

@@ -1273,11 +1273,13 @@ export class PlaybackController implements TtsEngine {
     /**
      * @param request.readerAsked The reader is on this section and wants it
      *   ready to play: name the section, but do not move the reader.
+     * @param request.startAtEnd Start at the last item (rewinding into a section).
      */
     private async loadSectionInternal(
         sectionIndex: number,
         autoPlay: boolean,
-        { sectionTitle, readerAsked = false }: { sectionTitle?: string; readerAsked?: boolean } = {},
+        { sectionTitle, readerAsked = false, startAtEnd = false }:
+            { sectionTitle?: string; readerAsked?: boolean; startAtEnd?: boolean } = {},
     ): Promise<boolean> {
         if (!this.currentBookId || sectionIndex < 0 || sectionIndex >= this.playlist.length) return false;
 
@@ -1359,6 +1361,8 @@ export class PlaybackController implements TtsEngine {
                 // Detached persistence (see pause()): never let the session-state
                 // IndexedDB write wedge cross-section navigation on WebKit.
                 void this.savePlaybackState('stopped').catch(() => {});
+                // As in stopInternal: the stop above ended any voice preview.
+                this.isPreviewing = false;
                 this.setStatus('loading');
             } else {
                 await this.stopInternal();
@@ -1369,7 +1373,8 @@ export class PlaybackController implements TtsEngine {
             }
             const remembered = autoPlay ? undefined : this.pausedPositions.get(sectionIndex);
             this.pausedPositions.delete(sectionIndex);
-            const startIndex = remembered !== undefined && remembered < newQueue.length ? remembered : 0;
+            let startIndex = remembered !== undefined && remembered < newQueue.length ? remembered : 0;
+            if (startAtEnd) startIndex = newQueue.length - 1;
 
             this.stateManager.setQueue(newQueue, startIndex, sectionIndex);
             // Automatic persist and notify (the state-manager subscription).
@@ -1418,14 +1423,10 @@ export class PlaybackController implements TtsEngine {
         let prevSectionIndex = this.stateManager.currentSectionIndex - 1;
 
         while (prevSectionIndex >= 0) {
-            // Load without autoplay
-            const loaded = await this.loadSectionInternal(prevSectionIndex, false);
-            if (loaded) {
-                // Jump to end
-                this.stateManager.jumpToEnd();
-                await this.playInternal();
-                return true;
-            }
+            // Autoplay hops inside the live session; loading without it would stop
+            // the media session, which can end background playback on Android.
+            const loaded = await this.loadSectionInternal(prevSectionIndex, true, { startAtEnd: true });
+            if (loaded) return true;
             prevSectionIndex--;
         }
         return false;
