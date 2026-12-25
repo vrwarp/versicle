@@ -248,3 +248,17 @@ describe('ReadingListDialog', () => {
         expect(mockRemoveEntry).toHaveBeenCalledWith('book1.epub');
     });
 });
+
+describe('regression: a closed dialog does no per-entry work', () => {
+    it('does not read or sort the entries while closed', () => {
+        const entry = mockEntries['book1.epub'];
+        const read = vi.fn(() => 1000);
+        Object.defineProperty(entry, 'lastUpdated', { configurable: true, enumerable: true, get: read });
+        try {
+            render(<ReadingListDialog open={false} onOpenChange={() => { }} />);
+            expect(read).not.toHaveBeenCalled();
+        } finally {
+            Object.defineProperty(entry, 'lastUpdated', { configurable: true, enumerable: true, writable: true, value: 1000 });
+        }
+    });
+});
