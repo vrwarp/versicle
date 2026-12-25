@@ -330,6 +330,80 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: the saved session is restored before anything else runs on the new book', () => {
+        function savedSession() {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [
+                { sectionId: 's0', title: 'One', characterCount: 100 },
+                { sectionId: 's1', title: 'Two', characterCount: 100 },
+            ];
+            const sentences = (id: string) =>
+                [0, 1, 2].map((i) => ({ text: `This is sentence number ${i} of section ${id}.`, cfi: `${id}-${i}` }));
+            ctx.ttsContent['book1/s0'] = { sentences: sentences('s0') };
+            ctx.ttsContent['book1/s1'] = { sentences: sentences('s1') };
+            ctx.sessions['book1'] = { bookId: 'book1', playbackQueue: sentences('s0'), updatedAt: 1 } as never;
+            ctx.progress['book1'] = { currentQueueIndex: 2, currentSectionIndex: 0 } as never;
+            return makeEngine(ctx);
+        }
+        /** Runs after everything enqueued so far, and what that enqueued. */
+        const drained = async (svc: PlaybackController) => {
+            for (let i = 0; i < 5; i++) await sequenced(svc, () => {});
+        };
+
+        it('does not cut off a section that was asked to play right after the book opened', async () => {
+            const { svc, backend } = savedSession();
+
+            void svc.setBookId('book1');
+            void svc.loadSection(1, true);
+            await vi.waitFor(() => expect(backend.played).toHaveLength(1));
+            backend.fireStart();
+            await drained(svc);
+
+            expect(svc.snapshot()).toMatchObject({ status: 'playing', sectionIndex: 1 });
+            expect(svc.getQueue()[0].cfi).toBe('s1-0');
+        });
+
+        it('keeps the saved sentence when the reader gets the same section ready at once', async () => {
+            const { svc, ctx } = savedSession();
+
+            void svc.setBookId('book1');
+            await svc.loadSectionBySectionId('s0', false);
+            await drained(svc);
+
+            expect(svc.snapshot()).toMatchObject({ sectionIndex: 0, index: 2 });
+            expect(ctx.ttsProgressWrites.at(-1)).toEqual({ bookId: 'book1', queueIndex: 2, sectionIndex: 0 });
+            expect(ctx.ttsProgressWrites.filter((w) => w.queueIndex === 0)).toEqual([]);
+        });
+
+        it('speaks the saved sentence when play is pressed right after the book opened', async () => {
+            const { svc, backend } = savedSession();
+
+            void svc.setBookId('book1');
+            await svc.play();
+
+            expect(backend.played.map((p) => p.text)).toEqual(['This is sentence number 2 of section s0.']);
+        });
+    });
+
+    describe('regression: a book whose section list fails to load does not use the previous one', () => {
+        it('has no sections instead of the last book\'s', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [{ sectionId: 's0', title: 'One', characterCount: 100 }];
+            const { svc, backend } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.loadSection(0, false);
+
+            ctx.content.getSections = async () => { throw new Error('read failed'); };
+            void svc.setBookId('book2');
+            await svc.loadSection(0, true);
+
+            // With book 1's list still in place this announced "One" as book 2.
+            expect(svc.getQueue()).toEqual([]);
+            expect(ctx.sectionTitles.map((t) => t.title)).toEqual(['One']);
+            expect(backend.played).toEqual([]);
+        });
+    });
+
     describe('session persistence (the SessionStore single owner; moved from QueueModel.test)', () => {
         it('persists queue content once per queueId; index moves do not re-save; masks do', async () => {
             const ctx = new FakeEngineContext();

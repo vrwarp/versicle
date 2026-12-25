@@ -114,6 +114,8 @@ export class PlaybackController implements TtsEngine {
     private currentCoverUrl: string | null = null;
     private playlist: SectionMetadata[] = [];
     private playlistPromise: Promise<void> | null = null;
+    /** Releases a restore still waiting on the sections of the book being left. */
+    private leaveBook: (() => void) | null = null;
     private sessionRestored: boolean = false;
     private prerollEnabled: boolean = false;
     private isPreviewing: boolean = false;
@@ -401,6 +403,11 @@ export class PlaybackController implements TtsEngine {
         }
 
         this.currentBookId = bookId;
+        this.leaveBook?.();
+        this.leaveBook = null;
+        // Dropped now, not when the new list arrives: if that load fails, the
+        // old book's sections must not be offered as the new book's.
+        this.playlist = [];
         this.sessionRestored = false;
         this.analysis.reset();
         this.book = { title: '', author: '', coverUrl: undefined, palette: undefined, perceptualPalette: undefined };
@@ -460,24 +467,33 @@ export class PlaybackController implements TtsEngine {
             }).catch(e => logger.warn("Failed to load book metadata", e));
 
             this.playlistPromise = this.ctx.content.getSections(bookId).then(sections => {
-                if (this.currentBookId !== bookId) return; this.playlist = sections;
-                this.restoreQueue(bookId);
-            }).catch(e => logger.error("Failed to load playlist", e));
+                if (this.currentBookId === bookId) this.playlist = sections;
+            });
+            const left = new Promise<void>(resolve => { this.leaveBook = resolve; });
+            this.restoreQueue(bookId, Promise.race([this.playlistPromise, left]));
+            this.playlistPromise = this.playlistPromise.catch(e => logger.error("Failed to load playlist", e));
         } else {
-            this.playlist = [];
             this.playlistPromise = null;
         }
 
         return reset as Promise<void>;
     }
 
-    private async restoreQueue(bookId: string) {
+    /**
+     * Enqueued by setBookId itself, right behind the reset, so that whatever the
+     * caller asks for next (play, a section load) finds the saved session in
+     * place. A restore that ran later stopped audio that had just started.
+     */
+    private restoreQueue(bookId: string, playlistSettled: Promise<void>) {
         // NOTE: the book-id guard below is deliberately NOT converted to
         // ctx.checkpoint(): stop() also bumps the epoch, and a user stop
         // between setBookId and the playlist resolving must not cancel the
         // restore (the queue should still be there for the next play).
-        this.enqueue('restoreQueue', async () => {
+        void this.enqueue('restoreQueue', async () => {
             try {
+                await playlistSettled;
+                if (this.currentBookId !== bookId) return;
+
                 const session = await this.ctx.session.loadSession(bookId);
                 const state = session ? { bookId, queue: session.playbackQueue, updatedAt: session.updatedAt } : undefined;
                 const progress = this.ctx.readingState.getProgress(bookId);
