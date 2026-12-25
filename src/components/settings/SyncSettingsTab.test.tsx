@@ -1,7 +1,18 @@
 import React from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { SyncSettingsTab, type SyncSettingsTabProps } from './SyncSettingsTab';
+import { parseFirebaseConfigSnippet } from './firebaseConfigSnippet';
+import { useSyncStore } from '@store/useSyncStore';
+
+const { listWorkspaces, createWorkspace } = vi.hoisted(() => ({
+    listWorkspaces: vi.fn(),
+    createWorkspace: vi.fn(),
+}));
+
+vi.mock('@app/sync/createSync', () => ({
+    getSyncOrchestratorAsync: async () => ({ listWorkspaces, createWorkspace }),
+}));
 
 // Mock UI components
 vi.mock('../ui/Select', () => ({
@@ -49,6 +60,12 @@ vi.mock('@store/useGoogleServicesStore', async (importOriginal) => {
 });
 
 describe('SyncSettingsTab', () => {
+    beforeEach(() => {
+        listWorkspaces.mockReset().mockResolvedValue([]);
+        createWorkspace.mockReset().mockResolvedValue('ws_new');
+        useSyncStore.setState({ activeWorkspaceId: null });
+    });
+
     const defaultProps: SyncSettingsTabProps = {
         currentDeviceId: 'device-123',
         currentDeviceName: 'My Device',
@@ -235,5 +252,89 @@ describe('SyncSettingsTab', () => {
         const iosInput = screen.getByLabelText('iOS Client ID');
         fireEvent.change(iosInput, { target: { value: 'new-ios-id' } });
         expect(mockSetGoogleIosClientId).toHaveBeenCalledWith('new-ios-id');
+    });
+
+    describe('regression: reading a pasted Firebase snippet', () => {
+        const live = { apiKey: 'AIzaLIVE', authDomain: 'p.firebaseapp.com', projectId: 'p', appId: '1:2:web:3' };
+
+        it.each([
+            ['double-quoted keys (JSON)', JSON.stringify(live)],
+            ['single-quoted keys and values', `{ 'apiKey': 'AIzaLIVE', 'authDomain': 'p.firebaseapp.com', 'projectId': 'p', 'appId': '1:2:web:3' }`],
+            ['template quotes', '{ apiKey: `AIzaLIVE`, authDomain: `p.firebaseapp.com`, projectId: `p`, appId: `1:2:web:3` }'],
+            ['typographic quotes', '{ apiKey: “AIzaLIVE”, authDomain: ‘p.firebaseapp.com’, projectId: “p”, appId: “1:2:web:3” }'],
+            ['assignments', 'config.apiKey = "AIzaLIVE"; config.authDomain = "p.firebaseapp.com"; config.projectId = "p"; config.appId = "1:2:web:3";'],
+            [
+                'old values left in comments',
+                `/* apiKey: "OLD", */ const c = {
+                    // apiKey: "OLD", projectId: "old",
+                    apiKey: "AIzaLIVE", // don't share
+                    databaseURL: "https://p.firebaseio.com",
+                    authDomain: "p.firebaseapp.com", projectId: "p", appId: "1:2:web:3",
+                };`,
+            ],
+        ])('reads %s', (_name, text) => {
+            expect(parseFirebaseConfigSnippet(text)).toEqual(live);
+        });
+
+        it('finds nothing in unrelated text, empty values or look-alike keys', () => {
+            expect(parseFirebaseConfigSnippet('npm install firebase')).toEqual({});
+            expect(parseFirebaseConfigSnippet('{ apiKey: "", myprojectId: "x" }')).toEqual({});
+        });
+    });
+
+    describe('regression: the workspace list and the connection card', () => {
+        const signedIn: SyncSettingsTabProps = {
+            ...defaultProps,
+            isFirebaseAvailable: true,
+            firebaseAuthStatus: 'signed-in',
+            firestoreStatus: 'connected',
+            firebaseUserEmail: 'user@example.com',
+        };
+        const library = { workspaceId: 'ws_1', name: 'My Library', createdAt: 1, schemaVersion: 1 };
+
+        it('lists again when a first sign-in gets its library after the first look', async () => {
+            render(<SyncSettingsTab {...signedIn} />);
+            expect(await screen.findByText(/No additional workspaces/)).toBeInTheDocument();
+
+            listWorkspaces.mockResolvedValue([library]);
+            act(() => useSyncStore.setState({ activeWorkspaceId: 'ws_1' }));
+
+            expect(await screen.findByText('● Active')).toBeInTheDocument();
+            expect(screen.queryByText('None Selected')).not.toBeInTheDocument();
+        });
+
+        it('a workspace that was created is not reported as failed when only the refresh fails', async () => {
+            vi.spyOn(console, 'error').mockImplementation(() => {});
+            const { useToastStore } = await import('@store/useToastStore');
+            useToastStore.setState({ toasts: [] });
+            render(<SyncSettingsTab {...signedIn} />);
+            await screen.findByText(/No additional workspaces/);
+
+            listWorkspaces.mockRejectedValue(new Error('offline'));
+            fireEvent.change(screen.getByLabelText('New workspace name'), { target: { value: 'Book Club' } });
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+            });
+
+            expect(await screen.findByTestId('workspace-list-error')).toBeInTheDocument();
+            expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual(['Workspace "Book Club" created!']);
+        });
+
+        it('never calls a failed or a halted connection "Connecting..."', async () => {
+            useSyncStore.setState({ activeWorkspaceId: 'ws_1' });
+            const { rerender } = render(<SyncSettingsTab {...signedIn} firestoreStatus="error" />);
+            await screen.findByText('● Active', {}, { timeout: 100 }).catch(() => undefined);
+            const card = screen.getByTestId('sync-connection-card');
+            expect(card).toHaveTextContent('Sync Error');
+
+            rerender(<SyncSettingsTab {...signedIn} firestoreStatus="connecting" />);
+            expect(card).toHaveTextContent('Connecting...');
+
+            await act(async () => {
+                useSyncStore.setState({ activeWorkspaceId: null });
+            });
+            rerender(<SyncSettingsTab {...signedIn} firestoreStatus="disconnected" />);
+            expect(card).toHaveTextContent('Not Syncing');
+        });
     });
 });
