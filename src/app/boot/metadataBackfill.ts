@@ -18,12 +18,11 @@
 import type { BootTask } from '../bootstrap';
 import type { StaticManifestRow } from '@data/rows/static';
 import { bookContent } from '@data/repos/bookContent';
-import { bookRepository } from '@app/repositories/BookRepository';
 import { useBookStore } from '@store/useBookStore';
-import { useLibraryStore } from '@store/useLibraryStore';
 import type { EpubIdentity } from '@lib/epub/remoteEpub';
 import { sanitizeAuthor, sanitizeTitle } from '@domains/library/import/metadata';
 import { createLogger } from '@lib/logger';
+import { createLibraryRefresh } from './libraryRefresh';
 import { readBackfillProgress, writeBackfillProgress } from './backfillProgress';
 
 const logger = createLogger('MetadataBackfill');
@@ -55,6 +54,8 @@ export interface MetadataBackfillDeps {
   onExamined?(bookId: string): void;
   /** Breathing room between books (idle callback in the app). */
   pause?(): Promise<void>;
+  /** Called once when the pass ends, however far it got. */
+  finish?(): Promise<void>;
 }
 
 export interface MetadataBackfillResult {
@@ -111,6 +112,7 @@ export async function runMetadataBackfill(deps: MetadataBackfillDeps): Promise<M
     deps.onExamined?.(row.bookId);
     await deps.pause?.();
   }
+  await deps.finish?.();
   return result;
 }
 
@@ -144,6 +146,7 @@ function stillStale(current: RecoveredMetadata, row: RecoveredMetadata, recovere
 
 /** The real seams: repos, the package reader, the stores. */
 function liveDeps(shouldContinue: () => boolean): MetadataBackfillDeps {
+  const refresh = createLibraryRefresh();
   return {
     // The covers are dropped here: a library's worth of them must not stay in
     // memory for as long as the pass runs.
@@ -164,11 +167,11 @@ function liveDeps(shouldContinue: () => boolean): MetadataBackfillDeps {
       const updates = inventory && stillStale(inventory, row, recovered);
       if (updates?.title || updates?.author) useBookStore.getState().updateBook(row.bookId, updates);
       // Refresh the library projection so the card shows the new metadata.
-      const fresh = await bookRepository.getBookMetadata(row.bookId);
-      if (fresh) useLibraryStore.getState().setStaticMetadata(row.bookId, fresh);
+      refresh.add(row.bookId);
     },
     shouldContinue,
     pause: nextIdle,
+    finish: refresh.flush,
   };
 }
 

@@ -17,10 +17,9 @@ import type { BootTask } from '../bootstrap';
 import type { PerceptualPalette } from '~types/book';
 import type { StaticManifestRow } from '@data/rows/static';
 import { bookContent } from '@data/repos/bookContent';
-import { bookRepository } from '@app/repositories/BookRepository';
 import { useBookStore } from '@store/useBookStore';
-import { useLibraryStore } from '@store/useLibraryStore';
 import { createLogger } from '@lib/logger';
+import { createLibraryRefresh } from './libraryRefresh';
 import { readBackfillProgress, writeBackfillProgress } from './backfillProgress';
 
 const logger = createLogger('CoverBackfill');
@@ -52,6 +51,8 @@ export interface CoverBackfillDeps {
   onExamined?(bookId: string): void;
   /** Breathing room between books (idle callback in the app). */
   pause?(): Promise<void>;
+  /** Called once when the pass ends, however far it got. */
+  finish?(): Promise<void>;
 }
 
 export interface CoverBackfillResult {
@@ -100,6 +101,7 @@ export async function runCoverBackfill(deps: CoverBackfillDeps): Promise<CoverBa
     deps.onExamined?.(row.bookId);
     await deps.pause?.();
   }
+  await deps.finish?.();
   return result;
 }
 
@@ -112,6 +114,7 @@ function nextIdle(): Promise<void> {
 
 /** The real seams: repos, the import preamble's cover step, the stores. */
 function liveDeps(shouldContinue: () => boolean): CoverBackfillDeps {
+  const refresh = createLibraryRefresh();
   return {
     listManifests: () => bookContent.listManifests(),
     getBookFile: (bookId) => bookContent.getBookFile(bookId),
@@ -144,11 +147,11 @@ function liveDeps(shouldContinue: () => boolean): CoverBackfillDeps {
         });
       }
       // Refresh the library projection so the card switches to the cover.
-      const fresh = await bookRepository.getBookMetadata(row.bookId);
-      if (fresh) useLibraryStore.getState().setStaticMetadata(row.bookId, fresh);
+      refresh.add(row.bookId);
     },
     shouldContinue,
     pause: nextIdle,
+    finish: refresh.flush,
   };
 }
 

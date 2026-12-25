@@ -9,6 +9,7 @@ import { readEpubIdentity, type EpubIdentity } from '@lib/epub/remoteEpub';
 import { bookContent } from '@data/repos/bookContent';
 import { bookRepository } from '@app/repositories/BookRepository';
 import { useBookStore } from '@store/useBookStore';
+import { useLibraryStore } from '@store/useLibraryStore';
 import { makeInventoryItem } from '@test/harness';
 import {
   METADATA_BACKFILL_FLAG,
@@ -264,7 +265,8 @@ describe('metadataBackfillTask — the live writes', () => {
     // Something else wrote the row after the pass listed it.
     vi.spyOn(bookContent, 'getManifest').mockImplementation(async (id) => ({ ...stored.find((r) => r.bookId === id)!, fileSize: 77 }));
     const put = vi.spyOn(bookContent, 'putManifests').mockResolvedValue();
-    vi.spyOn(bookRepository, 'getBookMetadata').mockResolvedValue(undefined);
+    vi.spyOn(bookRepository, 'getBookMetadata').mockImplementation(async (id) => ({ id }) as never);
+    const refreshed = vi.spyOn(useLibraryStore.getState(), 'setStaticMetadataMany').mockImplementation(() => {});
     useBookStore.setState({
       books: {
         b1: makeInventoryItem({ bookId: 'b1', title: 'The Tide', author: 'Marsh, Ada', customTitle: 'Mine' }),
@@ -282,6 +284,8 @@ describe('metadataBackfillTask — the live writes', () => {
     const { books } = useBookStore.getState();
     expect(books.b1).toMatchObject({ author: 'Ada Marsh and Bo Quill', customTitle: 'Mine' });
     expect(books.b2.author).toBe('Edited Elsewhere');
+    // One write for the batch: each one makes the library re-sort every book.
+    expect(refreshed.mock.calls.map(([entries]) => entries.map(([id]) => id))).toEqual([['b1', 'b2']]);
   });
 });
 
