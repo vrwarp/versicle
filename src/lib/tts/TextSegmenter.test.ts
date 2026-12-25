@@ -1037,3 +1037,14 @@ describe('regression: length merging recognises every quote style and script it 
         expect(merge('„Das Schloss“', 'Es war kalt.', 'de')).toBe('„Das Schloss“. Es war kalt.');
     });
 });
+
+describe('regression: an abbreviation before a quoted sentence', () => {
+    it('ends the sentence when the quotation opens with a sentence starter', () => {
+        const sentences = [
+            { text: 'He said etc.', cfi: 'epubcfi(/6/2!/4/2,/1:0,/1:12)' },
+            { text: '“The dog ran.”', cfi: 'epubcfi(/6/2!/4/2,/1:13,/1:27)' },
+        ];
+        const refined = TextSegmenter.refineSegments(sentences, ['etc.'], [], ['The']);
+        expect(refined.map((s) => s.text)).toEqual(['He said etc.', '“The dog ran.”']);
+    });
+});
