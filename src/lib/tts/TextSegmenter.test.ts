@@ -1031,3 +1031,14 @@ describe('regression: Latin abbreviation inside a Chinese sentence', () => {
         expect(refined.map(s => s.text)).toEqual(['昨天我见到了Mr. 王和他的太太。']);
     });
 });
+
+describe('regression: fallback splitter keeps Chinese closing quotes', () => {
+    it.each([
+        ['“你好！”他说。“走吧。”', ['“你好！”', '他说。', '“走吧。”']],
+        ['『他說：「來吧！」』他笑了。', ['『他說：「來吧！」』', '他笑了。']],
+        ['真的？！他说｡好。', ['真的？！', '他说｡', '好。']],
+        ['Go! "Now." He left.', ['Go!', ' "Now.', '" He left.']],
+    ])('%s', (text, expected) => {
+        expect(text.match(RE_SENTENCE_FALLBACK)).toEqual(expected);
+    });
+});

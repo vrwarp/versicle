@@ -70,13 +70,15 @@ export const RE_LEADING_PUNCTUATION = /^['"([<{]+/;
 export const RE_TRAILING_PUNCTUATION = /[.,!?;:]$/;
 
 // Fallback sentence splitting regex.
-// Captures sequences of characters ending with sentence-ending punctuation (.!? and CJK 。！？).
-// ([^.!?。！？]+[.!?。！？]+) = Capture group 1:
-//   [^.!?。！？]+ = one or more characters that are NOT sentence-ending punctuation
-//   [.!?。！？]+ = one or more sentence-ending punctuation characters
+// Captures sequences of characters ending with sentence-ending punctuation (.!? and CJK 。！？｡).
+// Capture group 1:
+//   [^.!?。！？｡]+ = one or more characters that are NOT sentence-ending punctuation
+//   [.!?]*[。！？｡][.!?。！？｡]*[”’…]* = a run with CJK punctuation, plus the closing
+//     quotes/brackets after it: `“你好！”他说。` must not leave `”` to the next sentence
+//   [.!?]+ = or a run of ASCII punctuation alone
 // /g = global flag to find all matches
 // Used when Intl.Segmenter is not available.
-export const RE_SENTENCE_FALLBACK = /([^.!?。！？]+[.!?。！？]+)/g;
+export const RE_SENTENCE_FALLBACK = /([^.!?。！？｡]+(?:[.!?]*[。！？｡][.!?。！？｡]*[”’」』】》）〉〕〗〞﹂﹄］]*|[.!?]+))/g;
 
 // Matches a single letter (a-z, A-Z) or Roman numeral (1-9) followed by a period and optional whitespace.
 // Used to identify abbreviations that should not trigger a sentence break unless followed by a starter.
