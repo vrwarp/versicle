@@ -74,6 +74,7 @@ export const ReaderSidebars: React.FC<ReaderSidebarsProps> = ({
             }
           }}
           contentLang={bookMetadata?.language}
+          onClose={() => setSidebar('none')}
         />
       )}
 
@@ -99,7 +100,12 @@ export const ReaderSidebars: React.FC<ReaderSidebarsProps> = ({
         <SearchPanel
           bookId={bookId}
           session={searchSession}
-          onNavigate={onSearchNavigate}
+          onNavigate={(result) => {
+            onSearchNavigate(result);
+            // On a phone the panel covers the match it just navigated to.
+            // Reopening it returns to the same results.
+            if (window.innerWidth < 768) setSidebar('none');
+          }}
         />
       )}
     </>

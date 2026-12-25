@@ -342,6 +342,149 @@ describe('SearchPanel', () => {
         });
     });
 
+    describe('regression: no verdict on a book that is still being indexed', () => {
+        it('says it is searching, and searches what was submitted, not what was typed since', async () => {
+            let resolveRow: (row: CacheSearchTextRow) => void = () => {};
+            const session = makeSession({
+                getRow: () =>
+                    new Promise((resolve) => {
+                        resolveRow = resolve;
+                    }),
+            });
+            renderPanel({ session });
+            await screen.findByText('Indexing book...');
+            await runSearch('second', 'enter');
+            fireEvent.change(screen.getByTestId('search-input'), { target: { value: 'second thoughts' } });
+
+            await act(async () => {});
+            expect(screen.getByText('Searching...')).toBeInTheDocument();
+            expect(screen.queryByText('No results found')).not.toBeInTheDocument();
+
+            await act(async () => {
+                resolveRow(corpusRow);
+            });
+            expect(await screen.findAllByTestId(/^search-result/)).toHaveLength(1);
+        });
+    });
+
+    describe('regression: the engine crashing does not break search until the panel is reopened', () => {
+        it('fails the waiting search, then indexes again for the next one', async () => {
+            let crash: (error: unknown) => void = () => {};
+            let crashed = false;
+            const session = new SearchSession({
+                engineFactory: () => {
+                    const engine = new SearchEngine();
+                    return {
+                        // The first engine takes the search and never answers.
+                        engine: crashed
+                            ? engine
+                            : {
+                                  initIndex: (id) => engine.initIndex(id),
+                                  addDocuments: (id, sections) => engine.addDocuments(id, sections),
+                                  rankInt8: () => [],
+                                  findBestSentences: () => [],
+                                  searchDetailed: () => new Promise(() => {}),
+                              },
+                        dispose: vi.fn(),
+                        onError: (listener) => {
+                            crash = listener;
+                            return () => {};
+                        },
+                    };
+                },
+                textSource: { get: async () => corpusRow },
+            });
+            renderPanel({ session });
+            await awaitIndexed(session);
+            await runSearch('second', 'enter');
+            await screen.findByText('Searching...');
+
+            crashed = true;
+            await act(async () => crash(new Error('worker died')));
+            expect(screen.queryByText('Searching...')).not.toBeInTheDocument();
+            expect(screen.queryByText('No results found')).not.toBeInTheDocument();
+            expect(showToast).toHaveBeenCalledWith('Search failed', 'error');
+
+            await runSearch('second', 'enter');
+            expect(await screen.findAllByTestId(/^search-result/)).toHaveLength(1);
+        });
+    });
+
+    describe('regression: clearing the field clears the search', () => {
+        it('drops the old matches and keeps the caret in the field', async () => {
+            const { props } = renderPanel();
+            await awaitIndexed(props.session);
+            await runSearch('second', 'enter');
+            await screen.findByTestId('search-result-0');
+
+            fireEvent.click(screen.getByLabelText('Clear search'));
+
+            expect(screen.queryByTestId('search-result-0')).not.toBeInTheDocument();
+            expect(screen.getByTestId('search-input')).toHaveFocus();
+        });
+
+        it('drops a "No results found" about a query that is no longer there', async () => {
+            const { props } = renderPanel();
+            await awaitIndexed(props.session);
+            await runSearch('missingword', 'enter');
+            await screen.findByText('No results found');
+
+            fireEvent.change(screen.getByTestId('search-input'), { target: { value: '' } });
+
+            expect(screen.queryByText('No results found')).not.toBeInTheDocument();
+        });
+    });
+
+    describe('regression: reopening the panel returns to the last search', () => {
+        it('restores the query and its matches for the same reading session only', async () => {
+            const { props, unmount } = renderPanel();
+            await awaitIndexed(props.session);
+            await runSearch('first', 'enter');
+            await screen.findByTestId('search-result-1');
+            unmount();
+
+            const reopened = renderPanel({ session: props.session });
+            expect(screen.getByTestId('search-input')).toHaveValue('first');
+            expect(screen.getAllByTestId(/^search-result/)).toHaveLength(2);
+            reopened.unmount();
+
+            renderPanel();
+            expect(screen.getByTestId('search-input')).toHaveValue('');
+            expect(screen.queryByTestId('search-result-0')).not.toBeInTheDocument();
+        });
+    });
+
+    describe('regression: another book does not show the previous book\'s matches', () => {
+        it('starts blank when the reader moves to another book with the panel open', async () => {
+            const { props, rerender } = renderPanel();
+            await awaitIndexed(props.session);
+            await runSearch('first', 'enter');
+            await screen.findByTestId('search-result-0');
+
+            rerender(<SearchPanel {...props} bookId="other-book" session={makeSession({ rows: { 'other-book': corpusRow } })} />);
+
+            expect(screen.queryByTestId('search-result-0')).not.toBeInTheDocument();
+            expect(screen.getByTestId('search-input')).toHaveValue('');
+            await waitFor(() => expect(screen.queryByText('Indexing book...')).not.toBeInTheDocument());
+        });
+    });
+
+    describe('regression: Enter that commits an IME composition is not a submit', () => {
+        it('waits for the Enter after it', async () => {
+            const { props } = renderPanel();
+            await awaitIndexed(props.session);
+            const input = screen.getByTestId('search-input');
+            fireEvent.change(input, { target: { value: 'missingword' } });
+
+            fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+            await act(async () => {});
+            expect(screen.queryByText('No results found')).not.toBeInTheDocument();
+
+            fireEvent.keyDown(input, { key: 'Enter' });
+            expect(await screen.findByText('No results found')).toBeInTheDocument();
+        });
+    });
+
     describe('regression: avoids stacked button spinner while book indexing bar is visible', () => {
         it('suppresses the Search button spinner while indexing and shows it once indexing finishes', async () => {
             let resolveRow: (row: CacheSearchTextRow) => void = () => {};
