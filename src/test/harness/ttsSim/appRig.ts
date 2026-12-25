@@ -9,7 +9,7 @@
  * sentence, the queue, the voice and the error toasts.
  */
 import { TtsController } from '@app/tts/TtsController';
-import type { PlaybackSnapshot, SnapshotListener, TtsEngine } from '@lib/tts/engine/TtsEngine';
+import { offersPause, type PlaybackSnapshot, type SnapshotListener, type TtsEngine } from '@lib/tts/engine/TtsEngine';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { TtsRig, type TtsRigOptions } from './rig';
@@ -107,7 +107,7 @@ export class AppRig {
         const { status, isPlaying, activeCfi, queue, currentIndex, voices, voice } = useTTSPlaybackStore.getState();
         return {
             status,
-            button: isPlaying ? 'pause' as const : 'play' as const,
+            button: offersPause({ isPlaying, status }) ? 'pause' as const : 'play' as const,
             /** The highlighted sentence, or null when nothing is highlighted. */
             sentence: status === 'stopped' || !activeCfi ? null : this.rig.host.textAt(activeCfi) ?? null,
             /** The queue row marked as current. */

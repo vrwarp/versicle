@@ -74,6 +74,14 @@ export function isAudiblePlayback(status: TTSStatus): boolean {
 }
 
 /**
+ * Whether the play/pause button should offer Pause. A finished book keeps the
+ * audio UI up ({@link isAudiblePlayback}) but has nothing left to pause.
+ */
+export function offersPause({ isPlaying, status }: { isPlaying: boolean; status: TTSStatus }): boolean {
+    return isPlaying && status !== 'completed';
+}
+
+/**
  * The public engine surface the app talks to — a STANDALONE interface, not a `Pick`
  * of the engine class. Both `PlaybackController` (the worker-resident engine) and the
  * main-thread `WorkerEngineHandle` implement it, so the app (via `getAudioPlayer()`)

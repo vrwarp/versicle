@@ -141,4 +141,17 @@ describe.each(engines)('the player on a %s speech engine', (speech) => {
         await app.rig.until('sentence 3', hearing('Book A chapter 1 sentence 3.'));
         await app.close();
     });
+
+    it('offers Play when the book is finished', async () => {
+        app = await AppRig.create({ speech, books: [makeSimBook('A', { sections: 1 })] });
+        await app.openBook('A');
+        await app.openChapter('A-ch1.xhtml');
+        await app.rig.until('the end', () => app.screen.status === 'completed');
+        await app.rig.advance(5_000);
+        expect(app.screen.button).toBe('play');
+        await app.pressButton();
+        await app.rig.until('sound again', () => app.rig.audible !== null);
+        expect(app.screen.button).toBe('pause');
+        await app.close();
+    });
 });
