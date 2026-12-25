@@ -142,9 +142,12 @@ interface LexiconManagerProps {
  * Supports adding, editing, deleting, importing/exporting rules, and testing pronunciation.
  *
  * @param props - Component props.
+ * Memoized: it stays mounted while closed in panels that re-render during
+ * playback, and builds one row per rule on each render.
+ *
  * @returns The LexiconManager dialog component.
  */
-export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManagerProps) {
+export const LexiconManager = memo(function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManagerProps) {
     const [editingRule, setEditingRule] = useState<Partial<LexiconRule> | null>(null);
     const [isAdding, setIsAdding] = useState(false);
     const lexiconService = LexiconService.getInstance();
@@ -810,4 +813,4 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
             </div>
         </UiDialog>
     );
-}
+});

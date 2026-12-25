@@ -119,6 +119,28 @@ describe('LexiconManager', () => {
     });
   });
 
+  describe('regression: an owner re-render does not rebuild a closed manager', () => {
+    afterEach(() => {
+      useLexiconStore.setState({ rules: {} });
+    });
+
+    it('skips the rows when its props are unchanged', () => {
+      let reads = 0;
+      const rule: LexiconRule = {
+        original: 'word', replacement: 'x', created: 0, order: 0,
+        get id() { reads += 1; return 'r1'; },
+      };
+      useLexiconStore.setState({ rules: { r1: rule } });
+      const onOpenChange = vi.fn();
+
+      const { rerender } = render(<LexiconManager open={false} onOpenChange={onOpenChange} />);
+      const before = reads;
+      rerender(<LexiconManager open={false} onOpenChange={onOpenChange} />);
+
+      expect(reads).toBe(before);
+    });
+  });
+
   describe('rule editing forms', () => {
     afterEach(() => {
       useLexiconStore.setState({ rules: {} });
