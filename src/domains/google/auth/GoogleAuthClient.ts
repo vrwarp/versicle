@@ -62,6 +62,8 @@ export class GoogleAuthClient {
   private readonly credentials = new Map<GoogleServiceId, GoogleCredential>();
   private readonly social: Pick<typeof SocialLogin, 'login' | 'logout'>;
   private readonly now: () => number;
+  /** One login flow per service: concurrent gesture callers share it. */
+  private readonly escalations = new Map<GoogleServiceId, Promise<GoogleCredential>>();
 
   constructor(private readonly opts: GoogleAuthClientOptions = {}) {
     this.social = opts.socialLogin ?? SocialLogin;
@@ -134,7 +136,7 @@ export class GoogleAuthClient {
     } catch (error) {
       if (error instanceof GoogleAuthRequiredError) {
         try {
-          return (await this.connect(serviceId)).accessToken;
+          return (await this.escalate(serviceId)).accessToken;
         } catch (connectError) {
           // The interactive escalation itself failed (popup blocked/closed,
           // plugin not initialized, network). Rethrow as the typed
@@ -147,6 +149,15 @@ export class GoogleAuthClient {
       }
       throw error;
     }
+  }
+
+  private escalate(serviceId: GoogleServiceId): Promise<GoogleCredential> {
+    let pending = this.escalations.get(serviceId);
+    if (!pending) {
+      pending = this.connect(serviceId).finally(() => this.escalations.delete(serviceId));
+      this.escalations.set(serviceId, pending);
+    }
+    return pending;
   }
 
   /**
