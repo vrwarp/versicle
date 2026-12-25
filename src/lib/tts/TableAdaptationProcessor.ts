@@ -16,8 +16,16 @@ function normalizeTableCfi(cfi: string): string {
     return (range && range.parent) ? `epubcfi(${range.parent})` : cfi;
 }
 
+/** One in-flight section analysis and everyone waiting to hear from it. */
+interface TableAnalysisRun {
+    promise: Promise<void>;
+    listeners: ((adaptations: Map<string, string>) => void)[];
+    /** What has been published so far, replayed to a caller that joins late. */
+    published?: Map<string, string>;
+}
+
 export class TableAdaptationProcessor {
-    private tableAnalysisPromises = new Map<string, Promise<void>>();
+    private tableAnalysisRuns = new Map<string, TableAnalysisRun>();
     private readonly ctx: EngineContext;
     /**
      * Single-slot memo of the open book's table locations (id/cfi/sectionId,
@@ -90,17 +98,33 @@ export class TableAdaptationProcessor {
         sentences: SentenceNode[],
         onAdaptationsFound: (adaptations: { indices: number[], text: string }[]) => void
     ): Promise<void> {
+        if (!sentences || sentences.length === 0) return;
+
+        const listener = (adaptations: Map<string, string>) => {
+            const result = this.mapSentencesToAdaptations(sentences, adaptations);
+            if (result.length > 0) {
+                onAdaptationsFound(result);
+            }
+        };
+
+        // A pre-warm passes a no-op callback, so the real load that joins it
+        // must be told separately rather than just share the promise.
         const key = `${bookId}:${sectionId}`;
-        if (this.tableAnalysisPromises.has(key)) {
-            return this.tableAnalysisPromises.get(key)!;
+        const inFlight = this.tableAnalysisRuns.get(key);
+        if (inFlight) {
+            inFlight.listeners.push(listener);
+            if (inFlight.published) listener(inFlight.published);
+            return inFlight.promise;
         }
+
+        const run: TableAnalysisRun = { promise: Promise.resolve(), listeners: [listener] };
+        const publish = (adaptations: Map<string, string>) => {
+            run.published = adaptations;
+            run.listeners.forEach(notify => notify(adaptations));
+        };
 
         const promise = (async () => {
             try {
-                // Ensure we have sentences
-                if (!sentences || sentences.length === 0) return;
-                const targetSentences = sentences;
-
             // 1. Check DB for existing adaptations
             const analysis = await this.ctx.contentAnalysis.getContentAnalysis(bookId, sectionId);
             const existingAdaptations = new Map<string, string>(
@@ -112,10 +136,7 @@ export class TableAdaptationProcessor {
 
             // Notify with cached data immediately if available
             if (existingAdaptations.size > 0) {
-                const result = this.mapSentencesToAdaptations(targetSentences, existingAdaptations);
-                if (result.length > 0) {
-                    onAdaptationsFound(result);
-                }
+                publish(existingAdaptations);
             }
 
             // 2. Identify tables that actually exist in the current section.
@@ -222,8 +243,7 @@ export class TableAdaptationProcessor {
                     updatedAnalysis?.tableAdaptations?.map(a => [a.rootCfi, a.text]) || []
                 );
 
-                const finalResult = this.mapSentencesToAdaptations(targetSentences, finalAdaptations);
-                onAdaptationsFound(finalResult);
+                publish(finalAdaptations);
             }
 
             } catch (e) {
@@ -231,11 +251,12 @@ export class TableAdaptationProcessor {
             }
         })();
 
-        this.tableAnalysisPromises.set(key, promise);
+        run.promise = promise;
+        this.tableAnalysisRuns.set(key, run);
         try {
             await promise;
         } finally {
-            this.tableAnalysisPromises.delete(key);
+            this.tableAnalysisRuns.delete(key);
         }
     }
 

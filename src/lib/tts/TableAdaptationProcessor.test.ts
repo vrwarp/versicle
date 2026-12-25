@@ -6,6 +6,7 @@ import { bookContent } from '@data/repos/bookContent';
 import { contentAnalysisRepository } from '@app/repositories/ContentAnalysisRepository';
 import { useGenAIStore } from '@store/useGenAIStore';
 import type { SentenceNode } from '~types/tts-content';
+import type { ContentAnalysis } from '~types/book';
 
 vi.mock('@data/repos/bookContent', () => ({
     bookContent: {
@@ -279,5 +280,60 @@ describe('regression: a table the reprocess moved to another section still heals
         }
 
         expect(imageReads).not.toHaveBeenCalled();
+    });
+});
+
+// The next section is pre-warmed with a no-op callback. When playback reaches it
+// while that run is still waiting on the model, the real load joins the run.
+describe('regression: a caller joining an in-flight analysis still hears from it', () => {
+    const SENTENCES: SentenceNode[] = [
+        { text: 'Cached cell', cfi: 'epubcfi(/6/14!/4/2/1:0)' },
+        { text: 'New cell', cfi: 'epubcfi(/6/14!/4/4/1:0)' },
+    ];
+
+    function setup() {
+        const ctx = new FakeEngineContext();
+        ctx.genAISettings = { isEnabled: true, isTableAdaptationEnabled: true, apiKey: 'test-key' };
+        ctx.genAIConfigured = true;
+        ctx.contentAnalyses['book1/section1'] = {
+            tableAdaptations: [{ rootCfi: 'epubcfi(/6/14!/4/2)', text: 'First table.' }],
+        } as ContentAnalysis;
+        ctx.tableLocations['book1'] = [
+            { id: 't1', cfi: 'epubcfi(/6/14!/4/2)', sectionId: 'section1' },
+            { id: 't2', cfi: 'epubcfi(/6/14!/4/4)', sectionId: 'section1' },
+        ];
+        let answer!: () => void;
+        const answered = new Promise<void>(resolve => { answer = resolve; });
+        let asked!: () => void;
+        const modelAsked = new Promise<void>(resolve => { asked = resolve; });
+        vi.spyOn(ctx.genAI, 'generateTableAdaptations').mockImplementation(async () => {
+            asked();
+            await answered;
+            ctx.contentAnalyses['book1/section1'] = {
+                tableAdaptations: [
+                    { rootCfi: 'epubcfi(/6/14!/4/2)', text: 'First table.' },
+                    { rootCfi: 'epubcfi(/6/14!/4/4)', text: 'Second table.' },
+                ],
+            } as ContentAnalysis;
+            return [{ cfi: 'epubcfi(/6/14!/4/4)', adaptation: 'Second table.' }];
+        });
+        return { processor: new TableAdaptationProcessor(ctx), modelAsked, answer };
+    }
+
+    it('gets the cached adaptations at once and the model results when they land', async () => {
+        const { processor, modelAsked, answer } = setup();
+        const prewarm = processor.processTableAdaptations('book1', 'section1', SENTENCES, () => {});
+        await modelAsked;
+
+        const onAdaptationsFound = vi.fn();
+        const load = processor.processTableAdaptations('book1', 'section1', SENTENCES, onAdaptationsFound);
+
+        expect(onAdaptationsFound).toHaveBeenLastCalledWith([{ indices: [0], text: 'First table.' }]);
+        answer();
+        await Promise.all([prewarm, load]);
+        expect(onAdaptationsFound).toHaveBeenLastCalledWith([
+            { indices: [0], text: 'First table.' },
+            { indices: [1], text: 'Second table.' },
+        ]);
     });
 });
