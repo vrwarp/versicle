@@ -31,7 +31,7 @@ import { peekSyncOrchestrator, isSyncEnabled } from '../createSync';
 import { getRecorderSnapshot } from './recorder';
 import { cachedDocSummary, fnv1a } from './docSummary';
 import { runIntegrityChecks } from './integrity';
-import { dependencies, version } from '../../../../package.json';
+import packageJson from '../../../../package.json';
 
 /** Bump when the report shape changes incompatibly. */
 const SYNC_DIAGNOSTICS_FORMAT = 2;
@@ -102,7 +102,7 @@ export function uploadHealth(
  * code). From package.json, so it is the declared pin, not a lockfile read.
  */
 function libraries(): Record<string, string | null> {
-  const deps = dependencies as Record<string, string | undefined>;
+  const deps = packageJson.dependencies as Record<string, string | undefined>;
   const pick = (name: string): string | null => deps[name] ?? null;
   return {
     yjs: pick('yjs'),
@@ -117,7 +117,7 @@ function libraries(): Record<string, string | null> {
 function environment(): Record<string, unknown> {
   const nav = typeof navigator !== 'undefined' ? navigator : undefined;
   return {
-    appVersion: version,
+    appVersion: packageJson.version,
     // Git commit + build time of THIS bundle (the APK freezes whatever was
     // built into it; the web app redeploys on every push).
     build: typeof __VERSICLE_BUILD__ !== 'undefined' ? __VERSICLE_BUILD__ : null,
