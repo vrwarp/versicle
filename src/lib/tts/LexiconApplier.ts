@@ -23,6 +23,15 @@ const INITIALISM_PHONETIC_MAP: Record<string, string> = {
     // Future additions mapped here only as specific failures are identified
 };
 
+/**
+ * Characters that continue a word in a script that separates words with
+ * spaces (plus the combining accents NFKD splits off). `\b` is ASCII-only;
+ * CJK and other scripts are left out so rules keep matching inside them.
+ */
+const WORD_CHAR = '[\\p{sc=Latin}\\p{sc=Greek}\\p{sc=Cyrillic}\\u0300-\\u036f0-9_]';
+const STARTS_WITH_WORD_CHAR = new RegExp(`^${WORD_CHAR}`, 'u');
+const ENDS_WITH_WORD_CHAR = new RegExp(`${WORD_CHAR}$`, 'u');
+
 /** Capitalized words that open a sentence far more often than they are a surname. */
 const SENTENCE_STARTERS = new Set([
     'The', 'A', 'An', 'He', 'She', 'It', 'We', 'They', 'You', 'I', 'His', 'Her', 'Its', 'Our', 'Their', 'My',
@@ -109,10 +118,10 @@ class LexiconApplier {
             regex = new RegExp(normalizedOriginal, rule.id?.startsWith(BIBLE_RULE_ID_PREFIX) ? 'g' : 'gi');
         } else {
             const escapedOriginal = normalizedOriginal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const startIsWord = /^\w/.test(normalizedOriginal);
-            const endIsWord = /\w$/.test(normalizedOriginal);
-            const regexStr = `${startIsWord ? '\\b' : ''}${escapedOriginal}${endIsWord ? '\\b' : ''}`;
-            const flags = effectiveMatchType === 'match_case' ? 'g' : 'gi';
+            const startIsWord = STARTS_WITH_WORD_CHAR.test(normalizedOriginal);
+            const endIsWord = ENDS_WITH_WORD_CHAR.test(normalizedOriginal);
+            const regexStr = `${startIsWord ? `(?<!${WORD_CHAR})` : ''}${escapedOriginal}${endIsWord ? `(?!${WORD_CHAR})` : ''}`;
+            const flags = effectiveMatchType === 'match_case' ? 'gu' : 'giu';
             regex = new RegExp(regexStr, flags);
         }
 

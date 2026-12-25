@@ -505,3 +505,25 @@ describe('regression: a failed Bible lexicon load is retried', () => {
         }
     });
 });
+
+describe('regression: word boundaries for non-ASCII letters', () => {
+    const apply = (original: string, text: string) =>
+        lexiconApplier.applyLexicon(text, [{ id: '1', original, replacement: 'X', created: 0 }]);
+
+    it('does not rewrite the inside of a Cyrillic or Greek word', () => {
+        expect(apply('он', 'он и она, балкон')).toBe('X и она, балкон');
+        expect(apply('και', 'και καιρός')).toBe('X καιρός'.normalize('NFKD'));
+    });
+
+    it('does not match a prefix of an accented word', () => {
+        expect(apply('Jose', 'Jose and José')).toBe('X and José'.normalize('NFKD'));
+        expect(apply('José', 'José met Joséphine')).toBe('X met Joséphine'.normalize('NFKD'));
+        expect(apply('tre', 'être tre')).toBe('être X'.normalize('NFKD'));
+    });
+
+    it('still matches inside unspaced scripts and next to them', () => {
+        expect(apply('iPhone', '用iPhone手机')).toBe('用X手机'.normalize('NFKD'));
+        expect(apply('行', '银行里')).toBe('银X里');
+        expect(apply('cat', 'がcat')).toBe('がX'.normalize('NFKD'));
+    });
+});
