@@ -1482,7 +1482,7 @@ identically:
 
 ```
 src/lib/tts/engine/
-├── engineParityScenarios.ts      // shared behavioral contract (23 scenarios)
+├── engineParityScenarios.ts      // shared behavioral contract
 ├── engineParity.inprocess.test.ts // drives scenarios against in-process PlaybackController
 └── engineParity.worker.test.ts   // drives scenarios over real Comlink + MessageChannel
 ```

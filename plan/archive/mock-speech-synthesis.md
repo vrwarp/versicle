@@ -1,6 +1,6 @@
 # **Technical Design Document: Deterministic Mock TTS System**
 
-**Status: Implemented (Refactored to Web Worker)**
+**Status: Archived. The E2E mock now runs on the main thread (`verification/tts-polyfill.js`). Unit-level TTS tests use `src/test/harness/ttsSim/`.**
 
 Validation Test Suite for versicle
 
