@@ -21,8 +21,12 @@ interface BookCardProps {
   onDelete: (book: BookMetadata) => void;
   onOffload: (book: BookMetadata) => void;
   onRestore: (book: BookMetadata) => void;
-  /** Optional callback when resume badge is clicked */
-  onResume?: (book: BookMetadata, deviceId: string, cfi: string) => void;
+  /**
+   * Optional callback when another device's place is chosen. `cfi` is given
+   * when that device was picked by name ("Resume from..."), and is where the
+   * book should open. The resume badge leaves it out: the reader asks first.
+   */
+  onResume?: (book: BookMetadata, deviceId: string, cfi?: string) => void;
 }
 
 /**
@@ -68,6 +72,8 @@ export const BookCard: React.FC<BookCardProps> = React.memo(({
       onResume(book, deviceId, cfi);
     }
   }, [book, onResume]);
+
+  const handleBadgeClick = useCallback((deviceId: string) => onResume?.(book, deviceId), [book, onResume]);
 
   const durationString = formatReadingTime(book.totalChars);
 
@@ -125,7 +131,7 @@ export const BookCard: React.FC<BookCardProps> = React.memo(({
 
               <DropdownMenuSeparator />
 
-              {book.isOffloaded ? (
+              {book.isOffloaded || isGhostBook ? (
                 <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onRestore(book); }} data-testid="menu-restore">
                   <RotateCcw className="mr-2 h-4 w-4" />
                   <span>Restore Download</span>
@@ -156,7 +162,7 @@ export const BookCard: React.FC<BookCardProps> = React.memo(({
         <ResumeBadge
           bookId={book.id}
           allProgress={book.allProgress}
-          onResumeClick={handleResumeClick}
+          onResumeClick={handleBadgeClick}
         />
       )}
 
