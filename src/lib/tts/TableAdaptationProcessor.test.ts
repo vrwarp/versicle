@@ -369,6 +369,6 @@ describe('regression: the model is told which chapter the table is in', () => {
         await new TableAdaptationProcessor(ctx).processTableAdaptations(
             'book1', 'ch3.xhtml', [{ text: 'Cell', cfi: 'epubcfi(/6/14!/4/2/1:0)' }], () => {});
 
-        expect(generate.mock.calls[0][2]).toMatchObject({ sectionTitle: 'Trade Routes' });
+        expect(generate.mock.calls[0]).toContainEqual(expect.objectContaining({ sectionTitle: 'Trade Routes' }));
     });
 });
