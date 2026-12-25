@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useCallback } from 'react';
-import { Modal, ModalContent } from './ui/Modal';
+import { Modal, ModalContent, ModalTitle } from './ui/Modal';
 import { Button } from './ui/Button';
 import { Dialog } from './ui/Dialog';
 import { Checkbox } from './ui/Checkbox';
@@ -99,7 +99,13 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
 
     const [sortField, setSortField] = useState<keyof ReadingListEntry>('lastUpdated');
     const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
-    const [selectedEntries, setSelectedEntries] = useState<Set<string>>(new Set());
+    const [checkedEntries, setSelectedEntries] = useState<Set<string>>(new Set());
+    // A checked entry can leave the list (Smart Link renames its key, sync
+    // removes it): only what is still listed counts as selected.
+    const selectedEntries = useMemo(
+        () => new Set([...checkedEntries].filter(filename => entriesMap?.[filename])),
+        [checkedEntries, entriesMap],
+    );
     const [editEntry, setEditEntry] = useState<ReadingListEntry | null>(null);
     const [deleteConfirmation, setDeleteConfirmation] = useState<{ type: 'single', filename: string } | { type: 'batch' } | null>(null);
     const [isSmartLinkOpen, setIsSmartLinkOpen] = useState(false);
@@ -237,10 +243,13 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
     return (
         <>
             <Modal open={open} onOpenChange={handleOpenChange}>
-                <ModalContent className="max-w-4xl h-[80vh] flex flex-col p-0 overflow-hidden sm:rounded-lg">
+                <ModalContent
+                    className="max-w-4xl h-[80vh] flex flex-col p-0 overflow-hidden sm:rounded-lg"
+                    aria-describedby={undefined}
+                >
                     <div className="flex items-center justify-between p-4 border-b">
                         <div className="flex items-center gap-4 min-h-[2.25rem]">
-                            <h2 className="text-xl font-bold">Reading List</h2>
+                            <ModalTitle className="text-xl font-bold">Reading List</ModalTitle>
                             <div className="flex items-center gap-2">
                                 {canUseGenAI && (
                                     <Button variant="outline" size="sm" onClick={() => setIsSmartLinkOpen(true)}>
@@ -335,7 +344,7 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
 
                     <div className="p-4 border-t bg-muted/10 flex justify-between items-center">
                         <p className="text-xs text-muted-foreground">
-                            {entries.length} books in list. Entries are managed via Sync logic.
+                            {entries.length} {entries.length === 1 ? 'book' : 'books'} in list. Entries are managed via Sync logic.
                         </p>
                     </div>
                 </ModalContent>

@@ -6,7 +6,7 @@ import { PopoverContent, PopoverClose } from "../ui/Popover"
 import { Button } from "../ui/Button"
 import { Slider } from "../ui/Slider"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select"
-import { Tabs, TabsList, TabsTrigger } from "../ui/Tabs"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/Tabs"
 import { Label } from "../ui/Label"
 import { Switch } from "../ui/Switch"
 import { X, Minus, Plus } from "lucide-react"
@@ -78,7 +78,7 @@ export const VisualSettings = () => {
   };
 
   return (
-    <PopoverContent className="w-80 p-5 relative" onOpenAutoFocus={(e) => e.preventDefault()}>
+    <PopoverContent aria-label="Visual settings" className="w-80 p-5 relative" onOpenAutoFocus={(e) => e.preventDefault()}>
       <PopoverClose className="absolute right-2 top-2 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground" asChild>
         <Button variant="ghost" size="icon" className="h-6 w-6" data-testid="visual-settings-close-button" aria-label="Close visual settings">
           <X className="h-4 w-4" />
@@ -91,7 +91,7 @@ export const VisualSettings = () => {
       <div className="mb-6 space-y-3">
         <Label className="text-sm font-medium">Book Language</Label>
         <Select value={bookLang} onValueChange={handleLanguageChange}>
-          <SelectTrigger data-testid="book-language-select">
+          <SelectTrigger data-testid="book-language-select" aria-label="Book Language">
             <SelectValue placeholder="Language" />
           </SelectTrigger>
           <SelectContent>
@@ -138,7 +138,7 @@ export const VisualSettings = () => {
                 <span className="text-xs text-muted-foreground w-12 text-right">{pinyinSize}%</span>
               </div>
               <div className="flex items-center gap-2">
-                <Button variant="outline" size="icon" className="h-6 w-6 rounded-full" onClick={() => setPinyinSize(Math.max(50, pinyinSize - 10))} aria-label="Decrease pinyin size">
+                <Button variant="outline" size="icon" className="h-6 w-6 rounded-full" onClick={() => setPinyinSize(Math.max(50, pinyinSize - 10))} aria-label="Decrease pinyin size" disabled={pinyinSize <= 50}>
                   <Minus className="h-3 w-3" />
                 </Button>
                 <Slider
@@ -148,8 +148,9 @@ export const VisualSettings = () => {
                   value={[pinyinSize]}
                   onValueChange={([val]) => setPinyinSize(val)}
                   className="flex-1"
+                  aria-label="Pinyin size percentage"
                 />
-                <Button variant="outline" size="icon" className="h-6 w-6 rounded-full" onClick={() => setPinyinSize(Math.min(150, pinyinSize + 10))} aria-label="Increase pinyin size">
+                <Button variant="outline" size="icon" className="h-6 w-6 rounded-full" onClick={() => setPinyinSize(Math.min(150, pinyinSize + 10))} aria-label="Increase pinyin size" disabled={pinyinSize >= 150}>
                   <Plus className="h-3 w-3" />
                 </Button>
               </div>
@@ -203,7 +204,7 @@ export const VisualSettings = () => {
 
         {/* Font Size Slider Row */}
         <div className="flex items-center gap-3">
-          <Button variant="ghost" size="sm" onClick={() => setFontProfile(bookLang, { fontSize: Math.max(50, currentFontSize - 10) })} className="h-8 w-8 p-0" aria-label="Decrease font size">
+          <Button variant="ghost" size="sm" onClick={() => setFontProfile(bookLang, { fontSize: Math.max(50, currentFontSize - 10) })} className="h-8 w-8 p-0" aria-label="Decrease font size" disabled={currentFontSize <= 50}>
             <span className="text-xs font-medium">A</span>
           </Button>
           <Slider
@@ -215,7 +216,7 @@ export const VisualSettings = () => {
             className="flex-1"
             aria-label="Font size percentage"
           />
-          <Button variant="ghost" size="sm" onClick={() => setFontProfile(bookLang, { fontSize: Math.min(200, currentFontSize + 10) })} className="h-8 w-8 p-0" aria-label="Increase font size">
+          <Button variant="ghost" size="sm" onClick={() => setFontProfile(bookLang, { fontSize: Math.min(200, currentFontSize + 10) })} className="h-8 w-8 p-0" aria-label="Increase font size" disabled={currentFontSize >= 200}>
             <span className="text-xl font-medium">A</span>
           </Button>
         </div>
@@ -251,16 +252,20 @@ export const VisualSettings = () => {
             <TabsTrigger value="paginated">Paginated</TabsTrigger>
             <TabsTrigger value="scrolled">Scrolled</TabsTrigger>
           </TabsList>
+          {/* Empty panels: without them each tab's aria-controls points nowhere.
+              Not a Tab stop, there is nothing in them to reach. */}
+          <TabsContent value="paginated" className="mt-0" tabIndex={-1} />
+          <TabsContent value="scrolled" className="mt-0" tabIndex={-1} />
         </Tabs>
 
         <div className="flex items-center justify-between pt-1">
           <span className="text-sm text-muted-foreground">Line Height</span>
           <div className="flex items-center gap-3 bg-secondary/50 rounded-md p-1">
-            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setFontProfile(bookLang, { lineHeight: Math.max(1, parseFloat((currentLineHeight - 0.1).toFixed(1))) })} aria-label="Decrease line height">
+            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setFontProfile(bookLang, { lineHeight: Math.max(1, parseFloat((currentLineHeight - 0.1).toFixed(1))) })} aria-label="Decrease line height" disabled={currentLineHeight <= 1}>
               <Minus className="h-3 w-3" />
             </Button>
             <span className="w-8 text-center text-sm font-medium tabular-nums" role="status" aria-live="polite">{currentLineHeight.toFixed(1)}</span>
-            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setFontProfile(bookLang, { lineHeight: Math.min(3, parseFloat((currentLineHeight + 0.1).toFixed(1))) })} aria-label="Increase line height">
+            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setFontProfile(bookLang, { lineHeight: Math.min(3, parseFloat((currentLineHeight + 0.1).toFixed(1))) })} aria-label="Increase line height" disabled={currentLineHeight >= 3}>
               <Plus className="h-3 w-3" />
             </Button>
           </div>
