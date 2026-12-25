@@ -142,11 +142,12 @@ describe('y-idb fork contract (Y.1–Y.7, current semantics)', () => {
       expect(provider._writing).toBe(false);
     });
 
-    // The batch is written row-per-update but in a single transaction; the
-    // observable contract is that ALL THREE rows landed together after the
-    // debounce (no partial flush) and hydrate a fresh doc completely.
+    // The debounced batch is merged into ONE row (y-idb merges every 100
+    // updates of a batch); the observable contract is that all three updates
+    // landed together after the debounce (no partial flush) and hydrate a
+    // fresh doc completely.
     const rows = await readUpdateRows(name);
-    expect(rows.length).toBe(rowsBefore + 3);
+    expect(rows.length).toBe(rowsBefore + 1);
 
     const fresh = new Y.Doc();
     for (const row of rows) Y.applyUpdate(fresh, row);

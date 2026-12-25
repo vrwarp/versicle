@@ -84,13 +84,13 @@
     "ua-parser-js": "^2.0.8",
     "uuid": "^13.0.0",
     "vite-plugin-pwa": "^1.2.0",
-    "y-cinder": "github:vrwarp/y-cinder#3a6ad5f9c0bc791fb8a85ed2a7eaf9d3cdfb1802",
-    "y-idb": "github:vrwarp/y-idb#bcf85f31069db69ca62b46d808afb6c71e0bd618",
+    "y-cinder": "github:vrwarp/y-cinder#e1ad26bb531d0ac6970a5c37267f039818d39064",
+    "y-idb": "github:vrwarp/y-idb#cde20bc3fc70d2fc9deabeceed601abb14e0757a",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.20",
     "zod": "^4.3.5",
     "zustand": "^5.0.9",
-    "zustand-middleware-yjs": "github:vrwarp/zustand-middleware-yjs#a22b5c253fce2ef255f241a17bcb3fb6471d7268"
+    "zustand-middleware-yjs": "github:vrwarp/zustand-middleware-yjs#b03bdcf9a32cecd62929982c2975171cd014ddc1"
   },
   "engines": {
     "node": ">=25 <26"
