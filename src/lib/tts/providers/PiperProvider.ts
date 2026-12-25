@@ -138,10 +138,13 @@ export class PiperProvider extends BaseCloudProvider {
     const response = await egress('hf-piper-catalog', VOICES_CATALOG_URL);
     if (!response.ok) throw new Error('Failed to fetch Piper voices list');
     const text = await response.text();
+    // Parse before caching: a captive portal answers 200 with its login page, which must
+    // not replace the good catalog that the next offline start depends on.
+    const catalog: Record<string, PiperVoiceInfo> = JSON.parse(text);
     await this.runtime.cachePut(VOICES_CATALOG_URL, new Response(text, {
       headers: { 'Content-Type': 'application/json' },
     })).catch(() => { /* best-effort catalog cache */ });
-    return JSON.parse(text);
+    return catalog;
   }
 
   private applyCatalog(data: Record<string, PiperVoiceInfo>): void {
@@ -187,6 +190,9 @@ export class PiperProvider extends BaseCloudProvider {
   private async enumerateDownloadedVoices(): Promise<TTSVoice[]> {
     const modelUrls = await this.runtime.listDownloadedModelUrls();
     const voices: TTSVoice[] = [];
+    // Deduplicated per call, not against voiceMap: the map outlives an init(), so a second
+    // offline init() would skip every voice and leave the list empty.
+    const listed = new Set<string>();
 
     for (const modelUrl of modelUrls) {
       const fileName = modelUrl.split('/').pop() ?? '';
@@ -194,7 +200,8 @@ export class PiperProvider extends BaseCloudProvider {
       if (!key) continue;
 
       const voiceId = `piper:${key}`;
-      if (this.voiceMap.has(voiceId)) continue;
+      if (listed.has(voiceId)) continue;
+      listed.add(voiceId);
 
       const [langCode, name = key, quality = ''] = key.split('-');
       this.voiceMap.set(voiceId, {

@@ -140,6 +140,32 @@ describe('PiperProvider', () => {
         });
     });
 
+    describe('regression: voice list survives a bad network', () => {
+        it('does not overwrite the cached catalog with a page that is not JSON', async () => {
+            runtime.catalogJson = mockVoicesJson;
+            const cachePut = vi.spyOn(runtime, 'cachePut');
+            // A captive portal answers every URL with its own 200 login page.
+            const text = vi.fn(async () => '<html>Sign in to WiFi</html>');
+            global.fetch = vi.fn().mockResolvedValue({ ok: true, text });
+
+            await provider.init();
+            await vi.waitFor(() => expect(text).toHaveBeenCalled());
+            await new Promise((resolve) => setTimeout(resolve, 0));
+
+            expect(cachePut).not.toHaveBeenCalled();
+        });
+
+        it('lists downloaded voices again when the offline list is reloaded', async () => {
+            runtime.downloadedModelUrls = [`${HF_BASE}en/en_US/ryan/high/en_US-ryan-high.onnx`];
+            global.fetch = vi.fn().mockRejectedValue(new TypeError('network down'));
+
+            await provider.init();
+            await provider.init();
+
+            expect((await provider.getVoices()).map((v) => v.id)).toEqual(['piper:en_US-ryan-high']);
+        });
+    });
+
     describe('transactional download (keeper) + awaited deletes (D17)', () => {
         it('stages, commits (awaited), then verifies with a model load', async () => {
             await provider.init();
