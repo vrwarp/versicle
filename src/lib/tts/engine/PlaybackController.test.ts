@@ -155,6 +155,38 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: a Chinese book is queued under the zh profile', () => {
+        const sentences = [
+            { text: '今天天气很好。', cfi: 'cfi_a' },
+            { text: '我们去公园玩。', cfi: 'cfi_b' },
+        ];
+
+        it.each(['zh', 'zh-CN', 'zh-TW', 'zho', 'chi'])(
+            'keeps short Chinese sentences apart when the book language is %s',
+            async (language) => {
+                const ctx = new FakeEngineContext();
+                ctx.ttsSettings = {
+                    customAbbreviations: [],
+                    alwaysMerge: [],
+                    sentenceStarters: [],
+                    isBibleLexiconEnabled: false,
+                    profiles: { zh: { voiceId: null, rate: 1.0, minSentenceLength: 6 } },
+                };
+                // The reader's choice; the import-time manifest says nothing.
+                ctx.bookLanguages['book1'] = language;
+                ctx.sections['book1'] = [{ sectionId: 'sec1', title: '第一章', characterCount: 14 }];
+                ctx.ttsContent['book1/sec1'] = { sentences };
+                const { svc } = makeEngine(ctx);
+
+                svc.setPrerollEnabled(false);
+                void svc.setBookId('book1');
+                await svc.loadSection(0, false);
+
+                expect(svc.getQueue().map((item) => item.text)).toEqual(sentences.map((s) => s.text));
+            },
+        );
+    });
+
     describe('regression: late provider events after pause/stop', () => {
         // A provider event that was already in flight when the user (or an
         // interruption) paused must not undo the pause. Native TTS "pause" is a

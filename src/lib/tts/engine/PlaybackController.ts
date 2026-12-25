@@ -273,7 +273,7 @@ export class PlaybackController implements TtsEngine {
                 return;
             }
 
-            const currentLang = normalizeLanguageCode(this.ctx.book.getBookLanguage(bookId));
+            const currentLang = this.bookLanguage(bookId);
 
             // Trigger sync if language changed for the CURRENT book,
             // using activeLanguage to prevent unwarranted restarts.
@@ -335,6 +335,10 @@ export class PlaybackController implements TtsEngine {
         }
     }
 
+    private bookLanguage(bookId: string): string {
+        return normalizeLanguageCode(this.ctx.book.getBookLanguage(bookId));
+    }
+
     private assertSequencedMutation(op: string): void {
         if (import.meta.env.DEV && !this.taskSequencer.isInsideTask()) {
             throw new Error(
@@ -388,7 +392,7 @@ export class PlaybackController implements TtsEngine {
 
         if (bookId) {
             // Proactively sync language to ensure proper voices are loaded before playback starts
-            const currentLang = normalizeLanguageCode(this.ctx.book.getBookLanguage(bookId));
+            const currentLang = this.bookLanguage(bookId);
             if (currentLang !== this.ctx.config.getActiveLanguage()) {
                 this.ctx.config.setActiveLanguage(currentLang);
             }
@@ -844,7 +848,7 @@ export class PlaybackController implements TtsEngine {
             const voiceId = this.voiceId || '';
 
             if (!this.activeLexicon) {
-                const bookLang = initialBookId ? this.ctx.book.getBookLanguage(initialBookId) : 'en';
+                const bookLang = initialBookId ? this.bookLanguage(initialBookId) : 'en';
                 this.activeLexicon = await this.ctx.lexicon.getCompiled(initialBookId || undefined, bookLang);
                 if (this.currentBookId !== initialBookId) return;
             }
@@ -1277,7 +1281,9 @@ export class PlaybackController implements TtsEngine {
             };
 
             const bookMetadata = await this.ctx.book.getMetadata(bookId);
-            const language = bookMetadata?.language || 'en';
+            // The book store's language (the one the reader can change), not the
+            // import-time manifest's; normalized because profiles are keyed 'en'/'zh'.
+            const language = this.bookLanguage(bookId);
 
             const title = await resolveSectionTitle(
                 { contentAnalysis: this.ctx.contentAnalysis, content: this.ctx.content },
