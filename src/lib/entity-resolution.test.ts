@@ -576,3 +576,45 @@ describe('regression: Chinese placeholder titles are generic', () => {
         expect(isGenericTitle('无题')).toBe(false);
     });
 });
+
+describe('regression: Chinese author lines name the same first person', () => {
+    it.each([
+        ['[美]海明威', '海明威'],
+        ['（美）海明威 著', '海明威'],
+        ['【英】狄更斯', '狄更斯'],
+        ['鲁迅 著', '鲁迅'],
+        ['作者：余华', '余华'],
+        ['余华著', '余华'],
+        ['刘慈欣（作者）', '刘慈欣'],
+        ['刘慈欣 (Cixin Liu)', '刘慈欣'],
+        ['曹雪芹，高鹗', '曹雪芹'],
+        ['曹雪芹、高鹗 著', '曹雪芹'],
+        ['曹雪芹 著 高鹗 续', '曹雪芹'],
+        ['金庸 著；张三 译', '金庸'],
+        ['张三丰等著', '张三丰'],
+        ['余, 华', '余华'],
+        ['加西亚·马尔克斯', '加西亚 马尔克斯'],
+        ['J.K.罗琳', 'J·K·罗琳'],
+    ])('%s and %s', (a, b) => {
+        expect(primaryAuthorKey(a)).toBe(primaryAuthorKey(b));
+        expect(primaryAuthorKey(a)).not.toBe('');
+    });
+
+    it('keeps different people apart', () => {
+        expect(primaryAuthorKey('余华')).not.toBe(primaryAuthorKey('余秋雨'));
+        expect(primaryAuthorKey('张著')).not.toBe(primaryAuthorKey('张'));
+    });
+
+    it.each(['未知', '未知作者', '作者不詳'])('%s is nobody', (author) => {
+        expect(primaryAuthorKey(author)).toBe('');
+        expect(generateMatchKey('活着', author)).toBe(generateMatchKey('活着', ''));
+    });
+
+    it.each([
+        ['[美]海明威 著', '海明威'],
+        ['余华著', '余华'],
+        ['曹雪芹，高鹗', '曹雪芹、高鹗 著'],
+    ])('the match key agrees too: %s and %s', (a, b) => {
+        expect(generateMatchKey('书', a)).toBe(generateMatchKey('书', b));
+    });
+});

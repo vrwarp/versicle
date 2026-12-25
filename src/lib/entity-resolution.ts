@@ -109,6 +109,36 @@ function normalizeSpaced(text: string): string {
     return normalized;
 }
 
+/** `作者：`, and the word for what somebody did behind the name: with a space, or 著 written onto a name of two characters or more. */
+const HAN_AUTHOR_LABEL = /^\s*(?:作者|著者|原著)\s*:\s*/;
+const HAN_AUTHOR_ROLE =
+    /(?:\s*[([]\s*(?:作者|著|编著|編著|主编|主編|编|編)\s*[)\]]|\s+(?:原著|编著|編著|合著|著|撰|作者|主编|主編|编|編|译|譯)|(?<=\p{Script=Han}{2})(?:原著|编著|編著|合著|著))\s*$/u;
+const HAN_UNKNOWN_AUTHOR = /^(?:未知|未知作者|作者未知|作者不[详詳]|不[详詳])$/;
+
+/** A Chinese author line without its label, role word, `[美]` and `等`; a placeholder for nobody is empty. Other lines are returned as they are. */
+function plainHanAuthor(author: string): string {
+    if (!HAN.test(author)) return author;
+    const line = toHalfwidth(author)
+        .replace(HAN_AUTHOR_LABEL, "")
+        .replace(HAN_AUTHOR_ROLE, "")
+        .replace(/\([^()]*\)|\[[^[\]]*\]/g, " ")
+        .trim()
+        .replace(/(?<=\p{Script=Han}{2})\s*等$/u, "");
+    return HAN_UNKNOWN_AUTHOR.test(line) ? "" : line;
+}
+
+/** The first person of a Chinese author line: `曹雪芹，高鹗` lists two, but `余, 华` is one in sort form. */
+function firstHanAuthor(author: string): string {
+    const line = toHalfwidth(author)
+        .replace(/\([^()]*\)|\[[^[\]]*\]/g, (note) => (HAN_AUTHOR_ROLE.test(` ${note}`) ? note : " "))
+        // `曹雪芹 著 高鹗 续`: the role ends the first credit.
+        .replace(/(\p{Script=Han}\s*著)\s.*$/u, "$1")
+        .trim();
+    const parts = line.split(/\s*[,、;/|&]\s*/).filter(Boolean);
+    const isSortForm = parts.length === 2 && /^\p{Script=Han}$/u.test(parts[0]) && /^\p{Script=Han}{1,2}$/u.test(parts[1]);
+    return plainHanAuthor(isSortForm ? parts.join("") : (parts[0] ?? ""));
+}
+
 // Bounded cache to prevent memory leaks while optimizing O(N*M) selector loops
 // that repeatedly check the same titles/authors during render phases.
 const matchKeyCache = new Map<string, string>();
@@ -131,7 +161,7 @@ export function generateMatchKey(title: string, author: string): string {
     }
 
     let normTitle = normalizeSpaced(title);
-    const normAuthor = normalizeSpaced(author);
+    const normAuthor = normalizeSpaced(plainHanAuthor(author.slice(0, MAX_METADATA_LENGTH)));
 
     // Strip author prefix from title if present (common filename pattern: "Author - Title.epub")
     // e.g. "francis chan crazy love" with author "francis chan" → "crazy love"
@@ -172,6 +202,10 @@ const NAME_SUFFIX = /^(?:jr|sr|ii|iii|iv|md|phd|dr)$/;
  * the same everywhere.
  */
 export function primaryAuthorKey(author: string): string {
+    const chinese = HAN.test(author) ? firstHanAuthor(author.slice(0, MAX_AUTHOR_LENGTH)) : "";
+    // Written without spaces, and with a dot or a space between the parts of a foreign name.
+    if (HAN.test(chinese)) return (chinese.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join("");
+    if (HAN_UNKNOWN_AUTHOR.test(author.trim())) return "";
     const line = author
         .slice(0, MAX_AUTHOR_LENGTH)
         .normalize("NFKD")
