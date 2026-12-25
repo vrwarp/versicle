@@ -13,11 +13,13 @@
  *  - a probe throw FAIL-SAFE protects the book (offline blip ≠ confirmed).
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { computeProtectedBookIds, shouldTrickleNow } from './backgroundTasks';
+import { computeProtectedBookIds, driveAutoScanTask, shouldTrickleNow } from './backgroundTasks';
 import { MockBackend, clearMockArtifacts } from '@domains/sync/backend/MockBackend';
 import { contentKey, CURRENT_QUANT } from '@domains/search';
 import { TTS_EXTRACTION_VERSION } from '@lib/ingestion/sentence-extraction';
 import type { SyncBackend } from '@domains/sync';
+import { setDriveLibrarySync } from '@domains/google';
+import { useDriveStore } from '@store/useDriveStore';
 
 const WORKSPACE = 'ws-1';
 const UID = 'uid-1';
@@ -173,5 +175,24 @@ describe('shouldTrickleNow (R7 gate)', () => {
   it('gates on exactly {onLine, enabled, linked} — no metering or visibility input', () => {
     expect(Object.keys(ok).sort()).toEqual(['enabled', 'linked', 'onLine']);
     expect(shouldTrickleNow({ ...ok, visible: false, saveData: true } as typeof ok)).toBe(true);
+  });
+});
+
+describe('regression: the Drive scan heuristic does not hold boot', () => {
+  it('returns while the folder-metadata request is still pending, then scans', async () => {
+    let answer: (shouldScan: boolean) => void = () => {};
+    const shouldAutoSync = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    const scanAndIndex = vi.fn(async () => []);
+    setDriveLibrarySync({ shouldAutoSync, scanAndIndex } as unknown as Parameters<typeof setDriveLibrarySync>[0]);
+    useDriveStore.setState({ linkedFolderId: 'folder', lastScanTime: undefined });
+
+    // A returned promise is what the boot sequence would wait for.
+    expect(driveAutoScanTask.run({} as Parameters<typeof driveAutoScanTask.run>[0])).toBeUndefined();
+    expect(shouldAutoSync).toHaveBeenCalledTimes(1);
+    expect(scanAndIndex).not.toHaveBeenCalled();
+
+    answer(true);
+    await vi.waitFor(() => expect(scanAndIndex).toHaveBeenCalledTimes(1));
+    useDriveStore.setState({ linkedFolderId: null });
   });
 });

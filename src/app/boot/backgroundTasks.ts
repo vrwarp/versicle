@@ -204,7 +204,7 @@ export const embeddingCacheEvictionTask: BootTask = {
 
 export const driveAutoScanTask: BootTask = {
   name: 'drive/auto-scan',
-  run: async () => {
+  run: () => {
     const driveStore = useDriveStore.getState();
     if (!driveStore.linkedFolderId) return;
 
@@ -212,25 +212,33 @@ export const driveAutoScanTask: BootTask = {
     const now = Date.now();
     if (driveStore.lastScanTime && now - driveStore.lastScanTime <= ONE_WEEK) return;
 
-    const shouldSync = await getDriveLibrarySync().shouldAutoSync();
-    if (!shouldSync) {
+    // Not awaited: the heuristic asks Drive for the folder's metadata, and
+    // the library renders only once every boot task has returned.
+    void scanDriveIfNeeded();
+  },
+};
+
+/** Best-effort by contract: resolves on every outcome, never rejects. */
+async function scanDriveIfNeeded(): Promise<void> {
+  try {
+    if (!(await getDriveLibrarySync().shouldAutoSync())) {
       logger.info('Background Drive Scan: Skipping sync based on heuristic or connection status.');
       return;
     }
 
     logger.info('Background Drive Scan: Heuristic triggered, refreshing index...');
     // Silent by default (boot policy): never pops auth UI from boot.
-    getDriveLibrarySync().scanAndIndex().catch(err => {
-      if (err instanceof GoogleAuthRequiredError) {
-        // Silent path: no cached token. Never pops UI, never disconnects —
-        // the user reconnects from settings.
-        logger.info(`Background Drive Scan skipped: ${err.message}`);
-      } else {
-        logger.warn('Background Drive Scan failed:', err);
-      }
-    });
-  },
-};
+    await getDriveLibrarySync().scanAndIndex();
+  } catch (err) {
+    if (err instanceof GoogleAuthRequiredError) {
+      // Silent path: no cached token. Never pops UI, never disconnects —
+      // the user reconnects from settings.
+      logger.info(`Background Drive Scan skipped: ${err.message}`);
+    } else {
+      logger.warn('Background Drive Scan failed:', err);
+    }
+  }
+}
 
 
 // ── R7: passive trickle hydration of the Drive preview index ────────────────
