@@ -293,6 +293,19 @@ describe('regression: a pass without network does not walk the library', () => {
   });
 });
 
+describe('regression: an unreadable completeness check does not end the pass', () => {
+  it('goes on to embed that book and the ones after it', async () => {
+    const { deps, enqueued } = makeDeps({
+      isLocallyEmbedded: async (id) => {
+        if (id === 'b1') throw new Error('corrupt row');
+        return false;
+      },
+    });
+    await expect(runEmbeddingBackfill(deps)).resolves.toMatchObject({ outcome: 'complete' });
+    expect(enqueued.map((e) => e.bookId)).toEqual(['b1', 'b2']);
+  });
+});
+
 describe('regression: the pass yields between books', () => {
   it('pauses after each finished book instead of loading the library back to back', async () => {
     const steps: string[] = [];

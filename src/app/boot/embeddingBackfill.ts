@@ -173,7 +173,12 @@ export async function runEmbeddingBackfill(
     // retry pass walks the whole library again, and the shared cache holds the
     // very blob this device published or already took: without this check each
     // pass downloads and rewrites the vectors of every finished book.
-    const finished = await deps.isLocallyEmbedded(bookId);
+    // Rows it cannot read count as unfinished, so they reach the per-book error
+    // handling below and never end the pass for the books after this one.
+    const finished = await deps.isLocallyEmbedded(bookId).catch((err) => {
+      logger.warn(`Could not check the embeddings of ${bookId}:`, err);
+      return false;
+    });
     // The check loads the book's text and vectors: let the user's work go first.
     await deps.pause?.();
     if (finished) continue;
