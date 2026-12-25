@@ -527,3 +527,16 @@ describe('regression: word boundaries for non-ASCII letters', () => {
         expect(apply('cat', 'がcat')).toBe('がX'.normalize('NFKD'));
     });
 });
+
+describe('regression: straight and curly apostrophes match each other', () => {
+    const apply = (original: string, text: string) =>
+        lexiconApplier.applyLexicon(text, [{ id: '1', original, replacement: 'X', created: 0 }]);
+
+    it('matches typographic book text with a typed straight apostrophe', () => {
+        expect(apply("O'Brien", 'Ask O’Brien.')).toBe('Ask X.');
+    });
+
+    it('matches straight book text with a smart-punctuation apostrophe', () => {
+        expect(apply('ma’am', "Yes, ma'am.")).toBe('Yes, X.');
+    });
+});

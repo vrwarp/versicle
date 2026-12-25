@@ -117,7 +117,11 @@ class LexiconApplier {
             // "pp. 475" → "Philippians 475". User regex rules keep `i`.
             regex = new RegExp(normalizedOriginal, rule.id?.startsWith(BIBLE_RULE_ID_PREFIX) ? 'g' : 'gi');
         } else {
-            const escapedOriginal = normalizedOriginal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            // Books print ’ where a keyboard types ' (and smart punctuation
+            // does the reverse), so a plain rule matches either.
+            const escapedOriginal = normalizedOriginal
+                .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+                .replace(/['‘’ʼ]/g, "['‘’ʼ]");
             const startIsWord = STARTS_WITH_WORD_CHAR.test(normalizedOriginal);
             const endIsWord = ENDS_WITH_WORD_CHAR.test(normalizedOriginal);
             const regexStr = `${startIsWord ? `(?<!${WORD_CHAR})` : ''}${escapedOriginal}${endIsWord ? `(?!${WORD_CHAR})` : ''}`;
