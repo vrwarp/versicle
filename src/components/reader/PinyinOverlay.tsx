@@ -28,8 +28,8 @@ interface PinyinOverlayProps {
  * in lockstep with the text at native frame rates.
  *
  * Render cost posture (a chapter carries THOUSANDS of these spans):
- *  - the span list is memoized on [positions, knownCharacters] — unrelated
- *    parent renders reuse the exact same elements (React bails);
+ *  - each span element is memoized on [positions] — unrelated parent renders
+ *    and known-character toggles reuse the exact same elements (React bails);
  *  - the theme-dependent halo color AND the user's pinyin size are CSS
  *    custom properties on the overlay ROOT (`--pinyin-halo`,
  *    `--pinyin-scale`), so a theme or size change restyles one node —
@@ -47,37 +47,50 @@ export const PinyinOverlay: React.FC<PinyinOverlayProps> = React.memo(({
   const customThemeBg = usePreferencesStore(state => state.customTheme?.bg) || '#ffffff';
   const knownCharacters = useVocabularyStore(state => state.knownCharacters);
 
+  // One element per position, built without regard to what is known: toggling a
+  // character re-filters the list below, and React bails out on every span whose
+  // element is unchanged. Keys carry the index in the UNFILTERED list, so a
+  // suppressed character leaves every later span's key intact.
+  const annotated = useMemo(
+    () =>
+      // pinyin-pro answers a character it has no reading for (𠀀, 𠮷, ⼀) with
+      // the character itself: that is not pinyin, so nothing is drawn above it.
+      positions.map((pos, idx) => ({
+        hasReading: !HAN_RE.test(pos.pinyin),
+        canonical: canonicalizeChar(pos.char),
+        element: (
+          <span
+            key={`${pos.char}-${idx}`}
+            className="absolute text-muted-foreground whitespace-nowrap font-pinyin"
+            style={{
+              top: pos.top - 2, // Position just above the character
+              left: pos.left,
+              transform: 'translate(-50%, -100%)',
+              // Size + halo ride the overlay root's custom properties so these
+              // style strings never change per preference — a size/theme tweak
+              // restyles the root instead of re-rendering every span.
+              fontSize: 'calc(0.7rem * var(--pinyin-scale, 1))',
+              lineHeight: 1,
+              textShadow: '0 0 2px var(--pinyin-halo), 0 0 4px var(--pinyin-halo)',
+              display: 'block',
+              textAlign: 'center',
+              minWidth: '1em'
+            }}
+          >
+            {pos.pinyin}
+          </span>
+        ),
+      })).filter(({ hasReading }) => hasReading),
+    [positions],
+  );
+
   // Known-character suppression compares the CANONICAL (simplified)
   // form of the DISPLAYED char (CH-6 read path, CRDT v7): suppression
   // works identically in Simplified and Traditional display modes.
-  // pinyin-pro answers a character it has no reading for (𠀀, 𠮷, ⼀) with the
-  // character itself: that is not pinyin, so nothing is drawn above it.
-  const spans = useMemo(() => {
-    return positions
-      .filter(pos => !HAN_RE.test(pos.pinyin) && !knownCharacters[canonicalizeChar(pos.char)])
-      .map((pos, idx) => (
-        <span
-          key={`${pos.char}-${idx}`}
-          className="absolute text-muted-foreground whitespace-nowrap font-pinyin"
-          style={{
-            top: pos.top - 2, // Position just above the character
-            left: pos.left,
-            transform: 'translate(-50%, -100%)',
-            // Size + halo ride the overlay root's custom properties so these
-            // style strings never change per preference — a size/theme tweak
-            // restyles the root instead of re-rendering every span.
-            fontSize: 'calc(0.7rem * var(--pinyin-scale, 1))',
-            lineHeight: 1,
-            textShadow: '0 0 2px var(--pinyin-halo), 0 0 4px var(--pinyin-halo)',
-            display: 'block',
-            textAlign: 'center',
-            minWidth: '1em'
-          }}
-        >
-          {pos.pinyin}
-        </span>
-      ));
-  }, [positions, knownCharacters]);
+  const spans = useMemo(
+    () => annotated.filter(({ canonical }) => !knownCharacters[canonical]).map(({ element }) => element),
+    [annotated, knownCharacters],
+  );
 
   if (positions.length === 0 || !containerNode) return null;
 

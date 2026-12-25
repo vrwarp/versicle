@@ -97,6 +97,8 @@ type WordOverrides = Map<number, string>;
 
 let lookup: Map<string, WordOverrides> | null = null;
 let maxWordCodePoints = 0;
+/** First characters of the trigger words: a window can only match when it starts with one. */
+const triggerInitials = new Set<string>();
 
 /**
  * Build (once) the context-word lookup from {@link POLYPHONIC_ENTRIES}.
@@ -118,6 +120,7 @@ function buildLookup(): Map<string, WordOverrides> {
         if (!overrides) {
           overrides = new Map<number, string>();
           map.set(word, overrides);
+          triggerInitials.add(wordCps[0]);
         }
         overrides.set(index, alt.reading);
       }
@@ -149,6 +152,7 @@ export function applyPolyphonicOverrides(text: string, pinyinArray: string[]): s
   let pending: Map<number, { reading: string; wordLen: number }> | null = null;
 
   for (let start = 0; start < cps.length; start++) {
+    if (!triggerInitials.has(cps[start])) continue;
     const maxLen = Math.min(maxWordCodePoints, cps.length - start);
     for (let len = 2; len <= maxLen; len++) {
       const word = cps.slice(start, start + len).join('');

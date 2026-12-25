@@ -87,6 +87,10 @@ interface PiperWorkerMessage {
 
 interface PendingRequest {
     id: number;
+    modelUrl: string;
+    configUrl: string;
+    /** The last percent handed to {@link onProgress}; repeats are not reported. */
+    lastPercent?: number;
     resolve(result: PiperGenerateResult): void;
     reject(error: Error): void;
     onProgress?: (percent: number) => void;
@@ -162,7 +166,8 @@ export async function stitchWavs(blobs: Blob[]): Promise<Blob> {
     const headerSize = firstData ? firstData.offset : 44;
     const header = firstBuffer.slice(0, headerSize);
 
-    const dataParts: ArrayBuffer[] = [];
+    // Views, not slices: a copy here would briefly double a long passage's PCM.
+    const dataParts: Uint8Array<ArrayBuffer>[] = [];
     let totalDataSize = 0;
 
     for (let i = 0; i < buffers.length; i++) {
@@ -171,11 +176,11 @@ export async function stitchWavs(blobs: Blob[]): Promise<Blob> {
         const dataInfo = findDataChunk(view);
 
         if (dataInfo) {
-            dataParts.push(buffer.slice(dataInfo.offset, dataInfo.offset + dataInfo.size));
+            dataParts.push(new Uint8Array(buffer).subarray(dataInfo.offset, dataInfo.offset + dataInfo.size));
             totalDataSize += dataInfo.size;
         } else {
              // Fallback: strip 44 bytes
-             dataParts.push(buffer.slice(44));
+             dataParts.push(new Uint8Array(buffer).subarray(44));
              totalDataSize += (buffer.byteLength - 44);
         }
     }
@@ -209,6 +214,12 @@ export class PiperRuntime {
     private queueTail: Promise<void> = Promise.resolve();
     /** Small shared assets the worker fetched and reported back (phonemizer, ort.min.js). */
     private assetBlobs: Record<string, Blob> = {};
+    /**
+     * Model/config blobs the worker fetched itself (a voice played without being
+     * downloaded), keyed by modelUrl. They exist in no durable tier, so they survive the
+     * idle teardown; each is tens of MB, so they share the LRU's budget.
+     */
+    private fetchedModels = new Map<string, Record<string, Blob>>();
     /** Hot model/config pairs, keyed by modelUrl, LRU-evicted beyond the budget. */
     private modelLru = new Map<string, { model: Blob; config: Blob; configUrl: string }>();
     /** Armed at the end of every generate(); fires the idle teardown. */
@@ -277,6 +288,7 @@ export class PiperRuntime {
      */
     async deleteModel(modelUrl: string, configUrl: string): Promise<void> {
         this.modelLru.delete(modelUrl);
+        this.fetchedModels.delete(modelUrl);
         const cache = await this.openCache();
         if (cache) {
             try {
@@ -349,16 +361,43 @@ export class PiperRuntime {
         return worker;
     }
 
+    /** Retain a blob the worker fetched: shared assets for good, models within the budget. */
+    private keepFetchedBlob(url: string, blob: Blob): void {
+        if (url.startsWith(this.assetsBaseUrl) || url.startsWith(this.onnxBaseUrl)) {
+            this.assetBlobs[url] = blob;
+            return;
+        }
+        const current = this.pending;
+        if (!current || (url !== current.modelUrl && url !== current.configUrl)) return;
+        const entry = this.fetchedModels.get(current.modelUrl) ?? {};
+        entry[url] = blob;
+        this.touchFetchedModel(current.modelUrl, entry);
+    }
+
+    /** Mark a worker-fetched model most recently used and evict beyond the budget. */
+    private touchFetchedModel(modelUrl: string, entry: Record<string, Blob>): void {
+        this.fetchedModels.delete(modelUrl);
+        this.fetchedModels.set(modelUrl, entry);
+        while (this.fetchedModels.size > this.maxModelsInMemory) {
+            this.fetchedModels.delete(this.fetchedModels.keys().next().value as string);
+        }
+    }
+
     private handleWorkerMessage(data: PiperWorkerMessage): void {
         const current = this.pending;
         switch (data?.kind) {
             case 'fetch': {
                 // The worker streams asset/model fetch progress and hands the final
                 // blob back for main-thread reuse.
-                if (data.blob && data.url !== undefined) this.assetBlobs[data.url] = data.blob;
+                if (data.blob && data.url !== undefined) this.keepFetchedBlob(data.url, data.blob);
                 if (current?.onProgress) {
                     const progress = data.blob ? 1 : data.total ? (data.loaded ?? 0) / data.total : 0;
-                    current.onProgress(Math.round(progress * 100));
+                    const percent = Math.round(progress * 100);
+                    // XHR progress fires many times per percent on a multi-MB model.
+                    if (percent !== current.lastPercent) {
+                        current.lastPercent = percent;
+                        current.onProgress(percent);
+                    }
                 }
                 break;
             }
@@ -470,7 +509,14 @@ export class PiperRuntime {
         const id = ++this.requestSeq;
 
         const result = new Promise<PiperGenerateResult>((resolve, reject) => {
-            this.pending = { id, resolve, reject, onProgress: req.onProgress };
+            this.pending = {
+                id,
+                modelUrl: req.modelUrl,
+                configUrl: req.configUrl,
+                resolve,
+                reject,
+                onProgress: req.onProgress,
+            };
         });
 
         // Blob map handed to the worker: shared assets it fetched before, plus
@@ -480,6 +526,13 @@ export class PiperRuntime {
         if (pair) {
             blobs[req.modelUrl] = pair.model;
             blobs[req.configUrl] = pair.config;
+            this.fetchedModels.delete(req.modelUrl);
+        } else {
+            const fetched = this.fetchedModels.get(req.modelUrl);
+            if (fetched) {
+                Object.assign(blobs, fetched);
+                this.touchFetchedModel(req.modelUrl, fetched);
+            }
         }
 
         worker.postMessage({
@@ -507,6 +560,7 @@ export class PiperRuntime {
         this.clearIdleTimer();
         this.terminateWorker(new Error('PiperRuntime is disposed'));
         this.assetBlobs = {};
+        this.fetchedModels.clear();
         this.modelLru.clear();
     }
 }

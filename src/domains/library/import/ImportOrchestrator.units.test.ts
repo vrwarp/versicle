@@ -429,6 +429,22 @@ describe('regression: a synced book without its file takes the file, it is not a
   });
 });
 
+describe('regression: a synced book taking its file opens the EPUB for metadata once', () => {
+  it('hands the identity probe to the full extraction', async () => {
+    const h = build();
+    h.inventory['synced'] = item({ bookId: 'synced', sourceFilename: 'book.epub' });
+    const probe = { depth: 'metadata', title: 'A Title', author: 'An Author' } as BookMetadataExtraction;
+    h.extract.mockImplementation(async (_f: File, opts: { depth: string }) =>
+      opts.depth === 'metadata' ? probe : extraction()
+    );
+
+    await h.orchestrator.importFile(epubFile('book.epub'), { onDuplicate: 'skip' });
+
+    const full = h.extract.mock.calls.find((c) => (c[1] as { depth: string }).depth === 'full');
+    expect((full?.[1] as { preamble: unknown }).preamble).toBe(probe);
+  });
+});
+
 describe('regression: a synced book with no author listed still gets its file', () => {
   const probing = (h: Harness, meta: { title: string; author: string }) =>
     h.extract.mockImplementation(async (_f: File, opts: { depth: string }) =>

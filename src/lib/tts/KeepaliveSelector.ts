@@ -26,8 +26,10 @@ export class KeepaliveSelector implements KeepaliveBackend {
 
     constructor(
         element: BackgroundAudio = new BackgroundAudio(),
+        // Platform first: play() runs on every status change of every sentence, and the switch
+        // is a synchronous localStorage read that only Android can act on.
         private readonly useWebAudio: () => boolean = () =>
-            isWebAudioKeepaliveEnabled() && Capacitor.getPlatform() === 'android',
+            Capacitor.getPlatform() === 'android' && isWebAudioKeepaliveEnabled(),
         private readonly makeWebAudio: () => WebAudioKeepalive = () => new WebAudioKeepalive(),
     ) {
         this.element = element;

@@ -14,11 +14,18 @@ import type { UserInventoryItem, UserProgress, ReadingListEntry } from '~types/u
 import { makeBookMetadata, makeInventoryItem } from '@test/harness';
 import { getDeviceId } from '@lib/device-id';
 import { parseCoverPath } from '@data/covers';
+import { generateMatchKey, generateWorkKey } from '@lib/entity-resolution';
 
 // Mock device ID (deterministic resolution)
 vi.mock('@lib/device-id', () => ({
   getDeviceId: vi.fn(),
 }));
+
+// The real key derivation, counted.
+vi.mock('@lib/entity-resolution', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@lib/entity-resolution')>();
+  return { ...actual, generateMatchKey: vi.fn(actual.generateMatchKey), generateWorkKey: vi.fn(actual.generateWorkKey) };
+});
 
 const seedBooks = (books: Record<string, UserInventoryItem>) => {
   act(() => {
@@ -314,6 +321,96 @@ describe('selectors', () => {
     it('joins neither another author nor an entry that belongs to another book', () => {
       expect(joined(after, after, { title: 'The Tide', author: 'Bo Quill' })).toBe(0);
       expect(joined(after, after, { ...before, bookId: 'b2' })).toBe(0);
+    });
+  });
+
+  describe('regression: a metadata or offload write moves only the rows it names', () => {
+    const seedTwo = () => {
+      seedBooks({
+        b1: makeInventoryItem({ bookId: 'b1', title: 'One', lastInteraction: 2 }),
+        b2: makeInventoryItem({ bookId: 'b2', title: 'Two', lastInteraction: 1 }),
+      });
+    };
+
+    it('hydrating one book keeps every other row', async () => {
+      seedTwo();
+      const { result } = renderHook(() => useAllBooks());
+      const [one, two] = result.current;
+
+      await act(async () =>
+        useLibraryStore.getState().setStaticMetadata('b2', makeBookMetadata({ id: 'b2', title: 'Hydrated' })),
+      );
+
+      expect(result.current[1].title).toBe('Hydrated');
+      expect(result.current[1]).not.toBe(two);
+      expect(result.current[0]).toBe(one);
+    });
+
+    it('offloading one book, and restoring it, keeps every other row', async () => {
+      seedTwo();
+      const { result } = renderHook(() => useAllBooks());
+      const [one] = result.current;
+
+      await act(async () => useLibraryStore.setState({ offloadedBookIds: new Set(['b2']) }));
+      expect(result.current[1].isOffloaded).toBe(true);
+      expect(result.current[0]).toBe(one);
+
+      await act(async () => useLibraryStore.setState({ offloadedBookIds: new Set() }));
+      expect(result.current[1].isOffloaded).toBe(false);
+      expect(result.current[0]).toBe(one);
+    });
+
+    it('a replaced map with the same contents keeps the array itself', async () => {
+      seedTwo();
+      const { result } = renderHook(() => useAllBooks());
+      const before = result.current;
+
+      await act(async () => useLibraryStore.setState({ staticMetadata: {}, offloadedBookIds: new Set() }));
+      expect(result.current).toBe(before);
+    });
+  });
+
+  describe('regression: join keys are derived once per row', () => {
+    const unlinked = {
+      'x.epub': entry({ filename: 'x.epub', title: 'Elsewhere', author: 'Someone Else' }),
+    };
+
+    it('a progress write re-derives no key, even for books outside the reading list', async () => {
+      seedBooks({
+        b1: makeInventoryItem({ bookId: 'b1', title: 'One', author: 'A' }),
+        b2: makeInventoryItem({ bookId: 'b2', title: 'Two', author: 'B' }),
+      });
+      seedEntries(unlinked);
+      const { result } = renderHook(() => useAllBooks());
+      vi.mocked(generateMatchKey).mockClear();
+      vi.mocked(generateWorkKey).mockClear();
+
+      await act(async () => useReadingStateStore.setState({ progress: { b1: { 'device-1': progressOf(0.5) } } }));
+
+      expect(result.current.find((b) => b.id === 'b1')?.progress).toBe(0.5);
+      expect(generateMatchKey).not.toHaveBeenCalled();
+      expect(generateWorkKey).not.toHaveBeenCalled();
+    });
+
+    it('an entry write derives keys for the written entry only', async () => {
+      seedBooks({
+        b1: makeInventoryItem({ bookId: 'b1', title: 'One', author: 'A' }),
+        b2: makeInventoryItem({ bookId: 'b2', title: 'Two', author: 'B' }),
+      });
+      seedEntries(unlinked);
+      const { result } = renderHook(() => useAllBooks());
+      vi.mocked(generateMatchKey).mockClear();
+      vi.mocked(generateWorkKey).mockClear();
+
+      await act(async () =>
+        useReadingListStore.setState({
+          entries: { ...unlinked, 'y.epub': entry({ filename: 'y.epub', title: 'Two', author: 'B', percentage: 0.4 }) },
+        }),
+      );
+
+      expect(result.current.find((b) => b.id === 'b2')?.progress).toBe(0.4);
+      expect(generateMatchKey).toHaveBeenCalledTimes(1);
+      expect(generateWorkKey).toHaveBeenCalledTimes(1);
     });
   });
 

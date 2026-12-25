@@ -49,6 +49,11 @@ export class ProviderConnection {
   attach(backend: SyncBackend, workspaceId: string, opts: ConnectOptions): void {
     const deps = this.deps;
     const events = deps.events;
+    // Two connect sequences can overlap when the active library changes while
+    // the first is still in flight. The provider the later one replaces would
+    // otherwise keep its listeners and go on saving with no owner left to
+    // destroy it.
+    this.releaseConnection();
     deps.setStatus('connecting');
 
     try {
@@ -203,6 +208,11 @@ export class ProviderConnection {
 
   /** Detach the provider (flush + destroy) and report `disconnected`. */
   detach(): void {
+    this.releaseConnection();
+    this.deps.setStatus('disconnected');
+  }
+
+  private releaseConnection(): void {
     if (this.metaQuarantineCleanup) {
       this.metaQuarantineCleanup();
       this.metaQuarantineCleanup = null;
@@ -220,6 +230,5 @@ export class ProviderConnection {
       }
       this.connection = null;
     }
-    this.deps.setStatus('disconnected');
   }
 }

@@ -1,8 +1,45 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
+import { createRef } from 'react';
+import { ReaderCommandsProvider, type ReaderCommands } from '@domains/reader/ui/ReaderCommands';
 import { PageTurnRails } from './PageTurnRails';
+import { ReaderViewport } from './ReaderViewport';
 
 describe('PageTurnRails', () => {
+  describe('regression: a page turn leaves the viewport and its rails alone', () => {
+    it('does not re-render when the shell renders with the same props', () => {
+      const nextPage = vi.fn();
+      // Every viewport render reads the command to hand it to the rails.
+      let reads = 0;
+      const commands = {
+        prevPage: vi.fn(),
+        get nextPage() {
+          reads += 1;
+          return nextPage;
+        },
+      } as unknown as ReaderCommands;
+      const viewerRef = createRef<HTMLDivElement>();
+      const scrollWrapperRef = createRef<HTMLDivElement>();
+      const shell = () => (
+        <ReaderCommandsProvider commands={commands} engine={null}>
+          <ReaderViewport
+            viewerRef={viewerRef}
+            scrollWrapperRef={scrollWrapperRef}
+            readerViewMode="paginated"
+            direction="ltr"
+          />
+        </ReaderCommandsProvider>
+      );
+      const { rerender } = render(shell());
+      const afterMount = reads;
+      expect(afterMount).toBeGreaterThan(0);
+      rerender(shell());
+      expect(reads).toBe(afterMount);
+      fireEvent.click(screen.getByTestId('page-turn-rail-right'));
+      expect(nextPage).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('LTR: left rail turns to the previous page, right rail to the next', () => {
     const onPrev = vi.fn();
     const onNext = vi.fn();

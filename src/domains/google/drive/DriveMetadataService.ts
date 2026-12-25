@@ -378,10 +378,10 @@ export class DriveMetadataService {
     const batchSize = opts.batchSize ?? 30;
     const index = this.ports.index.getIndex().filter((e) => e.size > 0);
     const cachedIds = new Set(await this.ports.cache.listFileIds().catch(() => []));
-    const ordered = [...index].sort((a, b) =>
-      (b.modifiedTime ?? '').localeCompare(a.modifiedTime ?? ''),
-    );
-    const needing = ordered.filter((e) => !cachedIds.has(e.id));
+    // Only the uncached remainder is ordered: most of a settled index is cached.
+    const needing = index
+      .filter((e) => !cachedIds.has(e.id))
+      .sort((a, b) => (b.modifiedTime ?? '').localeCompare(a.modifiedTime ?? ''));
     const targets = needing.slice(0, batchSize);
 
     let hydrated = 0;

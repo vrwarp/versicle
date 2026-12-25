@@ -198,6 +198,63 @@ describe('replication spec completeness', () => {
         unsub();
     });
 
+    describe('regression: settings slice pushes only engine-read changes', () => {
+        it('stays silent for a volume drag and pushes once for a changed profile', () => {
+            fakeStores.tts.state = {
+                activeLanguage: 'en',
+                profiles: { en: { voiceId: null, rate: 1, minSentenceLength: 36 } },
+                customAbbreviations: ['Dr.'],
+                alwaysMerge: [],
+                sentenceStarters: [],
+                sanitizationEnabled: true,
+                isBibleLexiconEnabled: true,
+                whiteNoiseVolume: 0.1,
+            };
+            const slice = makeSlices().find((s) => s.kind === 'settings')!;
+            slice.snapshot();
+            const pushed: EngineStateUpdate[] = [];
+            const unsub = slice.subscribe((u) => pushed.push(u));
+
+            for (let i = 0; i < 20; i++) {
+                fakeStores.tts.emit({ ...fakeStores.tts.state, whiteNoiseVolume: i / 20 });
+            }
+            expect(pushed).toHaveLength(0);
+
+            fakeStores.tts.emit({ ...fakeStores.tts.state, profiles: { en: { voiceId: 'v', rate: 2 } } });
+            expect(pushed).toHaveLength(1);
+            unsub();
+        });
+
+        it('still delivers a change written between the snapshot and the subscription', () => {
+            const slice = makeSlices().find((s) => s.kind === 'settings')!;
+            slice.snapshot();
+            fakeStores.tts.state = { ...fakeStores.tts.state, customAbbreviations: ['Mr.'] };
+            const pushed: EngineStateUpdate[] = [];
+            const unsub = slice.subscribe((u) => pushed.push(u));
+            fakeStores.tts.emit({ ...fakeStores.tts.state, whiteNoiseVolume: 0.9 });
+            expect(pushed).toHaveLength(1);
+            unsub();
+        });
+    });
+
+    describe('regression: genAI payloads carry no activity log', () => {
+        it('omits log entries from the boot snapshot and from live pushes', () => {
+            const base = { isEnabled: false, model: 'm', logs: [{ id: '1', payload: 'x'.repeat(1000) }] };
+            fakeStores.genAI.state = base;
+            const slice = makeSlices().find((s) => s.kind === 'genAI')!;
+            const pushed: EngineStateUpdate[] = slice.snapshot();
+            const unsub = slice.subscribe((u) => pushed.push(u));
+            fakeStores.genAI.emit({ ...base, isEnabled: true });
+
+            expect(pushed).toHaveLength(2);
+            for (const u of pushed) {
+                expect((u as unknown as { settings: Record<string, unknown> }).settings)
+                    .toMatchObject({ model: 'm', logs: [] });
+            }
+            unsub();
+        });
+    });
+
     describe("regression: progress slice does not echo the engine's own writes", () => {
         // The engine writes progress per sentence (updateTTSProgress) and per finished
         // sentence (addCompletedRange); both land in the reading-state store on the host and
@@ -320,6 +377,14 @@ describe('replication spec completeness', () => {
         function seed() {
             fakeStores.analysis.state = { sections: { 'b1/s1': a1, 'b2/s9': b1 } };
         }
+
+        it('hands the boot map to the channel without a second deep copy', () => {
+            seed();
+            const [update] = makeSlices().find((s) => s.kind === 'analysis')!.snapshot();
+            const { sections } = (update as unknown as { snapshot: { sections: unknown } }).snapshot;
+            expect(sections).toBe(fakeStores.analysis.state.sections);
+            expect(structuredClone(sections)).toEqual({ 'b1/s1': a1, 'b2/s9': b1 });
+        });
 
         it('pushes a single-entry delta for the current book and nothing for other books', () => {
             seed();

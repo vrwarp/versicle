@@ -85,7 +85,13 @@ export const useDriveStore = create<DriveConfigState>()(
                 isScanning: false
             }),
 
-            setScanning: (isScanning) => set({ isScanning }),
+            // Bail BEFORE set() on an unchanged flag: persist serializes the
+            // whole index after every set, and a scan's `finally` clears a flag
+            // that setScannedFiles has already cleared.
+            setScanning: (isScanning) => {
+                if (get().isScanning === isScanning) return;
+                set({ isScanning });
+            },
             setTrickleEnabled: (enabled) => set({ trickleEnabled: enabled }),
 
             findFile: (bookTitle: string, filename?: string) => {

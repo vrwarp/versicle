@@ -60,6 +60,12 @@ const SEMANTIC_SECTION_LIMIT = 50;
 /** The corpus row shape `textSource.get` resolves (mirrors {@link SearchTextSource}). */
 type CorpusRow = Awaited<ReturnType<SearchTextSource['get']>>;
 
+/** What the embedding-progress status derives from a corpus row's text. */
+interface CorpusStats {
+  totalSections: number;
+  hashes: Map<string, string>;
+}
+
 /** FIFO cap for the per-session corpus cache — generous for one reader open. */
 const CORPUS_CACHE_MAX = 8;
 
@@ -93,6 +99,9 @@ export class SearchSession {
    * stale corpus past a re-extraction.
    */
   private readonly corpusCache = new Map<string, Promise<CorpusRow>>();
+
+  /** Status inputs derived from a cached corpus row; released with the row. */
+  private readonly corpusStats = new WeakMap<NonNullable<CorpusRow>, CorpusStats>();
 
   constructor(
     private readonly opts: {
@@ -172,6 +181,34 @@ export class SearchSession {
         return promise;
       },
     };
+  }
+
+  /**
+   * The embeddable-section total and the per-section hashes of a corpus row,
+   * derived once per loaded row: the search panel polls the status every few
+   * seconds, and both walk the book's entire text.
+   */
+  private corpusStatsOf(corpus: NonNullable<CorpusRow>): CorpusStats {
+    const known = this.corpusStats.get(corpus);
+    if (known) return known;
+
+    const stats: CorpusStats = {
+      // Count only sections that can actually be embedded: a text-less spine
+      // item (image-only cover page, blank section-break page) yields zero
+      // chunks and is never written into the embeddings row, so including it in
+      // the total would leave the book perpetually one section shy of done.
+      totalSections: corpus.sections.filter((s) => sectionHasEmbeddableText(s.text)).length,
+      // Cross-reference text hashes to count only matching/up-to-date sections.
+      // Use the EFFECTIVE hash (stamped, or derived from the section text for
+      // hash-less version-3 corpora) — the same key the indexer writes onto the
+      // embedded row — so a book on a hash-less corpus reports real progress
+      // instead of sitting at zero forever.
+      hashes: new Map(
+        corpus.sections.map((s) => [s.href, effectiveSectionHash(s.text, s.sectionTextHash)]),
+      ),
+    };
+    this.corpusStats.set(corpus, stats);
+    return stats;
   }
 
   /** True when the session has a live index for the book. */
@@ -322,20 +359,7 @@ export class SearchSession {
         return null;
       }
 
-      // Count only sections that can actually be embedded: a text-less spine
-      // item (image-only cover page, blank section-break page) yields zero
-      // chunks and is never written into the embeddings row, so including it in
-      // the total would leave the book perpetually one section shy of done.
-      const totalSections = corpus.sections.filter((s) => sectionHasEmbeddableText(s.text)).length;
-
-      // Cross-reference text hashes to count only matching/up-to-date sections.
-      // Use the EFFECTIVE hash (stamped, or derived from the section text for
-      // hash-less version-3 corpora) — the same key the indexer writes onto the
-      // embedded row — so a book on a hash-less corpus reports real progress
-      // instead of sitting at zero forever.
-      const corpusHashes = new Map(
-        corpus.sections.map((s) => [s.href, effectiveSectionHash(s.text, s.sectionTextHash)]),
-      );
+      const { totalSections, hashes: corpusHashes } = this.corpusStatsOf(corpus);
       const countMatching = (
         sections: { href: string; sectionTextHash?: string }[],
       ): number => {

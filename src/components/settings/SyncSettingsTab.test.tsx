@@ -13,6 +13,8 @@ const { listWorkspaces, createWorkspace } = vi.hoisted(() => ({
 vi.mock('@app/sync/createSync', () => ({
     getSyncOrchestratorAsync: async () => ({ listWorkspaces, createWorkspace }),
 }));
+import { useToastStore } from '@store/useToastStore';
+import { useDriveStore } from '@store/useDriveStore';
 
 // Mock UI components
 vi.mock('../ui/Select', () => ({
@@ -335,6 +337,25 @@ describe('SyncSettingsTab', () => {
             });
             rerender(<SyncSettingsTab {...signedIn} firestoreStatus="disconnected" />);
             expect(card).toHaveTextContent('Not Syncing');
+        });
+    });
+
+    describe('regression: toasts and Drive scan state do not re-render the tab', () => {
+        it('ignores store fields the tab does not render', () => {
+            let commits = 0;
+            render(
+                <React.Profiler id="sync-tab" onRender={() => { commits++; }}>
+                    <SyncSettingsTab {...defaultProps} />
+                </React.Profiler>
+            );
+            commits = 0;
+            act(() => {
+                useToastStore.getState().showToast('hello', 'info');
+            });
+            act(() => {
+                useDriveStore.getState().setScanning(true);
+            });
+            expect(commits).toBe(0);
         });
     });
 });

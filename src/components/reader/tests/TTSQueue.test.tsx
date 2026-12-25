@@ -3,9 +3,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { TTSQueue } from '../TTSQueue';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 
-vi.mock('@app/tts/useAudioCommands', () => ({
-  useAudioCommands: () => ({ jumpTo: vi.fn() }),
-}));
+// One identity for the test run, as the facade gives.
+const commands = vi.hoisted(() => ({ jumpTo: vi.fn() }));
+vi.mock('@app/tts/useAudioCommands', () => ({ useAudioCommands: () => commands }));
 
 type Playback = Pick<ReturnType<typeof useTTSPlaybackStore.getState>, 'queue' | 'currentIndex'>;
 /** What the engine mirror writes. */
@@ -230,5 +230,59 @@ describe('regression: follow-scroll across queue updates', () => {
     setPlayback({ queue: section('one').map((item, i) => ({ ...item, isSkipped: i === 0 })) });
     setPlayback({ currentIndex: 2 });
     expect(scrollIntoViewMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('regression: a sentence change reconciles only the rows around it', () => {
+  it('reads two chunks of a long queue, not all of it', () => {
+    let reads = 0;
+    const queue = Array.from({ length: 1000 }, (_, i) => ({ text: `Line ${i}`, cfi: `${i}` }));
+    for (let i = 0; i < queue.length; i++) {
+      const item = queue[i];
+      // Chunk arrays are plain slices, so row work shows up as item.text reads.
+      Object.defineProperty(item, 'text', { get: () => { reads++; return `Line ${i}`; } });
+    }
+    const mapSpy = vi.spyOn(Array.prototype, 'map');
+    const mappedRows = () =>
+      mapSpy.mock.contexts.reduce<number>(
+        (n, ctx) => n + (Array.isArray(ctx) && queue.includes(ctx[0]) ? ctx.length : 0), 0);
+
+    setPlayback({ queue, currentIndex: 49 });
+    render(<TTSQueue />);
+    expect(screen.getByTestId('tts-queue-list').children.length).toBe(1000);
+    reads = 0;
+    mapSpy.mockClear();
+
+    setPlayback({ queue, currentIndex: 50 });
+
+    const rowsVisited = mappedRows();
+    mapSpy.mockRestore();
+    expect(rowsVisited).toBe(100);
+    expect(reads).toBe(2);
+    expect(screen.getByTestId('tts-queue-item-50')).toHaveAttribute('data-current', 'true');
+    expect(screen.getByTestId('tts-queue-item-49')).toHaveAttribute('data-current', 'false');
+  });
+});
+
+describe('regression: a republished queue re-renders only the rows that changed', () => {
+  it('renders one row when a cloned queue marks one sentence skipped', () => {
+    const reads: string[] = [];
+    const makeQueue = (skipped: number) =>
+      Array.from({ length: 60 }, (_, i) => ({
+        text: `Line ${i}`,
+        cfi: `${i}`,
+        // The comparator reads it once per queue; a row render reads it again.
+        get isSkipped() { reads.push(`${i}`); return i === skipped; },
+      }));
+    setPlayback({ queue: makeQueue(-1), currentIndex: 0 });
+    render(<TTSQueue />);
+    reads.length = 0;
+
+    setPlayback({ queue: makeQueue(7), currentIndex: 0 });
+
+    expect(reads.filter(id => id === '8')).toHaveLength(2);
+    expect(reads.filter(id => id === '7').length).toBeGreaterThan(2);
+    expect(screen.getByTestId('tts-queue-item-7')).toHaveTextContent('Skipped');
+    expect(screen.getByTestId('tts-queue-item-8')).not.toHaveTextContent('Skipped');
   });
 });

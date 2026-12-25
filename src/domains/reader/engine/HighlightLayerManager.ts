@@ -100,12 +100,14 @@ export class HighlightLayerManager {
   remove(layer: HighlightLayerId, cfi: string): void {
     const config = HIGHLIGHT_LAYERS[layer];
     const entries = this.layerMap(layer);
+    const key = encodeURI(cfi + 'highlight');
+    const stored = this.rendition.annotations._annotations?.[key] as { sectionIndex?: number } | undefined;
     try {
       this.rendition.annotations.remove(cfi, 'highlight');
     } catch (e) {
       logger.warn(`Failed to remove ${layer} highlight`, e);
     }
-    this.pruneDanglingIndex(cfi);
+    this.pruneDanglingIndex(key, stored?.sectionIndex);
     entries.delete(cfi);
     if (config.sweepOrphans) {
       this.sweepOrphans(layer);
@@ -196,13 +198,18 @@ export class HighlightLayerManager {
    * gone, and the section's next render throws in `inject()` before
    * attaching anything listed after it: the TTS highlight re-added on
    * unlock never draws. Drop the key epub.js left behind.
+   *
+   * The key is only ever listed under the annotation's own section, so with
+   * `sectionIndex` known the other sections are not searched: this runs for
+   * every spoken sentence, over an index that holds every highlight of the book.
    */
-  private pruneDanglingIndex(cfi: string): void {
+  private pruneDanglingIndex(key: string, sectionIndex: number | undefined): void {
     const { _annotations: live, _annotationsBySectionIndex: bySection } = this.rendition.annotations;
     if (!live || !bySection) return;
-    const key = encodeURI(cfi + 'highlight');
     if (key in live) return; // still stored (epub.js skipped or aborted the remove)
-    for (const [section, keys] of Object.entries(bySection)) {
+    const sections = sectionIndex === undefined ? Object.keys(bySection) : [String(sectionIndex)];
+    for (const section of sections) {
+      const keys = bySection[section];
       if (Array.isArray(keys) && keys.includes(key)) bySection[section] = keys.filter((k) => k !== key);
     }
   }

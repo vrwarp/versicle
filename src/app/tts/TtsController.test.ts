@@ -456,6 +456,23 @@ describe('TtsController', () => {
         // the library and walking back in re-ran the provider swap — and
         // PlaybackController.setProviderById opens with stopInternal(), which killed
         // the audio that had happily kept playing over in the library.
+        describe('regression: re-resolving the saved voice writes nothing', () => {
+            it('a repeated loadVoices leaves the persisted settings store untouched', async () => {
+                const { engine, setVoices } = makeFakeEngine();
+                setVoices([VOICE_EN]);
+                const controller = new TtsController(engine);
+                await controller.loadVoices();
+                expect(settings().profiles.en?.voiceId).toBe('v-en');
+
+                const onWrite = vi.fn();
+                const unsub = useTTSSettingsStore.subscribe(onWrite);
+                await controller.loadVoices();
+                unsub();
+                expect(onWrite).not.toHaveBeenCalled();
+                expect(playback().voice?.id).toBe('v-en');
+            });
+        });
+
         it('loadVoices does NOT re-swap the provider when it is already applied', async () => {
             const { engine, raw } = makeFakeEngine();
             const controller = new TtsController(engine);

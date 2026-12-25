@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { useShallow } from 'zustand/react/shallow';
 import { DEFAULT_ALWAYS_MERGE, DEFAULT_SENTENCE_STARTERS } from '@lib/tts/TextSegmenter';
@@ -62,9 +62,22 @@ const StringListManager: React.FC<StringListManagerProps> = ({
         setNewItem('');
     };
 
-    const handleRemove = (item: string) => {
-        onItemsChange(items.filter(i => i !== item));
-    };
+    // Memoized: the add field re-renders this component on every keystroke, and
+    // an imported list can hold hundreds of items.
+    const chips = useMemo(() => items.map((item) => (
+        <div key={item} className="flex items-center gap-1 bg-background border border-border px-2 py-1 rounded text-xs">
+            <span>{item}</span>
+            <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => onItemsChange(items.filter(i => i !== item))}
+                className="h-4 w-4 text-muted-foreground hover:text-red-500 hover:bg-transparent"
+                aria-label={`Remove ${item}`}
+            >
+                <X className="w-3 h-3" />
+            </Button>
+        </div>
+    )), [items, onItemsChange]);
 
     const handleReset = () => {
         setError(null);
@@ -181,20 +194,7 @@ const StringListManager: React.FC<StringListManagerProps> = ({
                     {items.length === 0 && (
                          <span className="text-[10px] text-muted-foreground p-1">No items set.</span>
                     )}
-                    {items.map((item) => (
-                        <div key={item} className="flex items-center gap-1 bg-background border border-border px-2 py-1 rounded text-xs">
-                            <span>{item}</span>
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => handleRemove(item)}
-                                className="h-4 w-4 text-muted-foreground hover:text-red-500 hover:bg-transparent"
-                                aria-label={`Remove ${item}`}
-                            >
-                                <X className="w-3 h-3" />
-                            </Button>
-                        </div>
-                    ))}
+                    {chips}
                 </div>
             </div>
 

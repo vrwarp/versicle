@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import type { NavigationItem } from '~types/book';
 import { PackageIndex } from './packageIndex';
 import type { PackageModel } from './packageModel';
@@ -176,5 +176,21 @@ describe('regression: labels from a hostile file', () => {
     const started = performance.now();
     resolveToc([{ id: 'a', href: 'a.xhtml', label }], { index, order: 'raw' });
     expect(performance.now() - started).toBeLessThan(500);
+  });
+});
+
+describe('regression: many sections in one file', () => {
+  it('looks a file up once, not once per section', () => {
+    const index = new PackageIndex(model(['Text/ch1.xhtml', 'Text/ch2.xhtml']));
+    const find = vi.spyOn(index, 'find');
+    const sections = Array.from({ length: 50 }, (_, i) => ({ id: `s${i}`, href: `CH${1 + (i % 2)}.xhtml#s${i}`, label: `${i}` }));
+    const lost = Array.from({ length: 50 }, (_, i) => ({ id: `l${i}`, href: `gone.xhtml#l${i}`, label: `${i}` }));
+    const context = { index, tocPath: 'Text/toc.xhtml', order: 'raw' as const };
+    const toc = resolveToc([...sections, ...lost], context);
+    const total = find.mock.calls.length;
+    expect(toc.map(({ href }) => href)).toEqual([...sections, ...lost].map(({ href }) => resolveTocHref(href, context) ?? href));
+    expect(toc[49]).toMatchObject({ href: 'Text/ch2.xhtml#s49' });
+    // At most two readings of a path at four strengths, for three files.
+    expect(total).toBeLessThanOrEqual(24);
   });
 });

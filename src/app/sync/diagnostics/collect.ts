@@ -29,7 +29,7 @@ import { getRecentLogs } from '@lib/logger';
 import { MigrationStateService } from '@domains/sync/workspaces/MigrationStateService';
 import { peekSyncOrchestrator, isSyncEnabled } from '../createSync';
 import { getRecorderSnapshot } from './recorder';
-import { fnv1a, summarizeDoc } from './docSummary';
+import { cachedDocSummary, fnv1a } from './docSummary';
 import { runIntegrityChecks } from './integrity';
 import packageJson from '../../../../package.json';
 
@@ -205,7 +205,13 @@ export async function collectSyncDiagnostics(opts?: {
 
   // The library cross-checks (./integrity.ts) — run before the logs are
   // read so anything they log lands in this report.
-  const integrity = await safely(() => runIntegrityChecks({ remoteTimeoutMs: opts?.integrityRemoteTimeoutMs }));
+  // The checks and the `crdt` section read one summary of the live doc.
+  const summary = cachedDocSummary(getYDoc());
+  const integrity = await safely(() =>
+    runIntegrityChecks({ remoteTimeoutMs: opts?.integrityRemoteTimeoutMs, summarizeLocal: summary.get })
+  );
+  const docSummary = await safely(summary.get);
+  summary.dispose();
 
   const now = Date.now();
   return {
@@ -229,7 +235,7 @@ export async function collectSyncDiagnostics(opts?: {
     },
     crdt: {
       currentSchemaVersion: CURRENT_SCHEMA_VERSION,
-      doc: await safely(() => summarizeDoc(getYDoc())),
+      doc: docSummary,
     },
     integrity,
     recorder: getRecorderSnapshot(),

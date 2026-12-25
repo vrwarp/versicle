@@ -113,18 +113,23 @@ export const genaiLogsRepo = {
    */
   append(entry: GenAILogRow, maxLogs: number): void {
     enqueueOp(async (db) => {
-      await db.put(STORE, entry);
-      const count = await db.count(STORE);
-      let excess = count - Math.max(1, maxLogs);
-      if (excess <= 0) return;
+      // One transaction for the put and the prune: at the cap every append
+      // prunes, and payloads carry whole prompts, so the prune walks index
+      // KEYS and never reads the rows it deletes.
       const tx = db.transaction(STORE, 'readwrite');
-      let cursor = await tx.store.index('by_timestamp').openCursor();
-      while (cursor && excess > 0) {
-        await cursor.delete();
-        excess -= 1;
-        cursor = await cursor.continue();
-      }
-      await tx.done;
+      const putAndPrune = async (): Promise<void> => {
+        await tx.store.put(entry);
+        let excess = (await tx.store.count()) - Math.max(1, maxLogs);
+        if (excess <= 0) return;
+        let cursor = await tx.store.index('by_timestamp').openKeyCursor();
+        while (cursor && excess > 0) {
+          await tx.store.delete(cursor.primaryKey);
+          excess -= 1;
+          cursor = excess > 0 ? await cursor.continue() : null;
+        }
+      };
+      // Joined so a failed request never leaves tx.done's rejection unobserved.
+      await Promise.all([putAndPrune(), tx.done]);
     });
   },
 

@@ -1550,6 +1550,89 @@ describe('regression: anchorAt() tracks the sub-section inside one long chapter'
   });
 });
 
+describe('regression: anchorAt() located every TOC anchor of the chapter again on each page turn', () => {
+  it('asks for the position of an anchor once per rendered document', () => {
+    const doc = new DOMParser().parseFromString(
+      '<html><body><h2 id="s1">First</h2><p>one</p><h2 id="s2">Second</h2><p>two</p></body></html>',
+      'text/html',
+    );
+    const steps: Record<string, number> = { s1: 2, s2: 6 };
+    const cfiFromNode = vi.fn((node: Element) => `epubcfi(/6/4!/4/${steps[node.id]})`);
+    const contents = { document: doc, window, sectionIndex: 0, cfiFromNode };
+    const { engine } = build({
+      rendition: { getContents: () => [contents] },
+      book: { spine: { get: () => ({ href: 'all.html', index: 0 }) } },
+    });
+
+    expect(engine.anchorAt('all.html', 'epubcfi(/6/4!/4/4/1:3)', ['s1', 's2'])).toBe('s1');
+    expect(engine.anchorAt('all.html', 'epubcfi(/6/4!/4/8/1:0)', ['s1', 's2'])).toBe('s2');
+    expect(cfiFromNode).toHaveBeenCalledTimes(2);
+
+    // The section renders again: new elements are located afresh.
+    contents.document = doc.cloneNode(true) as Document;
+    expect(engine.anchorAt('all.html', 'epubcfi(/6/4!/4/8/1:0)', ['s1', 's2'])).toBe('s2');
+    expect(cfiFromNode).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe('regression: listing the rendered sections forced a layout', () => {
+  it('measures the iframe offset only when it is read', () => {
+    let measured = 0;
+    const frame = {
+      get offsetTop() {
+        measured += 1;
+        return 40;
+      },
+      offsetLeft: 8,
+    };
+    const contents = { document, window: { frameElement: frame }, sectionIndex: 0 };
+    const { engine } = build({
+      rendition: { getContents: () => [contents] },
+      book: { spine: { get: () => ({ href: 'c.html', index: 0 }) } },
+    });
+
+    const [view] = engine.getContentViews();
+    expect(view.sectionHref).toBe('c.html');
+    expect(measured).toBe(0);
+    expect(view.iframeOffset).toEqual({ top: 40, left: 8 });
+    expect(measured).toBe(1);
+  });
+});
+
+describe('regression: getNavLabel() walked the whole TOC for every session of the reading history', () => {
+  it('walks the navigation once, and again only for another navigation', () => {
+    const toc = Array.from({ length: 20 }, (_, i) => ({ id: `n${i}`, href: `c${i}.html`, label: `Part ${i}` }));
+    const forEach = vi.fn((fn: (i: { href: string; label: string }) => void) => {
+      toc.forEach(fn);
+      fn({ href: 'alias.html', label: 'Preface' });
+    });
+    const navigation = { toc, get: () => undefined, forEach };
+    const sections: Record<string, { href: string; index: number }> = {
+      'preface.html': { href: 'preface.html', index: 90 },
+      'alias.html': { href: 'preface.html', index: 90 },
+    };
+    toc.forEach(({ href }, index) => {
+      sections[href] = { href, index };
+    });
+    const { engine, book } = build({
+      book: { spine: { get: (t: string) => sections[t], items: [] }, navigation },
+    });
+
+    expect(engine.getNavLabel('c3.html')).toBe('Part 3');
+    expect(engine.getNavLabel('c19.html')).toBe('Part 19');
+    for (let i = 0; i < 10; i++) expect(engine.getNavLabel('preface.html')).toBe('Preface');
+    expect(forEach).toHaveBeenCalledTimes(1);
+
+    (book as unknown as { navigation: unknown }).navigation = {
+      toc: [{ id: 'x', href: 'c3.html', label: 'Renamed' }],
+      get: () => undefined,
+      forEach: () => undefined,
+    };
+    expect(engine.getNavLabel('c3.html')).toBe('Renamed');
+    expect(engine.getNavLabel('preface.html')).toBe('Chapter 91');
+  });
+});
+
 describe('regression: closing a book releases the blob URLs epub.js made for it', () => {
   it('revokes every blob: replacement URL after destroying the book, and only those', () => {
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
@@ -1570,5 +1653,36 @@ describe('regression: closing a book releases the blob URLs epub.js made for it'
     const destroy = vi.fn();
     expect(() => destroyEpubJsBook({ destroy } as never)).not.toThrow();
     expect(destroy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('regression: a file was unzipped and parsed once per TOC entry pointing into it', () => {
+  it('loads a file once for consecutive anchors, and again for another file', async () => {
+    const asked: string[] = [];
+    const { engine } = build({
+      book: {
+        load: async (h: string) => {
+          asked.push(h);
+          return '<html><body><p id="a">One</p><p id="b">Two</p></body></html>';
+        },
+      },
+    });
+
+    await expect(engine.loadSectionText('ch1.xhtml#a')).resolves.toContain('One');
+    await expect(engine.loadSectionText('ch1.xhtml#b')).resolves.toBe('Two');
+    await engine.loadSectionText('ch2.xhtml');
+
+    expect(asked).toEqual(['ch1.xhtml', 'ch2.xhtml']);
+  });
+
+  it('asks again after a failed load', async () => {
+    const load = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('bad zip'))
+      .mockResolvedValue('<html><body>x</body></html>');
+    const { engine } = build({ book: { load } });
+
+    await expect(engine.loadSectionText('ch1.xhtml')).rejects.toThrow('bad zip');
+    await expect(engine.loadSectionText('ch1.xhtml')).resolves.toContain('x');
   });
 });

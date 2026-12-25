@@ -65,7 +65,10 @@ export function getPinyin(text: string): string[] {
  * of serving stale readings. cn→tw is code-point aligned, so both display
  * scripts share one entry (the Simplified source key).
  */
-const readingsCache = new WeakMap<Text, { key: string; readings: string[] }>();
+const readingsCache = new WeakMap<
+  Text,
+  { key: string; source: string; displayed: string; readings: string[] }
+>();
 
 /**
  * The aligned per-code-point readings for a node's CURRENT displayed text,
@@ -78,17 +81,50 @@ const readingsCache = new WeakMap<Text, { key: string; readings: string[] }>();
 export function getNodeReadings(textNode: Text, pinyinSourceText?: string): string[] {
   const displayedText = textNode.nodeValue || '';
   const sourceText = pinyinSourceText ?? displayedText;
+  const cached = readingsCache.get(textNode);
+  if (cached && cached.source === sourceText && cached.displayed === displayedText) {
+    return cached.readings;
+  }
+
   const aligned =
     sourceText === displayedText ||
     Array.from(sourceText).length === Array.from(displayedText).length;
   const key = aligned ? sourceText : displayedText;
 
-  const cached = readingsCache.get(textNode);
-  if (cached && cached.key === key) return cached.readings;
-
-  const readings = getPinyin(key);
-  readingsCache.set(textNode, { key, readings });
+  const readings = cached?.key === key ? cached.readings : getPinyin(key);
+  readingsCache.set(textNode, { key, source: sourceText, displayed: displayedText, readings });
   return readings;
+}
+
+/** One annotated glyph of a node: its text, reading and code-unit offset. */
+interface AnnotatedGlyph {
+  char: string;
+  pinyin: string;
+  unit: number;
+}
+
+/**
+ * The glyphs of a node that carry a reading, for exactly this text and
+ * readings array. Remeasures visit every node of the chapter on each page
+ * turn, so the per-character split and Han test run once per displayed text.
+ */
+const glyphCache = new WeakMap<Text, { text: string; readings: string[]; glyphs: AnnotatedGlyph[] }>();
+
+function annotatedGlyphs(textNode: Text, readings: string[]): AnnotatedGlyph[] {
+  const text = textNode.nodeValue || '';
+  const cached = glyphCache.get(textNode);
+  if (cached && cached.text === text && cached.readings === readings) return cached.glyphs;
+
+  const glyphs: AnnotatedGlyph[] = [];
+  let unit = 0;
+  let cp = 0;
+  for (const char of text) {
+    const pinyin = readings[cp++];
+    if (pinyin && HAN_RE.test(char)) glyphs.push({ char, pinyin, unit });
+    unit += char.length;
+  }
+  glyphCache.set(textNode, { text, readings, glyphs });
+  return glyphs;
 }
 
 /**
@@ -128,7 +164,8 @@ export function measureNodePinyinPositions(
   readings: string[],
 ): PinyinPosition[] {
   const positions: PinyinPosition[] = [];
-  const codePoints = Array.from(textNode.nodeValue || '');
+  const glyphs = annotatedGlyphs(textNode, readings);
+  if (glyphs.length === 0) return positions;
 
   // ONE reusable Range per node: setStart/setEnd per character instead of a
   // fresh Range allocation per glyph (thousands per chapter).
@@ -139,32 +176,27 @@ export function measureNodePinyinPositions(
     return positions;
   }
 
-  let unit = 0;
-  for (let cp = 0; cp < codePoints.length; cp++) {
-    const char = codePoints[cp];
-    if (HAN_RE.test(char) && readings[cp]) {
-      try {
-        range.setStart(textNode, unit);
-        range.setEnd(textNode, unit + char.length);
+  for (const { char, pinyin, unit } of glyphs) {
+    try {
+      range.setStart(textNode, unit);
+      range.setEnd(textNode, unit + char.length);
 
-        const rect = range.getBoundingClientRect();
-        // Optimization: Skip if rect has no dimensions
-        if (rect.width > 0 && rect.height > 0) {
-          positions.push({
-            char,
-            pinyin: readings[cp],
-            // Document-relative top/left via the iframe offsets
-            top: rect.top + iframeOffset.top,
-            left: rect.left + iframeOffset.left + rect.width / 2, // character center
-            width: rect.width,
-            height: rect.height,
-          });
-        }
-      } catch {
-        // Range errors can happen during rapid updates
+      const rect = range.getBoundingClientRect();
+      // Optimization: Skip if rect has no dimensions
+      if (rect.width > 0 && rect.height > 0) {
+        positions.push({
+          char,
+          pinyin,
+          // Document-relative top/left via the iframe offsets
+          top: rect.top + iframeOffset.top,
+          left: rect.left + iframeOffset.left + rect.width / 2, // character center
+          width: rect.width,
+          height: rect.height,
+        });
       }
+    } catch {
+      // Range errors can happen during rapid updates
     }
-    unit += char.length;
   }
 
   return positions;

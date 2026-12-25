@@ -42,15 +42,18 @@ interface TileDetails {
   compound: CompoundHit | null;
 }
 
-/** Interactive individual character tile. */
-const VocabTile: React.FC<{
+/**
+ * Interactive individual character tile. Memoized: a selection can hold
+ * hundreds of characters, and each toggle changes the known state of one.
+ */
+const VocabTile = React.memo<{
   char: string;
   pinyin: string;
   /** Null until (or unless) the dictionary has answered. */
   details: TileDetails | null;
   isKnown: boolean;
-  onToggle: () => void;
-}> = ({ char, pinyin, details, isKnown, onToggle }) => {
+  onToggle: (char: string) => void;
+}>(({ char, pinyin, details, isKnown, onToggle }) => {
   const [showDetails, setShowDetails] = useState(false);
   const tileRef = useRef<HTMLDivElement>(null);
   // A meaning shown because the mouse passed over is a tooltip: it must not
@@ -83,7 +86,7 @@ const VocabTile: React.FC<{
       >
         {/* Main Tile */}
         <button
-          onClick={onToggle}
+          onClick={() => onToggle(char)}
           className={cn(
             "relative flex flex-col items-center justify-center w-12 h-14 rounded-xl border transition-all duration-200 select-none",
             isKnown
@@ -159,7 +162,8 @@ const VocabTile: React.FC<{
       </PopoverContent>
     </Popover>
   );
-};
+});
+VocabTile.displayName = 'VocabTile';
 
 /** A compound hit with its readings written with tone marks. */
 function displayCompound(hit: CompoundHit | null | undefined): CompoundHit | null {
@@ -326,7 +330,7 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
               pinyin={pinyin}
               details={details}
               isKnown={isKnown}
-              onToggle={() => toggleKnownCharacter(char)}
+              onToggle={toggleKnownCharacter}
             />
           );
         })}

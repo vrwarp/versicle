@@ -1,13 +1,18 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Profiler } from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { renderWithStores } from '@test/harness';
+import { useDeviceStore } from '@store/useDeviceStore';
+import { useSyncStore } from '@store/useSyncStore';
 import { useToastStore } from '@store/useToastStore';
 import SyncPanel from './SyncPanel';
 
 const signOut = vi.fn();
 
-vi.mock('@hooks/useFirestoreSync', () => ({
-  useFirestoreSync: () => ({ signIn: vi.fn(), signOut, isConfigured: true }),
-}));
+vi.mock('@hooks/useFirestoreSync', async (importActual) => {
+  const actual = await importActual<typeof import('@hooks/useFirestoreSync')>();
+  return { useFirestoreSync: () => ({ ...actual.useFirestoreSync(), signOut }) };
+});
 
 // The presentational tab has its own suite; here it only exposes the handler.
 vi.mock('@components/settings', () => ({
@@ -29,5 +34,26 @@ describe('SyncPanel', () => {
         }),
       );
     });
+  });
+});
+
+describe('regression: store writes SyncPanel does not render do not re-render it', () => {
+  it('ignores flush timestamps and sibling device heartbeats', () => {
+    let renders = 0;
+    renderWithStores(
+      <Profiler id="sync-panel" onRender={() => { renders++; }}>
+        <SyncPanel />
+      </Profiler>,
+    );
+    renders = 0;
+
+    act(() => {
+      useSyncStore.setState({ lastSyncTime: 12345 });
+    });
+    act(() => {
+      useDeviceStore.setState({ devices: { ...useDeviceStore.getState().devices } });
+    });
+
+    expect(renders).toBe(0);
   });
 });

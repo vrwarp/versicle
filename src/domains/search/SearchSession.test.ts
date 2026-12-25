@@ -749,6 +749,42 @@ describe('SearchSession — hybrid semantic query path (Increment D)', () => {
       });
     });
 
+    it('regression: repeated polls do not walk the book text again', async () => {
+      const { factory } = makeFactory();
+      let textReads = 0;
+      const textSource: SearchTextSource = {
+        get: vi.fn(async () => ({
+          extractionVersion: 3,
+          sections: [
+            {
+              href: SEMANTIC_HREF,
+              title: 'Ch 1',
+              get text() {
+                textReads += 1;
+                return SEMANTIC_TEXT;
+              },
+            },
+          ],
+        })),
+      };
+      const embedded = {
+        extractionVersion: 3,
+        sections: [{ href: SEMANTIC_HREF, sectionTextHash: effectiveSectionHash(SEMANTIC_TEXT) }],
+      };
+      const session = new SearchSession({
+        engineFactory: factory,
+        textSource,
+        embeddingClient: new MockEmbeddingClient({ dims: DIMS }),
+        embeddingsSource: { get: vi.fn(async () => embedded as unknown as EmbeddedRowView) },
+        getSemanticConfig: semanticConfig(true),
+      });
+      const first = await session.getEmbeddingStatus('bk-1');
+      const readsAfterFirst = textReads;
+      await expect(session.getEmbeddingStatus('bk-1')).resolves.toEqual(first);
+      expect(first).toEqual({ totalSections: 1, embeddedSections: 1 });
+      expect(textReads).toBe(readsAfterFirst);
+    });
+
     /**
      * The search panel polls this every 3 s while the indexer is REWRITING the
      * vectors row. Deserializing the whole packed-int8 row each poll, just to

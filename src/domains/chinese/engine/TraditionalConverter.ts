@@ -40,10 +40,14 @@ export async function ensureOpenCC(): Promise<void> {
  * synchronous on purpose (no awaits between DOM reads/writes).
  */
 export function toTraditional(text: string): string {
+  return requireConverter()(text);
+}
+
+function requireConverter(): OpenCCConverter {
   if (!converter) {
     throw new Error('OpenCC module not loaded. Call ensureOpenCC() first.');
   }
-  return converter(text);
+  return converter;
 }
 
 /** Test seam: reset the lazy module cache. */
@@ -61,6 +65,35 @@ export function __setOpenCCForTests(stub: OpenCCConverter, simpStub?: OpenCCConv
 /** The `_originalText` cache rides on the text node itself. */
 interface CachedTextNode extends Text {
   _originalText?: string | null;
+}
+
+/** One conversion result, valid for exactly this converter and source string. */
+interface CachedConversion {
+  convert: OpenCCConverter;
+  source: string;
+  result: string;
+}
+
+/**
+ * Per-node conversion caches, one per direction. The content pass visits every
+ * text node of the chapter on each page turn, while a node's original text
+ * stays the same, so OpenCC runs once per node and direction. Keyed weakly on
+ * the node: an unloaded section takes its entries with it.
+ */
+const traditionalCache = new WeakMap<Text, CachedConversion>();
+const simplifiedCache = new WeakMap<Text, CachedConversion>();
+
+function convertNodeText(
+  cache: WeakMap<Text, CachedConversion>,
+  textNode: Text,
+  convert: OpenCCConverter,
+  source: string,
+): string {
+  const cached = cache.get(textNode);
+  if (cached && cached.convert === convert && cached.source === source) return cached.result;
+  const result = convert(source);
+  cache.set(textNode, { convert, source, result });
+  return result;
 }
 
 /**
@@ -84,7 +117,7 @@ export function getPinyinSourceText(textNode: Text): string {
   const cached = textNode as CachedTextNode;
   const original = cached._originalText ?? textNode.nodeValue ?? '';
   if (!simplifier) return original;
-  const simplified = simplifier(original);
+  const simplified = convertNodeText(simplifiedCache, textNode, simplifier, original);
   return simplified.length === original.length ? simplified : original;
 }
 
@@ -107,7 +140,7 @@ export function applyDisplayScript(textNode: Text, forceTraditional: boolean): s
 
   // 2. In-place string mutation (structure untouched)
   if (forceTraditional) {
-    const translated = toTraditional(originalText);
+    const translated = convertNodeText(traditionalCache, textNode, requireConverter(), originalText);
     // CH-7 guard: a length-changing conversion would desync every
     // code-unit offset computed against the displayed text. Skip + record.
     if (translated.length !== originalText.length) {

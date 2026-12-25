@@ -114,6 +114,16 @@ class AudioCacheRepo {
   private deltaBytes = 0;
 
   /**
+   * What the last sweep learned about each row, valid while the row still
+   * carries the `lastAccessed` it was measured at (every rewrite re-stamps
+   * it). IndexedDB cannot project fields, so measuring a row reads its audio;
+   * a cache sitting at its budget is over it again within a few puts, and
+   * without this memo each of those sweeps would read the whole cache.
+   * Replaced by every sweep, so it holds at most one entry per stored row.
+   */
+  private measured = new Map<string, { lastAccessed: number; size: number }>();
+
+  /**
    * Read a cached segment. Keeps the `alignmentData` read-shim: rows written
    * by older builds stored alignment under `alignmentData`; they are
    * normalized onto the canonical `alignment` field so cached cloud-TTS
@@ -149,6 +159,8 @@ class AudioCacheRepo {
   async putSegment(key: string, audio: ArrayBuffer, alignment?: Timepoint[]): Promise<void> {
     try {
       const now = Date.now();
+      // A rewrite inside the measured millisecond would keep a stale size valid.
+      this.measured.delete(key);
       const db = await getConnection();
       // Running total (hint): read the base OUTSIDE the gate, then fold this
       // segment's bytes (plus whatever an earlier put could not fold) into the
@@ -311,10 +323,61 @@ class AudioCacheRepo {
   }
 
   /**
+   * Every row's `{key, lastAccessed, size}`, reading the audio of only the
+   * rows {@link measured} does not cover. `by_lastAccessed` index keys carry
+   * the stamp that validates the memo; a row without a stamp is absent from
+   * that index, so a count mismatch falls back to the full cursor.
+   */
+  private async measureRows(db: Awaited<ReturnType<typeof getConnection>>): Promise<{
+    entries: { key: string; lastAccessed: number; size: number }[];
+    scanned: number;
+  }> {
+    const entries: { key: string; lastAccessed: number; size: number }[] = [];
+    let scanned = 0;
+    const measure = (row: CacheAudioBlobRow) => {
+      scanned += 1;
+      entries.push({
+        key: row.key,
+        lastAccessed: row.lastAccessed ?? 0,
+        size: row.size ?? row.audio?.byteLength ?? 0,
+      });
+    };
+
+    const tx = db.transaction('cache_audio_blobs', 'readonly');
+    const index = tx.store.index('by_lastAccessed');
+    if (this.measured.size > 0 && (await index.count()) === (await tx.store.count())) {
+      let cursor = await index.openKeyCursor();
+      while (cursor) {
+        const key = cursor.primaryKey;
+        const known = this.measured.get(key);
+        if (known && known.lastAccessed === cursor.key) {
+          entries.push({ key, ...known });
+        } else {
+          const row = await tx.store.get(key);
+          if (row) measure(row);
+        }
+        cursor = await cursor.continue();
+      }
+    } else {
+      let cursor = await tx.store.openCursor();
+      while (cursor) {
+        measure(cursor.value);
+        cursor = await cursor.continue();
+      }
+    }
+    await tx.done;
+
+    this.measured = new Map(
+      entries.map(({ key, lastAccessed, size }) => [key, { lastAccessed, size }]),
+    );
+    return { entries, scanned };
+  }
+
+  /**
    * LRU eviction. The tracked byte total gates the scan: while it says the
    * cache is under `budgetBytes` the sweep returns immediately (`scanned: 0`)
-   * — no cursor, no blob deserialization. Otherwise pass 1 streams a readonly
-   * cursor collecting `{key, lastAccessed, size}` one row at a time (and
+   * — no cursor, no blob deserialization. Otherwise pass 1 collects
+   * `{key, lastAccessed, size}` one row at a time ({@link measureRows}; and
    * re-establishes the total from the rows themselves); pass 2 deletes
    * oldest-first through the write gate in batches until the cache is under
    * budget, skipping rows touched in the last 24 h.
@@ -340,21 +403,8 @@ class AudioCacheRepo {
       // RIGHT NOW (their rows are committed) but not a put that lands while it
       // runs — hence the snapshot, settled once a scan-derived total commits.
       let credit = this.deltaBytes;
-      const entries: { key: string; lastAccessed: number; size: number }[] = [];
-      let totalBytes = 0;
-      {
-        const tx = db.transaction('cache_audio_blobs', 'readonly');
-        let cursor = await tx.store.openCursor();
-        while (cursor) {
-          const row = cursor.value;
-          const size = row.size ?? row.audio?.byteLength ?? 0;
-          entries.push({ key: row.key, lastAccessed: row.lastAccessed ?? 0, size });
-          totalBytes += size;
-          cursor = await cursor.continue();
-        }
-        await tx.done;
-      }
-      const scanned = entries.length;
+      const { entries, scanned } = await this.measureRows(db);
+      const totalBytes = entries.reduce((sum, e) => sum + e.size, 0);
 
       if (totalBytes <= budgetBytes) {
         // The scan is the source of truth — seed/correct the tracked total.

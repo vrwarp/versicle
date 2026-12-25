@@ -1,7 +1,7 @@
 import { checkpoints } from '@data/repos/checkpoints';
 import * as Y from 'yjs';
 import { getYDoc, getYjsPersistence, disconnectYjs } from '@store/yjs-provider';
-import type { SyncCheckpoint } from '~types/sync';
+import type { SyncCheckpoint, SyncCheckpointSummary } from '~types/sync';
 import {
   captureDoc,
   validateSnapshot,
@@ -222,13 +222,14 @@ export class CheckpointService {
   }
 
   /**
-   * Retrieves all available checkpoints, sorted by timestamp descending.
+   * Retrieves all available checkpoints, sorted by timestamp descending,
+   * without their document copies ({@link getCheckpoint} has those).
    *
-   * Reads every row INCLUDING its document copy — for the Recovery panel,
-   * which the user opens deliberately. Never call it on the boot path: use
-   * {@link listExpiredCheckpointIds} (or another index-only read) instead.
+   * Still reads every row, copy included, one at a time — for the Recovery
+   * panel, which the user opens deliberately. Never call it on the boot path:
+   * use {@link listExpiredCheckpointIds} (or another index-only read) instead.
    */
-  static async listCheckpoints(): Promise<SyncCheckpoint[]> {
+  static async listCheckpoints(): Promise<SyncCheckpointSummary[]> {
     return checkpoints.list();
   }
 

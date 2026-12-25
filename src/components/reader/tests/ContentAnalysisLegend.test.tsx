@@ -238,4 +238,24 @@ describe('ContentAnalysisLegend', () => {
       }
     });
   });
+
+  describe('regression: the closed report does no work', () => {
+    it('reads the TOC for the report only once it is opened', () => {
+      let tocReads = 0;
+      (useReaderUIStore as unknown as ReturnType<typeof vi.fn>).mockImplementation((selector: (state: unknown) => unknown) =>
+        selector({
+          currentBookId: 'book1',
+          get toc() { tocReads += 1; return []; },
+        })
+      );
+      vi.mocked(bookContent.getTableImages).mockResolvedValue([]);
+      render(<ContentAnalysisLegend />);
+      expect(tocReads).toBe(0);
+
+      fireEvent.click(screen.getByLabelText('View Content Analysis Report'));
+
+      expect(tocReads).toBeGreaterThan(0);
+      expect(screen.getByText('No content detected matching current filter.')).toBeInTheDocument();
+    });
+  });
 });

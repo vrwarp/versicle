@@ -281,4 +281,22 @@ describe('GoogleAuthClient contract', () => {
     advance(51 * 60 * 1000);
     expect(client.hasCredential('drive')).toBe(false);
   });
+
+  describe('regression: concurrent interactive token requests', () => {
+    it('open one login flow, and a later request after a failure opens another', async () => {
+      const { client, login } = makeClient();
+      login.mockRejectedValueOnce(new Error('popup closed'));
+      const failed = await Promise.allSettled([
+        client.getTokenInteractive('drive'),
+        client.getTokenInteractive('drive'),
+      ]);
+      expect(failed.map((r) => r.status)).toEqual(['rejected', 'rejected']);
+      expect(login).toHaveBeenCalledTimes(1);
+
+      await expect(
+        Promise.all([client.getTokenInteractive('drive'), client.getTokenInteractive('drive')]),
+      ).resolves.toEqual(['token-1', 'token-1']);
+      expect(login).toHaveBeenCalledTimes(2);
+    });
+  });
 });

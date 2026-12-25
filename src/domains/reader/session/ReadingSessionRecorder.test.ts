@@ -203,6 +203,22 @@ describe.each(MODES)(
       expect(onHistoryRecorded).not.toHaveBeenCalled();
     });
 
+    it('regression: a placeholder-labelled range is not snapped, since it is not recorded', async () => {
+      const getRange = vi.fn(async () => null);
+      const { recorder, context } = makeRecorder({ getResolver: () => ({ getRange, getLanguage: () => 'en' }) });
+      context.title = 'Chapter';
+
+      recorder.onRelocated({ location: loc(1), percentage: 0.1, title: 'Chapter', viewMode: 'paginated', at: 100_000 });
+      recorder.onRelocated({ location: loc(2), percentage: 0.2, title: 'Chapter', viewMode: 'paginated', at: 105_000 });
+      await settle();
+      expect(getRange).not.toHaveBeenCalled();
+
+      context.title = 'A';
+      recorder.onRelocated({ location: loc(3), percentage: 0.3, title: 'A', viewMode: 'paginated', at: 110_000 });
+      await settle();
+      expect(getRange).toHaveBeenCalledTimes(2);
+    });
+
     it('no-op guard: relocation to the saved CFI returns false and writes nothing', async () => {
       const { recorder, store } = makeRecorder();
       store.getCurrentCfi.mockReturnValue(loc(1).startCfi);

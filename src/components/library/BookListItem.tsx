@@ -114,6 +114,10 @@ export const BookListItem = React.memo(({ book, isGhostBook, onOpen, onDelete, o
                 >
                     {imageUrl ? (
                         <img
+                            // Every row down to the deepest page visited stays
+                            // mounted; only the ones near the viewport fetch and decode.
+                            loading="lazy"
+                            decoding="async"
                             src={imageUrl}
                             onError={() => setFailedUrl(imageUrl)}
                             alt={`Cover for ${book.title}`}

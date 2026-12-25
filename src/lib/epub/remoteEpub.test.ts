@@ -5,7 +5,7 @@
  * that straddles the tail window, missing cover, malformed OPF, ZIP64 bail,
  * and that large files are read via targeted ranges (not fully buffered).
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
 import {
   readEpubIdentity,
@@ -385,5 +385,63 @@ describe('regression: archives and metadata that are not laid out by the book', 
       author: 'Ada Marsh and Bo Quill',
       declared: { title: 'The Tide, eBook', author: 'Marsh, Ada' },
     });
+  });
+});
+
+describe('regression: bytes already fetched are not requested again', () => {
+  const page = (body: string) => `<html xmlns="http://www.w3.org/1999/xhtml"><body>${body}</body></html>`;
+  const opf = `<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The Tide</dc:title></metadata>
+    <manifest>${[0, 1, 2].map((i) => `<item id="p${i}" href="p${i}.xhtml" media-type="application/xhtml+xml"/>`).join('')}</manifest>
+    <spine>${[0, 1, 2].map((i) => `<itemref idref="p${i}"/>`).join('')}</spine></package>`;
+  const archive = (paddingAtEnd: number): Promise<ArrayBuffer> => {
+    const zip = new JSZip();
+    zip.file('META-INF/container.xml', CONTAINER_XML);
+    zip.file('OEBPS/content.opf', opf);
+    // Longer than what is read of the next file along with one.
+    for (const i of [0, 1, 2]) zip.file(`OEBPS/p${i}.xhtml`, page(`<p>Nothing to see.</p>${' '.repeat(2000)}`));
+    if (paddingAtEnd) zip.file('OEBPS/padding.bin', new Uint8Array(paddingAtEnd));
+    return zip.generateAsync({ type: 'arraybuffer', compression: 'STORE' });
+  };
+  const rangesOf = async (buf: ArrayBuffer): Promise<number[]> => {
+    const starts: number[] = [];
+    const reader = bufferReader(buf);
+    await readRemoteEpubPreview({ size: reader.size, readRange: (a, b) => (starts.push(a), reader.readRange(a, b)) });
+    return starts;
+  };
+
+  it('reads an archive that fits the tail in one request', async () => {
+    expect(await rangesOf(await archive(0))).toEqual([0]);
+  });
+
+  it('reads a page once for the author and the cover', async () => {
+    const starts = await rangesOf(await archive(200_000));
+    expect(starts.length).toBeGreaterThan(3);
+    expect(new Set(starts).size).toBe(starts.length);
+  });
+
+  it('completes a directory longer than the tail from the part in front of it', async () => {
+    const zip = new JSZip();
+    zip.file('META-INF/container.xml', CONTAINER_XML);
+    zip.file('OEBPS/content.opf', opf);
+    zip.file('OEBPS/padding.bin', new Uint8Array(100_000));
+    for (let i = 0; i < 1500; i++) zip.file(`OEBPS/images/a-picture-with-a-long-name-${i}.png`, '');
+    const reader = bufferReader(await zip.generateAsync({ type: 'arraybuffer', compression: 'STORE' }));
+    const ranges: [number, number][] = [];
+    const preview = await readRemoteEpubPreview({
+      size: reader.size,
+      readRange: (a, b) => (ranges.push([a, b]), reader.readRange(a, b)),
+    });
+    expect(preview.title).toBe('The Tide');
+    expect(ranges[1][1]).toBe(ranges[0][0] - 1);
+  });
+
+  it('parses the package document once', async () => {
+    const parse = vi.spyOn(DOMParser.prototype, 'parseFromString');
+    try {
+      await rangesOf(await archive(0));
+      expect(parse.mock.calls.filter(([text]) => String(text).includes('<package'))).toHaveLength(1);
+    } finally {
+      parse.mockRestore();
+    }
   });
 });

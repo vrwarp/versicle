@@ -228,8 +228,10 @@ describe('LibraryService.start — the inventory delta subscription', () => {
       // Sync delivers the library in two steps, the second one mid-read.
       f.inventory.b = item('b');
       f.notifyInventory({ ...f.inventory });
+      await vi.waitFor(() => expect(f.hydratingFlags).toEqual([true]));
       f.inventory.c = item('c');
       f.notifyInventory({ ...f.inventory });
+      await Promise.resolve(); // The delta check runs once the writes are over.
       release();
 
       await vi.waitFor(() => expect([...f.statics.keys()].sort()).toEqual(['a', 'b', 'c']));
@@ -270,6 +272,99 @@ describe('LibraryService.start — the inventory delta subscription', () => {
     await new Promise((r) => setTimeout(r, 0));
 
     expect(f.hasHydratedFlags.at(-1)).toBe(true);
+  });
+});
+
+describe('regression: a local import does not re-hydrate the whole library', () => {
+  it('starts no pass for a book registered with its projection entry', async () => {
+    const f = build({ inventory: { a: item('a') } });
+    f.service.start();
+    f.calls.length = 0;
+
+    // The register stage: inventory first, then the projection, synchronously.
+    f.inventory.b = item('b');
+    f.notifyInventory({ ...f.inventory });
+    f.statics.set('b', meta('b'));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(f.calls).toEqual([]);
+    expect(f.hydratingFlags).toEqual([]);
+  });
+
+  it('runs ONE pass for books that arrive in several writes of the same task', async () => {
+    const f = build();
+    f.service.start();
+
+    f.inventory.a = item('a');
+    f.notifyInventory({ ...f.inventory });
+    f.inventory.b = item('b');
+    f.notifyInventory({ ...f.inventory });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(f.hydratingFlags).toEqual([true, false]);
+    expect([...f.statics.keys()]).toEqual(['a', 'b']);
+  });
+
+  it('still catches up on a book that appeared while a pass was running', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const f = build({
+      inventory: { a: item('a') },
+      persistence: {
+        getBookMetadata: async (id) => {
+          await gate;
+          return meta(id);
+        },
+      },
+    });
+    f.service.start();
+    const running = f.service.hydrate();
+    f.inventory.b = item('b');
+    f.notifyInventory({ ...f.inventory });
+    await Promise.resolve();
+    release();
+    await running;
+    expect([...f.statics.keys()]).toEqual(['a']);
+
+    // A local import next: its own entry is complete, `b` is still owed.
+    f.inventory.c = item('c');
+    f.notifyInventory({ ...f.inventory });
+    f.statics.set('c', meta('c'));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(f.statics.has('b')).toBe(true);
+  });
+});
+
+describe('regression: a pass does not read manifests it would discard', () => {
+  it('asks the bulk read only for books missing from the projection', async () => {
+    const bulk = vi.fn(async (ids: string[]) => ids.map((id) => meta(id)));
+    const f = build({
+      inventory: { a: item('a'), b: item('b'), c: item('c') },
+      persistence: { getBookMetadataBulk: bulk },
+    });
+    f.statics.set('a', meta('a'));
+
+    await f.service.hydrate(['b']);
+
+    expect(bulk.mock.calls).toEqual([[['c']]]);
+    expect(f.calls.filter((c) => c.startsWith('getBookMetadata:'))).toEqual(['getBookMetadata:b']);
+  });
+
+  it('skips the bulk read when only a forced book is left to read', async () => {
+    const bulk = vi.fn(async (ids: string[]) => ids.map((id) => meta(id)));
+    const f = build({
+      inventory: { a: item('a'), b: item('b') },
+      persistence: { getBookMetadataBulk: bulk },
+    });
+    f.statics.set('a', meta('a'));
+    f.statics.set('b', meta('b'));
+
+    await f.service.hydrate(['a']);
+
+    expect(bulk).not.toHaveBeenCalled();
   });
 });
 

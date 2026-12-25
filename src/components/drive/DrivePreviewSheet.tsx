@@ -75,11 +75,12 @@ interface LibraryMatch {
  * refuse a plain add.
  */
 function useLibraryMatch(
-  books: LibraryBooks,
+  books: LibraryBooks | null,
   filename?: string,
   title?: string,
 ): LibraryMatch | undefined {
   return useMemo(() => {
+    if (!books) return undefined;
     const describe = (bookTitle?: string, bookAuthor?: string) =>
       bookAuthor ? `${bookTitle} — ${bookAuthor}` : bookTitle || 'Untitled';
 
@@ -120,7 +121,8 @@ export const DrivePreviewSheet: React.FC<DrivePreviewSheetProps> = ({
   // import adds its book before it finishes, and against the live library the
   // file would then match itself: "already in your library", "Replacing...".
   // (The import gate itself always consults the live library.)
-  const books = useBookStore((s) => s.books);
+  // The sheet stays mounted on the shelf: closed, it ignores library writes.
+  const books = useBookStore((s) => (file ? s.books : null));
   const [opened, setOpened] = useState({ file, books, isOpen: !!file });
   if (file && (!opened.isOpen || opened.file !== file)) setOpened({ file, books, isOpen: true });
   else if (!file && opened.isOpen) setOpened({ ...opened, isOpen: false });

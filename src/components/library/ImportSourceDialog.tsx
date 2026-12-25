@@ -13,12 +13,14 @@ interface ImportSourceDialogProps {
     onImportFromDrive: () => void;
 }
 
-export const ImportSourceDialog: React.FC<ImportSourceDialogProps> = ({
-    open,
-    onOpenChange,
-    onImportFromDevice,
-    onImportFromDrive,
-}) => {
+/**
+ * The Drive choice with its "new on Drive" count.
+ *
+ * perf: LibraryView keeps the dialog mounted while closed. The count walks the
+ * whole library and the whole Drive index on every inventory write, so its
+ * subscriptions live in here, where only an open dialog mounts them.
+ */
+const DriveSourceButton: React.FC<{ onClick: () => void }> = ({ onClick }) => {
     // R6: "new on Drive" awareness — count files in the PERSISTED index that
     // aren't already in the library. Read-only: this never triggers a scan
     // (the empty-index auto-scan lives in checkForNewFiles, which we don't call).
@@ -32,6 +34,43 @@ export const ImportSourceDialog: React.FC<ImportSourceDialogProps> = ({
         return driveIndex.filter((f) => !have.has(f.name)).length;
     }, [driveIndex, linkedFolderId, books]);
 
+    return (
+        <Button
+            variant="outline"
+            className="h-32 flex flex-col items-center justify-center gap-4 hover:bg-accent hover:text-accent-foreground"
+            onClick={onClick}
+        >
+            <div className="relative p-3 rounded-full bg-primary/10 text-primary">
+                <Cloud className="h-8 w-8" />
+                {newCount > 0 && (
+                    <span
+                        className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-primary text-primary-foreground text-xs font-semibold flex items-center justify-center"
+                        aria-label={`${newCount} new on Drive`}
+                    >
+                        {newCount > 99 ? '99+' : newCount}
+                    </span>
+                )}
+            </div>
+            <div className="flex flex-col items-center gap-1">
+                <span className="font-semibold text-lg">Google Drive</span>
+                <span className="text-xs text-muted-foreground text-center">
+                    {newCount > 0
+                        ? `${newCount} new`
+                        : linkedFolderId
+                            ? `Last scan ${lastScanTime ? formatRelativeTime(lastScanTime) : 'never'}`
+                            : 'Cloud storage'}
+                </span>
+            </div>
+        </Button>
+    );
+};
+
+export const ImportSourceDialog: React.FC<ImportSourceDialogProps> = ({
+    open,
+    onOpenChange,
+    onImportFromDevice,
+    onImportFromDrive,
+}) => {
     return (
         <Modal open={open} onOpenChange={onOpenChange}>
             <ModalContent className="sm:max-w-md">
@@ -59,36 +98,12 @@ export const ImportSourceDialog: React.FC<ImportSourceDialogProps> = ({
                         </div>
                     </Button>
 
-                    <Button
-                        variant="outline"
-                        className="h-32 flex flex-col items-center justify-center gap-4 hover:bg-accent hover:text-accent-foreground"
+                    <DriveSourceButton
                         onClick={() => {
                             onImportFromDrive();
                             onOpenChange(false);
                         }}
-                    >
-                        <div className="relative p-3 rounded-full bg-primary/10 text-primary">
-                            <Cloud className="h-8 w-8" />
-                            {newCount > 0 && (
-                                <span
-                                    className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-primary text-primary-foreground text-xs font-semibold flex items-center justify-center"
-                                    aria-label={`${newCount} new on Drive`}
-                                >
-                                    {newCount > 99 ? '99+' : newCount}
-                                </span>
-                            )}
-                        </div>
-                        <div className="flex flex-col items-center gap-1">
-                            <span className="font-semibold text-lg">Google Drive</span>
-                            <span className="text-xs text-muted-foreground text-center">
-                                {newCount > 0
-                                    ? `${newCount} new`
-                                    : linkedFolderId
-                                        ? `Last scan ${lastScanTime ? formatRelativeTime(lastScanTime) : 'never'}`
-                                        : 'Cloud storage'}
-                            </span>
-                        </div>
-                    </Button>
+                    />
                 </div>
                 <div className="flex justify-end">
                     <Button variant="ghost" onClick={() => onOpenChange(false)}>

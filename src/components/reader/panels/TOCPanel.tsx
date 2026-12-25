@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import type { NavigationItem } from '~types/book';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/Tabs';
 import { Switch } from '../../ui/Switch';
@@ -38,7 +38,6 @@ export interface TOCPanelProps {
     // History tab
     bookId: string;
     engine?: ReaderEngine;
-    historyTick: number;
     onHistoryNavigate: (cfi: string, endCfi?: string) => void;
     /**
      * Content language of the book (`book.language`) — applied as `lang=`
@@ -50,54 +49,17 @@ export interface TOCPanelProps {
     onClose?: () => void;
 }
 
-export const TOCPanel: React.FC<TOCPanelProps> = ({
-    toc,
-    syntheticToc,
-    useSyntheticToc,
-    onUseSyntheticTocChange,
-    activeTocId,
-    deviceMarkers,
-    onNavigate,
-    isEnhancing,
-    tocProgress,
-    onEnhanceTOC,
-    bookId,
-    engine,
-    historyTick,
-    onHistoryNavigate,
-    contentLang,
-    onClose
-}) => {
+interface TocListProps extends Pick<TOCPanelProps, 'activeTocId' | 'deviceMarkers' | 'onNavigate' | 'contentLang'> {
+    items: NavigationItem[];
+    showEmptyHint: boolean;
+}
+
+/**
+ * The chapter entries. Memoized: the panel's owner re-renders on every
+ * relocation, and a long book lists hundreds or thousands of entries.
+ */
+const TocList = memo(function TocList({ items, showEmptyHint, activeTocId, deviceMarkers, contentLang, onNavigate }: TocListProps) {
     const showToast = useToastStore(state => state.showToast);
-    const panelRef = useRef<HTMLDivElement>(null);
-    const clickedByPointer = useRef(false);
-
-    // Keyboard and screen-reader users land in the panel when it opens and
-    // go back to its button when it closes. Focus that already moved to some
-    // other control (another header button) is left where it is, and so is
-    // focus after a mouse or touch pick: Space must stay play/pause there.
-    useEffect(() => {
-        panelRef.current?.focus({ preventScroll: true });
-        return () => {
-            if (clickedByPointer.current) return;
-            if (document.activeElement && document.activeElement !== document.body) return;
-            document.querySelector<HTMLElement>('[data-testid="reader-toc-button"]')?.focus({ preventScroll: true });
-        };
-    }, []);
-
-    // Bring the chapter being read into view: a long book opened the list at
-    // its top, with the highlighted entry far below. Only the list scrolls
-    // (scrollIntoView would also drag the reader's clipped ancestors).
-    useEffect(() => {
-        const active = panelRef.current?.querySelector('[aria-current="location"]');
-        const scroller = active?.closest('[role="tabpanel"]');
-        if (!active || !scroller) return;
-        const entry = active.getBoundingClientRect();
-        const view = scroller.getBoundingClientRect();
-        if (entry.top < view.top || entry.bottom > view.bottom) {
-            scroller.scrollTop += entry.top - view.top - (view.height - entry.height) / 2;
-        }
-    }, [activeTocId, useSyntheticToc, syntheticToc, toc]);
 
     const renderTOCItem = (item: NavigationItem, index: number, level: number = 0, parentId: string = 'toc-item') => {
         // Every level renders: a five-level book (part › chapter › section ›
@@ -153,6 +115,71 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
             </li>
         );
     };
+
+    return (
+        <ul className="space-y-2">
+            {items.map((item, index) => renderTOCItem(item, index))}
+            {showEmptyHint && (
+                <li className="text-sm text-muted-foreground">No generated titles available.</li>
+            )}
+        </ul>
+    );
+});
+
+export const TOCPanel: React.FC<TOCPanelProps> = ({
+    toc,
+    syntheticToc,
+    useSyntheticToc,
+    onUseSyntheticTocChange,
+    activeTocId,
+    deviceMarkers,
+    onNavigate,
+    isEnhancing,
+    tocProgress,
+    onEnhanceTOC,
+    bookId,
+    engine,
+    onHistoryNavigate,
+    contentLang,
+    onClose
+}) => {
+    const panelRef = useRef<HTMLDivElement>(null);
+    const clickedByPointer = useRef(false);
+
+    // Keyboard and screen-reader users land in the panel when it opens and
+    // go back to its button when it closes. Focus that already moved to some
+    // other control (another header button) is left where it is, and so is
+    // focus after a mouse or touch pick: Space must stay play/pause there.
+    useEffect(() => {
+        panelRef.current?.focus({ preventScroll: true });
+        return () => {
+            if (clickedByPointer.current) return;
+            if (document.activeElement && document.activeElement !== document.body) return;
+            document.querySelector<HTMLElement>('[data-testid="reader-toc-button"]')?.focus({ preventScroll: true });
+        };
+    }, []);
+
+    // Bring the chapter being read into view: a long book opened the list at
+    // its top, with the highlighted entry far below. Only the list scrolls
+    // (scrollIntoView would also drag the reader's clipped ancestors).
+    useEffect(() => {
+        const active = panelRef.current?.querySelector('[aria-current="location"]');
+        const scroller = active?.closest('[role="tabpanel"]');
+        if (!active || !scroller) return;
+        const entry = active.getBoundingClientRect();
+        const view = scroller.getBoundingClientRect();
+        if (entry.top < view.top || entry.bottom > view.bottom) {
+            scroller.scrollTop += entry.top - view.top - (view.height - entry.height) / 2;
+        }
+    }, [activeTocId, useSyntheticToc, syntheticToc, toc]);
+
+    // A stable handler for the memoized list: the owner passes a new
+    // `onNavigate` on each of its renders.
+    const onNavigateRef = useRef(onNavigate);
+    useLayoutEffect(() => {
+        onNavigateRef.current = onNavigate;
+    });
+    const navigateTo = useCallback((href: string) => onNavigateRef.current(href), []);
 
     return (
         <div
@@ -211,12 +238,14 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
                             )}
                         </div>
 
-                        <ul className="space-y-2">
-                            {(useSyntheticToc ? syntheticToc : toc).map((item, index) => renderTOCItem(item, index))}
-                            {useSyntheticToc && syntheticToc.length === 0 && (
-                                <li className="text-sm text-muted-foreground">No generated titles available.</li>
-                            )}
-                        </ul>
+                        <TocList
+                            items={useSyntheticToc ? syntheticToc : toc}
+                            showEmptyHint={useSyntheticToc && syntheticToc.length === 0}
+                            activeTocId={activeTocId}
+                            deviceMarkers={deviceMarkers}
+                            contentLang={contentLang}
+                            onNavigate={navigateTo}
+                        />
                     </div>
                 </TabsContent>
 
@@ -224,7 +253,6 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
                     <ReadingHistoryPanel
                         bookId={bookId}
                         engine={engine ?? null}
-                        trigger={historyTick}
                         onNavigate={onHistoryNavigate}
                     />
                 </TabsContent>

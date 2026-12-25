@@ -38,8 +38,12 @@ export function useCfiCoordinates(
     byCfi: new Map(),
   });
 
+  // Most books have no notes: with nothing to measure, neither page turns nor
+  // container resizes are watched.
+  const hasCfis = cfis.length > 0;
+
   const calculateCoordinates = useCallback(() => {
-    if (!engine || !engine.getOverlayContainer()) {
+    if (!engine || cfis.length === 0 || !engine.getOverlayContainer()) {
       setCoords(prev => prev.length === 0 ? prev : []);
       return;
     }
@@ -119,18 +123,18 @@ export function useCfiCoordinates(
   // new section attaches, so the section partition above can never hold a
   // marker back until the next relocation.
   useEffect(() => {
-    if (!engine) return;
+    if (!engine || !hasCfis) return;
 
     return engine.subscribe((event) => {
       if (event.type === 'relocated' || event.type === 'contentRendered') {
         calculateCoordinates();
       }
     });
-  }, [engine, calculateCoordinates]);
+  }, [engine, hasCfis, calculateCoordinates]);
 
   // Handle window resizing or container changes
   useEffect(() => {
-    const container = engine?.getOverlayContainer();
+    const container = hasCfis ? engine?.getOverlayContainer() : null;
     if (!container) return;
 
     const observer = new ResizeObserver(() => {
@@ -146,7 +150,7 @@ export function useCfiCoordinates(
       observer.disconnect();
       if (resizeRaf.current) cancelAnimationFrame(resizeRaf.current);
     };
-  }, [engine, calculateCoordinates]);
+  }, [engine, hasCfis, calculateCoordinates]);
 
   // Trigger recalculation on dependency changes
   useEffect(() => {

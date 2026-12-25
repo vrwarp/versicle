@@ -22,6 +22,10 @@
  *   where the `~types` interface still says `Blob`).
  * - Validation runs at untrusted ingress (backup restore) and on the
  *   Drive-preview cache read — never on the other hot read/write paths.
+ * - Every schema in `rows/` is built inside a `#__PURE__`-annotated call: a zod
+ *   builder chain is not provably side-effect free, so a bare one is kept (and
+ *   run at startup, with zod itself) in every chunk that imports anything from
+ *   these modules — the page entry, the TTS engine worker, the service worker.
  */
 import { z } from 'zod';
 import type {
@@ -34,25 +38,25 @@ import type {
 } from '~types/book';
 
 /** A persisted binary: ArrayBuffer (canonical, WebKit-safe) or legacy Blob. */
-export const binaryValueSchema = z.custom<ArrayBuffer | Blob>(
+export const binaryValueSchema = /*#__PURE__*/ (() => z.custom<ArrayBuffer | Blob>(
   (v) => v instanceof ArrayBuffer || v instanceof Blob,
   { message: 'Expected ArrayBuffer or Blob' },
-);
+))();
 
-const perceptualPaletteSchema = z.looseObject({
+const perceptualPaletteSchema = /*#__PURE__*/ (() => z.looseObject({
   standout: z.number(),
   background: z.number(),
   deltaE: z.number(),
-});
+}))();
 
-const scriptureProfileSchema = z.looseObject({
+const scriptureProfileSchema = /*#__PURE__*/ (() => z.looseObject({
   version: z.number(),
   references: z.number(),
   books: z.number(),
   chars: z.number(),
-});
+}))();
 
-const navigationItemSchema: z.ZodType<NavigationItem> = z.lazy(() =>
+const navigationItemSchema: z.ZodType<NavigationItem> = /*#__PURE__*/ (() => z.lazy(() =>
   z.looseObject({
     id: z.string(),
     href: z.string(),
@@ -60,10 +64,10 @@ const navigationItemSchema: z.ZodType<NavigationItem> = z.lazy(() =>
     subitems: z.array(navigationItemSchema).optional(),
     parent: z.string().optional(),
   }),
-) as unknown as z.ZodType<NavigationItem>;
+))() as unknown as z.ZodType<NavigationItem>;
 
 /** `static_manifests` row (key: bookId). */
-export const staticManifestRowSchema = z.looseObject({
+export const staticManifestRowSchema = /*#__PURE__*/ (() => z.looseObject({
   bookId: z.string().min(1),
   title: z.string(),
   author: z.string(),
@@ -89,7 +93,7 @@ export const staticManifestRowSchema = z.looseObject({
   baseLineHeight: z.number().optional(),
   /** Scripture-citation scan; absent until the book is first scanned. */
   scriptureProfile: scriptureProfileSchema.optional(),
-});
+}))();
 export type StaticManifestRow = {
   bookId: string;
   title: string;
@@ -111,27 +115,27 @@ export type StaticManifestRow = {
 };
 
 /** `static_resources` row (key: bookId). */
-export const staticResourceRowSchema = z.looseObject({
+export const staticResourceRowSchema = /*#__PURE__*/ (() => z.looseObject({
   bookId: z.string().min(1),
   epubBlob: binaryValueSchema,
-});
+}))();
 export type StaticResourceRow = {
   bookId: string;
   epubBlob: ArrayBuffer | Blob;
 };
 
-const spineItemSchema = z.looseObject({
+const spineItemSchema = /*#__PURE__*/ (() => z.looseObject({
   id: z.string(),
   characterCount: z.number(),
   index: z.number(),
-});
+}))();
 
 /** `static_structure` row (key: bookId). */
-export const staticStructureRowSchema = z.looseObject({
+export const staticStructureRowSchema = /*#__PURE__*/ (() => z.looseObject({
   bookId: z.string().min(1),
   toc: z.array(navigationItemSchema),
   spineItems: z.array(spineItemSchema),
-});
+}))();
 export type StaticStructureRow = {
   bookId: string;
   toc: NavigationItem[];
@@ -147,7 +151,7 @@ export type StaticStructureRow = {
  * type-checked; everything else passes through loosely so old backups keep
  * restoring (observe-then-enforce).
  */
-export const backupStaticManifestRowSchema = z.looseObject({
+export const backupStaticManifestRowSchema = /*#__PURE__*/ (() => z.looseObject({
   bookId: z.string().min(1),
   title: z.string().optional(),
   author: z.string().optional(),
@@ -155,7 +159,7 @@ export const backupStaticManifestRowSchema = z.looseObject({
   // Deliberately unvalidated: v2 rows legitimately carry `{}` garbage here;
   // sanitizeManifestRow decides what survives.
   coverBlob: z.unknown().optional(),
-});
+}))();
 // ── Compile-time drift guards ──────────────────────────────────────────────
 // (types/ may not import src/data — types-imports-nothing stays 0 — so the
 // assertions live here, on the data side.) Three pins per store:

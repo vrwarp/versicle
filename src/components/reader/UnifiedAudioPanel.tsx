@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useTTSSettingsStore, selectActiveRate } from '@store/useTTSSettingsStore';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
@@ -65,6 +65,16 @@ export const UnifiedAudioPanel = () => {
          loadVoices();
      }
   }, [view, voices.length, loadVoices]);
+
+  // Radix Select renders its items even while closed (it portals them into a
+  // fragment), and a voice list runs to hundreds of entries: constant elements
+  // keep every tick of a speed-slider drag from re-rendering them all.
+  const voiceItems = useMemo(
+     () => voices.filter(v => v.lang.startsWith(activeLanguage)).map(v => (
+        <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>
+     )),
+     [voices, activeLanguage]
+  );
 
   // Helper for voice selection (writes the profile; the TtsController pushes
   // the change to the engine and resolves the playback-store voice object)
@@ -181,9 +191,7 @@ export const UnifiedAudioPanel = () => {
                        <SelectTrigger id="voice-select" aria-label="Select voice"><SelectValue placeholder="Select Voice" /></SelectTrigger>
                        <SelectContent>
                           <SelectItem value="default">Default</SelectItem>
-                          {voices.filter(v => v.lang.startsWith(activeLanguage)).map(v => (
-                              <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>
-                          ))}
+                          {voiceItems}
                        </SelectContent>
                     </Select>
                  </div>

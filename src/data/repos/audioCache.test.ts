@@ -328,4 +328,28 @@ describe('data/repos/audioCache', () => {
       expect((await audioCache.runEviction(persisted + 350)).scanned).toBeGreaterThan(0);
     });
   });
+
+  describe('regression: a sweep reads only rows it has not measured', () => {
+    it('does not re-read the whole cache every time it crosses the budget', async () => {
+      const now = Date.now();
+      for (let i = 0; i < 6; i++) {
+        await seedRow(`memo-${i}`, { size: 1000, lastAccessed: now - (10 - i) * DAY });
+      }
+      const first = await audioCache.runEviction(5000);
+      expect(first).toEqual({ deleted: 1, freedBytes: 1000, scanned: 6 });
+
+      // memo-1 grows through a rewrite; memo-new is unknown. Only those two
+      // rows are read, and the totals still come out exact.
+      await seedRow('memo-1', { size: 1500, lastAccessed: now - 2 * DAY });
+      await audioCache.putSegment('memo-new', new ArrayBuffer(700));
+      const second = await audioCache.runEviction(5200);
+      expect(second).toEqual({ deleted: 1, freedBytes: 1000, scanned: 2 });
+
+      const db = await getConnection();
+      expect((await db.getAllKeys('cache_audio_blobs')).sort()).toEqual([
+        'memo-1', 'memo-3', 'memo-4', 'memo-5', 'memo-new',
+      ]);
+      expect(await db.get('app_metadata', 'audio-cache-total-bytes')).toBe(5200);
+    });
+  });
 });

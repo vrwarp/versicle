@@ -37,6 +37,10 @@ function getGoogleTtsPool(voiceId: string): string {
 export class GoogleTTSProvider extends BaseCloudProvider {
   id = 'google';
   private apiKey: string | null = null;
+  /** The key {@link voices} was listed with; the list is reused while it is current. */
+  private voicesKey: string | null = null;
+  /** The voice-list request in flight, shared by callers that use the same key. */
+  private voicesRequest: { apiKey: string; done: Promise<void> } | null = null;
 
   constructor(apiKey?: string, audioSink?: AudioSink, cache?: TTSCache) {
     super(audioSink, cache);
@@ -55,10 +59,12 @@ export class GoogleTTSProvider extends BaseCloudProvider {
   }
 
   /**
-   * Initializes the provider by fetching available voices.
+   * Initializes the provider by fetching available voices. Runs on every reader
+   * mount, so a list already loaded with the current key is kept.
    */
   async init(): Promise<void> {
     if (!this.apiKey) return;
+    if (this.voices.length > 0 && this.voicesKey === this.apiKey) return;
     try {
       await this.fetchVoices();
     } catch (e) {
@@ -79,12 +85,25 @@ export class GoogleTTSProvider extends BaseCloudProvider {
   /**
    * Fetches voices from the Google Cloud API.
    */
-  private async fetchVoices() {
-      if (!this.apiKey) return;
+  private fetchVoices(): Promise<void> {
+      const apiKey = this.apiKey;
+      if (!apiKey) return Promise.resolve();
+      if (this.voicesRequest?.apiKey === apiKey) return this.voicesRequest.done;
 
+      const request = {
+          apiKey,
+          done: this.requestVoices(apiKey).finally(() => {
+              if (this.voicesRequest === request) this.voicesRequest = null;
+          }),
+      };
+      this.voicesRequest = request;
+      return request.done;
+  }
+
+  private async requestVoices(apiKey: string): Promise<void> {
       const response = await egress('google-tts', `https://texttospeech.googleapis.com/v1/voices`, {
           headers: {
-              'X-Goog-Api-Key': this.apiKey
+              'X-Goog-Api-Key': apiKey
           }
       });
       if (!response.ok) {
@@ -99,6 +118,7 @@ export class GoogleTTSProvider extends BaseCloudProvider {
           lang: v.languageCodes[0],
           provider: 'google'
       }));
+      this.voicesKey = apiKey;
   }
 
   /** The voice list is an authenticated request, so fetching it is the (free) proof. */

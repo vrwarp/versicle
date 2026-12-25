@@ -52,7 +52,14 @@ export const SyncPulseIndicator: React.FC<SyncPulseIndicatorProps> = ({
     className
 }) => {
     // firestoreStatus may be 'error' (see FirestoreSyncStatus)
-    const { firestoreStatus, lastSyncTime } = useSyncStore();
+    const firestoreStatus = useSyncStore((s) => s.firestoreStatus);
+    // Only the connected tooltip shows the time, to the minute: subscribe to
+    // that, so committed saves and unrelated store writes do not re-render.
+    const syncedMinute = useSyncStore((s) =>
+        s.firestoreStatus === 'connected' && s.lastSyncTime
+            ? Math.floor(s.lastSyncTime / 60_000)
+            : null
+    );
 
     // The transport stays "connected" while the network is gone (it queues and
     // retries), so being offline is read from the browser. A device that does
@@ -67,12 +74,12 @@ export const SyncPulseIndicator: React.FC<SyncPulseIndicatorProps> = ({
         if (isError) return `Sync Error`; // Detailed error not in store currently
         if (status === 'offline') return 'Offline. Changes will sync when you are back online.';
         if (status === 'connected') {
-            const timeStr = lastSyncTime ? formatLastSync(lastSyncTime) : 'Just now';
+            const timeStr = syncedMinute !== null ? formatLastSync(syncedMinute * 60_000) : 'Just now';
             return `Synced (Last: ${timeStr})`;
         }
         if (status === 'connecting') return 'Syncing...';
         return 'Not Synced';
-    }, [status, isError, lastSyncTime]);
+    }, [status, isError, syncedMinute]);
 
     return (
         <div

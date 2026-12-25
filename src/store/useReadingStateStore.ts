@@ -501,6 +501,12 @@ export const useReadingStateStore = create<ReadingState>()(
                 const deviceId = getDeviceId();
                 useLocalHistoryStore.getState().setLastReadBookId(bookId);
 
+                // Pausing and then stopping on one sentence saves the same
+                // position twice. This action writes nothing but the CFI, so an
+                // unchanged one must not copy the progress map or wake the
+                // library projection.
+                if (get().progress[bookId]?.[deviceId]?.lastPlayedCfi === lastPlayedCfi) return;
+
                 set((state) => {
                     const bookProgress = state.progress[bookId] || {};
                     const existing = bookProgress[deviceId] || {

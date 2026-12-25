@@ -59,8 +59,12 @@ class TTSFlightRecorder {
 
         // Anomaly detection (TTS-specific heuristic; stays out of the kernel core)
         if (ev === 'playNext') {
-            // Check if it's an anomaly (chapter advance far from end)
-            if (data && typeof data.index === 'number' && typeof data.queueLen === 'number' && data.hasNext === false) {
+            // Check if it's an anomaly (chapter advance far from end). Advancing off the LAST
+            // item is always a normal chapter end, whatever the ratio says: in a queue of four
+            // items or fewer (title pages, image-only sections) the last index is below 80%,
+            // and every snapshot serializes the whole ring and evicts an older one.
+            if (data && typeof data.index === 'number' && typeof data.queueLen === 'number'
+                && data.hasNext === false && data.index < data.queueLen - 1) {
                 const ratio = data.index / data.queueLen;
                 if (ratio < 0.8) { // Trigger if less than 80% through the chapter
                     // Invoke the anomaly callback synchronously so its diagnostic events

@@ -11,7 +11,6 @@ interface Props {
     engine: ReaderEngine | null;
     onNavigate: (cfi: string, endCfi?: string) => void;
     onClose?: () => void;
-    trigger?: number;
 }
 
 interface HistoryItem {
@@ -20,8 +19,10 @@ interface HistoryItem {
     targetCfi: string;
     endCfi: string;
     type: ReadingEventType;
-    sessionCount: number;
 }
+
+const NO_SESSIONS: ReadingSession[] = [];
+const NO_RANGES: string[] = [];
 
 /**
  * Pick the dominant type from a list of session types.
@@ -49,8 +50,10 @@ function lastStretch(place: RecordedPlace): string {
 export const ReadingHistoryPanel: React.FC<Props> = ({ bookId, engine, onNavigate }) => {
     // Reactive progress from Yjs store
     const progress = useBookProgress(bookId);
-    const readingSessions = useMemo(() => progress?.readingSessions || [], [progress]);
-    const completedRanges = useMemo(() => progress?.completedRanges || [], [progress]);
+    const readingSessions = progress?.readingSessions ?? NO_SESSIONS;
+    // Legacy fallback, read only when no session is recorded: completedRanges
+    // changes on every page turn, and must not rebuild a session-based list.
+    const legacyRanges = readingSessions.length > 0 ? NO_RANGES : progress?.completedRanges ?? NO_RANGES;
 
     // A new book is indexed in the background after it opens. Until that is
     // done no position has a percentage: the entries show none (not "0%"),
@@ -65,22 +68,42 @@ export const ReadingHistoryPanel: React.FC<Props> = ({ bookId, engine, onNavigat
     const isIndexed = useSyncExternalStore(subscribeToIndex, () => (engine?.locations.length() ?? 0) > 0);
 
     const items = useMemo(() => {
-        const toItem = (place: RecordedPlace): HistoryItem => {
-            const cfi = lastStretch(place);
-            const parsed = parseCfiRange(cfi);
-            const percentage =
-                engine && isIndexed && parsed ? engine.locations.percentageFromCfi(parsed.fullStart) : null;
+        // Ranges alone (old data, no session metadata) are grouped by label like sessions.
+        const places: readonly RecordedPlace[] =
+            readingSessions.length > 0 ? readingSessions : legacyRanges.map((cfiRange) => ({ cfiRange }));
 
-            // Always prefer the resolved label, to ensure consistency for merging;
-            // the session's own is the fallback if that fails or there is no engine.
-            let label = place.label?.trim() || 'Reading Segment';
-            if (engine) {
-                const resolved = engine.getNavLabel(cfi);
-                if (resolved) {
-                    label = resolved;
-                } else if (!place.label?.trim() || label === 'Chapter') {
-                    label = percentage === null ? 'Reading Segment' : `Segment at ${(percentage * 100).toFixed(1)}%`;
-                }
+        // Locating a CFI walks the location registry, so it runs only for an
+        // entry that shows its percentage: a group's newest one, or one whose
+        // label falls back to it.
+        const percentageOf = (cfi: string): number | null => {
+            const parsed = engine && isIndexed ? parseCfiRange(cfi) : null;
+            return engine && parsed ? engine.locations.percentageFromCfi(parsed.fullStart) : null;
+        };
+
+        const labelOf = (place: RecordedPlace, cfi: string): string => {
+            const recorded = place.label?.trim();
+            if (!engine) return recorded || 'Reading Segment';
+            // Always prefer the resolved label, for consistent merging; the
+            // recorded one is the fallback when resolution fails.
+            const resolved = engine.getNavLabel(cfi);
+            if (resolved) return resolved;
+            if (recorded && recorded !== 'Chapter') return recorded;
+            const percentage = percentageOf(cfi);
+            return percentage === null ? 'Reading Segment' : `Segment at ${(percentage * 100).toFixed(1)}%`;
+        };
+
+        // Newest first; consecutive entries with the same label (= same
+        // section) form one group, shown at the time and place of its newest.
+        const grouped: HistoryItem[] = [];
+        for (let i = places.length - 1; i >= 0; i--) {
+            const place = places[i];
+            const cfi = lastStretch(place);
+            const type = place.type ?? 'page';
+            const label = labelOf(place, cfi);
+            const last = grouped[grouped.length - 1];
+            if (last && last.label === label) {
+                last.type = dominantType([last.type, type]);
+                continue;
             }
 
             const details: string[] = [];
@@ -88,40 +111,19 @@ export const ReadingHistoryPanel: React.FC<Props> = ({ bookId, engine, onNavigat
                 const date = new Date(place.startTime);
                 if (!isNaN(date.getTime())) details.push(`${formatDate(date)} ${formatTime(date)}`);
             }
+            const percentage = percentageOf(cfi);
             if (percentage !== null) details.push(`${(percentage * 100).toFixed(0)}%`);
-
-            return {
+            grouped.push({
                 label,
                 subLabel: details.join(' • '),
                 targetCfi: cfi,
-                endCfi: parsed?.fullEnd ?? cfi,
-                type: place.type ?? 'page',
-                sessionCount: 1
-            };
-        };
-
-        // Legacy fallback: ranges only (no session metadata); grouped by label below
-        const places: RecordedPlace[] =
-            readingSessions.length > 0 ? readingSessions : completedRanges.map((cfiRange) => ({ cfiRange }));
-
-        // Group consecutive sessions by section (same label = same section), newest first
-        const grouped: HistoryItem[] = [];
-        for (let i = places.length - 1; i >= 0; i--) {
-            const item = toItem(places[i]);
-            const last = grouped.length > 0 ? grouped[grouped.length - 1] : null;
-
-            if (last && last.label === item.label) {
-                // Merge: the entry keeps the time and the place of its newest session
-                last.sessionCount += 1;
-                last.type = dominantType([last.type, item.type]);
-            } else {
-                grouped.push(item);
-            }
+                endCfi: parseCfiRange(cfi)?.fullEnd ?? cfi,
+                type,
+            });
         }
 
         return grouped;
-    }, [readingSessions, completedRanges, engine, isIndexed]);
-
+    }, [readingSessions, legacyRanges, engine, isIndexed]);
 
     if (items.length === 0) {
         return <div className="p-4 text-sm text-muted-foreground text-center">No reading history recorded yet.</div>;

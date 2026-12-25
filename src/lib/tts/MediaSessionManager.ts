@@ -69,6 +69,8 @@ export interface MediaSessionCallbacks {
 export class MediaSessionManager {
   private isNative = Capacitor.isNativePlatform();
   private hasWebMediaSession = typeof navigator !== 'undefined' && 'mediaSession' in navigator;
+  /** Identifies the latest setMetadata call; artwork work for an older one is abandoned. */
+  private metadataGeneration = 0;
 
   /**
    * Initializes the MediaSessionManager with the provided callbacks.
@@ -176,11 +178,16 @@ export class MediaSessionManager {
   /**
    * Updates the media metadata (Title, Artist, Artwork).
    *
+   * Artwork processing is asynchronous, so a burst of calls (skipping through chapters) can
+   * overlap. Only the latest call publishes: a superseded one skips its canvas work and the
+   * base64 payload over the native bridge, and cannot overwrite newer metadata.
+   *
    * @param metadata - The new metadata to display.
    */
   async setMetadata(metadata: MediaSessionMetadata) {
     logger.info('setMetadata', this.isNative ? 'native' : (this.hasWebMediaSession ? 'web' : 'none'),
       { title: metadata.title, artist: metadata.artist, hasArtwork: !!(metadata.artwork && metadata.artwork.length) });
+    const generation = ++this.metadataGeneration;
     let artwork = metadata.artwork;
 
     // Process artwork (fetch, crop to square, convert to base64) for both Native and Web
@@ -193,7 +200,8 @@ export class MediaSessionManager {
           metadata.sectionIndex,
           metadata.totalSections,
           metadata.coverPalette,
-          metadata.perceptualPalette
+          metadata.perceptualPalette,
+          () => generation !== this.metadataGeneration
         );
         if (processedArtwork) {
           artwork = [processedArtwork];
@@ -201,6 +209,7 @@ export class MediaSessionManager {
       } catch (e) {
         logger.warn("Failed to process artwork", e);
       }
+      if (generation !== this.metadataGeneration) return;
     }
 
     if (this.isNative) {
@@ -229,7 +238,8 @@ export class MediaSessionManager {
     sectionIndex?: number,
     totalSections?: number,
     palette?: number[],
-    perceptualPalette?: PerceptualPalette
+    perceptualPalette?: PerceptualPalette,
+    isSuperseded: () => boolean = () => false
   ): Promise<{ src: string; sizes?: string; type?: string } | null> {
     try {
       let progress: number | undefined = progressInput;
@@ -238,7 +248,7 @@ export class MediaSessionManager {
       }
 
       // Crop to square and get base64 directly from URL
-      const base64 = await this.cropAndOverlayArtwork(artwork.src, progress, palette, perceptualPalette);
+      const base64 = await this.cropAndOverlayArtwork(artwork.src, progress, palette, perceptualPalette, isSuperseded);
 
       return {
         ...artwork,
@@ -254,24 +264,33 @@ export class MediaSessionManager {
   /**
    * Crops a given image URL to a center square and returns it as a base64 string.
    * Optionally applies a conic gradient overlay to indicate reading progress.
+   * Resolves with the original URL, skipping the canvas work, when the request is
+   * superseded or has timed out by the time the image arrives.
    */
   private cropAndOverlayArtwork(
     src: string,
     progress?: number,
     palette?: number[],
-    perceptualPalette?: PerceptualPalette
+    perceptualPalette?: PerceptualPalette,
+    isSuperseded: () => boolean = () => false
   ): Promise<string> {
     return new Promise((resolve) => {
       const img = new Image();
       img.crossOrigin = 'Anonymous'; // Needed if the source is external
 
       // Safety timeout: If image doesn't load within 2 seconds, just return original
+      let timedOut = false;
       const timeoutId = setTimeout(() => {
+        timedOut = true;
         resolve(src);
       }, 2000);
 
       img.onload = () => {
         clearTimeout(timeoutId);
+        if (timedOut || isSuperseded()) {
+          resolve(src);
+          return;
+        }
         try {
           // Determine crop dimensions (min side)
           const size = Math.min(img.width, img.height);

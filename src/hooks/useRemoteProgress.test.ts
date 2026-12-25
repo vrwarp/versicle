@@ -1,7 +1,9 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { renderHook } from '@testing-library/react';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
 import { useReadingStateStore } from '@store/useReadingStateStore';
+import { useDeviceStore } from '@store/useDeviceStore';
 import type { UserProgress } from '~types/user-data';
+import type { DeviceInfo } from '~types/device';
 import { useRemoteProgress } from './useRemoteProgress';
 
 vi.mock('@lib/device-id', () => ({ getDeviceId: () => 'me' }));
@@ -52,4 +54,49 @@ describe('useRemoteProgress', () => {
             expect(offered({ me: place(0.7, 100, ''), phone: place(0.3, 200) })).toBeNull();
         });
     });
+});
+
+const setDevice = (name: string) =>
+  useDeviceStore.setState({ devices: { tablet: { id: 'tablet', name, platform: 'Android' } as DeviceInfo } });
+
+describe('useRemoteProgress device names', () => {
+  const initial = { progress: useReadingStateStore.getState().progress, devices: useDeviceStore.getState().devices };
+
+  beforeEach(() => setDevice('Tablet'));
+
+  afterEach(() => {
+    useReadingStateStore.setState({ progress: initial.progress });
+    useDeviceStore.setState({ devices: initial.devices });
+  });
+
+  it('reports a device that is further along, under its current name', () => {
+    useReadingStateStore.setState({
+      progress: { book: { me: place(0.2, 1), tablet: place(0.6, 2) } },
+    });
+    const { result } = renderHook(() => useRemoteProgress('book'));
+    expect(result.current).toMatchObject({ deviceId: 'tablet', deviceName: 'Tablet', percentage: 0.6 });
+
+    act(() => setDevice('Kitchen tablet'));
+    expect(result.current?.deviceName).toBe('Kitchen tablet');
+  });
+
+  describe('regression: heartbeats do not re-render a book read on this device alone', () => {
+    it('ignores device records until another device has progress', () => {
+      useReadingStateStore.setState({ progress: { book: { me: place(0.2, 1) } } });
+      let renders = 0;
+      const { result } = renderHook(() => {
+        renders++;
+        return useRemoteProgress('book');
+      });
+      act(() => setDevice('Tablet, seen again'));
+      expect(renders).toBe(1);
+
+      act(() =>
+        useReadingStateStore.setState({
+          progress: { book: { me: place(0.2, 1), tablet: place(0.6, 2) } },
+        }),
+      );
+      expect(result.current?.deviceName).toBe('Tablet, seen again');
+    });
+  });
 });

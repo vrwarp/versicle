@@ -16,6 +16,27 @@ interface ReassignBookDialogProps {
     onConfirm: (newBookId: string) => void;
 }
 
+const ReassignBookRow = React.memo(({ id, title, author, isSelected, onSelect }: {
+    id: string;
+    title?: string;
+    author?: string;
+    isSelected: boolean;
+    onSelect: (id: string) => void;
+}) => (
+    <Button
+        variant={isSelected ? "secondary" : "ghost"}
+        aria-pressed={isSelected}
+        className="w-full h-auto font-normal justify-start text-left flex-col items-start py-2 px-3"
+        onClick={() => onSelect(id)}
+    >
+        <span className="font-medium line-clamp-1">{title || 'Untitled'}</span>
+        {author && (
+            <span className="text-xs text-muted-foreground line-clamp-1">{author}</span>
+        )}
+    </Button>
+));
+ReassignBookRow.displayName = 'ReassignBookRow';
+
 export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
     isOpen,
     onClose,
@@ -35,16 +56,20 @@ export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
         }
     }
 
+    // Sorted once per library change, so typing only filters.
+    const sortedBooks = useMemo(
+        () => [...books].sort((a, b) => compareTitles(a.title || 'Untitled', b.title || 'Untitled')),
+        [books],
+    );
+
     const filteredBooks = useMemo(() => {
         const query = foldForSearch(debouncedSearchQuery);
-        return books
-            .filter((book) => {
-                const titleMatch = foldForSearch(book.title || 'Untitled').includes(query);
-                const authorMatch = foldForSearch(book.author || '').includes(query);
-                return titleMatch || authorMatch;
-            })
-            .sort((a, b) => compareTitles(a.title || 'Untitled', b.title || 'Untitled'));
-    }, [books, debouncedSearchQuery]);
+        return sortedBooks.filter((book) => {
+            const titleMatch = foldForSearch(book.title || 'Untitled').includes(query);
+            const authorMatch = foldForSearch(book.author || '').includes(query);
+            return titleMatch || authorMatch;
+        });
+    }, [sortedBooks, debouncedSearchQuery]);
 
     // A pick the search has since filtered out is no longer on screen, so it
     // must not be what the button acts on.
@@ -58,21 +83,17 @@ export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
         }
     };
 
-    // OPTIMIZATION: Memoize rendered VDOM items to prevent O(N) allocation on every keystroke in the search bar.
+    // Rows are memoised, so a selection re-renders only the two rows it changes.
     const renderedBooks = useMemo(() => {
         return filteredBooks.map((book) => (
-            <Button
+            <ReassignBookRow
                 key={book.id}
-                variant={selectedBookId === book.id ? "secondary" : "ghost"}
-                aria-pressed={selectedBookId === book.id}
-                className="w-full h-auto font-normal justify-start text-left flex-col items-start py-2 px-3"
-                onClick={() => setSelectedBookId(book.id)}
-            >
-                <span className="font-medium line-clamp-1">{book.title || 'Untitled'}</span>
-                {book.author && (
-                    <span className="text-xs text-muted-foreground line-clamp-1">{book.author}</span>
-                )}
-            </Button>
+                id={book.id}
+                title={book.title}
+                author={book.author}
+                isSelected={selectedBookId === book.id}
+                onSelect={setSelectedBookId}
+            />
         ));
     }, [filteredBooks, selectedBookId]);
 

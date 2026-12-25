@@ -4,6 +4,7 @@
  * sign-in/out, config clear.
  */
 import React, { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useSyncStore } from '@store/useSyncStore';
 import { useDeviceStore } from '@store/useDeviceStore';
 import { usePreferencesStore } from '@store/usePreferencesStore';
@@ -19,15 +20,26 @@ const logger = createLogger('SyncPanel');
 
 const SyncPanel: React.FC = () => {
   const showToast = useToastStore((state) => state.showToast);
+  // Field-scoped: `lastSyncTime` moves on every flush and must not re-render
+  // this panel and its tab.
   const {
     setFirebaseEnabled, firestoreStatus, firebaseAuthStatus, firebaseUserEmail,
     firebaseConfig, setFirebaseConfig
-  } = useSyncStore();
+  } = useSyncStore(useShallow((state) => ({
+    setFirebaseEnabled: state.setFirebaseEnabled,
+    firestoreStatus: state.firestoreStatus,
+    firebaseAuthStatus: state.firebaseAuthStatus,
+    firebaseUserEmail: state.firebaseUserEmail,
+    firebaseConfig: state.firebaseConfig,
+    setFirebaseConfig: state.setFirebaseConfig,
+  })));
   const { signIn: firebaseSignIn, signOut: firebaseSignOut, isConfigured: isFirebaseAvailable } = useFirestoreSync();
   const [isFirebaseSigningIn, setIsFirebaseSigningIn] = useState(false);
 
-  const { devices, renameDevice } = useDeviceStore();
   const currentDeviceId = getDeviceId();
+  // Only this device's name: sibling heartbeats rewrite the devices map.
+  const currentName = useDeviceStore((state) => state.devices[currentDeviceId]?.name);
+  const renameDevice = useDeviceStore((state) => state.renameDevice);
   const confirm = useConfirm();
 
   const handleClearConfig = async () => {
@@ -48,9 +60,9 @@ const SyncPanel: React.FC = () => {
   return (
     <SyncSettingsTab
       currentDeviceId={currentDeviceId}
-      currentDeviceName={devices[currentDeviceId]?.name || 'Unknown Device'}
+      currentDeviceName={currentName || 'Unknown Device'}
       onDeviceRename={(name) => {
-        if (devices[currentDeviceId]) {
+        if (useDeviceStore.getState().devices[currentDeviceId]) {
           renameDevice(currentDeviceId, name);
         } else {
           // Self-healing: Device not mesh-registered? Register it now with the new name.

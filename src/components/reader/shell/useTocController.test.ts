@@ -61,6 +61,7 @@ describe('useTocController', () => {
         bookId: 'book-1',
         engine: null,
         bookMetadata: metadata({ syntheticToc, useSyntheticToc: true }),
+        isTocOpen: true,
       }),
     );
 
@@ -71,7 +72,7 @@ describe('useTocController', () => {
   it('keeps an explicit user toggle across a metadata change', async () => {
     const { result, rerender } = renderHook(
       (props: { bookMetadata: BookMetadata }) =>
-        useTocController({ bookId: 'book-1', engine: null, ...props }),
+        useTocController({ bookId: 'book-1', engine: null, isTocOpen: true, ...props }),
       { initialProps: { bookMetadata: metadata({ useSyntheticToc: false }) } },
     );
     await flush();
@@ -105,7 +106,7 @@ describe('useTocController', () => {
     it('returns the same empty array reference across a metadata identity change', async () => {
       const { result, rerender } = renderHook(
         (props: { bookMetadata: BookMetadata }) =>
-          useTocController({ bookId: 'book-1', engine: null, ...props }),
+          useTocController({ bookId: 'book-1', engine: null, isTocOpen: true, ...props }),
         { initialProps: { bookMetadata: metadata({ progress: 0.1 }) } },
       );
       await flush();
@@ -124,7 +125,7 @@ describe('useTocController', () => {
       const syntheticToc: NavigationItem[] = [{ id: 's1', href: 'c1.xhtml', label: 'One' }];
       const { result, rerender } = renderHook(
         (props: { bookMetadata: BookMetadata }) =>
-          useTocController({ bookId: 'book-1', engine: null, ...props }),
+          useTocController({ bookId: 'book-1', engine: null, isTocOpen: true, ...props }),
         { initialProps: { bookMetadata: metadata({ syntheticToc, progress: 0.1 }) } },
       );
       await flush();
@@ -147,12 +148,23 @@ describe('useTocController', () => {
       expect(result.current.syntheticToc).toBe(enhanced);
     });
 
+    it('hands the TOC panel the same toggle callback across page turns', () => {
+      const { result, rerender } = renderHook(
+        (props: { bookMetadata: BookMetadata }) =>
+          useTocController({ bookId: 'book-1', engine: null, isTocOpen: true, ...props }),
+        { initialProps: { bookMetadata: metadata({ progress: 0.1 }) } },
+      );
+      const before = result.current.onUseSyntheticTocChange;
+      rerender({ bookMetadata: metadata({ progress: 0.2 }) });
+      expect(result.current.onUseSyntheticTocChange).toBe(before);
+    });
+
     it('still adopts a synthetic TOC that actually changed', async () => {
       const first: NavigationItem[] = [{ id: 's1', href: 'c1.xhtml', label: 'One' }];
       const second: NavigationItem[] = [{ id: 's2', href: 'c2.xhtml', label: 'Two' }];
       const { result, rerender } = renderHook(
         (props: { bookMetadata: BookMetadata }) =>
-          useTocController({ bookId: 'book-1', engine: null, ...props }),
+          useTocController({ bookId: 'book-1', engine: null, isTocOpen: true, ...props }),
         { initialProps: { bookMetadata: metadata({ syntheticToc: first }) } },
       );
       await flush();
@@ -183,7 +195,7 @@ describe('useTocController', () => {
     it('serves the healed TOC and persists it exactly once', async () => {
       const stored: NavigationItem[] = [{ id: 's1', href: '../Text/ch1.xhtml', label: 'One' }];
       const { result, rerender } = renderHook(() =>
-        useTocController({ bookId: 'book-1', engine, bookMetadata: metadata({ syntheticToc: stored }) }),
+        useTocController({ bookId: 'book-1', engine, bookMetadata: metadata({ syntheticToc: stored }), isTocOpen: true }),
       );
       await waitFor(() => expect(result.current.syntheticToc[0]?.href).toBe('Text/ch1.xhtml'));
       expect(persistStoredToc).toHaveBeenCalledTimes(1);
@@ -197,7 +209,7 @@ describe('useTocController', () => {
     it('leaves a healthy stored TOC alone (same identity, no write)', async () => {
       const stored: NavigationItem[] = [{ id: 's1', href: 'Text/ch1.xhtml', label: 'One' }];
       const { result } = renderHook(() =>
-        useTocController({ bookId: 'book-1', engine, bookMetadata: metadata({ syntheticToc: stored }) }),
+        useTocController({ bookId: 'book-1', engine, bookMetadata: metadata({ syntheticToc: stored }), isTocOpen: true }),
       );
       await waitFor(() => expect(result.current.syntheticToc).toBe(stored));
       await flush();
@@ -222,7 +234,7 @@ describe('useTocController', () => {
 
     it('picks the anchored entry, and falls back to the chapter without one', async () => {
       useReaderUIStore.setState({ toc });
-      const { result } = renderHook(() => useTocController({ bookId: 'book-1', engine: null, bookMetadata: null }));
+      const { result } = renderHook(() => useTocController({ bookId: 'book-1', engine: null, bookMetadata: null, isTocOpen: true }));
       act(() => useReaderUIStore.getState().setCurrentSection('Chapter 3', 'chap03.html', 'chp13'));
       expect(result.current.activeTocId).toBe('s13');
       act(() => useReaderUIStore.getState().setCurrentSection('Chapter 3', 'chap03.html', null));
@@ -239,7 +251,7 @@ describe('useTocController', () => {
     const row = (id: string, label: string, href = `Text/${id}.xhtml`): NavigationItem => ({ id, href, label });
     const activeAt = (toc: NavigationItem[], file: string, reader: ReaderEngine | null = engine) => {
       useReaderUIStore.setState({ toc });
-      const { result } = renderHook(() => useTocController({ bookId: 'book-1', engine: reader, bookMetadata: null }));
+      const { result } = renderHook(() => useTocController({ bookId: 'book-1', engine: reader, bookMetadata: null, isTocOpen: true }));
       act(() => useReaderUIStore.getState().setCurrentSection('Section', `Text/${file}.xhtml`));
       return result.current.activeTocId;
     };
@@ -261,6 +273,34 @@ describe('useTocController', () => {
 
     it('passes over rows the book cannot display', () => {
       expect(activeAt([row('c1', 'Salt'), { ...row('gone', 'Gone'), unresolved: true }], 'c1c')).toBe('c1');
+    });
+
+    describe('regression: a closed TOC panel does not resolve the book for its highlight', () => {
+      it('resolves no file while closed, and once per file (not per anchor) while open', () => {
+        const toc = [row('c1', 'Salt'), row('c2', 'Sand'), row('c3', 'Stone')];
+        useReaderUIStore.setState({ toc });
+        const resolve = vi.spyOn(engine, 'resolveSection');
+        try {
+          const { result, rerender } = renderHook(
+            (props: { isTocOpen: boolean }) =>
+              useTocController({ bookId: 'book-1', engine, bookMetadata: null, ...props }),
+            { initialProps: { isTocOpen: false } },
+          );
+          act(() => useReaderUIStore.getState().setCurrentSection('Section', 'Text/c1b.xhtml', 'a1'));
+          expect(resolve).not.toHaveBeenCalled();
+          expect(result.current.activeTocId).toBeNull();
+
+          rerender({ isTocOpen: true });
+          expect(result.current.activeTocId).toBe('c1');
+          const perFile = resolve.mock.calls.length;
+          expect(perFile).toBe(toc.length + 1);
+          act(() => useReaderUIStore.getState().setCurrentSection('Section', 'Text/c1b.xhtml', 'a2'));
+          expect(resolve).toHaveBeenCalledTimes(perFile);
+          expect(result.current.activeTocId).toBe('c1');
+        } finally {
+          resolve.mockRestore();
+        }
+      });
     });
 
     it('does not rename the section', () => {

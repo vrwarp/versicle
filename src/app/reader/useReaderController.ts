@@ -15,7 +15,7 @@
  * The shell (src/components/reader/ReaderShell.tsx) is pure composition
  * over this controller's return surface.
  */
-import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
+import { useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { useEpubReader, type EpubReaderOptions } from '@hooks/useEpubReader';
@@ -47,6 +47,7 @@ import { useToastStore } from '@store/useToastStore';
 import { useBook } from '@store/libraryViewStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
 import { createSearchNavigator, type SearchNavigator } from '@app/reader/searchNavigation';
+import { lastItemStartingBy } from '@app/reader/queuePosition';
 import { ColdOpenResumeGuard } from '@app/reader/coldOpenResumeGuard';
 import { jumpToEnd } from '@app/reader/jumpToEnd';
 import { isYjsSyncSettled, flushYjsPersistence } from '@store/yjs-provider';
@@ -164,8 +165,6 @@ export interface ReaderController {
    * state here would re-render the entire shell per remeasure.
    */
   pinyinPositionsSource: PinyinPositionsSource;
-  /** Bumps when a reading-history entry lands (ReadingHistoryPanel refresh). */
-  historyTick: number;
   viewerRef: React.RefObject<HTMLDivElement | null>;
   scrollWrapperRef: React.RefObject<HTMLDivElement | null>;
   readerViewMode: 'paginated' | 'scrolled';
@@ -368,7 +367,6 @@ export function useReaderController(
   // Engine commands go through the TtsController facade (stable identities).
   const audio = useAudioCommands();
 
-  const [historyTick, setHistoryTick] = useState(0);
   const pinyinFeedRef = useRef<ReturnType<typeof createPinyinPositionsFeed> | null>(null);
   if (!pinyinFeedRef.current) {
     pinyinFeedRef.current = createPinyinPositionsFeed();
@@ -780,7 +778,6 @@ export function useReaderController(
         title: panicSaveState.current.currentSectionTitle,
         viewMode: panicSaveState.current.readerViewMode,
       }),
-      onHistoryRecorded: () => setHistoryTick(t => t + 1),
     });
     recorderRef.current = recorder;
     setActiveReadingSessionRecorder(recorder);
@@ -913,27 +910,7 @@ export function useReaderController(
       const selectionRange = currentEngine.getRenderedRange(cfiRange);
       if (!selectionRange) return -1;
 
-      let bestIndex = -1;
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        if (!item.cfi) continue;
-
-        // Get range for item
-        const itemRange = currentEngine.getRenderedRange(item.cfi);
-        if (!itemRange) continue;
-
-        // Compare start points
-        const comparison = itemRange.compareBoundaryPoints(Range.START_TO_START, selectionRange);
-
-        if (comparison <= 0) {
-          bestIndex = i;
-        } else {
-          // Found an item that starts after the selection.
-          // The previous item (bestIndex) is the one we want.
-          break;
-        }
-      }
-      return bestIndex;
+      return lastItemStartingBy(items, selectionRange, (cfi) => currentEngine.getRenderedRange(cfi));
     };
 
     try {
@@ -1088,7 +1065,6 @@ export function useReaderController(
     containerNode: engine?.getOverlayContainer() ?? null,
     commands,
     pinyinPositionsSource: pinyinFeed,
-    historyTick,
     viewerRef,
     scrollWrapperRef,
     readerViewMode,

@@ -7,7 +7,7 @@ import { stopSyncConnections } from '@app/sync/createSync';
 import { restoreWillUseNewCloudLibrary, runWithRestoreFork } from '@app/sync/restoreFork';
 import { CheckpointDiffView } from './CheckpointDiffView';
 import { backupService } from '@lib/BackupService';
-import type { SyncCheckpoint } from '~types/sync';
+import type { SyncCheckpointSummary } from '~types/sync';
 import { DataRecoveryView } from './DataRecoveryView';
 import { Modal, ModalContent, ModalHeader, ModalTitle } from '../ui/Modal';
 import { formatDateTime } from '@kernel/locale/format';
@@ -33,7 +33,7 @@ const StatusLine: React.FC<{ status: RecoveryStatus }> = ({ status }) => (
 );
 
 export interface RecoverySettingsTabProps {
-    checkpoints: SyncCheckpoint[];
+    checkpoints: SyncCheckpointSummary[];
     recoveryStatus: string | null;
     onCreateCheckpoint?: () => void;
 }
@@ -43,7 +43,7 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
     recoveryStatus: initialStatus,
     onCreateCheckpoint
 }) => {
-    const [inspectingCheckpoint, setInspectingCheckpoint] = useState<SyncCheckpoint | null>(null);
+    const [inspectingCheckpoint, setInspectingCheckpoint] = useState<SyncCheckpointSummary | null>(null);
     const [diffData, setDiffData] = useState<Record<string, DiffResult> | null>(null);
     const [isRestoring, setIsRestoring] = useState(false);
     const [status, setStatus] = useState<RecoveryStatus | null>(
@@ -52,11 +52,13 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
     const [isRawRecoveryOpen, setIsRawRecoveryOpen] = useState(false);
     const [usesNewCloudLibrary, setUsesNewCloudLibrary] = useState(false);
 
-    const handleInspect = async (checkpoint: SyncCheckpoint) => {
+    const handleInspect = async (checkpoint: SyncCheckpointSummary) => {
         setStatus({ text: 'Analyzing checkpoint...', kind: 'busy' });
         try {
-            // Calculate Diff
-            const diff = CheckpointInspector.diffCheckpoint(checkpoint.blob);
+            // The list carries no document copies: read the one being inspected.
+            const stored = await CheckpointService.getCheckpoint(checkpoint.id);
+            if (!stored) throw new Error(`Checkpoint ${checkpoint.id} no longer exists`);
+            const diff = CheckpointInspector.diffCheckpoint(stored.blob);
             setDiffData(diff);
             setInspectingCheckpoint(checkpoint);
             // Worded into the confirmation; a failure to read sync state only

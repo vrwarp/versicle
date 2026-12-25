@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
+import { persist } from 'zustand/middleware';
+import { createDedupedJSONStorage } from '@lib/persistStorage';
 import type { FirestoreSyncStatus, FirebaseAuthStatus } from '~types/sync';
 
 /**
@@ -63,6 +64,12 @@ interface SyncStore {
     setLastSyncTime: (time: number) => void;
 }
 
+/** The persisted slice (the partialize allowlist below). */
+type PersistedSyncState = Pick<
+    SyncStore,
+    'hasCompletedOnboarding' | 'firebaseConfig' | 'firebaseEnabled' | 'activeWorkspaceId' | 'lastSyncTime'
+>;
+
 /**
  * How close two committed-save timestamps have to be for the second to be
  * dropped. One second: far below the minute granularity the sync-pulse tooltip
@@ -97,13 +104,22 @@ export const useSyncStore = create<SyncStore>()(
             setFirebaseEnabled: (enabled) => set({ firebaseEnabled: enabled }),
 
             firestoreStatus: 'disconnected',
-            setFirestoreStatus: (status) => set({ firestoreStatus: status }),
+            setFirestoreStatus: (status) => {
+                if (get().firestoreStatus === status) return;
+                set({ firestoreStatus: status });
+            },
 
             firebaseAuthStatus: 'loading',
-            setFirebaseAuthStatus: (status) => set({ firebaseAuthStatus: status }),
+            setFirebaseAuthStatus: (status) => {
+                if (get().firebaseAuthStatus === status) return;
+                set({ firebaseAuthStatus: status });
+            },
 
             firebaseUserEmail: null,
-            setFirebaseUserEmail: (email) => set({ firebaseUserEmail: email }),
+            setFirebaseUserEmail: (email) => {
+                if (get().firebaseUserEmail === email) return;
+                set({ firebaseUserEmail: email });
+            },
 
             // Workspace
             activeWorkspaceId: null,
@@ -122,8 +138,11 @@ export const useSyncStore = create<SyncStore>()(
         }),
         {
             name: 'sync-storage',
-            storage: createJSONStorage(() => localStorage),
-            partialize: (state) => ({
+            // Deduped: connection and auth status are OUTSIDE the allowlist
+            // below, but persist commits after every set, so each status
+            // transition would otherwise rewrite an unchanged payload.
+            storage: createDedupedJSONStorage<PersistedSyncState>(),
+            partialize: (state): PersistedSyncState => ({
                 // Persist onboarding
                 hasCompletedOnboarding: state.hasCompletedOnboarding,
 

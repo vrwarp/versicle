@@ -120,6 +120,8 @@ describe('embeddingsRepo', () => {
     await expect(embeddingsRepo.getJob('bk-1')).resolves.toBeUndefined();
     await embeddingsRepo.putJob(job('bk-1'));
     await expect(embeddingsRepo.getJob('bk-1')).resolves.toEqual(job('bk-1'));
+    await embeddingsRepo.putJob(job('bk-2'));
+    await expect(embeddingsRepo.getAllJobs()).resolves.toEqual([job('bk-1'), job('bk-2')]);
   });
 
   it('delete(bookId) removes both the vectors and the resumable job state', async () => {
@@ -477,6 +479,51 @@ describe('EmbeddingsRepo.runEviction (injected-recency LRU, Increment F §6/§8.
       expect((await embeddingsRepo.runEviction(new Map(), 5 * ROW_BYTES)).scanned).toBe(0);
       // …and a byte under it, the stored hint alone sends the sweep to the rows.
       expect((await embeddingsRepo.runEviction(new Map(), 5 * ROW_BYTES - 1)).scanned).toBe(5);
+    });
+  });
+
+  /**
+   * The indexer re-puts a book's whole growing row once per flush batch. When
+   * every put counted the whole row, one long book pushed the hint over budget
+   * and the next boot deserialized every vector to find the cache was small.
+   */
+  describe('regression: re-putting a growing row counts only its growth', () => {
+    /** row() with its two sections repeated `n` times (n × ROW_BYTES). */
+    const grown = (bookId: string, n: number): CacheEmbeddingsRow => {
+      const base = row(bookId);
+      return { ...base, sections: Array.from({ length: n }, () => base.sections).flat() };
+    };
+    const storedTotal = async () =>
+      (await getConnection()).get('app_metadata', 'embedding-cache-total-bytes');
+
+    it('keeps the total at the real size, so the next sweep does not scan', async () => {
+      await embeddingsRepo.runEviction(new Map(), 10 * ROW_BYTES); // establish the hint at 0
+      await embeddingsRepo.put(row('other'));
+      for (let n = 1; n <= 6; n++) await embeddingsRepo.put(grown('long', n));
+
+      expect(await storedTotal()).toBe(7 * ROW_BYTES);
+      expect((await embeddingsRepo.runEviction(new Map(), 7 * ROW_BYTES)).scanned).toBe(0);
+    });
+
+    it('counts the whole row again once another writer has changed the total', async () => {
+      await embeddingsRepo.runEviction(new Map(), 10 * ROW_BYTES);
+      await embeddingsRepo.put(row('evicted'));
+      const db = await getConnection();
+      // Another tab evicts the book and persists its own total.
+      await db.delete('cache_embeddings', 'evicted');
+      await db.put('app_metadata', 0, 'embedding-cache-total-bytes');
+
+      await embeddingsRepo.put(row('evicted'));
+      expect(await storedTotal()).toBe(ROW_BYTES);
+    });
+
+    it('counts the whole row again after this context evicted it', async () => {
+      await embeddingsRepo.runEviction(new Map(), 10 * ROW_BYTES);
+      await embeddingsRepo.put(row('gone'));
+      expect((await embeddingsRepo.runEviction(new Map(), 0)).deleted).toBe(1);
+
+      await embeddingsRepo.put(row('gone'));
+      expect(await storedTotal()).toBe(ROW_BYTES);
     });
   });
 

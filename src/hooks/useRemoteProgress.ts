@@ -26,7 +26,11 @@ export function useRemoteProgress(bookId: string | null): RemoteProgressInfo | n
 
     // Subscribe to progress for this book
     const allProgress = useReadingStateStore((state) => bookId ? state.progress?.[bookId] : undefined);
-    const devices = useDeviceStore((state) => state.devices);
+    // The device records only label a remote entry, and every device's heartbeat
+    // replaces the map: a book read on this device alone does not watch it.
+    // (ReaderControlBar, which calls this, is mounted app-wide.)
+    const hasRemote = !!allProgress && Object.keys(allProgress).some((id) => id !== currentDeviceId);
+    const devices = useDeviceStore((state) => (hasRemote ? state.devices : undefined));
 
     return React.useMemo(() => {
         if (!bookId || !allProgress) return null;
@@ -49,7 +53,7 @@ export function useRemoteProgress(bookId: string | null): RemoteProgressInfo | n
 
             // Condition: Remote is further AND more recent than local
             if (remotePercentage > localPercentage && remoteLastRead > localLastRead) {
-                const device = devices[deviceId];
+                const device = devices?.[deviceId];
                 const deviceName = device?.name || 'Another device';
                 const platform = device?.platform || 'unknown';
 

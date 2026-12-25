@@ -204,6 +204,79 @@ describe('data/repos/bookContent', () => {
     });
   });
 
+  describe('regression: the orphan scan reads keys, not sentence rows', () => {
+    it('finds every orphaned preparation row without opening a value cursor', async () => {
+      const orphan = makeIngestData('scan-orphan');
+      orphan.ttsContentBatches.push({
+        id: 'scan-orphan-ch2.html',
+        bookId: 'scan-orphan',
+        sectionId: 'ch2.html',
+        sentences: [{ text: 'More.', cfi: 'epubcfi(/6/4!/4/2/1:0)' }],
+      });
+      await bookContent.ingest(makeIngestData('scan-keep'), 'add');
+      await bookContent.ingest(orphan, 'add');
+
+      const storeCursor = vi.spyOn(IDBObjectStore.prototype, 'openCursor');
+      const indexCursor = vi.spyOn(IDBIndex.prototype, 'openCursor');
+      try {
+        const valid = new Set(['scan-keep']);
+        expect(await bookContent.scanOrphans(valid)).toEqual({ files: 1, locations: 0, tts_prep: 2 });
+        await bookContent.pruneOrphans(valid);
+        expect(storeCursor).not.toHaveBeenCalled();
+        expect(indexCursor).not.toHaveBeenCalled();
+      } finally {
+        storeCursor.mockRestore();
+        indexCursor.mockRestore();
+      }
+
+      const db = await getConnection();
+      expect(await db.getAllKeys('cache_tts_preparation')).toEqual(['scan-keep-ch1.html']);
+    });
+  });
+
+  describe('regression: independent reads of one book share a round trip', () => {
+    it('issues every getManifestBundle request before the first one answers', async () => {
+      await bookContent.ingest(makeIngestData('bundle-1'), 'add');
+      const events: string[] = [];
+      const track = (request: IDBRequest) => {
+        events.push('issued');
+        request.addEventListener('success', () => events.push('answered'));
+        return request;
+      };
+      const { get, getKey } = IDBObjectStore.prototype;
+      const getSpy = vi.spyOn(IDBObjectStore.prototype, 'get')
+        .mockImplementation(function (this: IDBObjectStore, key) { return track(get.call(this, key)); });
+      const getKeySpy = vi.spyOn(IDBObjectStore.prototype, 'getKey')
+        .mockImplementation(function (this: IDBObjectStore, key) {
+          return track(getKey.call(this, key)) as IDBRequest<IDBValidKey | undefined>;
+        });
+      try {
+        const bundle = await bookContent.getManifestBundle('bundle-1');
+        expect(bundle?.manifest.bookId).toBe('bundle-1');
+        expect(bundle?.structure?.bookId).toBe('bundle-1');
+        expect(bundle?.hasResource).toBe(true);
+      } finally {
+        getSpy.mockRestore();
+        getKeySpy.mockRestore();
+      }
+      expect(events).toEqual(['issued', 'issued', 'issued', 'answered', 'answered', 'answered']);
+    });
+
+    it('collects a deleted book\'s derived row keys in one readonly transaction', async () => {
+      await bookContent.ingest(makeIngestData('del-1'), 'add');
+      const db = await getConnection();
+      const transactions = vi.spyOn(IDBDatabase.prototype, 'transaction');
+      try {
+        await bookContent.deleteBook('del-1');
+        expect(transactions.mock.calls.filter(([, mode]) => mode !== 'readwrite')).toHaveLength(1);
+      } finally {
+        transactions.mockRestore();
+      }
+      expect(await db.count('cache_tts_preparation')).toBe(0);
+      expect(await db.count('cache_table_images')).toBe(0);
+    });
+  });
+
   // Characterization of the ingest→read round-trip through the repo's public
   // surface.
   describe('characterization: ingest→read round-trip (absorbed from db/DBService.test.ts, P3-1 entry gate)', () => {
@@ -463,6 +536,68 @@ describe('data/repos/bookContent', () => {
       const scoped = await bookContent.getTableImages('loc-3', 'ch2.html');
       expect(scoped.map(t => t.id)).toEqual(['loc-3-other-cfi']);
       expect(scoped[0].imageBlob.type).toBe('image/webp');
+    });
+  });
+
+  describe('regression: table lookups read one image row per section', () => {
+    const PER_SECTION = 5;
+
+    async function ingestTableHeavyBook(bookId: string): Promise<void> {
+      const data = makeIngestData(bookId);
+      data.tableBatches = [];
+      for (const [sectionId, step] of [['ch1.html', '2'], ['ch2.html', '4[ch2]']]) {
+        for (let i = 0; i < PER_SECTION; i++) {
+          const cfi = `epubcfi(/6/${step}!/4/${(i + 1) * 2})`;
+          data.tableBatches.push({
+            id: `${bookId}-${cfi}`,
+            bookId,
+            sectionId,
+            cfi,
+            imageBlob: new Blob([new Uint8Array([i])], { type: 'image/webp' }),
+          });
+        }
+      }
+      await bookContent.ingest(data, 'add');
+    }
+
+    async function countRowReads(work: () => Promise<void>): Promise<number> {
+      const get = vi.spyOn(IDBObjectStore.prototype, 'get');
+      const getAll = vi.spyOn(IDBIndex.prototype, 'getAll');
+      const cursor = vi.spyOn(IDBIndex.prototype, 'openCursor');
+      try {
+        await work();
+        expect(getAll).not.toHaveBeenCalled();
+        expect(cursor).not.toHaveBeenCalled();
+        return get.mock.calls.length;
+      } finally {
+        get.mockRestore();
+        getAll.mockRestore();
+        cursor.mockRestore();
+      }
+    }
+
+    it('listTableLocations deserializes one row per section, and matches the stored rows', async () => {
+      await ingestTableHeavyBook('tab-1');
+      const stored = await bookContent.getTableImages('tab-1');
+      const reads = await countRowReads(async () => {
+        expect(await bookContent.listTableLocations('tab-1')).toEqual(
+          stored.map(({ id, cfi, sectionId }) => ({ id, cfi, sectionId })),
+        );
+      });
+      expect(stored).toHaveLength(2 * PER_SECTION);
+      expect(reads).toBe(2);
+    });
+
+    it('getTableImages(bookId, sectionId) skips the other section\'s images', async () => {
+      await ingestTableHeavyBook('tab-2');
+      const stored = await bookContent.getTableImages('tab-2');
+      const reads = await countRowReads(async () => {
+        const scoped = await bookContent.getTableImages('tab-2', 'ch2.html');
+        expect(scoped.map((t) => t.id)).toEqual(
+          stored.filter((t) => t.sectionId === 'ch2.html').map((t) => t.id),
+        );
+      });
+      expect(reads).toBe(2 + PER_SECTION);
     });
   });
 
