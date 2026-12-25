@@ -23,7 +23,7 @@ function markIndex(syllable: string): number {
 }
 
 /** `Lu:4 you3` → `Lǜ yǒu`; tone 5 (neutral) carries no mark. */
-export function formatPinyin(numbered: string): string {
+function formatPinyin(numbered: string): string {
   return numbered.replace(/([A-Za-zÜü:]+)([1-5])(?!\d)/g, (match, letters: string, tone: string) => {
     const syllable = letters.replace(/u:|v/g, 'ü').replace(/U:|V/g, 'Ü');
     const mark = TONE_MARKS[Number(tone) - 1];
