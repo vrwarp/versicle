@@ -346,7 +346,7 @@ export function buildForcedStylesCss(spec: ReaderThemeSpec, finalFSScalePct: num
 
     const fontCss = spec.shouldForceFont ? `
                 font-family: ${normalizeFontFamily(spec.fontFamily)} !important;
-                line-height: ${spec.lineHeight} !important;
+                line-height: ${computeFontScale(spec).finalLH} !important;
                 text-align: left !important;
             ` : '';
 

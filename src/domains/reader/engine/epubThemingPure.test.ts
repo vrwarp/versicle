@@ -292,3 +292,13 @@ describe('buildForcedStylesCss', () => {
     expect(css).toContain('text-decoration: underline !important;');
   });
 });
+
+describe('regression: forcing the font keeps the room pinyin needs', () => {
+  const css = (over: Partial<ReaderThemeSpec>) =>
+    buildForcedStylesCss(spec({ shouldForceFont: true, lineHeight: 1.4, ...over }), 100);
+
+  it('applies the pinyin line-height floor in the forced block, which outranks the theme rule', () => {
+    expect(css({ showPinyin: true })).toContain('line-height: 1.8 !important');
+    expect(css({ showPinyin: false })).toContain('line-height: 1.4 !important');
+  });
+});
