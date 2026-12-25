@@ -21,6 +21,7 @@ import {
 import type { CompoundHit } from '@domains/chinese/dictionary/compoundLookup';
 import { canonicalizeChar } from '@domains/chinese/vocabulary/canonicalize';
 import { HAN_RE } from '@domains/chinese';
+import { chineseLang, readingInCompound } from './tileReading';
 import { GraduationCap, X, Check } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { cn } from '@lib/utils';
@@ -30,6 +31,9 @@ import { createLogger } from '@lib/logger';
 const logger = createLogger('VocabTriageCard');
 
 interface TileData {
+  /** The one reading on the tile face: in context when a compound settles it. */
+  reading: string;
+  /** Every standalone reading, for the details popover. */
   pinyin: string;
   definition: string;
   compound: CompoundHit | null;
@@ -38,12 +42,14 @@ interface TileData {
 /** Interactive individual character tile. */
 const VocabTile: React.FC<{
   char: string;
+  reading: string;
   pinyin: string;
   definition: string;
   compound: CompoundHit | null;
   isKnown: boolean;
+  lang: string;
   onToggle: () => void;
-}> = ({ char, pinyin, definition, compound, isKnown, onToggle }) => {
+}> = ({ char, reading, pinyin, definition, compound, isKnown, lang, onToggle }) => {
   const [showTooltip, setShowTooltip] = useState(false);
   const tileRef = useRef<HTMLDivElement>(null);
 
@@ -80,31 +86,33 @@ const VocabTile: React.FC<{
             aria-pressed={isKnown}
           >
             <span className="text-[10px] text-muted-foreground/80 leading-none h-3 select-none font-pinyin">
-              {pinyin.split(' / ')[0]}
+              {reading}
             </span>
             <span className="text-lg font-semibold leading-none mt-1 select-none">
               {char}
             </span>
-
-            {/* Small [i] icon for touch trigger */}
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowTooltip(!showTooltip);
-              }}
-              className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-muted border border-border flex items-center justify-center text-[9px] text-muted-foreground hover:bg-accent hover:text-foreground shadow-sm transition-colors"
-              title="Show meaning"
-              aria-label="Show character details"
-              aria-expanded={showTooltip}
-            >
-              i
-            </button>
 
             {isKnown && (
               <div className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-primary flex items-center justify-center text-primary-foreground shadow-sm">
                 <Check size={8} strokeWidth={3} />
               </div>
             )}
+          </button>
+
+          {/* Small [i] icon for touch trigger. A SIBLING of the tile button:
+              nested buttons are invalid HTML, and the inner one's name leaked
+              into the tile's. */}
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowTooltip(!showTooltip);
+            }}
+            className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-muted border border-border flex items-center justify-center text-[9px] text-muted-foreground hover:bg-accent hover:text-foreground shadow-sm transition-colors"
+            title="Show meaning"
+            aria-label={`Show details for ${char}`}
+            aria-expanded={showTooltip}
+          >
+            i
           </button>
         </div>
       </PopoverTrigger>
@@ -116,14 +124,15 @@ const VocabTile: React.FC<{
         style={{ textShadow: 'none' }}
       >
         <div className="font-semibold border-b border-border/40 pb-1 mb-1.5 flex items-center justify-between">
-          <span className="text-sm">{char}</span>
+          {/* The popover is portalled out of the card's `lang` subtree. */}
+          <span lang={lang} className="text-sm">{char}</span>
           <span className="text-muted-foreground font-normal">[{pinyin}]</span>
         </div>
         <p className="text-muted-foreground break-words mb-1.5">{definition || 'No standalone definition'}</p>
         {compound && (
           <div className="border-t border-border/40 pt-1.5 mt-1.5 text-[10px]">
             <span className="font-semibold text-primary">In selection: </span>
-            <span className="font-semibold">{compound.word}</span> <span className="text-muted-foreground">[{compound.pinyin}]</span>
+            <span lang={lang} className="font-semibold">{compound.word}</span> <span className="text-muted-foreground">[{compound.pinyin}]</span>
             <p className="text-muted-foreground mt-0.5 break-words">{compound.definition}</p>
           </div>
         )}
@@ -166,10 +175,13 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
         const next = new Map<number, TileData>();
         for (const index of hanIndices) {
           const entry = entries.get(chars[index]);
+          const compound = compounds.get(index) ?? null;
           next.set(index, {
+            reading: (compound && readingInCompound(chars, index, compound))
+              ?? (entry ? entry[0].split(' / ')[0] : ''),
             pinyin: entry ? entry[0] : '',
             definition: entry ? entry[1] : '',
-            compound: compounds.get(index) ?? null,
+            compound,
           });
         }
         if (!cancelled) setTiles(next);
@@ -184,6 +196,8 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
       unsubscribe();
     };
   }, [text]);
+
+  const lang = chineseLang(text);
 
   const close = () => {
     useReaderUIStore.getState().dispatchCompass({ type: 'DISMISSED' });
@@ -229,7 +243,7 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
       {/* Body: Tactile Character Tiles — lang: the tiles render Chinese
           book text + dictionary entries (i18n ADR §3: content language for
           Han-unification glyph selection + SR voice choice) */}
-      <div lang="zh" className="flex flex-wrap items-center gap-2 mb-4 justify-center max-h-[300px] overflow-y-auto p-1 custom-scrollbar">
+      <div lang={lang} className="flex flex-wrap items-center gap-2 mb-4 justify-center max-h-[300px] overflow-y-auto p-1 custom-scrollbar">
         {Array.from(text).map((char, index) => {
           if (!HAN_RE.test(char)) {
             return (
@@ -252,10 +266,12 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
             <VocabTile
               key={`${char}-${index}`}
               char={char}
+              reading={tile?.reading || ''}
               pinyin={tile?.pinyin || ''}
               definition={tile?.definition || ''}
               compound={tile?.compound ?? null}
               isKnown={isKnown}
+              lang={lang}
               onToggle={() => toggleKnownCharacter(char)}
             />
           );
