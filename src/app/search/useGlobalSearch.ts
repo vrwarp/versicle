@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAllBooks, type LibraryBook } from '@store/libraryViewStore';
 import { useSearchHistoryStore } from '@store/useSearchHistoryStore';
 import { useGenAIStore } from '@store/useGenAIStore';
@@ -565,9 +565,11 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
    * Re-run the active query when the library's MEMBERSHIP changes (a cold-open
    * projection hydrating, an import, a delete) — but NOT on the array-identity
    * churn of a progress write or a sync tick, which would otherwise re-run the
-   * whole query several times per second.
+   * whole query several times per second. The ids are sorted because the
+   * projection is ordered by last interaction, so a progress write reorders it;
+   * the memo keeps a keystroke in the view from rebuilding the key.
    */
-  const bookIdsKey = books.map((b) => b.id).join('|');
+  const bookIdsKey = useMemo(() => books.map((b) => b.id).sort().join('|'), [books]);
   useEffect(() => {
     if (!lastQueryRef.current) return;
     void executeSearch(lastQueryRef.current);

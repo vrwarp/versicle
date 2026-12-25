@@ -218,6 +218,35 @@ describe('useGlobalSearch', () => {
       expect(spies.searchTextGet.mock.calls.length).toBe(textReadsAfterSearch);
     });
 
+    it('re-reads nothing when a progress write REORDERS the library', async () => {
+      seedBooks('bk-1', 'bk-2');
+      const { deps, spies } = makeDeps({
+        corpora: new Map([['bk-1', corpusRow('bk-1', 1)], ['bk-2', corpusRow('bk-2', 1)]]),
+        embeddings: new Map([['bk-1', embeddedRow('bk-1', 1)], ['bk-2', embeddedRow('bk-2', 1)]]),
+        jobs: new Map([['bk-1', jobRow('bk-1', 1, 1)], ['bk-2', jobRow('bk-2', 1, 1)]]),
+      });
+      const { result } = renderHook(() => useGlobalSearch(deps));
+      await waitFor(() => expect(result.current.indexingStatuses).toHaveLength(2));
+      await act(async () => {
+        await result.current.executeSearch('whale');
+      });
+      const reads = spies.embeddingsGet.mock.calls.length;
+
+      // The projection lists the last-interacted book first, so touching each
+      // book in turn is guaranteed to change the order at least once.
+      for (const [bookId, lastInteraction] of [['bk-1', 1e15], ['bk-2', 2e15]] as const) {
+        await act(async () => {
+          const { books } = useBookStore.getState();
+          useBookStore.setState({ books: { ...books, [bookId]: { ...books[bookId], lastInteraction } } });
+        });
+      }
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(spies.embeddingsGet.mock.calls.length).toBe(reads);
+    });
+
     it('still re-runs the active query when the library MEMBERSHIP changes', async () => {
       seedBooks('bk-1');
       const { deps, spies } = makeDeps({
