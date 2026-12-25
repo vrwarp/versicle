@@ -136,8 +136,23 @@ export type GenAIQuotaGovernor = Pick<QuotaGovernor, 'commit' | 'recordCooldown'
  * heuristic over the serialized prompt.
  */
 function estTokens(prompt: GenAIPrompt): number {
-  const text = typeof prompt === 'string' ? prompt : JSON.stringify(prompt.contents);
-  return Math.ceil(text.length / 4);
+  const chars = typeof prompt === 'string' ? prompt.length : serializedLength(prompt.contents);
+  return Math.ceil(chars / 4);
+}
+
+/**
+ * `JSON.stringify(contents).length` without copying the inline images: a table
+ * batch carries megabytes of base64, which needs no escaping, so its length
+ * can be added to that of the serialized remainder.
+ */
+function serializedLength(contents: unknown): number {
+  let inlineChars = 0;
+  const rest = JSON.stringify(contents, (key, value) => {
+    if (key !== 'inlineData' || typeof value?.data !== 'string') return value;
+    inlineChars += value.data.length;
+    return { ...value, data: '' };
+  });
+  return rest.length + inlineChars;
 }
 
 /** Default cooldown when a 429 carries no usable `Retry-After` header or RetryInfo. */
