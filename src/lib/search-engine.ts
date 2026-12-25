@@ -217,33 +217,52 @@ export class SearchEngine {
     ): number {
         if (dims <= 0 || bScale === 0 || aScale === 0) return 0;
 
-        // |b| in the dequantized space: scale * sqrt(Σ q_b²). Computed once.
-        let bSq = 0;
-        for (let i = 0; i < dims; i++) bSq += bVec[i] * bVec[i];
-        const bNorm = bScale * Math.sqrt(bSq);
+        const bNorm = SearchEngine.int8Norm(bVec, bScale, dims);
         if (bNorm === 0) return 0;
 
         const rows = Math.floor(aVecs.length / dims);
         let best = 0;
         for (let r = 0; r < rows; r++) {
-            const base = r * dims;
-            let dot = 0; // int8·int8 accumulated as an exact int32-range number
-            let aSq = 0;
-            for (let i = 0; i < dims; i++) {
-                const av = aVecs[base + i];
-                dot += av * bVec[i];
-                aSq += av * av;
-            }
-            if (aSq === 0) continue; // zero row → cosine 0
-            // Apply the two float32 scales once: the scales cancel in the
-            // cosine ratio's numerator/denominator, but keeping them explicit
-            // matches the textbook cosine formula and stays exact for non-unit
-            // vectors.
-            const aNorm = aScale * Math.sqrt(aSq);
-            const cosine = (aScale * bScale * dot) / (aNorm * bNorm);
+            const cosine = SearchEngine.rowCosine(aVecs, r * dims, aScale, bVec, bScale, bNorm, dims);
             if (cosine > best) best = cosine;
         }
         return best;
+    }
+
+    /** |v| in the dequantized space: `scale * sqrt(Σ q²)` over the first `dims` entries. */
+    private static int8Norm(vec: Int8Array, scale: number, dims: number): number {
+        let sq = 0;
+        for (let i = 0; i < dims; i++) sq += vec[i] * vec[i];
+        return scale * Math.sqrt(sq);
+    }
+
+    /**
+     * Cosine of the one packed row starting at `base` against `bVec`, whose norm
+     * the caller supplies: it is constant across every row of a query.
+     */
+    private static rowCosine(
+        aVecs: Int8Array,
+        base: number,
+        aScale: number,
+        bVec: Int8Array,
+        bScale: number,
+        bNorm: number,
+        dims: number,
+    ): number {
+        let dot = 0; // int8·int8 accumulated as an exact int32-range number
+        let aSq = 0;
+        for (let i = 0; i < dims; i++) {
+            const av = aVecs[base + i];
+            dot += av * bVec[i];
+            aSq += av * av;
+        }
+        if (aSq === 0) return 0; // zero row → cosine 0
+        // Apply the two float32 scales once: the scales cancel in the
+        // cosine ratio's numerator/denominator, but keeping them explicit
+        // matches the textbook cosine formula and stays exact for non-unit
+        // vectors.
+        const aNorm = aScale * Math.sqrt(aSq);
+        return (aScale * bScale * dot) / (aNorm * bNorm);
     }
 
     /**
@@ -251,8 +270,8 @@ export class SearchEngine {
      * returning the top-`limit` rows as `{ row, cosine }` descending — the
      * semantic-search ranking step. `packedVecs` packs one `dims`-length int8
      * row per chunk back-to-back; `scales[r]` is row `r`'s per-vector float
-     * scale. Each row's cosine is computed via the SAME {@link int8Cosine}
-     * formula on a single-row view, so the per-row and batch paths can never
+     * scale. Each row's cosine is computed via the SAME {@link rowCosine}
+     * formula {@link int8Cosine} uses, so the per-row and batch paths can never
      * drift.
      *
      * Pure compute over typed arrays only (no IndexedDB/store access): it
@@ -268,14 +287,15 @@ export class SearchEngine {
     ): { row: number; cosine: number }[] {
         if (dims <= 0 || limit <= 0 || queryScale === 0) return [];
 
+        const queryNorm = SearchEngine.int8Norm(queryVec, queryScale, dims);
+        if (queryNorm === 0) return [];
+
         const rows = Math.floor(packedVecs.length / dims);
         const scored: { row: number; cosine: number }[] = [];
         for (let r = 0; r < rows; r++) {
-            const base = r * dims;
-            // A single-row view so int8Cosine ranks exactly this chunk (its
-            // "best across packed rows" reduces to the one row's cosine).
-            const rowView = packedVecs.subarray(base, base + dims);
-            const cosine = this.int8Cosine(rowView, scales[r] ?? 0, queryVec, queryScale, dims);
+            const scale = scales[r] ?? 0;
+            if (scale === 0) continue; // zero vector → cosine 0
+            const cosine = SearchEngine.rowCosine(packedVecs, r * dims, scale, queryVec, queryScale, queryNorm, dims);
             if (cosine > 0) scored.push({ row: r, cosine });
         }
 
