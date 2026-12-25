@@ -506,6 +506,20 @@ describe('regression: a failed Bible lexicon load is retried', () => {
     });
 });
 
+describe('regression: the user rules apply when the Bible rules cannot load', () => {
+    it('assembles without them, and with them once they load', async () => {
+        const provider = fakeBibleProvider([{ original: 'Gen.', replacement: 'Genesis' }]);
+        vi.spyOn(provider, 'load').mockRejectedValueOnce(new Error('chunk load failed'));
+        const h = makeAssembler({
+            rules: [{ id: '1', original: 'a', replacement: 'b', order: 0, created: 0 }],
+            systemProviders: [provider],
+            globalBible: true,
+        });
+        expect((await h.assembler.getCompiled('book1', 'en')).rules.map(r => r.id)).toEqual(['1']);
+        expect((await h.assembler.getCompiled('book1', 'en')).rules.map(r => r.id)).toEqual(['1', 'bible-0']);
+    });
+});
+
 describe('regression: word boundaries for non-ASCII letters', () => {
     const apply = (original: string, text: string) =>
         lexiconApplier.applyLexicon(text, [{ id: '1', original, replacement: 'X', created: 0 }]);
