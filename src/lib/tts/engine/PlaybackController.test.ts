@@ -405,6 +405,16 @@ describe('PlaybackController', () => {
             expect(texts(backend)).toEqual(['Sample']);
         });
 
+        it('shows no error when the preview is interrupted from outside the engine', async () => {
+            const { svc, backend } = makeEngine();
+            const errors: string[] = [];
+            svc.subscribe((s) => { if (s.error) errors.push(s.error.message); });
+            vi.spyOn(backend, 'play').mockRejectedValueOnce(new DOMException('interrupted', 'AbortError'));
+            await svc.preview('Sample');
+            expect(svc.snapshot().status).toBe('stopped');
+            expect(errors).toEqual([]);
+        });
+
         it('does not mark the current book sentence as heard', async () => {
             const { svc, backend, completed } = await startPreview();
             backend.fireEnd();

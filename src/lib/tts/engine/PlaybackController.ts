@@ -809,9 +809,13 @@ export class PlaybackController implements TtsEngine {
                 this.startPending = false;
             } catch (e) {
                 if (this.pendingHalts > 0) return; // cancelled by the user; see playInternal
-                logger.error("Preview error", e);
                 this.setStatus('stopped');
                 this.isPreviewing = false;
+                if (isPlaybackInterruption(e)) {
+                    logger.debug("Preview interrupted", e);
+                    return;
+                }
+                logger.error("Preview error", e);
                 this.notifyError(e instanceof Error ? e.message : "Preview error");
             }
         });
