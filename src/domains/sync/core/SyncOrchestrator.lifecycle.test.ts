@@ -712,6 +712,50 @@ describe('regression: a repeated sign-in report does not repeat the connect work
     expect(h.orchestrator.getStatus()).toBe('connected');
   });
 
+  it('drops a first download when another library became the active one meanwhile', async () => {
+    let active = 'ws_1';
+    let finishDownload = (): void => undefined;
+    const liveDoc = new Y.Doc();
+    const h = build({
+      deps: {
+        doc: () => liveDoc,
+        isCleanClient: () => active === 'ws_1',
+        syncState: {
+          getActiveWorkspaceId: () => active,
+          setActiveWorkspaceId: () => undefined,
+          setFirebaseEnabled: () => undefined,
+        },
+      },
+      backend: {
+        probeHasData: async () => true,
+        connect: (doc, workspaceId) => {
+          if (workspaceId !== 'ws_1') return syncedConnection();
+          return {
+            ...syncedConnection(),
+            on: (event: string, callback: () => void) => {
+              if (event !== 'synced') return;
+              finishDownload = () => {
+                doc.getMap('library').set('book', 'from ws_1');
+                callback();
+              };
+            },
+          } as ReturnType<typeof syncedConnection>;
+        },
+      },
+    });
+
+    await h.orchestrator.connect('uid-1');
+    await vi.waitFor(() => expect(h.events).toContainEqual({ type: 'clean-sync', phase: 'started' }));
+    active = 'ws_2';
+    await h.orchestrator.connect('uid-1');
+    finishDownload();
+    await vi.waitFor(() => expect(h.events).toContainEqual({ type: 'clean-sync', phase: 'cancelled' }));
+
+    expect(liveDoc.getMap('library').size).toBe(0);
+    expect(h.events).not.toContainEqual({ type: 'clean-sync', phase: 'applied' });
+    expect(h.orchestrator.getStatus()).toBe('connected');
+  });
+
   it('runs again once the earlier sequence has ended without attaching', async () => {
     let schemaVersion = SCHEMA_VERSION + 1;
     const h = build({ backend: { listWorkspaces: async () => [meta({ schemaVersion })] } });

@@ -475,6 +475,15 @@ export class SyncOrchestrator {
         },
       });
 
+      // Same rule as attachProvider: the download took a while, and another
+      // library's data must not be merged into the one that is active now.
+      if (this.getActiveWorkspaceId() !== workspaceId) {
+        logger.info(`Workspace ${workspaceId} is no longer the active one; dropping its download.`);
+        events.emit({ type: 'clean-sync', phase: 'cancelled' });
+        this.attachProvider(sequence, maxWaitTime); // ends the sequence, attaches nothing
+        return;
+      }
+
       if (incomingVersion > this.deps.currentSchemaVersion) {
         logger.warn(
           `Clean-sync quarantine: cloud data is schema v${incomingVersion} > supported v${this.deps.currentSchemaVersion}. Nothing was applied.`
