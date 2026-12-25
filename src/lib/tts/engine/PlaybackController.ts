@@ -286,12 +286,14 @@ export class PlaybackController implements TtsEngine {
                 // Force lexicon reload for the new language
                 this.activeLexicon = null;
 
-                // If playing, restart to apply the new voice/language immediately.
+                // Sentence merging depends on the language, so the loaded queue is
+                // rebuilt; if playing, this also applies the new voice/language.
                 // Sequenced: a store subscription must not drive the FSM
                 // outside the sequencer.
-                if (this.status === 'playing' || this.status === 'loading') {
-                    void this.enqueue('languageSync.restart', () => this.playInternal(true));
-                }
+                void this.enqueue('languageSync.restart', async (ctx) => {
+                    ctx.checkpoint();
+                    await this.resegmentInternal();
+                });
             }
         });
 
@@ -1252,7 +1254,12 @@ export class PlaybackController implements TtsEngine {
     private async loadSectionInternal(
         sectionIndex: number,
         autoPlay: boolean,
-        { sectionTitle, readerAsked = false }: { sectionTitle?: string; readerAsked?: boolean } = {},
+        { sectionTitle, readerAsked = false, resumeAt }: {
+            sectionTitle?: string;
+            readerAsked?: boolean;
+            /** Raw source sentence to start on (the queue is being rebuilt in place). */
+            resumeAt?: number;
+        } = {},
     ): Promise<boolean> {
         if (!this.currentBookId || sectionIndex < 0 || sectionIndex >= this.playlist.length) return false;
 
@@ -1346,7 +1353,11 @@ export class PlaybackController implements TtsEngine {
             }
             const remembered = autoPlay ? undefined : this.pausedPositions.get(sectionIndex);
             this.pausedPositions.delete(sectionIndex);
-            const startIndex = remembered !== undefined && remembered < newQueue.length ? remembered : 0;
+            const resumeIndex = resumeAt === undefined
+                ? -1
+                : newQueue.findIndex((item) => item.sourceIndices?.includes(resumeAt));
+            const startIndex = resumeIndex !== -1 ? resumeIndex
+                : remembered !== undefined && remembered < newQueue.length ? remembered : 0;
 
             this.stateManager.setQueue(newQueue, startIndex, sectionIndex);
             // Automatic persist and notify (the state-manager subscription).
@@ -1369,6 +1380,16 @@ export class PlaybackController implements TtsEngine {
         }
 
         return false;
+    }
+
+    private async resegmentInternal(): Promise<void> {
+        const wasPlaying = this.status === 'playing' || this.status === 'loading';
+        const resumeAt = this.stateManager.getCurrentItem()?.sourceIndices?.[0];
+        const sectionIndex = this.stateManager.currentSectionIndex;
+        if (this.stateManager.queue.length > 0 && sectionIndex >= 0 && sectionIndex < this.playlist.length) {
+            if (await this.loadSectionInternal(sectionIndex, wasPlaying, { resumeAt })) return;
+        }
+        if (wasPlaying) await this.playInternal(true);
     }
 
     private async advanceToNextChapter(): Promise<boolean> {

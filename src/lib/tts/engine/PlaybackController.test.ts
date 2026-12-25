@@ -187,6 +187,58 @@ describe('PlaybackController', () => {
         );
     });
 
+    describe('regression: changing the book language re-segments the loaded section', () => {
+        const sentences = [
+            { text: '今天天气很好。', cfi: 'cfi_a' },
+            { text: '我们去公园玩。', cfi: 'cfi_b' },
+        ];
+
+        async function loadUnderEnglish() {
+            const ctx = new FakeEngineContext();
+            ctx.ttsSettings = {
+                customAbbreviations: [],
+                alwaysMerge: [],
+                sentenceStarters: [],
+                isBibleLexiconEnabled: false,
+                profiles: {
+                    en: { voiceId: null, rate: 1.0, minSentenceLength: 36 },
+                    zh: { voiceId: null, rate: 1.0, minSentenceLength: 6 },
+                },
+            };
+            ctx.bookLanguages['book1'] = 'en';
+            ctx.sections['book1'] = [{ sectionId: 'sec1', title: '第一章', characterCount: 14 }];
+            ctx.ttsContent['book1/sec1'] = { sentences };
+            const engine = makeEngine(ctx);
+            engine.svc.setPrerollEnabled(false);
+            void engine.svc.setBookId('book1');
+            await engine.svc.loadSection(0, false);
+            expect(engine.svc.getQueue()).toHaveLength(1);
+            return engine;
+        }
+
+        it('rebuilds the queue while stopped', async () => {
+            const { svc, ctx } = await loadUnderEnglish();
+
+            ctx.bookLanguages['book1'] = 'zh-CN';
+            ctx.emitBookChange();
+
+            await vi.waitFor(() =>
+                expect(svc.getQueue().map((item) => item.text)).toEqual(sentences.map((s) => s.text)));
+        });
+
+        it('rebuilds the queue and keeps playing', async () => {
+            const { svc, ctx, backend } = await loadUnderEnglish();
+            await svc.play();
+            await vi.waitFor(() => expect(backend.played.length).toBe(1));
+
+            ctx.bookLanguages['book1'] = 'zh';
+            ctx.emitBookChange();
+
+            await vi.waitFor(() => expect(backend.played.at(-1)?.text).toBe(sentences[0].text));
+            expect(svc.getQueue()).toHaveLength(2);
+        });
+    });
+
     describe('regression: late provider events after pause/stop', () => {
         // A provider event that was already in flight when the user (or an
         // interruption) paused must not undo the pause. Native TTS "pause" is a
