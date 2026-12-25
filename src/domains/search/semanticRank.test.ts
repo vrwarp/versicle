@@ -172,3 +172,24 @@ describe('regression: Chinese rows without persisted offsets', () => {
     expect(await semanticRank(args)).toHaveLength(1);
   });
 });
+
+describe('regression: a Chinese hit points at the sentence about the query', () => {
+  const rankChinese = async (query: string, text: string) => {
+    const { args } = makeArgs(
+      embeddedRow({ model: LIVE.model, dims: DIMS, quant: CURRENT_QUANT }, { charStart: 0, charEnd: text.length }),
+      LIVE,
+    );
+    args.query = query;
+    args.textSource = {
+      get: vi.fn(async () => ({ extractionVersion: 3, sections: [{ href: 's0.xhtml', title: 's0', text }] })),
+    } as unknown as SearchTextSource;
+    const [hit] = await semanticRank(args);
+    return text.slice(hit.charOffset, hit.charOffset + hit.matchLength);
+  };
+
+  it('moves onto the matching sentence across scripts, or keeps the passage', async () => {
+    const text = '媽媽買了雞蛋和麵包。戰爭結束後，許多士兵沒有回家。';
+    expect(await rankChinese('战争', text)).toBe('戰爭結束後，許多士兵沒有回家。');
+    expect(await rankChinese('孤独', text)).toBe(text);
+  });
+});

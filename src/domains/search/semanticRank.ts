@@ -35,6 +35,7 @@
 import type { DetailedSearchResult } from '~types/search';
 import { getExcerpt } from '@lib/search-engine';
 import { chunkSection, LEGACY_CHARS_PER_TOKEN, segmentSentences, type Sentence } from './chunker';
+import { scoreSentences } from './sentenceScores';
 import type { SearchEngineProtocol, SearchTextSource } from './protocol';
 import type { QueryEmbeddingCache } from './queryEmbeddingCache';
 import {
@@ -246,7 +247,7 @@ export async function semanticRank(args: SemanticRankArgs): Promise<DetailedSear
     }
 
     try {
-      const bestSentences = await engine.findBestSentences(query, chunksSentences);
+      const bestSentences = await scoreSentences(engine, query, chunksSentences);
 
       for (let i = 0; i < topCandidates.length; i++) {
         const c = topCandidates[i];

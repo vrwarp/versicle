@@ -18,6 +18,7 @@ import { searchTextRepo } from '@data/repos/searchText';
 import { getExcerpt, SearchEngine } from '@lib/search-engine';
 import type { DetailedSearchResult } from '~types/search';
 import { LEGACY_CHARS_PER_TOKEN } from '@domains/search/chunker';
+import { scoreSentences } from '@domains/search/sentenceScores';
 import type { EmbeddedRowView } from '@domains/search/embeddingPort';
 import type { CacheSearchTextRow, CacheEmbedJobsRow } from '@data/rows/cache';
 
@@ -500,7 +501,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
             const sentences: Sentence[] = ports.segmentSentences(hit.excerpt, 'en');
             const chunkSentences = [sentences.map((s) => hit.excerpt.slice(s.start, s.end))];
 
-            const bestSentences = await handle.engine.findBestSentences(trimmed, chunkSentences);
+            const bestSentences = await scoreSentences(handle.engine, trimmed, chunkSentences);
             const best = bestSentences[0];
 
             if (best && best.scores && best.scores.length > 0) {
@@ -586,7 +587,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
       const sentences: Sentence[] = depsRef.current.segmentSentences(excerpt, 'en');
       const chunkSentences = [sentences.map((s) => excerpt.slice(s.start, s.end))];
 
-      const bestSentences = await handle.engine.findBestSentences(query, chunkSentences);
+      const bestSentences = await scoreSentences(handle.engine, query, chunkSentences);
       const best = bestSentences[0];
 
       if (best && best.scores && best.scores.length > 0) {
