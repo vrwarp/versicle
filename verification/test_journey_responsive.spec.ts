@@ -32,6 +32,7 @@ for (const vp of viewports) {
       .catch(() => {});
 
     await expect(page.getByTestId("library-view")).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(vp.width);
     await captureScreenshot(page, `responsive_library_${vp.name}`);
   });
 
@@ -48,7 +49,15 @@ for (const vp of viewports) {
     await navigateToChapter(page);
 
     await page.setViewportSize({ width: vp.width, height: vp.height });
-    await page.waitForTimeout(1000);
+    // The reader re-lays out after a resize: the book column must end up
+    // inside the new viewport, with no sideways page overflow.
+    await expect
+      .poll(async () => {
+        const box = await page.locator('[data-testid="reader-iframe-container"]').boundingBox();
+        return !!box && box.x >= 0 && box.x + box.width <= vp.width;
+      })
+      .toBe(true);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(vp.width);
     await captureScreenshot(page, `responsive_reader_${vp.name}`);
   });
 }
