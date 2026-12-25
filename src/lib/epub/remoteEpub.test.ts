@@ -5,7 +5,7 @@
  * that straddles the tail window, missing cover, malformed OPF, ZIP64 bail,
  * and that large files are read via targeted ranges (not fully buffered).
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
 import {
   readEpubIdentity,
@@ -417,5 +417,15 @@ describe('regression: bytes already fetched are not requested again', () => {
     const starts = await rangesOf(await archive(200_000));
     expect(starts.length).toBeGreaterThan(3);
     expect(new Set(starts).size).toBe(starts.length);
+  });
+
+  it('parses the package document once', async () => {
+    const parse = vi.spyOn(DOMParser.prototype, 'parseFromString');
+    try {
+      await rangesOf(await archive(0));
+      expect(parse.mock.calls.filter(([text]) => String(text).includes('<package'))).toHaveLength(1);
+    } finally {
+      parse.mockRestore();
+    }
   });
 });

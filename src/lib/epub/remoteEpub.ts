@@ -347,7 +347,7 @@ async function openPackage(port: RangeReader) {
   const { escapeStrayAmpersands, parsePackageDocument } = await import('./structure/packageModel');
   const { PackageIndex } = await import('./structure/packageIndex');
   const opf = parseMarkup(escapeStrayAmpersands(opfText));
-  return { epub, opfText, opf, index: new PackageIndex(parsePackageDocument(opf, epub.opfPath)) };
+  return { epub, opf, index: new PackageIndex(parsePackageDocument(opf, epub.opfPath)) };
 }
 
 /** `read`, answering `undefined` once `limit` files were fetched. Paths not in the archive are free. */
@@ -370,8 +370,7 @@ export async function readRemoteEpubPreview(
   port: RangeReader,
   options: { probe?: ImageProbe } = {},
 ): Promise<RemoteEpubPreview> {
-  const { epub, opfText, opf, index } = await openPackage(port);
-  const { opfPath } = epub;
+  const { epub, opf, index } = await openPackage(port);
   const { byLocalName } = await import('./structure/markup');
   const identifiers = byLocalName(opf, 'identifier')
     .map((el) => el.textContent?.trim())
@@ -399,23 +398,23 @@ export async function readRemoteEpubPreview(
   // 2. Cover — best effort; a missing/failed cover never fails the preview.
   //    The shared resolver (@lib/epub/structure) handles the malformed
   //    shapes (cover only in a cover page, meta naming an href, encoded
-  //    names, corrupt declared files). Reads are capped: the OPF is cached,
-  //    at most MAX_TEXT_READS documents and MAX_IMAGE_READS images are
+  //    names, corrupt declared files). Reads are capped: the OPF is parsed
+  //    once, at most MAX_TEXT_READS documents and MAX_IMAGE_READS images are
   //    fetched, so a pathological book costs a bounded number of ranges.
   try {
-    const { readBookStructure, resolveStructureCover } = await import('./structure/bookStructure');
+    const { resolveStructureCover } = await import('./structure/bookStructure');
     const readText = budgeted(MAX_TEXT_READS, readPackageText);
     const readImage = budgeted(MAX_IMAGE_READS, epub.readBytes);
     const archive: ArchivePort = {
-      readText: async (zipPath) => (zipPath === opfPath ? opfText : readText(zipPath)),
+      readText,
       async readBlob(zipPath, mediaType) {
         const bytes = await readImage(zipPath);
         return bytes?.byteLength ? new Blob([bytes], { type: mediaType }) : undefined;
       },
     };
-    const structure = await readBookStructure(archive, opfPath, { toc: false });
-    const cover = structure ? await resolveStructureCover(structure, archive, options.probe) : undefined;
-    if (cover?.pick) {
+    // The nav and NCX are left unread: the cover search only gains landmarks from them, at a read each.
+    const cover = await resolveStructureCover({ index, nav: null, ncx: null, identifiers }, archive, options.probe);
+    if (cover.pick) {
       preview.cover = {
         bytes: await cover.pick.blob.arrayBuffer(),
         mediaType: cover.pick.candidate.mediaType || 'image/jpeg',
