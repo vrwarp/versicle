@@ -508,6 +508,8 @@ const IGNORED_TAGS = new Set([
     // furigana) and its fallback parentheses. Spoken, "漢字" came out as
     // "漢hàn字zì" — every word read twice.
     'RT', 'RP',
+    // MathML's machine-readable copy of an equation (usually TeX): never shown.
+    'ANNOTATION', 'ANNOTATION-XML',
 ]);
 
 /** Cooperative-yield seam for {@link extractSentencesFromNodeAsync}. */

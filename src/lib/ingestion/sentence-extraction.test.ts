@@ -675,3 +675,14 @@ describe('regression: extraction yields inside a large chapter', () => {
     expect(result.sentences).toHaveLength(6);
   });
 });
+
+describe('regression: the source notation of an equation was read aloud', () => {
+  it('speaks the equation but not its annotations', () => {
+    const div = document.createElement('div');
+    div.innerHTML = '<p>Let <math><semantics><mi>x</mi>'
+      + '<annotation encoding="application/x-tex">\\mathbf{x}</annotation>'
+      + '</semantics></math> be given.</p>';
+    const { sentences } = extractSentencesFromNode(div, () => 'cfi');
+    expect(sentences.map(s => s.text)).toEqual(['Let x be given.']);
+  });
+});
