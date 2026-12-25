@@ -53,6 +53,26 @@ function guessChineseEncoding(bytes: Uint8Array): 'gb18030' | 'big5' | undefined
   return best?.encoding;
 }
 
+/** Where a file states its encoding: the XML declaration, a `<meta>`, or the first rule of a stylesheet. */
+const DECLARATION = /(?:\b(?:encoding|charset)\s*=|@charset\b)\s*["']?([\w-]+)/i;
+
+/**
+ * Whether what reads as UTF-8 is a few words of GBK all the same: the two
+ * characters of "table of contents" are also two sound UTF-8 letters. Text
+ * that is UTF-8 has Chinese characters, of three bytes, or single accented
+ * letters among plain ones.
+ */
+function isGbkLookalike(text: string, bytes: Uint8Array): boolean {
+  if (/[\u0800-\uFFFC\u{10000}-\u{10FFFF}]/u.test(text)) return false;
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] < 0x80) continue;
+    const start = i;
+    for (; bytes[i] >= 0x80; i += 2) if (!EVERYDAY.gb18030(bytes[i], bytes[i + 1] ?? 0)) return false;
+    if (i - start < 4) return false;
+  }
+  return true;
+}
+
 /** UTF-16 by the byte order mark, or by a `<` that takes two bytes. */
 function wideEncodingOf([first, second]: Uint8Array): string | undefined {
   if ((first === 0xff && second === 0xfe) || (first === 0x3c && second === 0)) return 'utf-16le';
@@ -71,26 +91,22 @@ function wideEncodingOf([first, second]: Uint8Array): string | undefined {
 export function decodeText(bytes: Uint8Array): string {
   const wide = wideEncodingOf(bytes);
   if (wide) return new TextDecoder(wide).decode(bytes);
-  try {
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    // Not UTF-8, or not all of it.
-  }
   const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
+  const nonAscii = text.match(/\P{ASCII}/gu)?.length ?? 0;
+  if (nonAscii === 0) return text;
   const bad = text.match(/\uFFFD/g)?.length ?? 0;
-  const sound = (text.match(/\P{ASCII}/gu)?.length ?? 0) - bad;
-  if (sound >= bad) return text;
-  // Its decoder would show the UTF-8 byte order mark as three letters.
-  const content = text.startsWith('\uFEFF') ? bytes.subarray(3) : bytes;
-  const label = /\b(?:encoding|charset)\s*=\s*["']?([\w-]+)/i.exec(text.slice(0, 1024))?.[1].toLowerCase() ?? '';
+  const label = DECLARATION.exec(text.slice(0, 1024))?.[1].toLowerCase() ?? '';
   let declared: TextDecoder | undefined;
   try {
     if (label && !/^(?:utf|ucs)/.test(label)) declared = new TextDecoder(CHINESE_ALIASES[label] ?? label);
   } catch {
     // An encoding nobody knows: as good as none.
   }
-  if (declared && !/^(?:gb|big5)/.test(declared.encoding)) return declared.decode(content);
-  const guess = guessChineseEncoding(content);
+  const inChinese = !declared || /^(?:gb|big5)/.test(declared.encoding);
+  if (nonAscii - bad >= bad) return declared && inChinese && isGbkLookalike(text, bytes) ? declared.decode(bytes) : text;
+  // Its decoder would show the UTF-8 byte order mark as three letters.
+  const content = text.startsWith('\uFEFF') ? bytes.subarray(3) : bytes;
+  const guess = inChinese ? guessChineseEncoding(content) : undefined;
   if (guess) return new TextDecoder(guess).decode(content);
   return declared?.decode(content) ?? text;
 }

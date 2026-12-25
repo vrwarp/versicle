@@ -46,3 +46,17 @@ describe('regression: Chinese text that is not in the encoding it declares', () 
     expect(decodeText(declared)).toBe('<meta charset="euc-jp"/><p>灯台の光</p>');
   });
 });
+
+describe('regression: a heading in GBK whose bytes are also sound UTF-8', () => {
+  it('reads as it is declared', () => {
+    const markup = '<?xml version="1.0" encoding="gb2312"?><h1>#</h1>';
+    expect(decodeText(file(markup, 'c4bfc2bc'))).toBe(markup.replace('#', '目录'));
+  });
+
+  it('is told from UTF-8 under an old declaration', () => {
+    for (const words of ['目录', 'Café à côté', 'Привет', '«Été» où']) {
+      const text = `<meta charset="gbk"/><p>${words}</p>`;
+      expect(decodeText(new TextEncoder().encode(text))).toBe(text);
+    }
+  });
+});

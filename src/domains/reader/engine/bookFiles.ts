@@ -82,6 +82,9 @@ function isScrambled(text: string): boolean {
   return !MARKUP.test(sample) && (sample.match(NOT_TEXT)?.length ?? 0) > sample.length * SCRAMBLED_SHARE;
 }
 
+/** The encoding a stylesheet states. epub.js hands it to the browser as UTF-8, whatever it was before. */
+const CSS_CHARSET = /^\uFEFF?@charset\s*["'][^"']*["']\s*;/i;
+
 /** Pages shown blank, per book: 'lost' ones are missing or damaged, 'scrambled' ones encrypted. */
 const blankPages = new WeakMap<object, Map<string, 'lost' | 'scrambled'>>();
 
@@ -127,7 +130,10 @@ export function tolerateBadFiles<T>(book: T): T {
   archive.getText = (url) => {
     const file = locate(url);
     if (file === undefined) return undefined;
-    return getBlob.call(archive, file)?.then(async (blob) => decodeText(new Uint8Array(await blob.arrayBuffer())));
+    return getBlob.call(archive, file)?.then(async (blob) => {
+      const text = decodeText(new Uint8Array(await blob.arrayBuffer()));
+      return /\.css$/i.test(file) ? text.replace(CSS_CHARSET, '') : text;
+    });
   };
 
   archive.getBlob = (url, mediaType) => {
