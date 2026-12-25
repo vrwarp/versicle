@@ -7,6 +7,9 @@ const REMOTE_URL_RE = /^\s*(?:https?:|\/\/)/i;
 const REMOTE_REF_TAGS = new Set(['IMG', 'SOURCE', 'VIDEO', 'AUDIO', 'TRACK', 'IMAGE', 'USE']);
 const REMOTE_REF_ATTRS = ['src', 'srcset', 'poster', 'href', 'xlink:href'];
 
+/** What the HTML parser does not hand back verbatim: tags, entities, NUL, form feeds and carriage returns. */
+const NEEDS_HTML_PARSE_RE = /[<&\0\f\r]/;
+
 /** True when a srcset value contains any remote candidate URL. */
 const srcsetHasRemote = (value: string): boolean =>
   value.split(',').some((candidate) => REMOTE_URL_RE.test(candidate.trim()));
@@ -93,6 +96,9 @@ export function sanitizeContent(html: string): string {
  */
 export function sanitizeMetadata(text: string): string {
   if (!text) return '';
+  // Each DOMPurify call parses a whole document, and Drive scans call this
+  // three times per file; most titles and authors are already plain text.
+  if (!NEEDS_HTML_PARSE_RE.test(text)) return text;
   // RETURN_DOM: true returns a DocumentFragment (or HTMLElement).
   // We use textContent to get the plain text, effectively stripping tags and decoding entities.
   const cleanDOM = DOMPurify.sanitize(text, {

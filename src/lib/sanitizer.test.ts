@@ -1,6 +1,7 @@
 
-import { describe, it, expect } from 'vitest';
-import { sanitizeContent } from './sanitizer';
+import { describe, it, expect, vi } from 'vitest';
+import DOMPurify from 'dompurify';
+import { sanitizeContent, sanitizeMetadata } from './sanitizer';
 
 describe('Sanitizer Link Safety', () => {
     it('should add rel="noopener noreferrer" to links with target="_blank"', () => {
@@ -63,5 +64,23 @@ describe('regression: remote-resource stripping (Phase 8 §H — tracking pixels
         const dirty = '<a href="https://example.com/source">Source</a>';
         const clean = sanitizeContent(dirty);
         expect(clean).toContain('https://example.com/source');
+    });
+});
+
+describe('regression: plain metadata skips the HTML parse', () => {
+    it('returns plain text unchanged without calling DOMPurify', () => {
+        const spy = vi.spyOn(DOMPurify, 'sanitize');
+        try {
+            const plain = 'War and Peace: Vol. 1 > "Annotated"  \n红楼梦 ';
+            expect(sanitizeMetadata(plain)).toBe(plain);
+            expect(spy).not.toHaveBeenCalled();
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    it('still parses markup, entities and carriage returns', () => {
+        expect(sanitizeMetadata('<b>Bold</b> &amp; more')).toBe('Bold & more');
+        expect(sanitizeMetadata('  padded\r\nline')).toBe('  padded\nline');
     });
 });
