@@ -236,3 +236,41 @@ describe('regression: stopping TTS erased the reading-history highlight on the s
     expect(reader.manager.count('tts')).toBe(0);
   });
 });
+
+describe('regression: every remove searched the highlights of the whole book', () => {
+  it('looks only at the section the annotation belongs to', () => {
+    const cfiIn = (section: number) => `epubcfi(/6/${(section + 1) * 2}!/4/2,/1:0,/1:9)`;
+    const read = new Set<string>();
+    const live: Record<string, { sectionIndex: number }> = {};
+    const bySection = new Proxy<Record<string, string[]>>({}, {
+      get: (target, key) => {
+        read.add(String(key));
+        return Reflect.get(target, key) as unknown;
+      },
+    });
+    const manager = new HighlightLayerManager({
+      annotations: {
+        _annotations: live,
+        _annotationsBySectionIndex: bySection,
+        add: (_type, cfi) => {
+          const key = encodeURI(cfi + 'highlight');
+          const sectionIndex = Number(/\/6\/(\d+)/.exec(cfi)?.[1]) / 2 - 1;
+          live[key] = { sectionIndex };
+          bySection[sectionIndex] = [key];
+        },
+        // No views mounted: epub.js drops the annotation and leaves its key listed.
+        remove: (cfi) => {
+          delete live[encodeURI(cfi + 'highlight')];
+        },
+      },
+    });
+    for (let section = 0; section < 50; section++) manager.add('annotation', cfiIn(section));
+    read.clear();
+
+    manager.remove('annotation', cfiIn(7));
+
+    expect([...read]).toEqual(['7']);
+    expect(bySection[7]).toEqual([]);
+    expect(bySection[8]).toHaveLength(1);
+  });
+});
