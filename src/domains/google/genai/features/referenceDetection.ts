@@ -67,7 +67,25 @@ export interface ReferenceDetectionContext {
   correlationId?: string;
 }
 
+/** Han, kana and CJK punctuation: text whose words are not separated by spaces. */
+const UNSPACED_TEXT = /[\u3001-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff9f]|[\ud840-\ud88f][\udc00-\udfff]/;
+
+/** Characters of unspaced text carrying about as much as one English word. */
+const UNSPACED_CHARS_PER_WORD = 3;
+
+/** The first `maxChars` characters, counted so that a surrogate pair is never cut in half. */
+function sliceChars(text: string, maxChars: number): string {
+  return Array.from(text.slice(0, maxChars * 2)).slice(0, maxChars).join('');
+}
+
 function truncateWords(text: string, maxWords: number): string {
+  // A whole Chinese paragraph is ONE whitespace-separated word, so a word limit
+  // alone would send every such paragraph to the model in full.
+  if (UNSPACED_TEXT.test(text)) {
+    const t = text.trim();
+    const head = sliceChars(t, maxWords * UNSPACED_CHARS_PER_WORD);
+    return head.length < t.length ? head + '…' : t;
+  }
   // Trim both ends: a trailing space would add a phantom empty "word" and
   // append the ellipsis to text that was not actually shortened.
   const words = text.trim().split(/\s+/);
@@ -78,6 +96,12 @@ function truncateWords(text: string, maxWords: number): string {
 function truncateChars(text: string, maxChars: number): string {
   const t = text.trim();
   if (t.length <= maxChars) return t;
+  // In unspaced text the last space may be right after the entry number
+  // ("[1] 鲁迅…"), and cutting there would leave only the number.
+  if (UNSPACED_TEXT.test(t.slice(0, maxChars))) {
+    const head = sliceChars(t, maxChars);
+    return head.length < t.length ? head + '…' : t;
+  }
   const cut = t.lastIndexOf(' ', maxChars);
   return (cut > 0 ? t.slice(0, cut) : t.slice(0, maxChars)) + '…';
 }

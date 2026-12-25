@@ -504,3 +504,59 @@ describe('regression: prompts about Chinese text', () => {
     expect(await prompt('Dune', 'Frank Herbert')).not.toContain('Chinese');
   });
 });
+
+describe('regression: reference detection samples Chinese text by characters', () => {
+  const sampled = async (texts: string[]): Promise<string[]> => {
+    let prompt = '';
+    const client = {
+      generateStructured: async (request: GenAIRequest<unknown>) => {
+        prompt = String(request.prompt);
+        return request.validate({ justification: '', referenceStartIndex: -1 });
+      },
+    } as unknown as GenAIClient;
+    await detectReferenceSection(
+      client,
+      texts.map((sampleText, i) => ({ id: String(i), sampleText })),
+      { enumeratorCandidate: -1, leadingMarkerCandidate: -1 },
+    );
+    const groups = JSON.parse(prompt.slice(prompt.lastIndexOf('Groups:') + 'Groups:'.length)) as { sampleText: string }[];
+    return groups.map((g) => g.sampleText);
+  };
+
+  it('shortens a body paragraph that has no spaces', async () => {
+    const paragraph = '他慢慢地走过那条长长的街道，'.repeat(200);
+    const [body] = await sampled([paragraph, '参考文献']);
+    expect(body).toBe(`${paragraph.slice(0, 24)}…`);
+  });
+
+  it('keeps the author and title of a tail entry whose only space follows its number', async () => {
+    const entry = `[1] ${'鲁迅：《中国小说史略》，北京：人民文学出版社。'.repeat(10)}`;
+    const [, , tail] = await sampled(['正文', '正文', entry]);
+    expect(tail).toBe(`${entry.slice(0, 120)}…`);
+  });
+
+  it('does not cut a rare character in half', async () => {
+    const [body] = await sampled(['一' + '𠮷'.repeat(100), '注释']);
+    expect(body).toBe('一' + '𠮷'.repeat(23) + '…');
+  });
+
+  it('samples English by words, as before', async () => {
+    const [body] = await sampled(['one two three four five six seven eight nine ten', 'Notes']);
+    expect(body).toBe('one two three four five six seven eight…');
+  });
+});
+
+describe('regression: a Chinese table is narrated in Chinese', () => {
+  it('asks for the language and script of the table', async () => {
+    let prompt = '';
+    const client = {
+      generateStructured: async (request: GenAIRequest<unknown>) => {
+        prompt = JSON.stringify(request.prompt);
+        return request.validate([]);
+      },
+    } as unknown as GenAIClient;
+    await generateTableAdaptations(client, [{ rootCfi: 'epubcfi(/6/2!/4/2)', imageBlob: new Blob(['x'], { type: 'image/webp' }) }]);
+    expect(prompt).toMatch(/in the language of the table/);
+    expect(prompt).toMatch(/Simplified or Traditional/);
+  });
+});

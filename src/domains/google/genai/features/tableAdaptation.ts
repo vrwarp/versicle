@@ -62,7 +62,8 @@ CORE RULES:
   3. NO PLACEHOLDERS: Do not use phrases like "This is a placeholder" or describe the technical identifiers (CFIs).
   4. ACCURACY: If a cell is unreadable, skip it rather than hallucinating a value.
   5. NOT A TABLE: If an image is not a data table — an illustration, photograph, portrait, decorative graphic, icon row, cover, or a page of running text or an index — set "isTable" to false and return an empty "adaptation" for it. Never narrate or summarize a non-table.
-  6. JSON FORMAT: Return exactly a JSON array of objects: { "cfi": string, "isTable": boolean, "adaptation": string }.
+  6. LANGUAGE: Write each "adaptation" in the language of the table itself, whatever language these instructions are in. For a Chinese table write Chinese sentences, in the same script (Simplified or Traditional) as the table, and never translate its terms.
+  7. JSON FORMAT: Return exactly a JSON array of objects: { "cfi": string, "isTable": boolean, "adaptation": string }.
 
 PROCESS:
   - Step 1: Decide whether the image is a data table (rows and columns of values).
