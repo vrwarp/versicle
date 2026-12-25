@@ -196,3 +196,45 @@ describe('regression: 夹 forced to jiá outside lined garments', () => {
     expect(getPinyin('夾衣')[0]).toBe('jiá');
   });
 });
+
+describe('regression: everyday polyphonic words left on the default reading', () => {
+  beforeAll(async () => {
+    await ensurePinyin();
+  });
+
+  it.each([
+    ['他率先发言', '率', 'shuài'],
+    ['一头黑发', '发', 'fà'],
+    ['水中的倒影', '倒', 'dào'],
+    ['这倒是真的', '倒', 'dào'],
+    ['重塑自我', '重', 'chóng'],
+    ['重獲自由', '重', 'chóng'],
+    ['种植葡萄', '种', 'zhòng'],
+    ['種植葡萄', '種', 'zhòng'],
+    ['数一数羊', '数', 'shǔ'],
+    ['曾国藩家书', '曾', 'zēng'],
+    ['朝鲜半岛', '鲜', 'xiǎn'],
+    ['有朝一日', '朝', 'zhāo'],
+    ['犯罪分子', '分', 'fèn'],
+    ['被钉在墙上', '钉', 'dìng'],
+    ['面带哽咽', '咽', 'yè'],
+    ['央行宣布', '行', 'háng'],
+    ['孩子长高了', '长', 'zhǎng'],
+    ['老师教我们唱歌', '教', 'jiāo'],
+    ['命名为海燕', '为', 'wéi'],
+  ])('%s reads %s as %s', (text, char, expected) => {
+    expect(reading(text, char)).toBe(expected);
+  });
+
+  it.each([
+    ['工作效率先提高', '率', 'lǜ'],
+    ['这种植物很美', '种', 'zhǒng'],
+    ['他跌倒是意外', '倒', 'dǎo'],
+    ['向他请教我的问题', '教', 'jiào'],
+    ['好处在于简单', '处', 'chù'],
+    ['严重造成损失', '重', 'zhòng'],
+    ['当局长期忽视', '长', 'cháng'],
+  ])('%s keeps %s as %s', (text, char, expected) => {
+    expect(reading(text, char)).toBe(expected);
+  });
+});
