@@ -144,7 +144,7 @@ const CLOCK_SUFFIX = /^\s?[ap]\.?\s?m\b/i;
  * word for a time or a score follows. "太5:3的教导" stays a verse.
  */
 const CJK_CLOCK_OR_SCORE_SUFFIX =
-    /^\s?(?:分|左右|前[后後]|上下|[许許]|[时時]|[开開]始|出[发發]|到[达達]|抵[达達]|[离離][开開]|起床|入睡|[结結]束|[领領]先|落[后後]|[获獲][胜勝]|[击擊][败敗]|[战戰][胜勝]|的?(?:比[例分率]|[优優][势勢]))/;
+    /^\s?(?:分(?![享别別析])|左右|前[后後](?!文)|上下(?!文)|[许許]|[时時]|[开開]始|出[发發]|到[达達]|抵[达達]|[离離][开開]|起床|入睡|[结結]束|[领領]先|落[后後]|[获獲][胜勝]|[击擊][败敗]|[战戰][胜勝]|的?(?:比[例分率]|[优優][势勢]))/;
 /** Up to four words ("Song of Solomon", "cf. 1 Cor") ending right before the chapter. */
 const LATIN_TAIL = /((?:[A-Za-z0-9]+\.?\s){0,3}[A-Za-z0-9]+)\.?\s{0,2}$/;
 const CJK_CHAR = /[\u4e00-\u9fff]/;

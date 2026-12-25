@@ -154,6 +154,12 @@ describe('regression: Chinese times and scores are not verses', () => {
     });
 });
 
+describe('regression: a verse followed by a word that starts like a time', () => {
+    it('counts 约3:16分享, 上下文 and 前后文 as citations', async () => {
+        expect((await scan('约3:16分享了神的爱；太5:3上下文；罗8:28前后文。')).references).toBe(3);
+    });
+});
+
 describe('regression: Chinese citations written with 章 and 节', () => {
     it('counts them in both scripts', async () => {
         expect(await scan('太5章3节，約3章16節；诗23篇1节。约翰福音3章16节；林前 13 章 4 節。')).toMatchObject({ references: 5, books: 4 });
