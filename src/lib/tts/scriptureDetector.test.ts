@@ -153,3 +153,17 @@ describe('regression: Chinese times and scores are not verses', () => {
         expect((await scan('（约10:30）、但3:16；太5:3的教导，约3:16说，約 3：16-18。')).references).toBe(5);
     });
 });
+
+describe('regression: Chinese citations written with 章 and 节', () => {
+    it('counts them in both scripts', async () => {
+        expect(await scan('太5章3节，約3章16節；诗23篇1节。约翰福音3章16节；林前 13 章 4 節。')).toMatchObject({ references: 5, books: 4 });
+    });
+
+    it('takes 创世纪 and 創世紀 for Genesis', async () => {
+        expect(await scan('创世纪1:1，創世紀3:15，创1:27，創世記2章7節')).toMatchObject({ references: 4, books: 1 });
+    });
+
+    it('needs both numbers and the name of a book', async () => {
+        expect((await scan('但3章之后，本书3章16节，合同5章3节，约3章的篇幅，第3章16节')).references).toBe(0);
+    });
+});

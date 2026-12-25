@@ -50,6 +50,12 @@ const EXTRA_LATIN_NAMES: Record<string, string[]> = {
     Revelation: ['Revelations'],
 };
 
+/** Other names in use for a Chinese book, keyed as {@link EXTRA_LATIN_NAMES} is. */
+const EXTRA_CJK_NAMES: Record<string, string[]> = {
+    创世记: ['创世纪', '創世紀'],
+    創世記: ['创世纪', '創世紀'],
+};
+
 /**
  * A Latin-script name is usable for DETECTION when it cannot be an ordinary
  * word: three or more characters, or a vowel-less pair (Mt, Jn, Ps, Dt).
@@ -102,7 +108,9 @@ function buildBookTables(lexicon: BibleLexiconData): BookTables {
                 cjkNames.get(rule.replacement) ??
                 nextId++;
             for (const abbr of abbreviations) if (!cjkAbbreviations.has(abbr)) cjkAbbreviations.set(abbr, id);
-            if (!cjkNames.has(rule.replacement)) cjkNames.set(rule.replacement, id);
+            for (const name of [rule.replacement, ...(EXTRA_CJK_NAMES[rule.replacement] ?? [])]) {
+                if (!cjkNames.has(name)) cjkNames.set(name, id);
+            }
         }
     }
 
@@ -125,10 +133,10 @@ export function countDerivedBooks(lexicon: BibleLexiconData): { latin: number; c
 
 /**
  * A chapter-and-verse pair: "3:16" / "3：16" / "3.16", or the older
- * roman-numeral chapter "iii. 16". Not glued to a preceding word or number
+ * roman-numeral chapter "iii. 16", or "3章16节". Not glued to a preceding word or number
  * ("2023:12", "civic. 3") nor followed by more digits.
  */
-const VERSE_PAIR = /(?<![A-Za-z0-9])(?:(\d{1,3})(?:\s?[:：]\s?|\.)|([ivxlc]{1,7})\.\s?)(\d{1,3})(?!\d)/g;
+const VERSE_PAIR = /(?<![A-Za-z0-9])(?:(\d{1,3})(?:\s?[:：]\s?|\.|\s?[章篇]\s?(?=\d{1,3}\s?[节節]))|([ivxlc]{1,7})\.\s?)(\d{1,3})(?!\d)/g;
 /** "10:30 am", "9:15 p.m." — a clock time, never a verse. */
 const CLOCK_SUFFIX = /^\s?[ap]\.?\s?m\b/i;
 /**
