@@ -567,9 +567,10 @@ function peopleOf(credit: PackageCredit, before: readonly Person[]): Person[] {
   if (isPlaceholderName(text)) return [];
   const declared = strongestKind(credit.roles);
   // Behind an author, a creator without a role may just as well be the
-  // translator, a genre or a program, and say so in any language.
-  if (!declared && before.some(({ kind }) => kind !== 'other')) return [];
+  // translator, a genre or a program, and say so in any language — unless the
+  // name itself says it wrote the book (`高鹗 著`).
   const chinese = readChinesePeople(text);
+  if (!declared && before.some(({ kind }) => kind !== 'other') && !chinese?.every(({ kind }) => kind === 'author')) return [];
   // `王大山 译` with nobody else credited: the role says more than the name alone.
   if (!declared && before.length === 0 && chinese?.every(({ kind }) => kind === 'other')) return [{ name: text, kind: 'other' }];
   const groups = chinese ?? readPeople(text);

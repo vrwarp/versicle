@@ -625,3 +625,26 @@ describe('regression: a file-edition note that also names the volume', () => {
     expect(cleanTitle('史记（全本精校版）', 'zh')).toBe('史记');
   });
 });
+
+describe('regression: a Chinese co-author in a creator element of its own', () => {
+  const authorOf = (...creators: string[]) =>
+    principalAuthor(
+      parsePackageMetadata(
+        parseMarkup(
+          `<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">${creators
+            .map((name) => `<dc:creator>${name}</dc:creator>`)
+            .join('')}</metadata></package>`,
+          'application/xml',
+        )!,
+      ),
+    ).author;
+
+  it('is credited when the name says so', () => {
+    expect(authorOf('曹雪芹 著', '高鹗 著')).toBe('曹雪芹、高鹗');
+  });
+
+  it('is left out without an author role', () => {
+    expect(authorOf('海明威', '张三')).toBe('海明威');
+    expect(authorOf('海明威', '张三 译')).toBe('海明威');
+  });
+});
