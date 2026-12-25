@@ -54,6 +54,7 @@ vi.mock('../../ui/Tabs', () => ({
       {children}
     </button>
   ),
+  TabsContent: () => null,
 }));
 
 describe('VisualSettings', () => {
