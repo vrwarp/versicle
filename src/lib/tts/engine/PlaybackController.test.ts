@@ -335,6 +335,70 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: a late provider error does not restart paused playback', () => {
+        it('stays paused when a cloud error arrives after the pause', async () => {
+            const { svc, backend } = makeEngine();
+            await svc.setProviderById('openai');
+            await svc.setQueue([{ text: 'One', cfi: '1' }]);
+            await svc.play();
+            await svc.pause();
+            backend.fireError({ message: 'Media error 2' });
+            await sequenced(svc, () => {});
+            expect(svc.snapshot().status).toBe('paused');
+            expect(backend.played).toHaveLength(1);
+        });
+    });
+
+    describe('regression: a voice preview stays separate from book playback', () => {
+        async function startPreview(providerId = 'local') {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [];
+            const completed = vi.spyOn(ctx.readingState, 'addCompletedRange');
+            const eng = makeEngine(ctx);
+            void eng.svc.setBookId('book1');
+            await eng.svc.setProviderById(providerId);
+            await eng.svc.setQueue([{ text: 'One', cfi: '1' }, { text: 'Two', cfi: '2' }]);
+            await eng.svc.preview('Sample');
+            return { ...eng, completed };
+        }
+        const texts = (backend: FakePlaybackBackend) => backend.played.map((p) => p.text);
+
+        it('keeps reading after the first sentence when play() follows a preview', async () => {
+            const { svc, backend } = await startPreview();
+            await svc.play();
+            backend.fireStart();
+            backend.fireEnd();
+            await vi.waitFor(() => expect(texts(backend)).toEqual(['Sample', 'One', 'Two']));
+        });
+
+        it('does not start the book when the voice or speed changes mid-preview', async () => {
+            const { svc, backend } = await startPreview();
+            await svc.setVoice('other');
+            await svc.setSpeed(1.5);
+            expect(texts(backend)).toEqual(['Sample']);
+        });
+
+        it('reports a cloud failure mid-preview instead of reading the book aloud', async () => {
+            const { svc, backend } = await startPreview('openai');
+            const errors: string[] = [];
+            svc.subscribe((s) => { if (s.error) errors.push(s.error.message); });
+            backend.fireError({ message: 'Media error 2' });
+            await sequenced(svc, () => {});
+            expect(texts(backend)).toEqual(['Sample']);
+            expect(svc.snapshot().status).toBe('stopped');
+            expect(errors).toEqual(['Playback Error: Media error 2']);
+        });
+
+        it('does not mark the current book sentence as heard', async () => {
+            const { svc, backend, completed } = await startPreview();
+            backend.fireEnd();
+            await vi.waitFor(() => expect(svc.snapshot().status).toBe('stopped'));
+            await svc.preview('Sample');
+            await svc.stop();
+            expect(completed).not.toHaveBeenCalled();
+        });
+    });
+
     describe('regression: a paused position survives browsing to another chapter and back', () => {
         it('reloads the chapter at the sentence it was paused on, not sentence 1', async () => {
             const ctx = new FakeEngineContext();

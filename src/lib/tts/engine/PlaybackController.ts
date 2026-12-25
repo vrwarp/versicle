@@ -186,13 +186,20 @@ export class PlaybackController implements TtsEngine {
                 });
             },
             onError: (error) => {
+                const failed = this.utterance;
                 void this.enqueue('provider.error', async () => {
+                    // Audio that was paused, stopped or replaced meanwhile must
+                    // not be brought back (or complained about) by its own late error.
+                    const live = this.status === 'playing' || this.status === 'loading';
+                    if (!live || failed !== this.utterance) return;
+
                     // Mid-playback failure on a non-local provider: recover inside
                     // THIS task (one sequenced task end-to-end — swap + replay).
                     // The manager doesn't self-swap or emit synthetic 'fallback'
                     // events, so this is the only fallback trigger on the event
                     // channel.
-                    if (this.currentProviderId !== 'local') {
+                    // A voice preview has no sentence to replay: it just fails.
+                    if (this.currentProviderId !== 'local' && !this.isPreviewing) {
                         logger.warn("Cloud provider error during playback; falling back to local provider", error);
                         await this.recoverWithLocalProvider();
                         return;
@@ -200,6 +207,7 @@ export class PlaybackController implements TtsEngine {
 
                     logger.error("TTS Provider Error", error);
                     this.setStatus('stopped');
+                    this.isPreviewing = false;
                     // Providers reject with Error instances OR plain
                     // { message } shapes (the provider contract pins both) —
                     // read .message structurally, never via instanceof.
@@ -891,6 +899,9 @@ export class PlaybackController implements TtsEngine {
         }
 
         this.beginUtterance();
+        // Book audio replaces a running preview, whose flag would otherwise make
+        // the end of this sentence stop playback.
+        this.isPreviewing = false;
 
         // Ensure persistence before play (deduped on queueId — a no-op unless
         // the queue content changed since the last persist).
@@ -1015,10 +1026,10 @@ export class PlaybackController implements TtsEngine {
         // IndexedDB transaction can hang and would otherwise wedge the sequencer.
         void this.savePlaybackState('stopped').catch(() => {});
         await this.platformIntegration.stop();
+        this.setStatus('stopped');
         // A stop ends any voice preview too; otherwise the flag outlives it and
         // the next real sentence's end is mistaken for the preview's end.
         this.isPreviewing = false;
-        this.setStatus('stopped');
         this.providerManager.stop();
     }
 
@@ -1054,6 +1065,7 @@ export class PlaybackController implements TtsEngine {
         if (this.speed === speed) return;
         this.speed = speed;
         return this.enqueue('setSpeed', async () => {
+            if (this.isPreviewing) return; // applies to the next utterance
             if (this.status === 'playing' || this.status === 'loading') {
                 this.providerManager.stop();
                 await this.playInternal();
@@ -1155,6 +1167,7 @@ export class PlaybackController implements TtsEngine {
         if (this.voiceId === voiceId) return;
         this.voiceId = voiceId;
         return this.enqueue('setVoice', async () => {
+            if (this.isPreviewing) return; // applies to the next utterance
             if (this.status === 'playing' || this.status === 'loading') {
                 this.providerManager.stop();
                 await this.playInternal();
@@ -1169,8 +1182,8 @@ export class PlaybackController implements TtsEngine {
      */
     private async handlePlaybackEnded(): Promise<void> {
         if (this.isPreviewing) {
-            this.isPreviewing = false;
             this.setStatus('stopped');
+            this.isPreviewing = false;
             return;
         }
         // An end that arrives while paused belongs to the utterance the pause
@@ -1213,7 +1226,8 @@ export class PlaybackController implements TtsEngine {
     private setStatus(status: TTSStatus) {
         this.assertSequencedMutation('setStatus');
         const oldStatus = this.status;
-        if ((oldStatus === 'playing' || oldStatus === 'loading') && (status === 'paused' || status === 'stopped')) {
+        // A preview speaks sample text, not the current sentence.
+        if (!this.isPreviewing && (oldStatus === 'playing' || oldStatus === 'loading') && (status === 'paused' || status === 'stopped')) {
             if (this.queueBookId) {
                 const item = this.stateManager.getCurrentItem();
                 if (item && item.cfi && !item.isPreroll) {
