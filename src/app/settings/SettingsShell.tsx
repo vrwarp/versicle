@@ -30,13 +30,17 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@components/ui/Tabs';
 import { ErrorBoundary } from '@components/ErrorBoundary';
 import { cn } from '@lib/utils';
+import { importWithChunkReload } from '@lib/chunkReload';
 import { Loader2 } from 'lucide-react';
 import { SETTINGS_PANELS, resolveSettingsTab, type SettingsTabId } from './registry';
 import { formatMessage } from '@kernel/locale/messages';
 
 /** One React.lazy component per descriptor, created once at module scope. */
 const LAZY_PANELS = new Map(
-  SETTINGS_PANELS.map((panel) => [panel.id, React.lazy(panel.load)] as const),
+  SETTINGS_PANELS.map(
+    (panel) =>
+      [panel.id, React.lazy(importWithChunkReload(panel.load, `settings-panel-${panel.id}`))] as const,
+  ),
 );
 
 function PanelFallback() {
@@ -112,7 +116,7 @@ export const SettingsShell: React.FC = () => {
     <Modal open onOpenChange={(open) => { if (!open) close(); }}>
       <ModalContent
         hideCloseButton
-        className="max-w-3xl h-[90vh] sm:h-[600px] flex flex-col sm:flex-row p-0 overflow-hidden gap-0 sm:rounded-lg"
+        className="max-w-3xl h-[90vh] sm:h-[min(600px,90dvh)] flex flex-col sm:flex-row p-0 overflow-hidden gap-0 sm:rounded-lg"
         aria-describedby="global-settings-desc"
       >
         <VisuallyHidden>
@@ -143,7 +147,7 @@ export const SettingsShell: React.FC = () => {
           {/* Sidebar — a REAL tablist */}
           <TabsList
             aria-label="Settings sections"
-            className="w-full sm:w-1/4 h-auto bg-muted/30 border-b sm:border-r sm:border-b-0 p-2 sm:p-4 flex flex-row sm:flex-col gap-2 overflow-x-auto sm:overflow-visible items-center sm:items-stretch shrink-0 justify-start rounded-none text-foreground"
+            className="w-full sm:w-1/4 h-auto bg-muted/30 border-b sm:border-r sm:border-b-0 p-2 sm:p-4 flex flex-row sm:flex-col gap-2 overflow-x-auto sm:overflow-x-hidden sm:overflow-y-auto items-center sm:items-stretch shrink-0 justify-start rounded-none text-foreground"
           >
             <h2 className="text-lg font-semibold mb-4 px-2 hidden sm:block" aria-hidden="true">
               Settings
