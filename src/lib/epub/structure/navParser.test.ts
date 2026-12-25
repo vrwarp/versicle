@@ -81,3 +81,16 @@ describe('parsePackageDocument', () => {
     });
   });
 });
+
+describe('regression: labels of a Chinese book', () => {
+  const labelOf = (html: string) =>
+    parseNavDocument(parseMarkup(NAV.replace('<a href="b.xhtml#x">B</a>', `<a href="b.xhtml#x">${html}</a>`), 'application/xhtml+xml')).toc[1].label;
+
+  it('leaves out the pinyin or zhuyin set over the characters', () => {
+    expect(labelOf('<ruby>雨<rp>(</rp><rt>yǔ</rt><rp>)</rp>夜<rt>yè</rt></ruby>歸途')).toBe('雨夜歸途');
+  });
+
+  it('keeps a number and a title on separate lines apart', () => {
+    expect(labelOf('第一章<br/>雨夜')).toBe('第一章 雨夜');
+  });
+});

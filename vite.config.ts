@@ -231,8 +231,10 @@ export default defineConfig(({ mode }) => {
           // by the /piper/* CacheFirst route in src/sw.ts).
           globIgnores: ['**/piper/onnxruntime/*.wasm', '**/*tern_engine*.wasm'],
         },
-        // iOS home-screen icon (public/apple-touch-icon.png, linked from index.html).
-        includeAssets: ['apple-touch-icon.png'],
+        // iOS home-screen icon (public/apple-touch-icon.png, linked from index.html),
+        // and the pinyin overlay font: it is first requested when a Chinese book
+        // shows pinyin, which may be offline, so runtime caching alone misses it.
+        includeAssets: ['apple-touch-icon.png', 'fonts/*.ttf'],
         manifest: {
           // `id` pins app identity across start_url changes; lang/dir feed
           // the OS shell (UI locale is en until a second locale

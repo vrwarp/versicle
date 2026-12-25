@@ -71,21 +71,10 @@ describe('useSectionDuration', () => {
          expect(result.current.progress).toBe(50);
     });
 
-    it('Metadata Dominance: should use 300 CPM if language is zh', () => {
+    it('should use 300 CPM for Chinese text in a zh book', () => {
          mockBookState.books['test-book-id'].language = 'zh';
          // 300 chars should take 1 min
-         const text = 'a'.repeat(300);
-         mockState.queue = [{ text }];
-         mockState.currentIndex = 0;
-
-         const { result } = renderHook(() => useSectionDuration());
-         expect(result.current.timeRemaining).toBeCloseTo(1.0);
-    });
-
-    it('Metadata Dominance (Override): should use 900 CPM if language is en, even with CJK chars', () => {
-         mockBookState.books['test-book-id'].language = 'en';
-         // 900 chars of CJK should take 1 min
-         const text = '你'.repeat(900);
+         const text = '你'.repeat(300);
          mockState.queue = [{ text }];
          mockState.currentIndex = 0;
 
@@ -144,12 +133,34 @@ describe('useSectionDuration', () => {
 
     it('Rate Scaling: rate 2.0 should halve the time remaining', () => {
          mockBookState.books['test-book-id'].language = 'zh';
-         const text = 'a'.repeat(300); // 1 min at 1.0 rate
+         const text = '你'.repeat(300); // 1 min at 1.0 rate
          mockState.queue = [{ text }];
          mockState.currentIndex = 0;
          mockState.rate = 2.0;
 
          const { result } = renderHook(() => useSectionDuration());
          expect(result.current.timeRemaining).toBeCloseTo(0.5);
+    });
+
+    describe('regression: the estimate follows the text, not the language tag', () => {
+        it('times a Chinese book tagged en at the Chinese rate', () => {
+            mockBookState.books['test-book-id'].language = 'en';
+            mockState.queue = [{ text: '你'.repeat(900) }];
+            const { result } = renderHook(() => useSectionDuration());
+            expect(result.current.timeRemaining).toBeCloseTo(3);
+        });
+
+        it('times English passages in a Chinese book at the English rate', () => {
+            mockBookState.books['test-book-id'].language = 'zh';
+            mockState.queue = [{ text: '你'.repeat(300) }, { text: 'a'.repeat(900) }];
+            const { result } = renderHook(() => useSectionDuration());
+            expect(result.current.timeRemaining).toBeCloseTo(2);
+        });
+
+        it('times an untagged Chinese section that opens with a Latin title', () => {
+            mockState.queue = [{ text: 'Chapter 1' }, { text: '你'.repeat(3000) }];
+            const { result } = renderHook(() => useSectionDuration());
+            expect(result.current.timeRemaining).toBeCloseTo(10.01);
+        });
     });
 });

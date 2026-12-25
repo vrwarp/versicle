@@ -20,6 +20,7 @@
  * plain objects.
  */
 import type { LexiconRule } from '~types/user-data';
+import { lexiconLanguageKey } from './LexiconApplier';
 import { effectiveBiblePreference, type BiblePreference } from './biblePreference';
 import type { SystemLexiconProvider } from './systemLexicon';
 import { bibleLexiconProvider } from './systemLexicon';
@@ -56,6 +57,11 @@ export interface AssemblerDeps {
      * means unknown: the global flag alone decides. Must not reject.
      */
     citesScripture?(bookId: string): Promise<boolean | undefined>;
+    /**
+     * The Simplified and Traditional spellings of a Chinese string. A reader
+     * picks a term in the DISPLAYED script, while rules run on the book's own.
+     */
+    scriptVariants?(text: string): Promise<string[]>;
 }
 
 export class LexiconAssembler {
@@ -129,7 +135,9 @@ export class LexiconAssembler {
         const state = this.deps.getState();
         const allRules = Object.values(state.rules);
 
-        const byLanguage = (r: LexiconRule) => !r.language || !language || r.language === language;
+        const languageKey = language && lexiconLanguageKey(language);
+        const byLanguage = (r: LexiconRule) =>
+            !r.language || !languageKey || lexiconLanguageKey(r.language) === languageKey;
         const byOrder = (a: LexiconRule, b: LexiconRule) => (a.order ?? 0) - (b.order ?? 0);
 
         // 1. Global rules (sorted by order)
@@ -163,10 +171,34 @@ export class LexiconAssembler {
             }
         }
 
+        const [high, global, low] = await Promise.all(
+            [highPriority, globalRules, lowPriority].map((group) => this.withScriptVariants(group)),
+        );
+
         // Assembly order: high-priority book → global → system → standard book.
-        const rules = Object.freeze([...highPriority, ...globalRules, ...systemRules, ...lowPriority]);
+        const rules = Object.freeze([...high, ...global, ...systemRules, ...low]);
 
         return { compiled: { rules, version, language }, complete };
+    }
+
+    /**
+     * Follow each literal Chinese rule with a copy per other-script spelling
+     * of its original. Regex rules are left as the user wrote them, as are
+     * single characters: conversion merges unrelated words (乾 and 幹 are both
+     * 干), so only a longer term has the context to stay the same word.
+     */
+    private async withScriptVariants(rules: LexiconRule[]): Promise<LexiconRule[]> {
+        const variantsOf = this.deps.scriptVariants;
+        if (!variantsOf) return rules;
+        const expanded = await Promise.all(rules.map(async (rule) => {
+            const isRegex = rule.matchType ? rule.matchType === 'regex' : !!rule.isRegex;
+            const original = rule.original ?? '';
+            if (isRegex || !/\p{Script=Han}/u.test(original) || [...original].length < 2) return [rule];
+            const others = new Set(await variantsOf(rule.original));
+            others.delete(rule.original);
+            return [rule, ...[...others].map((original) => ({ ...rule, original }))];
+        }));
+        return expanded.flat();
     }
 
     /**

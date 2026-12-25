@@ -100,3 +100,19 @@ describe('regression: vocabulary write path canonicalizes (CH-6 layer 1)', () =>
     expect(useVocabularyStore.getState().knownCharacters).toEqual({});
   });
 });
+
+describe('regression: Traditional glyphs reach the key a Simplified book writes', () => {
+  it.each([
+    ['里', '裡裏'], // 里 is Traditional text by itself (公里)
+    ['面', '麵麪'], // so is 面 (面對)
+    ['针', '針鍼'], // two Traditional forms
+    ['钵', '缽鉢'],
+    ['划', '劃'],
+    ['彩', '綵'],
+    ['卫', '衛衞'], // Hong Kong form
+    ['妆', '妝粧'],
+  ])('%s covers %s', (simplified, forms) => {
+    expect(canonicalizeChar(simplified)).toBe(simplified);
+    for (const form of forms) expect(canonicalizeChar(form), form).toBe(simplified);
+  });
+});

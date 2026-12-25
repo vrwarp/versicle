@@ -14,7 +14,7 @@ The gap analysis identified twelve distinct accessibility debts, ranging from a 
 
 1. **`KeyboardShortcutService`** — a single window keydown listener with a declarative, scope-stacked registration API that makes conflicting registrations structurally impossible and collision a dev-mode error.
 2. **`LiveAnnouncer` + `announce()`** — two persistent visually-hidden live regions in `RootLayout`, fed by a non-React pub/sub channel, so stores and services can announce state transitions without touching the DOM directly.
-3. **`applyDocumentLanguage()`** — dynamically sets `document.documentElement.lang` from the resolved UI locale at boot, and a `lang=` prop contract on every component that renders book-derived text, sourced from `book.language`.
+3. **`applyDocumentLanguage()`** — dynamically sets `document.documentElement.lang` at boot to the language the chrome strings are written in, and a `lang=` prop contract on every component that renders book-derived text, sourced from `book.language`.
 4. **`useReducedMotion()` + global CSS policy** — a `@media (prefers-reduced-motion: reduce)` override in `index.css` collapses CSS animations; the hook makes the same signal available to JavaScript-driven motion such as the TTS-queue follow-scroll.
 
 These four services are enforced by a three-layer verification stack:
@@ -250,7 +250,7 @@ The gap analysis identified hardcoded `lang="en"` on `<html>` as a high-severity
 
 The fix in Phase 8 §F is governed by the "two-locale rule" (documented in [docs/adr/0001-i18n-strategy.md](../../docs/adr/0001-i18n-strategy.md)):
 
-- **UI locale** governs chrome: `document.documentElement.lang`, formatter output, collation.
+- **UI locale** governs chrome: formatter output and collation. `document.documentElement.lang` follows it only as far as chrome strings exist in that language: with English strings a zh-CN browser stays `en`, so a screen reader does not read English with a Chinese voice.
 - **Content locale** (`book.language`) governs book-derived text: segment boundaries, TTS voice selection, pinyin/OpenCC, and `lang=` attributes on book-text elements.
 
 The two must not substitute for each other.
@@ -259,7 +259,7 @@ The two must not substitute for each other.
 
 [src/kernel/locale/uiLocale.ts](../../src/kernel/locale/uiLocale.ts)
 
-Called once by `registerAppBootTasks()` during the boot sequence. Reads the resolved UI locale (localStorage override → `navigator.language` → `'en'`) and writes it to `document.documentElement.lang`. Subscribes `onUILocaleChange` to keep the attribute current if the locale changes at runtime. The static `lang="en"` in `index.html` remains as a pre-boot default.
+Called once by `registerAppBootTasks()` during the boot sequence. Reads the resolved UI locale (localStorage override → `navigator.language` → `'en'`) and writes it to `document.documentElement.lang` when it is a form of English, the only language the chrome ships in; any other locale writes `en`. Subscribes `onUILocaleChange` to keep the attribute current if the locale changes at runtime. The static `lang="en"` in `index.html` remains as a pre-boot default.
 
 ### Content `lang=` attributes
 

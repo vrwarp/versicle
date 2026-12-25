@@ -29,3 +29,9 @@ describe('getBookBaseLanguage (CH-8 interim helper)', () => {
     expect(getBookBaseLanguage('')).toBe('en');
   });
 });
+
+describe('regression: a book stored under a three-letter Chinese tag', () => {
+  it.each(['zho', 'chi', 'cmn-Hans', 'yue-Hant-HK', 'lzh', '中文'])('activates Chinese reading for %s', (tag) => {
+    expect(getBookBaseLanguage(tag)).toBe('zh');
+  });
+});

@@ -127,6 +127,8 @@ const countEntries = (count: number) => `${count} ${count === 1 ? 'entry' : 'ent
 
 /** Text sent per entry: the heading and the first lines under it. */
 const EXCERPT_LENGTH = 500;
+/** The first half of a surrogate pair whose second half was cut off. */
+const HALF_CHARACTER = /[\uD800-\uDBFF]$/;
 
 /**
  * Read the opening of every requested entry. Entries whose anchors are missing
@@ -152,7 +154,8 @@ async function readSections(
       if (text === undefined) {
         try {
           // Section text via the engine port (no re-unzip), from the entry's own anchor on.
-          text = openingExcerpt(await engine.loadSectionText(href), bookTitle, EXCERPT_LENGTH);
+          // The cut counts UTF-16 units and can halve a rare Han character.
+          text = openingExcerpt(await engine.loadSectionText(href), bookTitle, EXCERPT_LENGTH).replace(HALF_CHARACTER, '');
         } catch (e) {
           logger.warn(`Failed to process TOC item: ${entry.label}`, e);
           text = '';

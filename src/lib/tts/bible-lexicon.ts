@@ -39,3 +39,11 @@ export function loadBibleLexicon(): Promise<BibleLexiconData> {
     }
     return dataPromise;
 }
+
+/** Printed forms the data lacks: John's letters in formal numerals (约壹, 約貳), and 啓 for 啟. */
+const ZH_VARIANT_CHARS: Record<string, string[]> = { 一: ['壹'], 二: ['贰', '貳'], 三: ['叁', '參', '叄'], 啟: ['啓'] };
+
+export function zhSpellings(abbreviation: string): string[] {
+    const last = abbreviation.slice(-1);
+    return [abbreviation, ...(ZH_VARIANT_CHARS[last] ?? []).map((char) => abbreviation.slice(0, -1) + char)];
+}

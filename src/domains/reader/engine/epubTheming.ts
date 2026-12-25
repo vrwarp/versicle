@@ -501,12 +501,48 @@ export function applyReaderTheme(
   return applyStyles;
 }
 
+const CJK_LETTER_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
+/** How much of a section is read to tell what it is written in. */
+const SCRIPT_SAMPLE_LENGTH = 4000;
+
+/** Whether most letters of a section are Chinese or Japanese ones, whatever language it declares. */
+function isCjkSection(doc: Document): boolean {
+  const sample = (doc.body?.textContent ?? '').slice(0, SCRIPT_SAMPLE_LENGTH);
+  const letters = sample.match(/\p{L}/gu)?.length ?? 0;
+  return (sample.match(CJK_LETTER_RE)?.length ?? 0) * 2 > letters;
+}
+
+/**
+ * epub.js turns a book whose PAGES run right to left into right-to-left TEXT
+ * (`direction: rtl` on the root, which the columns need). Chinese set
+ * horizontally in such a book — the copyright page of a Taiwanese novel —
+ * then has its full stops at the wrong end of the line. The columns belong to
+ * <body>, so its children can go back to left-to-right; `:where` lets any
+ * rule of the book's own win.
+ */
+const CJK_DIRECTION_STYLES = `
+body > :where(:not([dir])) {
+  direction: ltr;
+}
+`;
+
 /**
  * Rewrites every absolute font-size / line-height a section declares — in
  * its stylesheets and in inline `style` attributes — to rem (see
  * {@link normalizeAbsoluteToRem}), so the root scale reaches them.
+ *
+ * Chinese and Japanese sections get the same for text-indent: a paragraph
+ * there opens with an indent of exactly two characters, which Word exports
+ * as a length (`21pt` over 10.5pt text) that stops being two characters as
+ * soon as the text is scaled and it is not.
  */
 function normalizeContentCss(doc: Document): void {
+  const cjk = isCjkSection(doc);
+  const normalizeIndent = (style: CSSStyleDeclaration) => {
+    const indent = cjk && style.textIndent ? normalizeAbsoluteToRem(style.textIndent) : null;
+    if (indent) style.setProperty('text-indent', indent, style.getPropertyPriority('text-indent'));
+  };
+
   // Stylesheets
   try {
     // Duck-typed (NOT instanceof): the rules come from the epub IFRAME's
@@ -522,6 +558,7 @@ function normalizeContentCss(doc: Document): void {
           const newLineHeight = normalizeAbsoluteToRem(styled.style.lineHeight);
           if (newLineHeight) styled.style.lineHeight = newLineHeight;
         }
+        normalizeIndent(styled.style);
       }
       const grouped = rule as CSSRule & { cssRules?: CSSRuleList };
       if (grouped && grouped.cssRules) {
@@ -560,6 +597,7 @@ function normalizeContentCss(doc: Document): void {
         const newLineHeight = normalizeAbsoluteToRem(el.style.lineHeight);
         if (newLineHeight) el.style.lineHeight = newLineHeight;
       }
+      normalizeIndent(el.style);
     });
   } catch {
     // Ignore query conflicts
@@ -609,15 +647,19 @@ export function injectContentExtras(
   opts.reapplyForcedStyles();
 
   // Inject static styles (e.g. note markers)
-  safeInjectStyles(doc, STATIC_READER_STYLES, STATIC_STYLE_ID);
+  const direction = doc.documentElement.style.direction === 'rtl' && isCjkSection(doc) ? CJK_DIRECTION_STYLES : '';
+  safeInjectStyles(doc, STATIC_READER_STYLES + direction, STATIC_STYLE_ID);
 
   // Inject empty div for scrolling space
   const spacerId = 'reader-bottom-spacer';
   if (opts.viewMode === 'scrolled' && !doc.getElementById(spacerId)) {
     const spacer = doc.createElement('div');
     spacer.id = spacerId;
-    spacer.style.height = `${BOTTOM_SPACER_PX}px`;
-    spacer.style.width = '100%';
+    // The space goes where the text continues: below, or in vertical writing
+    // to the side, where a 100% width would be a blank page.
+    const vertical = (doc.defaultView?.getComputedStyle(doc.documentElement).writingMode || '').startsWith('vertical');
+    spacer.style.height = vertical ? '100%' : `${BOTTOM_SPACER_PX}px`;
+    spacer.style.width = vertical ? `${BOTTOM_SPACER_PX}px` : '100%';
     spacer.style.clear = 'both'; // Ensure it sits below floated content
     doc.body.appendChild(spacer);
   }

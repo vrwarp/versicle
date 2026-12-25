@@ -1,7 +1,11 @@
 import { act, render, screen } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { TTSQueue } from '../TTSQueue';
+import { usePreferencesStore } from '@store/usePreferencesStore';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
+import { useBookStore } from '@store/useBookStore';
+import { useReaderUIStore } from '@store/useReaderUIStore';
+import type { UserInventoryItem } from '~types/user-data';
 
 // One identity for the test run, as the facade gives.
 const commands = vi.hoisted(() => ({ jumpTo: vi.fn() }));
@@ -260,6 +264,40 @@ describe('regression: follow-scroll across queue updates', () => {
     setPlayback({ queue: section('one').map((item, i) => ({ ...item, isSkipped: i === 0 })) });
     setPlayback({ currentIndex: 2 });
     expect(scrollIntoViewMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('regression: TTSQueue shows the same Chinese script as the page', () => {
+  const text = '汉语学习很难。';
+  const show = (language: string) => {
+    useBookStore.setState({ books: { b: { bookId: 'b', language } as UserInventoryItem } });
+    useReaderUIStore.setState({ currentBookId: 'b' });
+    setPlayback({ queue: [{ text, cfi: 'c' }], currentIndex: 0 });
+    render(<TTSQueue />);
+  };
+
+  afterEach(() => {
+    useBookStore.setState({ books: {} });
+    useReaderUIStore.setState({ currentBookId: null });
+    usePreferencesStore.setState({ forceTraditionalChinese: false });
+  });
+
+  it('shows Traditional with zh-Hant when forced on a Chinese book', async () => {
+    usePreferencesStore.setState({ forceTraditionalChinese: true });
+    show('zh-CN');
+    const shown = await screen.findByText('漢語學習很難。');
+    expect(shown).toHaveAttribute('lang', 'zh-Hant');
+  });
+
+  it('leaves the text alone when the preference is off', () => {
+    show('zh');
+    expect(screen.getByText(text)).toHaveAttribute('lang', 'zh');
+  });
+
+  it('leaves a non-Chinese book alone', () => {
+    usePreferencesStore.setState({ forceTraditionalChinese: true });
+    show('ja');
+    expect(screen.getByText(text)).toHaveAttribute('lang', 'ja');
   });
 });
 

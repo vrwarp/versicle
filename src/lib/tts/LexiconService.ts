@@ -30,6 +30,22 @@ import { citesScripture, type ScriptureProfile } from './scriptureProfile';
 
 export type { CompiledLexicon };
 
+let scriptConverters: Promise<Array<(text: string) => string>> | null = null;
+
+/** Both script spellings of a Chinese string; [] when the converter cannot load (offline). */
+async function scriptVariants(text: string): Promise<string[]> {
+    scriptConverters ??= import('opencc-js').then((OpenCC) => [
+        OpenCC.Converter({ from: 'cn', to: 'tw' }),
+        OpenCC.Converter({ from: 'tw', to: 'cn' }),
+    ]);
+    try {
+        return (await scriptConverters).map((convert) => convert(text));
+    } catch {
+        scriptConverters = null;
+        return [];
+    }
+}
+
 /** Rules match against NFKD text, so both sides are stored in that form. */
 const normalizeRule = <T extends NewLexiconRule>(rule: T): T => ({
     ...rule,
@@ -65,6 +81,7 @@ export class LexiconService {
             subscribe: (listener) => useLexiconStore.subscribe(listener),
             whenReady: () => waitForYjsSync(),
             citesScripture: (bookId) => this.citesScripture(bookId),
+            scriptVariants,
         });
     }
 

@@ -980,6 +980,159 @@ describe('regression: TextSegmenter.regression', () => {
     });
 });
 
+describe('regression: Chinese sentence breaks', () => {
+    const split = (text: string, locale = 'zh') => {
+        const segments = new TextSegmenter(locale).segment(text);
+        // Offsets address the raw text without gaps: CFIs are built from them.
+        expect(segments.map(s => text.slice(s.index, s.index + s.length)).join('')).toBe(text);
+        return segments.map(s => text.slice(s.index, s.index + s.length));
+    };
+
+    it.each([
+        ['“你好！”他说。“走吧。”', ['“你好！”', '他说。', '“走吧。”']],
+        ['「你好！」他說。「走吧。」', ['「你好！」', '他說。', '「走吧。」']],
+        ['他说完了！『「真的？」他问。』', ['他说完了！', '『「真的？」', '他问。』']],
+        ['他走了。（完）', ['他走了。', '（完）']],
+        ['他走了。(完)', ['他走了。', '(完)']],
+        ['天黑了。《红楼梦》还没读完。', ['天黑了。', '《红楼梦》还没读完。']],
+    ])('keeps an opening mark with the sentence it opens: %s', (text, expected) => {
+        expect(split(text)).toEqual(expected);
+        expect(split(text, 'en')).toEqual(expected);
+    });
+
+    it.each([
+        ['"你好！"他说。"走吧。"', ['"你好！"', '他说。', '"走吧。"']],
+        ['他说："你好！"然后走了。', ['他说："你好！"', '然后走了。']],
+        // A quotation that continues in the next paragraph: the turns are unknown.
+        ['"你好！"他说。"走吧。', ['"你好！"', '他说。"', '走吧。']],
+        ['He left. "Go!" she said.', ['He left. ', '"Go!" ', 'she said.']],
+    ])('tells an opening straight quote from a closing one: %s', (text, expected) => {
+        expect(split(text)).toEqual(expected);
+    });
+});
+
+describe('regression: separator between merged Chinese segments', () => {
+    const merge = (left: string, right: string, locale = 'zh') =>
+        TextSegmenter.mergeByLength([{ text: left, cfi: '' }, { text: right, cfi: '' }], 1000, locale)[0].text;
+
+    it.each([
+        ['一、', '绪论', '一、 绪论'],
+        ['“可是——”', '他停住了。', '“可是——” 他停住了。'],
+        ['〈你好吗？〉', '他问。', '〈你好吗？〉 他问。'],
+        ['〝你好吗？〞', '他問。', '〝你好吗？〞 他問。'],
+        ['第一章', '开始', '第一章。开始'],
+    ])('zh: %s + %s', (left, right, expected) => {
+        expect(merge(left, right)).toBe(expected);
+        expect(merge(left, right, 'zh-TW')).toBe(expected);
+    });
+
+    it('uses a Chinese full stop for Chinese text in a book tagged as English', () => {
+        expect(merge('第一章', '开始', 'en')).toBe('第一章。开始');
+        expect(merge('𠮷', '开始', 'en')).toBe('𠮷。开始');
+        expect(merge('Chapter One', 'Start', 'en')).toBe('Chapter One. Start');
+    });
+});
+
+describe('regression: Latin abbreviation inside a Chinese sentence', () => {
+    it('does not end the sentence after Mr. or Dr.', () => {
+        const segments = new TextSegmenter('zh').segment('昨天我见到了Mr. 王和他的太太。');
+        const nodes = segments.map(s => ({ text: s.text.trim(), cfi: '' }));
+        expect(nodes).toHaveLength(2);
+        const refined = TextSegmenter.refineSegments(nodes, ['Mr.'], DEFAULT_ALWAYS_MERGE, DEFAULT_SENTENCE_STARTERS, 6, 'zh');
+        expect(refined.map(s => s.text)).toEqual(['昨天我见到了Mr. 王和他的太太。']);
+    });
+});
+
+describe('regression: fallback splitter keeps Chinese closing quotes', () => {
+    it.each([
+        ['“你好！”他说。“走吧。”', ['“你好！”', '他说。', '“走吧。”']],
+        ['『他說：「來吧！」』他笑了。', ['『他說：「來吧！」』', '他笑了。']],
+        ['真的？！他说｡好。', ['真的？！', '他说｡', '好。']],
+        ['Go! "Now." He left.', ['Go!', ' "Now.', '" He left.']],
+    ])('%s', (text, expected) => {
+        expect(text.match(RE_SENTENCE_FALLBACK)).toEqual(expected);
+    });
+});
+
+describe('regression: a Chinese line with nothing to speak is not a segment of its own', () => {
+    const node = (text: string) => ({ text: text.normalize('NFKD'), cfi: '' });
+    const texts = (lines: string[], locale: string) =>
+        TextSegmenter.mergeByLength(lines.map(node), 6, locale).map(s => s.text);
+
+    it('joins a silent line of dialogue to the sentence after it', () => {
+        expect(texts(['他等着她的回答。', '“……”', '她没有说话。'], 'zh'))
+            .toEqual(['他等着她的回答。', '“......” 她没有说话。']);
+    });
+
+    it('joins a closing ornament back to the last sentence', () => {
+        const merged = texts(['故事到这里就结束了。', '※※※※※※'], 'zh-TW');
+        expect(merged).toHaveLength(1);
+    });
+
+    it('leaves other languages to the length rule', () => {
+        expect(texts(['He waited.', '“……”', 'She was silent.'], 'en')).toHaveLength(3);
+    });
+});
+
+describe('regression: a very long Chinese sentence is spoken in clauses', () => {
+    const pieces = (text: string) => {
+        const segments = new TextSegmenter('zh').segment(text);
+        const raw = segments.map(s => text.slice(s.index, s.index + s.length));
+        expect(raw.join('')).toBe(text);
+        return raw;
+    };
+
+    it('splits at commas when nothing stronger is printed', () => {
+        const text = '他沿着河边慢慢地走，'.repeat(50) + '终于到了家。';
+        const raw = pieces(text);
+        expect(raw.length).toBeGreaterThan(2);
+        for (const piece of raw) expect(piece.length).toBeLessThanOrEqual(160);
+        for (const piece of raw.slice(0, -1)) expect(piece.endsWith('，')).toBe(true);
+    });
+
+    it('prefers a semicolon and keeps an ellipsis and closing quote whole', () => {
+        const run = '风吹过山谷，'.repeat(15);
+        expect(pieces(run + '天亮了；' + run + '他醒了。')[0].endsWith('天亮了；')).toBe(true);
+        expect(pieces('“' + run + '天亮了……”' + run + '他醒了。')[0].endsWith('天亮了……”')).toBe(true);
+    });
+
+    it('does not split a clock time or take a straight quote that opens', () => {
+        const run = '风吹过山谷，'.repeat(15);
+        expect(pieces(run + '到了10：30他才' + run + '走。')[0].endsWith('，')).toBe(true);
+        expect(pieces('山'.repeat(80) + '，"' + '水'.repeat(120) + '"。')[0].endsWith('山，')).toBe(true);
+    });
+
+    it('leaves ordinary, comma-free and English sentences whole', () => {
+        for (const text of ['他沿着河边慢慢地走，终于到了家。', '山'.repeat(400) + '。', 'He walked on, '.repeat(40) + 'home.']) {
+            expect(pieces(text)).toEqual([text]);
+        }
+    });
+});
+
+describe('regression: a list number stays with its Chinese item', () => {
+    it.each([
+        ['1. 第一项。2. 第二项。', ['1. 第一项。', '2. 第二项。']],
+        ['见图。２.第二项', ['见图。', '２.第二项']],
+        ['　　3. 𠮷野家。', ['　　3. 𠮷野家。']],
+    ])('%s', (text, expected) => {
+        const segments = new TextSegmenter('zh').segment(text);
+        expect(segments.map(s => text.slice(s.index, s.index + s.length))).toEqual(expected);
+    });
+
+    it('is not joined to the item before by the minimum length', () => {
+        const nodes = new TextSegmenter('zh').segment('1. 买菜。2. 做饭洗衣服。').map(s => ({ text: s.text, cfi: '' }));
+        expect(TextSegmenter.mergeByLength(nodes, 6, 'zh').map(s => s.text)).toEqual(['1. 买菜。', '2. 做饭洗衣服。']);
+    });
+});
+
+describe('regression: an English segment ending on a Han word', () => {
+    it('takes an English full stop before English text', () => {
+        const merged = TextSegmenter.mergeByLength(
+            [{ text: 'The character 中', cfi: '' }, { text: 'It means middle.', cfi: '' }], 40, 'en');
+        expect(merged.map((s) => s.text)).toEqual(['The character 中. It means middle.']);
+    });
+});
+
 describe('regression: a word with an apostrophe or accent is not a single-letter initial', () => {
     const refine = (first: string, second: string) => {
         const nodes: SentenceNode[] = [first, second].map((text, i) => ({

@@ -42,7 +42,7 @@ const DICTIONARY: Record<string, [string, string]> = {
 };
 
 async function serveDictionary(page: Page) {
-  await page.context().route('**/dict/cedict.json', (route) => route.fulfill({ json: DICTIONARY }));
+  await page.context().route('**/dict/cedict.json*', (route) => route.fulfill({ json: DICTIONARY }));
 }
 
 async function buildBook(): Promise<string> {
@@ -180,13 +180,13 @@ test('The vocab card reads each character the way the page does and explains it'
   await expect(details).toContainText('[yín]');
   await expect(details).toContainText('silver');
   await expect(details).toContainText('银行 [yín háng]');
-  await expect(details).toContainText('CL:家[jiā],個|个[gè]');
+  await expect(details).toContainText('CL:家 [jiā],个 [gè]');
   await captureScreenshot(page, 'chinese_study_01_details');
 
   await page.keyboard.press('Escape');
   await expect(details).toHaveCount(0);
   await card.getByRole('button', { name: 'Show meaning of 还' }).click();
-  await expect(details).toContainText('[Huán / hái / huán]');
+  await expect(details).toContainText('[hái / huán / Huán]');
 });
 
 test('A character marked known loses its pinyin until it is unmarked, across a reload', async ({ page }) => {
@@ -244,7 +244,7 @@ test('Traditional display keeps the readings, the meanings and the known charact
 
 test('A failed dictionary download says so, leaves the card usable and can be retried', async ({ page }) => {
   let online = false;
-  await page.context().route('**/dict/cedict.json', (route) =>
+  await page.context().route('**/dict/cedict.json*', (route) =>
     online ? route.fulfill({ json: DICTIONARY }) : route.fulfill({ status: 503, body: 'down' }),
   );
   await openStudyBook(page);

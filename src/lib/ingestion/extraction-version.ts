@@ -33,4 +33,6 @@
 // v6: text a reader never sees is no longer spoken (hidden elements, TeX copies of
 // equations, printed page numbers, soft hyphens and zero-width breaks), and
 // titles, captions and web addresses are divided where they are divided on the page.
-export const TTS_EXTRACTION_VERSION = 6;
+// v7: Chinese text keeps its fullwidth punctuation, is joined across source line
+// breaks, and loses note marks such as ① and 〔1〕 and lines of marks alone.
+export const TTS_EXTRACTION_VERSION = 7;

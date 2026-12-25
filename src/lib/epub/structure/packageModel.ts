@@ -6,7 +6,7 @@
  */
 import { byLocalName, parseMarkup } from './markup';
 import { parsePackageMetadata, type PackageMetadata } from './packageMetadata';
-import { dirname, normalizePath, safeDecode } from './paths';
+import { dirname, hasSoundEscapes, normalizePath, safeDecode } from './paths';
 
 export interface ManifestEntry {
   id: string;
@@ -52,6 +52,22 @@ export function escapeStrayAmpersands(text: string): string {
   // `parseMarkup` answers with an HTML document when the XML parser gives up.
   const isXml = (markup: string) => parseMarkup(markup).contentType !== 'text/html';
   return escaped !== text && !isXml(text) && isXml(escaped) ? escaped : text;
+}
+
+/**
+ * Package XML with the links corrected whose escapes epub.js cannot decode:
+ * names escaped in GBK or Big5, and a `%` that escapes nothing.
+ */
+export function repairLinkEscapes(text: string): string {
+  return text.replace(/(\shref\s*=\s*)("[^"]*"|'[^']*')/gi, (match, attribute: string, quoted: string) => {
+    const link = quoted.slice(1, -1);
+    if (hasSoundEscapes(link)) return match;
+    const decoded = safeDecode(link);
+    const sound = decoded === link ? link.replace(/%(?![\da-f]{2})/gi, '%25') : encodeURI(decoded);
+    // Characters XML or a URL gives a meaning of their own are not written into the link.
+    const isSafe = hasSoundEscapes(sound) && (decoded === link || !/[&<"'?]/.test(decoded));
+    return isSafe ? attribute + quoted[0] + sound + quoted[0] : match;
+  });
 }
 
 /** Files an operating system leaves in archives: never part of the book. */
@@ -107,7 +123,7 @@ export async function locatePackage(
       const wanted = root + normalizePath(safeDecode(path));
       if (files.includes(wanted)) {
         // epub.js takes the first rootfile and decodes its path, which throws on a `%` that escapes nothing.
-        const isReadable = !path.includes('\\') && !(path.includes('%') && safeDecode(path) === path);
+        const isReadable = !path.includes('\\') && hasSoundEscapes(path);
         const conforming = container === CONTAINER_PATH && at === 0 && isReadable && escapeStrayAmpersands(text) === text;
         return { root, opf: wanted, conforming };
       }

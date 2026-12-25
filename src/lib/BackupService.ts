@@ -191,7 +191,11 @@ export class BackupService {
     // JSZip stores entries uncompressed unless told otherwise. Only the
     // manifest asks for DEFLATE: EPUBs are already zips, so deflating them
     // again costs time for almost no gain.
-    zip.file('manifest.json', JSON.stringify(manifest, null, 2), { compression: 'DEFLATE' });
+    // As a Blob, so the platform does the UTF-8 encoding: given a string, the
+    // streaming writer encodes it in 16 KiB blocks and splits a surrogate
+    // pair (astral Han in a title) into invalid UTF-8.
+    const manifestBytes = new Blob([JSON.stringify(manifest, null, 2)]);
+    zip.file('manifest.json', manifestBytes, { compression: 'DEFLATE' });
 
     const filesFolder = zip.folder('files');
     if (!filesFolder) throw new Error('Failed to create zip folder');

@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useTTSSettingsStore, selectActiveRate } from '@store/useTTSSettingsStore';
 import { isDeviceProviderId } from '@lib/tts/providers/registry';
+import { voicesForLanguage } from '@lib/tts/providers/voiceLanguage';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useToastStore } from '@store/useToastStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
@@ -67,7 +68,7 @@ export const UnifiedAudioPanel = () => {
   const [showBusy, setShowBusy] = useState(false);
   const showToast = useToastStore(state => state.showToast);
 
-  const languageVoices = useMemo(() => voices.filter(v => v.lang.startsWith(activeLanguage)), [voices, activeLanguage]);
+  const languageVoices = useMemo(() => voicesForLanguage(voices, activeLanguage), [voices, activeLanguage]);
 
   // Every sentence passes briefly through 'loading', so only a wait the
   // listener would notice is shown.

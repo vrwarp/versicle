@@ -137,6 +137,35 @@ for (let iteration = 0; iteration < 8; iteration++) {
   if (!changed) break;
 }
 
+// SIMPLIFIED REACHABILITY: a Traditional or Hong Kong glyph must share its key
+// with the character a Simplified book prints for it. The passes above only see
+// cn2tw's context-free forms, so a character that is also Traditional text by
+// itself (里, 面) or has a preferred variant (针 → 鍼) leaves 裡, 麵 and 針 on a
+// key no Simplified text produces. Both tw2cn and hk2cn are consulted. Entries
+// whose value already agrees are untouched: these keys are synced user data.
+const hk2cn = OpenCC.Converter({ from: 'hk', to: 'cn' });
+const canonicalOf = (char) => table[char] ?? char;
+let reachability = 0;
+for (const [start, end] of RANGES) {
+  for (let cp = start; cp <= end; cp++) {
+    const glyph = String.fromCodePoint(cp);
+    for (const convert of [tw2cn, hk2cn]) {
+      const simp = convert(glyph);
+      if (simp === glyph || Array.from(simp).length !== 1) continue;
+      const target = canonicalOf(simp);
+      const current = canonicalOf(glyph);
+      if (current === target) break;
+      // The old representative moves with its class, so no value is ever a key.
+      for (const key of Object.keys(table)) {
+        if (table[key] === current) table[key] = target;
+      }
+      table[current] = target;
+      reachability++;
+      break;
+    }
+  }
+}
+
 // Self-check the two invariants the committed artifact guarantees
 // (src/domains/chinese/vocabulary/canonicalize.test.ts re-asserts them).
 for (const [key, value] of Object.entries(table)) {
@@ -170,6 +199,7 @@ writeFileSync(
       chainResolved: resolved,
       displayClosureAdded: closure,
       displayClassUnified: unified,
+      simplifiedReachabilityAdded: reachability,
       rationale:
         'Must invert the EXACT cn→tw mapping the reader displays with ' +
         '(TraditionalConverter), and must be a committed code-versioned ' +

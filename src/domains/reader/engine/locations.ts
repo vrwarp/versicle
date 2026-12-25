@@ -4,7 +4,7 @@
  *
  * Load-or-generate semantics: a saved registry (IDB, per book) loads
  * synchronously; otherwise epub.js generates one in the background
- * (1000-char granularity) and persists it. The generate promise re-checks
+ * (1000-char granularity, finer for Chinese) and persists it. The generate promise re-checks
  * `isCurrent()` after each await so nothing is written after destroy, and
  * failures log loudly instead of vanishing into an unhandled rejection.
  *
@@ -14,11 +14,22 @@
  */
 import type { Book } from 'epubjs';
 import { bookContent } from '@data/repos/bookContent';
+import { normalizeLanguageCode } from '@lib/language-utils';
 import { createLogger } from '@lib/logger';
 import { measureSince } from '@lib/perf';
 import { CHARS_PER_LOCATION, type SectionLengths } from './progressEstimate';
 
 const logger = createLogger('reader-locations');
+
+/**
+ * A Chinese character takes up the room and the reading time of several
+ * letters. At 1000 of them to a location, a phone shows the same percentage
+ * for three or four pages, and a short chapter is a single step.
+ */
+const CHINESE_CHARS_PER_LOCATION = 400;
+
+const charsPerLocation = (book: Book): number =>
+  normalizeLanguageCode(book.packaging?.metadata?.language) === 'zh' ? CHINESE_CHARS_PER_LOCATION : CHARS_PER_LOCATION;
 
 export interface InitLocationsDeps {
   book: Book;
@@ -66,7 +77,11 @@ export async function initializeLocations(deps: InitLocationsDeps): Promise<void
     return;
   }
 
-  onGenerating(sectionLengths);
+  // The estimate counts in locations of CHARS_PER_LOCATION: lengths are
+  // handed over in that measure, so that it agrees with the registry.
+  const chars = charsPerLocation(book);
+  const scale = CHARS_PER_LOCATION / chars;
+  onGenerating(scale === 1 ? sectionLengths : new Map([...sectionLengths].map(([href, length]) => [href, length * scale])));
 
   // Generate in background: guard every step on the live book (no write
   // after destroy) and catch loudly (no unhandled rejection).
@@ -79,7 +94,7 @@ export async function initializeLocations(deps: InitLocationsDeps): Promise<void
   // an order of magnitude sooner. `pause` is an undeclared internal.
   (book.locations as unknown as { pause: number }).pause = 10;
   const generateStart = performance.now();
-  book.locations.generate(CHARS_PER_LOCATION).then(async () => {
+  book.locations.generate(chars).then(async () => {
     measureSince('reader:locations-generate', generateStart);
     if (!isCurrent()) return; // cancelled/destroyed
     // Ready FIRST: the registry is usable from memory the moment it is

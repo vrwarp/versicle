@@ -70,13 +70,15 @@ export const RE_LEADING_PUNCTUATION = /^['"([<{]+/;
 export const RE_TRAILING_PUNCTUATION = /[.,!?;:]$/;
 
 // Fallback sentence splitting regex.
-// Captures sequences of characters ending with sentence-ending punctuation (.!? and CJK 。！？).
-// ([^.!?。！？]+[.!?。！？]+) = Capture group 1:
-//   [^.!?。！？]+ = one or more characters that are NOT sentence-ending punctuation
-//   [.!?。！？]+ = one or more sentence-ending punctuation characters
+// Captures sequences of characters ending with sentence-ending punctuation (.!? and CJK 。！？｡).
+// Capture group 1:
+//   [^.!?。！？｡]+ = one or more characters that are NOT sentence-ending punctuation
+//   [.!?]*[。！？｡][.!?。！？｡]*[”’…]* = a run with CJK punctuation, plus the closing
+//     quotes/brackets after it: `“你好！”他说。` must not leave `”` to the next sentence
+//   [.!?]+ = or a run of ASCII punctuation alone
 // /g = global flag to find all matches
 // Used when Intl.Segmenter is not available.
-export const RE_SENTENCE_FALLBACK = /([^.!?。！？]+[.!?。！？]+)/g;
+export const RE_SENTENCE_FALLBACK = /([^.!?。！？｡]+(?:[.!?]*[。！？｡][.!?。！？｡]*[”’」』】》）〉〕〗〞﹂﹄］]*|[.!?]+))/g;
 
 // Matches a single letter (a-z, A-Z) or Roman numeral (1-9) followed by a period and optional whitespace.
 // Used to identify abbreviations that should not trigger a sentence break unless followed by a starter.
@@ -105,6 +107,22 @@ function joinWebAddresses(segments: { segment: string; index: number }[]): { seg
     }
     return joined;
 }
+
+/** Quotes and brackets that only ever open, as printed in Chinese books. */
+const CJK_OPENING_MARKS = '“‘「『〝﹁﹃（【《〈〔〖［([';
+
+/** Something a voice can say: `“……”` and `※※※` have none. */
+const RE_SPEAKABLE = /[\p{L}\p{N}]/u;
+
+const RE_HAN = /\p{Script=Han}/u;
+const RE_HAN_GLOBAL = /\p{Script=Han}/gu;
+
+/** A sentence that is only a list number: `2. ` or `２．`. */
+const RE_LIST_MARKER = /^\s*[0-9０-９]{1,3}[.．]\s*$/;
+const RE_STARTS_HAN = /^\p{Script=Han}/u;
+
+/** Longest Chinese sentence spoken as one utterance (about 40 seconds). */
+const MAX_HAN_SENTENCE = 160;
 
 /**
  * Robust text segmentation utility using Intl.Segmenter with fallback and post-processing.
@@ -151,11 +169,33 @@ export class TextSegmenter {
 
         if (this.segmenter) {
             const segments = Array.from(this.segmenter.segment(text), (s) => ({ segment: s.segment, index: s.index }));
-            return (RE_WEB_ADDRESS.test(text) ? joinWebAddresses(segments) : segments).map(s => ({
-                text: s.segment.normalize('NFKD'),
-                index: s.index,
-                length: s.segment.length
-            }));
+            const starts = (RE_WEB_ADDRESS.test(text) ? joinWebAddresses(segments) : segments).map(s => s.index);
+            const pairedQuotes = TextSegmenter.countStraightQuotes(text) % 2 === 0;
+            let quotesBefore = 0;
+            for (let i = 1; i < starts.length; i++) {
+                const previous = starts[i - 1];
+                starts[i] = TextSegmenter.beforeOpeningMarks(text, previous, starts[i]);
+                quotesBefore += TextSegmenter.countStraightQuotes(text.slice(previous, starts[i]));
+                // `他说。"走吧。"`: a straight quote opens or closes by its turn.
+                // With an odd total the turns cannot be told apart.
+                if (
+                    pairedQuotes && quotesBefore % 2 === 1 && text[starts[i] - 1] === '"' &&
+                    starts[i] - 1 > previous && RE_HAN.test(text.slice(previous, starts[i]))
+                ) {
+                    starts[i]--;
+                    quotesBefore--;
+                }
+            }
+            // `2. 第二项。`: the marker belongs to its item. Left on its own it
+            // could be joined to the end of the item before.
+            const joined = starts.filter((start, i) =>
+                i === 0 || !(RE_LIST_MARKER.test(text.slice(starts[i - 1], start)) && RE_STARTS_HAN.test(text.slice(start, start + 2))));
+            const bounded = joined.flatMap((start, i) =>
+                TextSegmenter.splitLongHan(text, start, joined[i + 1] ?? text.length));
+            return bounded.map((index, i) => {
+                const raw = text.slice(index, bounded[i + 1]);
+                return { text: raw.normalize('NFKD'), index, length: raw.length };
+            });
         }
 
         return this.fallbackSegment(text);
@@ -179,16 +219,74 @@ export class TextSegmenter {
 
     /**
      * Closing quotes/brackets that may follow a sentence's terminal punctuation:
-     * " ' ) ] } and ’ ” » plus the CJK closers 」 』 】 》 ）, and the marks that
-     * close a quotation in other languages: „…“ ‚…‘ »…« ›…‹ ‹…›.
+     * " ' ) ] } and ’ ” » plus the CJK closers 」 』 】 》 ） 〉 〕 〗 〞 〟, and the marks
+     * that close a quotation in other languages: „…“ ‚…‘ »…« ›…‹ ‹…›.
      */
     private static isClosingMark(code: number): boolean {
         return (
             code === 34 || code === 39 || code === 41 || code === 93 || code === 125 ||
             code === 0x2019 || code === 0x201d || code === 0xbb ||
             code === 0x2018 || code === 0x201c || code === 0xab || code === 0x2039 || code === 0x203a ||
-            code === 0x300d || code === 0x300f || code === 0x3011 || code === 0x300b || code === 0xff09
+            code === 0x300d || code === 0x300f || code === 0x3011 || code === 0x300b || code === 0xff09 ||
+            code === 0x3009 || code === 0x3015 || code === 0x3017 || code === 0x301e || code === 0x301f
         );
+    }
+
+    private static countStraightQuotes(text: string): number {
+        let count = 0;
+        for (let i = text.indexOf('"'); i !== -1; i = text.indexOf('"', i + 1)) count++;
+        return count;
+    }
+
+    /**
+     * Moves a sentence break back over the opening quotes/brackets in front of it.
+     * Chinese prints no space between a sentence and the quotation that follows,
+     * and Unicode sentence breaking lets any quote or bracket close a sentence:
+     * `他说。“走吧。”` breaks after `“`, leaving the next sentence without its
+     * opening quote. Applies only to sentences with Han text; `start` is where
+     * the preceding sentence begins and `end` is the break.
+     */
+    private static beforeOpeningMarks(text: string, start: number, end: number): number {
+        let i = end;
+        while (i > start + 1 && CJK_OPENING_MARKS.includes(text[i - 1])) i--;
+        if (i === end) return end;
+        return RE_HAN.test(text.slice(start, i)) ? i : end;
+    }
+
+    /**
+     * Breaks a very long Chinese sentence at clause punctuation and returns the
+     * start of every piece. Chinese prose can run for hundreds of characters on
+     * commas alone; spoken as one utterance that is over a minute of audio,
+     * which engines cut off and the reader cannot skip within. A strong pause
+     * (；：……) is preferred to a comma; with neither, the sentence stays whole.
+     * A mark in front of a digit is skipped, since it may be inside `10：30`.
+     */
+    private static splitLongHan(text: string, start: number, end: number): number[] {
+        const pieces = [start];
+        if (end - start <= MAX_HAN_SENTENCE || !RE_HAN.test(text.slice(start, end))) return pieces;
+        let from = start;
+        while (end - from > MAX_HAN_SENTENCE) {
+            const window = text.slice(from, from + MAX_HAN_SENTENCE);
+            // Latin prose is measured in words; leave a mostly-Latin run whole.
+            if ((window.match(RE_HAN_GLOBAL)?.length ?? 0) * 2 < window.length) break;
+            let at = -1;
+            for (const marks of ['；：…', '，、']) {
+                let i = window.length - 1;
+                while (i >= MAX_HAN_SENTENCE / 3 && !(marks.includes(window[i]) && !/[0-9０-９]/.test(text[from + i + 1]))) i--;
+                if (i >= MAX_HAN_SENTENCE / 3) {
+                    at = from + i + 1;
+                    break;
+                }
+            }
+            if (at === -1) break;
+            // The rest of a `……` run and any closing quote belong to this piece.
+            // (Straight quotes stay out: after a comma they usually open.)
+            while (at < end && (text[at] === '…' || (!'"\''.includes(text[at]) && TextSegmenter.isClosingMark(text.charCodeAt(at))))) at++;
+            if (at >= end) break;
+            pieces.push(at);
+            from = at;
+        }
+        return pieces;
     }
 
     /** Words that cannot end a phrase (left side) or that continue one (right side). */
@@ -218,7 +316,6 @@ export class TextSegmenter {
      * Uses manual scanning to avoid expensive trimEnd() and regex allocations.
      */
     private static mergeText(left: string, right: string, locale: string = 'en'): string {
-        const isCJK = locale.startsWith('zh') || locale.startsWith('ja') || locale.startsWith('ko');
         let i = left.length - 1;
         while (i >= 0) {
             const code = left.charCodeAt(i);
@@ -229,6 +326,11 @@ export class TextSegmenter {
             }
         }
 
+        // Chinese text takes a Chinese full stop even in a book tagged as
+        // another language (many Chinese EPUBs declare `en`). Both sides must
+        // be Chinese: an English sentence may end on a Han word it quotes.
+        const isCJK = locale.startsWith('zh') || locale.startsWith('ja') || locale.startsWith('ko') ||
+            (RE_HAN.test(left.substring(i - 1, i + 1)) && RE_HAN.test(right));
         let separator = isCJK ? '。' : '. ';
         if (i >= 0) {
             // A sentence that ends inside a quotation or bracket carries its
@@ -246,6 +348,10 @@ export class TextSegmenter {
                 code === 0x964 || code === 0x965 || code === 0x61f || code === 0x61b || code === 0x60c || code === 0x6d4 ||
                 code === 0x2014
             ) {
+                separator = ' ';
+            } else if (isCJK && (code === 0x3001 || code === 0x2014 || code === 0x2015 || code === 0x2026)) {
+                // `一、` + `绪论`, `“可是——”` + `他停住了。`: the enumeration comma,
+                // dash and ellipsis are pauses already; `一、。绪论` is not Chinese.
                 separator = ' ';
             } else if (!isCJK && TextSegmenter.continuesAcrossBreak(left, i, right)) {
                 // One phrase the book broke across lines or elements — a
@@ -428,6 +534,13 @@ export class TextSegmenter {
     public static mergeByLength(sentences: SentenceNode[], minLength: number, locale: string = 'en'): SentenceNode[] {
         if (!sentences || sentences.length === 0) return [];
 
+        // In Chinese a silent line of dialogue (`“……”`) or an ornament (`※※※`)
+        // is its own paragraph, and NFKD spells `……` as six periods, which can
+        // pass a minimum tuned to Chinese. With nothing to speak it is always short.
+        const isChinese = locale.toLowerCase().startsWith('zh');
+        const isShort = (text: string) =>
+            text.length < minLength || (isChinese && minLength > 0 && !RE_SPEAKABLE.test(text));
+
         const lengthMerged: SentenceNode[] = [];
         let buffer: SentenceNode | null = null;
 
@@ -440,7 +553,7 @@ export class TextSegmenter {
             }
 
             // Check if buffer is too short
-            if (buffer.text.length < minLength) {
+            if (isShort(buffer.text)) {
                 // Merge current into buffer
                 buffer.text = TextSegmenter.mergeText(buffer.text, current.text, locale);
 
@@ -467,7 +580,7 @@ export class TextSegmenter {
 
         if (buffer) {
             // Handle last item: if it's still short, try to merge it BACK into the last pushed item
-            if (buffer.text.length < minLength && lengthMerged.length > 0) {
+            if (isShort(buffer.text) && lengthMerged.length > 0) {
                 const last = lengthMerged[lengthMerged.length - 1];
 
                 last.text = TextSegmenter.mergeText(last.text, buffer.text, locale);

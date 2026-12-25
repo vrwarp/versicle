@@ -2,7 +2,8 @@
  * UI-locale resolution (docs/adr/0001-i18n-strategy.md §3/§4).
  *
  * THE two-locale rule: the value resolved here governs CHROME — formatter
- * output (kernel/locale/format.ts), collation, `document.documentElement.lang`.
+ * output (kernel/locale/format.ts) and collation; `document.documentElement.lang`
+ * follows it only as far as chrome strings exist in that language.
  * It never governs content: `book.language` keeps driving segmentation,
  * voices, pinyin/OpenCC and content `lang=` attributes, and neither side
  * may substitute for the other.
@@ -89,16 +90,27 @@ export function onUILocaleChange(listener: LocaleListener): () => void {
 }
 
 /**
- * Sets `document.documentElement.lang` from the resolved UI locale and
- * keeps it in sync on change (replacing the static `lang="en"` semantics
- * of index.html — the static attribute remains as the pre-boot default).
+ * The language the chrome strings are actually written in. Only English
+ * ships (ADR 0001 §1), so another UI locale (zh-CN, ...) keeps governing
+ * formatting but must not label the English document: screen readers would
+ * read it with that language's voice and browsers would stop offering to
+ * translate it.
+ */
+function chromeLanguage(locale: string): string {
+  return new Intl.Locale(locale).language === FALLBACK_LOCALE ? locale : FALLBACK_LOCALE;
+}
+
+/**
+ * Sets `document.documentElement.lang` to the chrome language and keeps it
+ * in sync on UI-locale change (the static `lang="en"` of index.html remains
+ * as the pre-boot default).
  * Composition wiring: called once by `registerAppBootTasks()`.
  */
 export function applyDocumentLanguage(doc: Document | undefined = typeof document === 'undefined' ? undefined : document): void {
   if (!doc) return;
-  doc.documentElement.lang = getUILocale();
+  doc.documentElement.lang = chromeLanguage(getUILocale());
   onUILocaleChange((locale) => {
-    doc.documentElement.lang = locale;
+    doc.documentElement.lang = chromeLanguage(locale);
   });
 }
 

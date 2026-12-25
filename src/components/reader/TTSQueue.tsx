@@ -2,6 +2,7 @@ import React, { memo, useEffect, useMemo, useRef } from 'react';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
 import { TTSQueueItem } from './TTSQueueItem';
+import { useTraditionalDisplay } from './useTraditionalDisplay';
 import { useShallow } from 'zustand/react/shallow';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useBookStore } from '@store/useBookStore';
@@ -19,6 +20,8 @@ interface TTSQueueChunkProps {
     activeIndex: number;
     onJump: (index: number) => void;
     contentLang?: string;
+    /** Display-only script conversion of the sentence text. */
+    toDisplay?: ((text: string) => string) | null;
     activeRef: React.RefObject<HTMLButtonElement | null>;
 }
 
@@ -28,7 +31,7 @@ interface TTSQueueChunkProps {
  * prop change, so the rest are not reconciled. Renders a fragment, so the rows
  * stay direct children of the list.
  */
-const TTSQueueChunk = memo(({ items, start, activeIndex, onJump, contentLang, activeRef }: TTSQueueChunkProps) => (
+const TTSQueueChunk = memo(({ items, start, activeIndex, onJump, contentLang, toDisplay, activeRef }: TTSQueueChunkProps) => (
     <>
         {items.map((item, offset) => {
             const index = start + offset;
@@ -41,6 +44,7 @@ const TTSQueueChunk = memo(({ items, start, activeIndex, onJump, contentLang, ac
                     isActive={isActive}
                     onJump={onJump}
                     contentLang={contentLang}
+                    toDisplay={toDisplay}
                     ref={isActive ? activeRef : null}
                 />
             );
@@ -64,6 +68,11 @@ export const TTSQueue: React.FC = () => {
     // string alone: the full useBook join also changes on every progress write.
     const currentBookId = useReaderUIStore(state => state.currentBookId);
     const contentLang = useBookStore(state => currentBookId ? state.books?.[currentBookId]?.language : undefined);
+    const toDisplay = useTraditionalDisplay(contentLang);
+    // Converted text needs a Traditional `lang` for matching glyph forms.
+    const displayLang = toDisplay && !/^zh[-_](tw|hk|mo|hant)/i.test(contentLang ?? '')
+        ? 'zh-Hant'
+        : contentLang;
     // Engine commands come from the TtsController facade (stable identity).
     const { jumpTo } = useAudioCommands();
     // Reduced motion: the follow-scroll is JS-driven motion —
@@ -183,7 +192,8 @@ export const TTSQueue: React.FC = () => {
                             start={start}
                             activeIndex={holdsActive ? currentIndex : -1}
                             onJump={jumpTo}
-                            contentLang={contentLang}
+                            contentLang={displayLang}
+                            toDisplay={toDisplay}
                             activeRef={activeRef}
                         />
                     );

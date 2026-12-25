@@ -50,3 +50,27 @@ describe('Input', () => {
     expect(input).toHaveClass('disabled:cursor-not-allowed', 'disabled:opacity-50');
   });
 });
+
+describe('regression: IME composition keys reaching onKeyDown', () => {
+  it.each([
+    ['Enter picking a pinyin candidate', { key: 'Enter', isComposing: true }],
+    ['Safari Enter after compositionend', { key: 'Enter', keyCode: 229 }],
+    ['Escape dropping the composition', { key: 'Escape', isComposing: true }],
+  ])('withholds the %s', (_name, init) => {
+    const onKeyDown = vi.fn();
+    render(<Input aria-label="name" onKeyDown={onKeyDown} />);
+
+    fireEvent.keyDown(screen.getByLabelText('name'), init);
+
+    expect(onKeyDown).not.toHaveBeenCalled();
+  });
+
+  it('still delivers a plain Enter', () => {
+    const onKeyDown = vi.fn();
+    render(<Input aria-label="name" onKeyDown={onKeyDown} />);
+
+    fireEvent.keyDown(screen.getByLabelText('name'), { key: 'Enter', keyCode: 13 });
+
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+  });
+});

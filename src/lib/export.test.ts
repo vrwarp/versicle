@@ -114,3 +114,17 @@ describe('exportFile', () => {
     });
   });
 });
+
+describe('regression: a long Chinese title as the file name', () => {
+  it('shortens the name to 255 bytes between characters, keeping the extension', async () => {
+    mocks.isNative = true;
+    mocks.writes.length = 0;
+    await exportFile({ filename: `${'𠮷红楼梦'.repeat(30)}_notes.md`, data: 'x' });
+
+    const { path } = mocks.writes[0];
+    expect(new TextEncoder().encode(path).length).toBeLessThanOrEqual(255);
+    expect(path.startsWith('𠮷红楼梦𠮷')).toBe(true);
+    expect(path.endsWith('.md')).toBe(true);
+    expect(path).not.toMatch(/\p{Surrogate}/u);
+  });
+});

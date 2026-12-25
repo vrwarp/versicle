@@ -133,27 +133,39 @@ export type GenAIQuotaGovernor = Pick<QuotaGovernor, 'commit' | 'recordCooldown'
  * A coarse up-front token estimate so the rate limiter can reserve quota
  * before the request goes out; the actual cost is reconciled afterward from
  * the response's usage report. Uses the usual ~4-characters-per-token
- * heuristic over the serialized prompt.
+ * heuristic over the serialized prompt, except for CJK text, where one
+ * character costs about one token: a quarter of that would let a run of
+ * Chinese prompts past the tokens-per-minute limit.
  */
 function estTokens(prompt: GenAIPrompt): number {
-  const chars = typeof prompt === 'string' ? prompt.length : serializedLength(prompt.contents);
-  return Math.ceil(chars / 4);
+  const { text, inlineChars } =
+    typeof prompt === 'string' ? { text: prompt, inlineChars: 0 } : serializeWithoutImages(prompt.contents);
+  let cjk = 0;
+  let cjkUnits = 0;
+  for (const [char] of text.matchAll(CJK_CHARACTER)) {
+    cjk++;
+    cjkUnits += char.length;
+  }
+  return Math.ceil(cjk + (text.length - cjkUnits + inlineChars) / 4);
 }
 
 /**
- * `JSON.stringify(contents).length` without copying the inline images: a table
+ * `JSON.stringify(contents)` without copying the inline images: a table
  * batch carries megabytes of base64, which needs no escaping, so its length
  * can be added to that of the serialized remainder.
  */
-function serializedLength(contents: unknown): number {
+function serializeWithoutImages(contents: unknown): { text: string; inlineChars: number } {
   let inlineChars = 0;
-  const rest = JSON.stringify(contents, (key, value) => {
+  const text = JSON.stringify(contents, (key, value) => {
     if (key !== 'inlineData' || typeof value?.data !== 'string') return value;
     inlineChars += value.data.length;
     return { ...value, data: '' };
   });
-  return rest.length + inlineChars;
+  return { text, inlineChars };
 }
+
+/** Ideographs and kana, and the CJK and fullwidth punctuation (U+3000 block, U+FF00 block) set among them. */
+const CJK_CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff01-\uff60]/gu;
 
 /** Default cooldown when a 429 carries no usable `Retry-After` header or RetryInfo. */
 const DEFAULT_COOLDOWN_MS = 30_000;

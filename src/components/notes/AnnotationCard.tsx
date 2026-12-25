@@ -141,8 +141,13 @@ export const AnnotationCard: React.FC<AnnotationCardProps> = React.memo(({ annot
                             placeholder="Add a note..."
                             aria-label="Edit note"
                             onKeyDown={(e) => {
-                                // Shift+Enter keeps its newline; Enter that ends IME composition is not a save.
-                                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                                // An IME uses Enter/Escape to commit or cancel its candidates
+                                // (pinyin, zhuyin); those presses belong to the composition.
+                                // Safari ends composition before the keydown, which then
+                                // only carries keyCode 229.
+                                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                                // Shift+Enter keeps its newline.
+                                if (e.key === 'Enter' && !e.shiftKey) {
                                     e.preventDefault();
                                     handleSaveEdit();
                                 }

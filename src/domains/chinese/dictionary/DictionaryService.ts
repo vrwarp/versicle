@@ -35,8 +35,12 @@
  */
 import { dictionary, type DictEntryTuple } from '@data/repos/dictionary';
 import { createLogger } from '@lib/logger';
+import { DICTIONARY_EDITION } from './edition';
 import { findCompoundWord, findCompoundWords, type CompoundHit } from './compoundLookup';
+import { formatEntry } from './formatEntry';
+import { toStandardGlyphs } from './variantGlyphs';
 import {
+  META_EDITION,
   META_ENTRY_COUNT,
   META_IMPORTED_AT,
   type DictionaryImportPort,
@@ -124,17 +128,36 @@ export class DictionaryService {
 
   /** One headword (await ensureReady() first — the consumers gate on it). */
   async getEntry(word: string): Promise<DictEntryTuple | undefined> {
-    return dictionary.getEntry(word);
+    return (await this.getEntries([word])).get(word);
   }
 
   /** Batched lookup (one transaction). */
   async getEntries(words: readonly string[]): Promise<Map<string, DictEntryTuple>> {
-    return dictionary.getEntries(words);
+    const raw = await dictionary.getEntries(words);
+    // Variant glyphs CC-CEDICT keys only in compounds' standard form (説話 →
+    // 說話), still reported under the word as written. Not a Simplified fold:
+    // that merges distinct characters and would read 頭髮現 as holding 发现.
+    const fallbacks = new Map<string, string>();
+    for (const word of words) {
+      if (raw.has(word)) continue;
+      const standard = toStandardGlyphs(word);
+      if (standard !== word) fallbacks.set(word, standard);
+    }
+    if (fallbacks.size > 0) {
+      const standard = await dictionary.getEntries([...new Set(fallbacks.values())]);
+      for (const [word, key] of fallbacks) {
+        const entry = standard.get(key);
+        if (entry) raw.set(word, entry);
+      }
+    }
+    const formatted = new Map<string, DictEntryTuple>();
+    for (const [word, entry] of raw) formatted.set(word, formatEntry(entry, word));
+    return formatted;
   }
 
   /** Longest compound covering `charIndex` (code-point index) in `text`. */
   async getCompound(text: string, charIndex: number): Promise<CompoundHit | null> {
-    return findCompoundWord(text, charIndex, (words) => dictionary.getEntries(words));
+    return findCompoundWord(text, charIndex, (words) => this.getEntries(words));
   }
 
   /**
@@ -146,7 +169,7 @@ export class DictionaryService {
     text: string,
     charIndices: readonly number[],
   ): Promise<Map<number, CompoundHit | null>> {
-    return findCompoundWords(text, charIndices, (words) => dictionary.getEntries(words));
+    return findCompoundWords(text, charIndices, (words) => this.getEntries(words));
   }
 
   private setProgress(next: DictionaryProgress): void {
@@ -154,11 +177,26 @@ export class DictionaryService {
     for (const listener of this.listeners) listener({ ...next });
   }
 
+  /**
+   * Bring in the edition this build ships, behind the one in use: lookups are
+   * answered throughout, and a failure (offline) is tried again next session.
+   */
+  private async update(): Promise<void> {
+    try {
+      const total = await this.runImport(() => undefined);
+      this.setProgress({ status: 'ready', imported: total, total });
+      logger.info(`Dictionary updated to ${DICTIONARY_EDITION}: ${total} entries.`);
+    } catch (error) {
+      logger.warn('Dictionary update failed; keeping the imported edition', error);
+    }
+  }
+
   private async importIfNeeded(): Promise<void> {
     const importedAt = await dictionary.getMeta<number>(META_IMPORTED_AT);
     if (importedAt) {
       const total = (await dictionary.getMeta<number>(META_ENTRY_COUNT)) ?? 0;
       this.setProgress({ status: 'ready', imported: total, total });
+      if ((await dictionary.getMeta<string>(META_EDITION)) !== DICTIONARY_EDITION) void this.update();
       return;
     }
 

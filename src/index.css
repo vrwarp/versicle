@@ -342,3 +342,9 @@ input[type="search"]::-webkit-search-results-decoration {
     scroll-behavior: auto !important;
   }
 }
+
+/* Chinese, Japanese and Korean have no italics: the browser only slants the
+   upright glyphs, which blurs dense characters at quotation size. */
+.italic:is(:lang(zh), :lang(ja), :lang(ko)) {
+  font-style: normal;
+}

@@ -522,7 +522,8 @@ describe('accumulateChapterStyles — text that is never body text', () => {
 
     accumulateChapterStyles(doc, win, acc, makeContext());
 
-    expect([...acc.entries()]).toEqual([[16, { charCount: 3, lineHeightVolume: 48 }]]);
+    // Three Han characters, each worth four letters.
+    expect([...acc.entries()]).toEqual([[16, { charCount: 12, lineHeightVolume: 192 }]]);
   });
 });
 
@@ -616,5 +617,26 @@ describe('getMeasureContext', () => {
 
     expect(getMeasureContext()).toBeNull();
     expect(acc.get(16)).toEqual({ charCount: 60, lineHeightVolume: 16 * 1.2 * 60 });
+  });
+});
+
+describe('regression: a bilingual book is sized by its Chinese body', () => {
+  const dominantSize = (chinese: string, gloss: string) => {
+    const { doc, win } = makeChapter(
+      `<p>${chinese}</p><div>${gloss}</div>`,
+      byTag({ p: { fontSize: '18px' }, div: { fontSize: '12px' } })
+    );
+    const acc: StyleAccumulator = new Map();
+    accumulateChapterStyles(doc, win, acc, makeContext());
+    return calculateDominantStyle(acc)?.fontSize;
+  };
+
+  it('not by the small translation or pinyin line under each paragraph', () => {
+    expect(dominantSize('他昨天坐火车去了北京。', 'He took the train to Beijing yesterday.')).toBe(18);
+    expect(dominantSize('他昨天坐火车去了北京。', 'Tā zuótiān zuò huǒchē qù le Běijīng.')).toBe(18);
+  });
+
+  it('and an English book is still sized by its English', () => {
+    expect(dominantSize('論語', 'The Analects, known in Chinese under the title above, is a collection.')).toBe(12);
   });
 });

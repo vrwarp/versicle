@@ -1,13 +1,15 @@
 import * as React from "react"
 import { cn } from "@lib/utils"
+import { isImeComposing } from "./ime"
 
 export type InputProps = React.InputHTMLAttributes<HTMLInputElement>
 
 /**
  * Input component wrapper around standard HTML input.
+ * `onKeyDown` does not see the Enter/Escape that drives an IME composition.
  */
 const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className, type, ...props }, ref) => {
+  ({ className, type, onKeyDown, ...props }, ref) => {
     return (
       <input
         type={type}
@@ -17,6 +19,10 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
         )}
         ref={ref}
         {...props}
+        onKeyDown={(event) => {
+          if ((event.key === "Enter" || event.key === "Escape") && isImeComposing(event.nativeEvent)) return
+          onKeyDown?.(event)
+        }}
       />
     )
   }

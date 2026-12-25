@@ -179,6 +179,24 @@ describe('regression: labels from a hostile file', () => {
   });
 });
 
+describe('regression: slips in Chinese labels', () => {
+  const labelOf = (label: string) =>
+    resolveToc([{ id: '1', href: 'a.xhtml', label }], { index: new PackageIndex(model(['a.xhtml'])) })[0].label;
+
+  it.each([
+    ['第一章 雨夜⋯⋯⋯⋯12', '第一章 雨夜'],
+    ['第一章 雨夜……１２', '第一章 雨夜'],
+    ['雨夜・・・・・・7', '雨夜'],
+    ['雨夜……（12）', '雨夜'],
+    ['：插曲', '插曲'],
+    ['、雨夜', '雨夜'],
+    ['然後……', '然後……'],
+    ['第一章：雨夜', '第一章：雨夜'],
+  ])('%j reads %j', (label, tidy) => {
+    expect(labelOf(label)).toBe(tidy);
+  });
+});
+
 describe('regression: many sections in one file', () => {
   it('looks a file up once, not once per section', () => {
     const index = new PackageIndex(model(['Text/ch1.xhtml', 'Text/ch2.xhtml']));

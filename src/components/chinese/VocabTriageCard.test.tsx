@@ -1,10 +1,11 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VocabTriageCard } from './VocabTriageCard';
 import { dictionary, type DictEntryTuple } from '@data/repos/dictionary';
 import { META_IMPORTED_AT } from '@domains/chinese/dictionary/importDictionary';
 import { KeyboardShortcutHost } from '@app/shortcuts/KeyboardShortcutHost';
 import { getDictionaryService } from '@domains/chinese/dictionary/DictionaryService';
+import { findCompoundWords } from '@domains/chinese/dictionary/compoundLookup';
 import { useVocabularyStore } from '@store/useVocabularyStore';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 
@@ -69,7 +70,7 @@ describe('VocabTriageCard on the real dictionary', () => {
     await waitFor(() => expect(details.textContent).toContain('silver'), LOADED);
     expect(details.textContent).toContain('[yín]');
     expect(details.textContent).toContain('银行 [yín háng]');
-    expect(details.textContent).toContain('CL:家[jiā]');
+    expect(details.textContent).toContain('CL:家 [jiā]');
   });
 
   it('regression: marking a character known does not open its meaning', async () => {
@@ -152,6 +153,54 @@ describe('VocabTriageCard', () => {
 
       fireEvent.keyDown(info, { key: 'Escape' });
       expect(dispatchCompass).toHaveBeenCalledWith({ type: 'DISMISSED' });
+    });
+  });
+
+  describe('regression: readings and glyphs follow the selected text', () => {
+    const entries = new Map<string, DictEntryTuple>();
+    beforeEach(() => {
+      entries.clear();
+      const lookup = async (words: readonly string[]) =>
+        new Map(words.flatMap((word) => {
+          const entry = entries.get(word);
+          return entry ? [[word, entry] as const] : [];
+        }));
+      vi.spyOn(service, 'getEntries').mockImplementation(lookup);
+      vi.spyOn(service, 'getCompounds').mockImplementation((text, indices) => findCompoundWords(text, indices, lookup));
+    });
+
+    const tile = (char: string) =>
+      screen.getAllByRole('button').find((b) => b.hasAttribute('aria-pressed') && b.textContent?.includes(char))!;
+
+    it('regression: a polyphonic character shows the reading of its word', async () => {
+      entries.set('银', ['yín', 'silver']);
+      entries.set('行', ['xíng / háng', 'to walk | row; profession']);
+      entries.set('银行', ['yín háng', 'bank']);
+      render(<VocabTriageCard text="银行" />);
+      // The overlay in the book reads háng above the same glyph.
+      await waitFor(() => expect(within(tile('行')).getByText('háng')).toBeInTheDocument());
+      expect(within(tile('行')).queryByText('xíng')).toBeNull();
+    });
+
+    it('keeps the first standalone reading when no compound settles it', async () => {
+      entries.set('行', ['xíng / háng', 'to walk | row; profession']);
+      render(<VocabTriageCard text="行" />);
+      await waitFor(() => expect(within(tile('行')).getByText('xíng')).toBeInTheDocument());
+    });
+
+    it('regression: no button is nested in another, and each details button names its character', () => {
+      const { container } = render(<VocabTriageCard text="银行" />);
+      expect(container.querySelector('button button')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Show meaning of 银' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Show meaning of 行' })).toBeInTheDocument();
+    });
+
+    it('regression: Traditional text is tagged zh-Hant for its glyph shapes', () => {
+      const { container, rerender } = render(<VocabTriageCard text="銀行" />);
+      expect(container.querySelector('[lang="zh-Hant"]')).toHaveTextContent('銀');
+      rerender(<VocabTriageCard text="银行" />);
+      expect(container.querySelector('[lang="zh-Hant"]')).toBeNull();
+      expect(container.querySelector('[lang="zh"]')).toHaveTextContent('银');
     });
   });
 });

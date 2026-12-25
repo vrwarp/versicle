@@ -132,6 +132,15 @@ describe('regression: chapter announcement speaks the book language', () => {
         expect(queue[0].text).toBe('第一回。預計朗讀時間：10 分鐘。');
     });
 
+    it('is in Simplified characters in a Simplified book, whose stored language has no region', () => {
+        const { queue } = buildSectionQueue(
+            [{ text: '他们走进了山谷。', cfi: 'cfi1' }],
+            { ...SETTINGS, language: 'zh' },
+            { ...OPTIONS, prerollEnabled: true, sectionTitle: '第一章', characterCount: 3000, speed: 1 },
+        );
+        expect(queue[0].text).toBe('第一章。预计朗读时间：10 分钟。');
+    });
+
     it('is unchanged for an English book (audio cache keys are content-addressed)', () => {
         const { queue } = buildSectionQueue(
             [{ text: 'Hello', cfi: 'cfi1' }],
@@ -139,6 +148,63 @@ describe('regression: chapter announcement speaks the book language', () => {
             { ...OPTIONS, prerollEnabled: true, sectionTitle: 'One', characterCount: 900, speed: 1 },
         );
         expect(queue[0].text).toBe('One. Estimated reading time: 1 minute.');
+    });
+});
+
+describe('regression: stand-in section names are Chinese in a Chinese book', () => {
+    const titleOf = (sectionTitle: string | undefined, text: string, language = 'zh') =>
+        buildSectionQueue([{ text, cfi: 'cfi1' }], { ...SETTINGS, language }, { ...OPTIONS, sectionIndex: 3, sectionTitle }).title;
+
+    it('names an untitled file in the script of the book', () => {
+        expect(titleOf(undefined, '他们走进了山谷。')).toBe('第4节');
+        expect(titleOf(undefined, '他們走進了山谷。')).toBe('第4節');
+        expect(titleOf('Chapter 12', '他们走进了山谷。')).toBe('第12章');
+    });
+
+    it('names an untitled first page the cover', () => {
+        expect(titleOf('Cover', '他们走进了山谷。')).toBe('封面');
+        expect(titleOf('Cover', 'They walked on.', 'en')).toBe('Cover');
+    });
+
+    it('announces it without English', () => {
+        const { queue } = buildSectionQueue(
+            [{ text: '他们走进了山谷。', cfi: 'cfi1' }],
+            { ...SETTINGS, language: 'zh' },
+            { ...OPTIONS, prerollEnabled: true, sectionTitle: 'Chapter 2', characterCount: 300 },
+        );
+        expect(queue[0].text).toBe('第2章。预计朗读时间：1 分钟。');
+    });
+
+    it('leaves the publisher titles and other languages alone', () => {
+        expect(titleOf('Chapter One', '他们走进了山谷。')).toBe('Chapter One');
+        expect(titleOf('Section 3: 风', '他们走进了山谷。')).toBe('Section 3: 风');
+        expect(titleOf(undefined, 'They walked on.', 'en')).toBe('Section 4');
+    });
+});
+
+describe('regression: the Chinese estimate counts Latin text at the Latin rate', () => {
+    it('for a chapter of a language textbook that is mostly English', () => {
+        const { queue } = buildSectionQueue(
+            [{ text: '你'.repeat(300), cfi: 'cfi1' }, { text: 'a'.repeat(2700), cfi: 'cfi2' }],
+            { ...SETTINGS, language: 'zh' },
+            { ...OPTIONS, prerollEnabled: true, sectionTitle: '第一課', characterCount: 3000 },
+        );
+        expect(queue[0].text).toBe('第一課。預計朗讀時間：4 分鐘。');
+    });
+});
+
+describe('regression: a Chinese title that ends in a stop is announced with one stop', () => {
+    it.each([
+        ['他是誰？', '他是誰？預計朗讀時間：1 分鐘。'],
+        ['「你是誰？」', '「你是誰？」預計朗讀時間：1 分鐘。'],
+        ['第一回', '第一回。預計朗讀時間：1 分鐘。'],
+    ])('%s', (sectionTitle, expected) => {
+        const { queue } = buildSectionQueue(
+            [{ text: '你好。', cfi: 'cfi1' }],
+            { ...SETTINGS, language: 'zh' },
+            { ...OPTIONS, prerollEnabled: true, sectionTitle, characterCount: 300 },
+        );
+        expect(queue[0].text).toBe(expected);
     });
 });
 

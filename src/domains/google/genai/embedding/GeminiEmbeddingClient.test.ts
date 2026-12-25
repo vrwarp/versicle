@@ -459,3 +459,25 @@ describe('GeminiEmbeddingClient quota cooldowns + activity summaries', () => {
     expect(summaries()[1].payload).toMatchObject({ calls: 3, texts: 5, requests: 5, failures: 0 });
   });
 });
+
+describe('regression: token estimate for Chinese text', () => {
+  const estimates = async (texts: string[], useBatchEmbedding = false): Promise<(number | undefined)[]> => {
+    const responses = useBatchEmbedding
+      ? [new Response(JSON.stringify({ embeddings: texts.map(() => ({ values: [0] })) }), { status: 200 })]
+      : texts.map(() => embedResponse([0]));
+    const { client, calls } = makeClient(responses, { useBatchEmbedding });
+    await client.embed(texts, { profile: 'document' });
+    return calls.map((c) => c.opts.estTokens);
+  };
+
+  it('debits one token per Han character, astral ones included', async () => {
+    expect(await estimates(['春眠不觉晓，处处闻啼鸟。'])).toEqual([12]);
+    expect(await estimates(['\u{20000}\u{20001}字'])).toEqual([3]);
+    expect(await estimates(['春眠不觉晓', '處處聞啼鳥'], true)).toEqual([10]);
+  });
+
+  it('keeps ~4 characters per token for the Latin part of mixed text and for English', async () => {
+    expect(await estimates(['他用iPhone拍照'])).toEqual([4 + 2]);
+    expect(await estimates(['Call me Ishmael.'])).toEqual([4]);
+  });
+});

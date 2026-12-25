@@ -30,6 +30,8 @@ const VISUAL_SETTINGS = <VisualSettings />;
 export interface ReaderChromeProps {
   /** Header title: section title → book title → 'Reading'. */
   title: string;
+  /** Language of a title that comes from the book; absent for our own wording. */
+  titleLang?: string;
   /** Shown beside the section title in the header tooltip. */
   bookTitle?: string;
   onOpenSyncPanel: () => void;
@@ -63,7 +65,7 @@ HeaderButton.displayName = 'HeaderButton';
  * Memoized: the shell re-renders on every page turn and saved sentence, and the
  * header changes only with its title or its own subscriptions.
  */
-export const ReaderChrome = memo<ReaderChromeProps>(function ReaderChrome({ title, bookTitle, onOpenSyncPanel }) {
+export const ReaderChrome = memo<ReaderChromeProps>(function ReaderChrome({ title, titleLang, bookTitle, onOpenSyncPanel }) {
   const navigate = useNavigate();
   const { id: bookId } = useParams<{ id: string }>();
   const { activeSidebar, setSidebar } = useSidebarState();
@@ -164,6 +166,7 @@ export const ReaderChrome = memo<ReaderChromeProps>(function ReaderChrome({ titl
         </HeaderButton>
       </div>
       <h1
+        lang={titleLang}
         title={bookTitle && bookTitle !== title ? `${title} — ${bookTitle}` : title}
         className="sr-only md:not-sr-only md:px-2 text-sm font-medium md:truncate md:max-w-xs lg:max-w-xl text-foreground"
       >

@@ -93,6 +93,21 @@ describe('characterization: PinyinOverlay (P6 entry gate)', () => {
     expect(spans[0].textContent).toBe('wén');
   });
 
+  it('regression: a mark stored under an older key still hides the pinyin', () => {
+    // An earlier table keyed 裡 as 裏; the current one keys both as 里.
+    useVocabularyStore.setState({ knownCharacters: { 裏: 1 } });
+
+    render(
+      <PinyinOverlay
+        positions={[pos('里', 'lǐ', 55), pos('裡', 'lǐ', 65), pos('文', 'wén', 75)]}
+        pinyinSize={100}
+        containerNode={container}
+      />,
+    );
+
+    expect(Array.from(container.querySelectorAll('span'), (span) => span.textContent)).toEqual(['wén']);
+  });
+
   it('renders nothing without a container node or positions', () => {
     const { rerender } = render(
       <PinyinOverlay positions={[pos('中', 'zhōng', 55)]} pinyinSize={100} containerNode={null} />,

@@ -146,6 +146,32 @@ describe('VisualSettings', () => {
     });
   });
 
+  describe('regression: a Chinese book stored under a longer tag', () => {
+    it.each(['zh-CN', 'zh-TW', 'zh_HK', 'zh-Hant', 'zho', 'ZH'])('offers the Chinese controls for %s', (language) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (useBookStore as any).mockImplementation((selector: any) => selector({
+        books: { 'test-book': { id: 'test-book', language } },
+      }));
+
+      render(<VisualSettings />);
+
+      expect(screen.getByTestId('show-pinyin-switch')).toBeInTheDocument();
+      expect(screen.getByTestId('force-traditional-switch')).toBeInTheDocument();
+    });
+
+    it.each(['zh-CN', 'zh_TW', 'zho'])('saves the font size of a %s book under the profile the reader uses', (language) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (useBookStore as any).mockImplementation((selector: any) => selector({
+        books: { 'test-book': { id: 'test-book', language } },
+      }));
+
+      render(<VisualSettings />);
+      fireEvent.click(screen.getByLabelText('Increase font size'));
+
+      expect(mockSetFontProfile).toHaveBeenCalledWith('zh', { fontSize: 110 });
+    });
+  });
+
   it('renders layout options', () => {
     render(<VisualSettings />);
     expect(screen.getByText('Paginated')).toBeInTheDocument();

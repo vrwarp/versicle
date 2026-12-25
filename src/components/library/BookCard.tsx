@@ -72,7 +72,7 @@ export const BookCard: React.FC<BookCardProps> = React.memo(({
 
   const handleBadgeClick = useCallback((deviceId: string) => onResume?.(book, deviceId), [book, onResume]);
 
-  const durationString = formatReadingTime(book.totalChars);
+  const durationString = formatReadingTime(book.totalChars, book.language);
 
   return (
     <div

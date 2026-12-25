@@ -13,6 +13,7 @@
  * exact-match activation check ('zh-CN' ≠ 'zh' → no pinyin) cannot skip
  * them.
  */
+import { normalizeLanguageCode } from '@lib/language-utils';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import {
   ChineseContentProcessor,
@@ -48,8 +49,10 @@ export function registerChineseReading(
 
 /**
  * Base language subtag of a book's inventory `language` value (CH-8 interim
- * helper): lowercased, first hyphen/underscore segment, 'en' when absent.
+ * helper), 'en' when absent. The value is normalized again here because an
+ * entry synced from an earlier build holds the tag as the book declared it
+ * (`zho`, `cmn-Hans`).
  */
 export function getBookBaseLanguage(language: string | null | undefined): string {
-  return (language || 'en').trim().toLowerCase().split(/[-_]/)[0] || 'en';
+  return normalizeLanguageCode(language);
 }

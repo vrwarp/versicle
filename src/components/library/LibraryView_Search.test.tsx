@@ -268,3 +268,46 @@ describe('LibraryView Search', () => {
         });
     });
 });
+
+describe('regression: Chinese titles are found however the query is typed', () => {
+    beforeEach(() => {
+        useBookStore.setState({
+            books: {
+                '1': { id: '1', bookId: '1', title: '紅樓夢 第1卷', author: '曹雪芹', addedAt: 100, lastInteraction: 100 },
+                '2': { id: '2', bookId: '2', title: '《ＡＩ时代》', author: '阿西莫夫', addedAt: 200, lastInteraction: 200 },
+                '3': { id: '3', bookId: '3', title: '百年孤独', author: '加西亚·马尔克斯', addedAt: 150, lastInteraction: 150 }
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            } as unknown as any
+        });
+        useLibraryStore.setState({ isLoading: false, error: null, isImporting: false });
+        vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it.each([
+        ['红楼梦', '1'],
+        ['紅樓', '1'],
+        ['第１卷', '1'],
+        ['红楼梦第1卷', '1'],
+        ['红楼\u3000梦', '1'],
+        ['《红楼梦》', '1'],
+        ['ai时代', '2'],
+        ['AI 時代', '2'],
+        ['加西亚・马尔克斯', '3'],
+        ['曹雪芹 红楼梦', '1'],
+    ])('query %s finds book %s only', (query, id) => {
+        render(<MemoryRouter><LibraryView /></MemoryRouter>);
+        act(() => {
+            fireEvent.change(screen.getByTestId('library-search-input'), { target: { value: query } });
+        });
+        act(() => {
+            vi.advanceTimersByTime(300);
+        });
+        for (const other of ['1', '2', '3']) {
+            expect(screen.queryByTestId(`book-card-${other}`) !== null).toBe(other === id);
+        }
+    });
+});

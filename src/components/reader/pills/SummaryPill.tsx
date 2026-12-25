@@ -9,6 +9,8 @@ import { cn } from '@lib/utils';
 
 export interface SummaryPillProps {
   title?: string;
+  /** Content language of the book, for the title's `lang=` (i18n ADR §3). */
+  contentLang?: string;
   subtitle?: string;
   /** 0–100. */
   progress?: number;
@@ -17,6 +19,7 @@ export interface SummaryPillProps {
 
 export const SummaryPill: React.FC<SummaryPillProps> = ({
   title,
+  contentLang,
   subtitle,
   progress = 0,
   onClick,
@@ -46,7 +49,7 @@ export const SummaryPill: React.FC<SummaryPillProps> = ({
       aria-label={[`Continue reading ${displayTitle}`, ariaDetail, `${Math.round(progress)}% complete`].filter(Boolean).join(', ')}
       title={displayTitle}
     >
-      <div className="text-xs font-bold truncate w-full opacity-90">
+      <div lang={title ? contentLang : undefined} className="text-xs font-bold truncate w-full opacity-90">
         {displayTitle}
       </div>
       <div className="text-xs font-medium truncate w-full opacity-80 my-1 flex items-center justify-center gap-1.5">

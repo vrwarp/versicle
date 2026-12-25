@@ -695,6 +695,61 @@ describe('injectContentExtras — per-section normalization', () => {
   });
 });
 
+describe('regression: Chinese text in a book whose pages run right to left', () => {
+  const directionRules = (html: string, rootDirection: string) => {
+    const contents = makeContents(html);
+    contents.document.documentElement.style.direction = rootDirection;
+    injectContentExtras(contents, { viewMode: 'paginated', reapplyForcedStyles: () => undefined });
+    return Array.from(contents.document.styleSheets)
+      .flatMap((sheet) => Array.from(sheet.cssRules))
+      .filter((rule) => (rule as CSSStyleRule).style?.direction === 'ltr').length;
+  };
+
+  it('reads left to right again, keeping its punctuation at the end of the line', () => {
+    expect(directionRules('<p>版權所有。翻印必究。</p>', 'rtl')).toBe(1);
+  });
+
+  it('leaves Arabic text, and books that page left to right, alone', () => {
+    expect(directionRules('<p>جميع الحقوق محفوظة</p>', 'rtl')).toBe(0);
+    expect(directionRules('<p>版权所有。</p>', '')).toBe(0);
+  });
+});
+
+describe('regression: a two-character indent set as a length follows the text size', () => {
+  const normalized = (text: string) => {
+    const contents = makeContents(
+      `<style>p { font-size: 10.5pt; text-indent: 21pt; }</style><p id="t" style="text-indent: 32px">${text}</p>`,
+    );
+    injectContentExtras(contents, { viewMode: 'paginated', reapplyForcedStyles: () => undefined });
+    const rule = (contents.document.styleSheets[0].cssRules[0] as CSSStyleRule).style;
+    return {
+      sheet: rule.textIndent,
+      inline: (contents.document.getElementById('t') as HTMLElement).style.textIndent,
+    };
+  };
+
+  it('rewrites it to rem in a Chinese section', () => {
+    expect(normalized('从前有座山，山里有座庙。'.repeat(5))).toEqual({ sheet: '1.75rem', inline: '2rem' });
+  });
+
+  it('leaves the indents of an English section as they were', () => {
+    expect(normalized('Once upon a time')).toEqual({ sheet: '21pt', inline: '32px' });
+  });
+});
+
+describe('regression: the scrolled-mode space after a vertical chapter', () => {
+  it('is 150px wide, not a blank page', () => {
+    const contents = makeContents('<p>天地玄黃</p>');
+    const win = contents.document.defaultView as Window;
+    vi.spyOn(win, 'getComputedStyle').mockReturnValue({ writingMode: 'vertical-rl' } as CSSStyleDeclaration);
+
+    injectContentExtras(contents, { viewMode: 'scrolled', reapplyForcedStyles: () => undefined });
+
+    const spacer = contents.document.getElementById('reader-bottom-spacer') as HTMLElement;
+    expect([spacer.style.width, spacer.style.height]).toEqual(['150px', '100%']);
+  });
+});
+
 /** The REAL epub.js themes over one real section. */
 const makeThemed = () => {
   const { document: doc } = makeContents();

@@ -66,7 +66,7 @@ export async function reprocessBookContent(
     opts.signal,
   );
 
-  const mapping = mapChapters(bookId, chapters);
+  const mapping = mapChapters(bookId, chapters, preamble.language);
 
   if (opts.verifyDerived) {
     const oldRows = await bookContent.listTtsPrepForBook(bookId);

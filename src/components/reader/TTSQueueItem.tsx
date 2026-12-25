@@ -9,6 +9,8 @@ interface TTSQueueItemProps {
     onJump: (index: number) => void;
     /** Content language of the book (`book.language`) — `lang=` on the sentence text (i18n ADR §3). */
     contentLang?: string;
+    /** Display-only script conversion; `item.text` itself is never changed. */
+    toDisplay?: ((text: string) => string) | null;
 }
 
 /**
@@ -21,6 +23,7 @@ const rendersSame = (prev: Readonly<TTSQueueItemProps>, next: Readonly<TTSQueueI
     prev.isActive === next.isActive &&
     prev.onJump === next.onJump &&
     prev.contentLang === next.contentLang &&
+    prev.toDisplay === next.toDisplay &&
     (prev.item === next.item ||
         (prev.item.text === next.item.text &&
             // The first skip mask turns an absent flag into an explicit false.
@@ -31,7 +34,7 @@ const rendersSame = (prev: Readonly<TTSQueueItemProps>, next: Readonly<TTSQueueI
  * Memoized to prevent re-renders of inactive items when the current index changes.
  */
 export const TTSQueueItem = memo(forwardRef<HTMLButtonElement, TTSQueueItemProps>(
-    ({ item, index, isActive, onJump, contentLang }, ref) => {
+    ({ item, index, isActive, onJump, contentLang, toDisplay }, ref) => {
         return (
             <button
                 type="button"
@@ -49,7 +52,7 @@ export const TTSQueueItem = memo(forwardRef<HTMLButtonElement, TTSQueueItemProps
                 )}
             >
                 <p lang={contentLang} className={cn("line-clamp-2 break-words", item.isSkipped && "line-through decoration-muted-foreground/50")}>
-                    {item.text}
+                    {toDisplay ? toDisplay(item.text) : item.text}
                 </p>
                 {item.isSkipped && <span className="text-xs italic ml-1 block mt-0.5">Skipped</span>}
             </button>

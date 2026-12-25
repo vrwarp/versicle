@@ -5,6 +5,7 @@
  * belonging to a book the user had already left.
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { CHARS_PER_LOCATION, type SectionLengths } from './progressEstimate';
 
 const getLocations = vi.fn();
 const saveLocations = vi.fn();
@@ -268,5 +269,31 @@ describe('initializeLocations — instrumentation', () => {
     const line = warn.mock.calls.map((c) => c.map(String).join(' ')).join('\n');
     expect(line).toContain('[reader-locations]');
     expect(line).toContain('Location generation failed');
+  });
+});
+
+describe('regression: a Chinese book has locations of the size of a page', () => {
+  const open = async (language: string) => {
+    getLocations.mockResolvedValue(null);
+    getBookStructure.mockResolvedValue({ spineItems: [{ id: 'c1.xhtml', characterCount: 1200, index: 0 }] });
+    const { book, generate } = makeBook();
+    Object.assign(book, { packaging: { metadata: { language } } });
+    const onGenerating = vi.fn();
+    await initializeLocations({ book, bookId: 'b1', isCurrent: () => true, onGenerating, onReady: vi.fn() });
+    const lengths = onGenerating.mock.calls[0][0] as SectionLengths;
+    return { generate, lengths };
+  };
+
+  it.each(['zh', 'zh-CN', 'zh-Hant-TW', 'zh_HK', 'chi'])('%s: 400 characters, and an estimate that agrees', async (language) => {
+    const { generate, lengths } = await open(language);
+    expect(generate).toHaveBeenCalledWith(400);
+    // 1200 characters fill three locations.
+    expect(lengths.get('c1.xhtml')! / CHARS_PER_LOCATION).toBe(3);
+  });
+
+  it.each(['en', 'fr-FR', ''])('%j: 1000 as before', async (language) => {
+    const { generate, lengths } = await open(language);
+    expect(generate).toHaveBeenCalledWith(1000);
+    expect(lengths.get('c1.xhtml')).toBe(1200);
   });
 });

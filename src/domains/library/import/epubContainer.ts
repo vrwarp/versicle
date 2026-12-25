@@ -5,7 +5,7 @@
  * the OCF spec puts it. Some files hold a perfectly good book that is not:
  * the unpacked folder was zipped from outside (everything sits one level
  * down), `META-INF/container.xml` was lost, or it names the OPF in another
- * case or with backslashes, or the OPF has a bare `&` in a title, which no
+ * case or with backslashes, or files are named in GBK or Big5, or the OPF has a bare `&` in a title, which no
  * XML parser accepts. Rather than teach every consumer each variant, the
  * import boundary rewrites such a file once, and the stored binary, its
  * hashes and the reader only ever see the conforming copy.
@@ -20,8 +20,9 @@
  * after a look at its tail, whatever else is odd about it: changing its
  * bytes would change its identity.
  */
-import { CONTAINER_PATH, escapeStrayAmpersands, isArchiveJunk, locatePackage } from '@lib/epub/structure/packageModel';
+import { CONTAINER_PATH, escapeStrayAmpersands, isArchiveJunk, locatePackage, repairLinkEscapes } from '@lib/epub/structure/packageModel';
 import { blobRangeReader, readZipDirectory, readZipEntry, type ZipEntry } from '@lib/epub/remoteEpub';
+import { decodeText } from '@lib/epub/structure/textEncoding';
 import { createLogger } from '@lib/logger';
 
 const logger = createLogger('EpubContainer');
@@ -143,15 +144,17 @@ export async function repairEpubContainer(file: File): Promise<File> {
     const byName = new Map(entries.map((entry) => [entry.name, entry]));
     const readText = async (name: string): Promise<string | undefined> => {
       const entry = byName.get(name);
-      return entry && new TextDecoder().decode(await readZipEntry(port, entry));
+      return entry && decodeText(new Uint8Array(await readZipEntry(port, entry))).replace(/^\uFEFF/, '');
     };
     const location = await locatePackage([...byName.keys()], readText);
     if (!location) return file;
     const packageText = (await readText(location.opf)) ?? '';
-    const packageXml = escapeStrayAmpersands(packageText);
+    const packageXml = repairLinkEscapes(escapeStrayAmpersands(packageText));
     const asStored = (name: string) => byName.get(name)?.storedName === name;
+    // A name in GBK or Big5 comes out of epub.js's zip reader as garbage no link matches.
+    const isMisnamed = (e: ZipEntry) => e.name !== e.storedName.replace(/\\/g, '/') && !isArchiveJunk(e.name);
     const conforming = location.conforming && asStored(CONTAINER_PATH) && asStored(location.opf);
-    if (conforming && prefix === 0 && packageXml === packageText) return file;
+    if (conforming && prefix === 0 && packageXml === packageText && !entries.some(isMisnamed)) return file;
     if (entries.some((entry) => entry.flags & FLAG_ENCRYPTED)) return file;
 
     const { root, opf } = location;

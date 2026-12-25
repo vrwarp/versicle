@@ -337,7 +337,7 @@ export class PlaybackController implements TtsEngine {
                 return;
             }
 
-            const currentLang = normalizeLanguageCode(this.ctx.book.getBookLanguage(bookId));
+            const currentLang = this.bookLanguage(bookId);
 
             // Trigger sync if language changed for the CURRENT book,
             // using activeLanguage to prevent unwarranted restarts.
@@ -350,15 +350,14 @@ export class PlaybackController implements TtsEngine {
                 // Force lexicon reload for the new language
                 this.activeLexicon = null;
 
-                // If playing, restart to apply the new voice/language immediately.
+                // Sentence merging depends on the language, so the loaded queue is
+                // rebuilt; if playing, this also applies the new voice/language.
                 // Sequenced: a store subscription must not drive the FSM
                 // outside the sequencer.
-                if (this.status === 'playing' || this.status === 'loading') {
-                    void this.enqueue('languageSync.restart', async () => {
-                        // A preview reports 'playing' too, but there is no sentence to restart.
-                        if (!this.isPreviewing) await this.playInternal(true);
-                    });
-                }
+                void this.enqueue('languageSync.restart', async (ctx) => {
+                    ctx.checkpoint();
+                    await this.resegmentInternal();
+                });
             }
         });
 
@@ -400,6 +399,10 @@ export class PlaybackController implements TtsEngine {
         if (import.meta.env.DEV) {
             this.stateManager.setMutationGuard((op) => this.assertSequencedMutation(`QueueModel.${op}`));
         }
+    }
+
+    private bookLanguage(bookId: string): string {
+        return normalizeLanguageCode(this.ctx.book.getBookLanguage(bookId));
     }
 
     private assertSequencedMutation(op: string): void {
@@ -457,7 +460,7 @@ export class PlaybackController implements TtsEngine {
 
         if (bookId) {
             // Proactively sync language to ensure proper voices are loaded before playback starts
-            const currentLang = normalizeLanguageCode(this.ctx.book.getBookLanguage(bookId));
+            const currentLang = this.bookLanguage(bookId);
             if (currentLang !== this.ctx.config.getActiveLanguage()) {
                 this.ctx.config.setActiveLanguage(currentLang);
             }
@@ -1040,7 +1043,7 @@ export class PlaybackController implements TtsEngine {
 
             let rules = this.activeLexicon?.rules;
             if (!rules) {
-                const bookLang = normalizeLanguageCode(initialBookId ? this.ctx.book.getBookLanguage(initialBookId) : 'en');
+                const bookLang = initialBookId ? this.bookLanguage(initialBookId) : 'en';
                 const changes = this.lexiconChanges;
                 const compiled = await this.ctx.lexicon.getCompiled(initialBookId || undefined, bookLang);
                 if (this.currentBookId !== initialBookId) return;
@@ -1567,8 +1570,15 @@ export class PlaybackController implements TtsEngine {
     private async loadSectionInternal(
         sectionIndex: number,
         autoPlay: boolean,
-        { sectionTitle, readerAsked = false, startAtEnd = false }:
-            { sectionTitle?: string; readerAsked?: boolean; startAtEnd?: boolean } = {},
+        { sectionTitle, readerAsked = false, startAtEnd = false, inPlace = false, resumeAt }: {
+            sectionTitle?: string;
+            readerAsked?: boolean;
+            startAtEnd?: boolean;
+            /** The loaded section is being rebuilt: a paused or finished book stays that way. */
+            inPlace?: boolean;
+            /** Raw source sentence to start on. */
+            resumeAt?: number;
+        } = {},
     ): Promise<boolean> {
         if (!this.currentBookId || sectionIndex < 0 || sectionIndex >= this.playlist.length) return false;
 
@@ -1603,8 +1613,12 @@ export class PlaybackController implements TtsEngine {
                 citationMarkers: ttsContent?.citationMarkers || [],
             };
 
-            // Profiles and lexicon rules are keyed by the base language ('en', not 'en-US').
-            const language = normalizeLanguageCode(bookMetadata?.language);
+            // The book store's language (the one the reader can change), not the
+            // import-time manifest's; normalized because profiles are keyed 'en'/'zh'.
+            const language = this.bookLanguage(bookId);
+            // A zh tag's region/script still breaks Simplified/Traditional ties.
+            const tag = this.ctx.book.getBookLanguage(bookId);
+            const queueLanguage = language === 'zh' && tag.startsWith('zh') ? tag : language;
 
             const title = await resolveSectionTitle(
                 { contentAnalysis: this.ctx.contentAnalysis, content: this.ctx.content },
@@ -1620,7 +1634,7 @@ export class PlaybackController implements TtsEngine {
                 sentenceStarters: settings.sentenceStarters,
                 minSentenceLength: settings.profiles[language]?.minSentenceLength
                     ?? this.ctx.config.getDefaultMinSentenceLength(language),
-                language,
+                language: queueLanguage,
                 sanitize: settings.sanitizationEnabled,
             }, {
                 sectionTitle: title,
@@ -1663,6 +1677,8 @@ export class PlaybackController implements TtsEngine {
                 // As in stopInternal: the stop above ended any voice preview.
                 this.isPreviewing = false;
                 this.setStatus('loading');
+            } else if (inPlace) {
+                this.providerManager.stop();
             } else {
                 await this.stopInternal();
                 if (this.currentBookId !== bookId) return false;
@@ -1673,8 +1689,12 @@ export class PlaybackController implements TtsEngine {
             }
             const remembered = autoPlay ? undefined : this.pausedPositions.get(sectionIndex);
             this.pausedPositions.delete(sectionIndex);
+            const resumeIndex = resumeAt === undefined
+                ? -1
+                : newQueue.findIndex((item) => item.sourceIndices?.includes(resumeAt));
             const read = newQueue.map((item, i) => (item.isSkipped ? -1 : i)).filter(i => i !== -1);
             let startIndex = remembered !== undefined && remembered < newQueue.length ? remembered : read[0] ?? 0;
+            if (resumeIndex !== -1) startIndex = resumeIndex;
             if (startAtEnd) startIndex = read.at(-1) ?? newQueue.length - 1;
 
             this.stateManager.setQueue(newQueue, startIndex, sectionIndex);
@@ -1699,6 +1719,19 @@ export class PlaybackController implements TtsEngine {
         }
 
         return false;
+    }
+
+    /** Rebuild the loaded queue for the book's new language, on the sentence it was at. */
+    private async resegmentInternal(): Promise<void> {
+        // A preview reports 'playing' too, but there is no sentence to restart.
+        if (this.isPreviewing) return;
+        const wasPlaying = this.status === 'playing' || this.status === 'loading';
+        const resumeAt = this.stateManager.getCurrentItem()?.sourceIndices?.[0];
+        const sectionIndex = this.stateManager.currentSectionIndex;
+        if (this.stateManager.queue.length > 0 && sectionIndex >= 0 && sectionIndex < this.playlist.length) {
+            if (await this.loadSectionInternal(sectionIndex, wasPlaying, { inPlace: true, resumeAt })) return;
+        }
+        if (wasPlaying) await this.playInternal(true);
     }
 
     /**

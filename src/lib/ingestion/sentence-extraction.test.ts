@@ -514,10 +514,8 @@ describe('regression: NFKD normalization corrupted sentence CFI ranges for non-A
     const { sentences, ranges } = extractWithRanges('<p>你好。世界！这是一个测试？</p>');
 
     expect(ranges).toEqual(['你好。', '世界！', '这是一个测试？']);
-    // Outbound text is NFKD-normalized (fullwidth punctuation decomposes to ASCII).
-    expect(sentences.map(s => s.text)).toEqual(
-      ['你好。', '世界！', '这是一个测试？'].map(t => t.normalize('NFKD'))
-    );
+    // Fullwidth punctuation belongs to Chinese text and is not decomposed.
+    expect(sentences.map(s => s.text)).toEqual(ranges);
   });
 });
 
@@ -546,7 +544,8 @@ describe('extraction v3 — raw at rest (5c-PR4; phase5-tts-strangler.md §5c.1)
   it('pins the version constant (rows written from here on are unrefined)', () => {
     // v4: exponents/subscripts spoken, ruby annotations skipped. v5: powers worded.
     // v6: hidden text, page numbers and TeX copies left out.
-    expect(TTS_EXTRACTION_VERSION).toBe(6);
+    // v7: Chinese punctuation, line joins and note marks.
+    expect(TTS_EXTRACTION_VERSION).toBe(7);
   });
 
   it.each([
@@ -581,7 +580,7 @@ describe('extraction v3 — raw at rest (5c-PR4; phase5-tts-strangler.md §5c.1)
     const v1Row = { id: 'b-s', bookId: 'b', sectionId: 's', sentences: [] } as CacheTtsPreparation;
     const v3Row = { ...v1Row, extractionVersion: TTS_EXTRACTION_VERSION } as CacheTtsPreparation;
     expect(v1Row.extractionVersion).toBeUndefined();
-    expect(v3Row.extractionVersion).toBe(6);
+    expect(v3Row.extractionVersion).toBe(7);
   });
 });
 
@@ -674,6 +673,117 @@ describe('regression: extraction yields inside a large chapter', () => {
       shouldYield: () => true,
     });
     expect(result.sentences).toHaveLength(6);
+  });
+});
+
+/** The spoken sentences of a Chinese page. */
+function chineseTexts(html: string, locale = 'zh'): string[] {
+  const div = document.createElement('div');
+  div.innerHTML = html;
+  return extractSentencesFromNode(div, () => 'cfi', { locale }).sentences.map((s) => s.text);
+}
+
+describe('regression: source line breaks inside Chinese text', () => {
+  it('joins words the file breaks across lines', () => {
+    expect(chineseTexts('<p>我们都喜欢中\n    国的茶。</p>')).toEqual(['我们都喜欢中国的茶。']);
+    expect(chineseTexts('<p>我們都喜歡中\r\n國的茶，\n也喜歡𠮷\n野家。</p>', 'zh-Hant')[0]).toMatch(/^我們都喜歡中國的茶.也喜歡𠮷野家。$/);
+  });
+
+  it('keeps the space next to Latin text and in English', () => {
+    expect(chineseTexts('<p>我在学习\nPython 语言。</p>')).toEqual(['我在学习 Python 语言。']);
+    expect(chineseTexts('<p>First part\nSecond part.</p>', 'en')).toEqual(['First part Second part.']);
+  });
+
+  it('drops invisible characters between ideographs', () => {
+    expect(chineseTexts('<p>中\u200b国\ufeff人。</p>')).toEqual(['中国人。']);
+  });
+});
+
+describe('regression: exponents after characters that normalization lengthens', () => {
+  it('says the power in its own place', () => {
+    expect(chineseTexts('<p>这个嘛……大约有10<sup>6</sup>个细胞。</p>')[0]).toMatch(/大约有10的6次方个细胞。$/);
+  });
+});
+
+describe('regression: note references as Chinese books set them', () => {
+  it.each(['①', '㉑', '〔1〕', '［12］', '【三】', '（1）', '注1', '[注1]', '註二', '１'])('does not read the raised %s', (label) => {
+    expect(chineseTexts(`<p>他去了北京<sup>${label}</sup>和上海。</p>`)).toEqual(['他去了北京和上海。']);
+    expect(chineseTexts(`<p>他去了北京<a href="notes.xhtml#n1"><sup>${label}</sup></a>和上海。</p>`)).toEqual(['他去了北京和上海。']);
+  });
+
+  it('does not read a linked label on the line, and records it as a marker', () => {
+    const div = document.createElement('div');
+    div.innerHTML = '<p>他去了北京<a href="#zhu1">①</a>。</p>';
+    const { sentences, citationMarkers } = extractSentencesFromNode(div, () => 'cfi', { locale: 'zh' });
+    expect(sentences.map((s) => s.text)).toEqual(['他去了北京。']);
+    expect(citationMarkers).toMatchObject([{ markerText: '①', numeric: true, targetHref: '#zhu1' }]);
+  });
+
+  it('keeps list numbers and headings on the line', () => {
+    expect(chineseTexts('<p><span>①</span>苹果</p><p><a href="#s1">（一）</a>总论</p>')[1]).toContain('总论');
+    expect(chineseTexts('<p><span>①</span>苹果</p>')[0]).toMatch(/^.苹果$/);
+    expect(chineseTexts('<p><a href="#s1">（一）</a>总论</p>')[0]).toMatch(/一.总论$/);
+    expect(chineseTexts('<p>前文<sup>一</sup>后文</p>')).toEqual(['前文一后文']);
+  });
+});
+
+describe('regression: linked numbers a Chinese sentence needs', () => {
+  it.each([
+    ['如图<a href="#t3">3</a>所示。', '如图3所示。'],
+    ['數據見表<a href="#b2">2</a>。', '數據見表2。'],
+    ['见图1、<a href="#t2">2</a>。', '见图1、2。'],
+    ['参见第3、<a href="#c4">4</a>章。', '参见第3、4章。'],
+    ['见注<a href="#z5">5</a>。', '见注5。'],
+  ])('reads %s', (html, text) => {
+    expect(chineseTexts(`<p>${html}</p>`).map((s) => s.normalize('NFKC'))).toEqual([text.normalize('NFKC')]);
+  });
+
+  it.each(['问题', '方式', '文章', '发表', '意见', '情节', '比例'])('drops the note number after %s', (word) => {
+    expect(chineseTexts(`<p>他们讨论了这个${word}<a href="#x3">3</a>。</p>`)).toEqual([`他们讨论了这个${word}。`]);
+  });
+
+  it('still drops a reference to a note', () => {
+    expect(chineseTexts('<p>他展开地图<a href="#fn3">3</a>。</p>')).toEqual(['他展开地图。']);
+    expect(chineseTexts('<p>他去了北京<a href="#x3">3</a>。</p>')).toEqual(['他去了北京。']);
+  });
+});
+
+describe('regression: fullwidth punctuation in Chinese sentences', () => {
+  it('stays as printed', () => {
+    const text = '他说：“你好，世界（中国）……真的吗？！”';
+    expect(chineseTexts(`<p>${text}</p>`)).toEqual([text]);
+    expect(chineseTexts('<p>面積約10²平方米；很大！</p>', 'zh-TW')).toEqual(['面積約10²平方米；很大！']);
+  });
+
+  it('stays in a sentence with a web address', () => {
+    expect(chineseTexts('<p>请访问https://www.example.com/a/b，谢谢！</p>')).toEqual(['请访问example.com，谢谢！']);
+  });
+
+  it('still makes letters, digits and spaces plain, and removes citations', () => {
+    expect(chineseTexts('<p>\u3000\u3000第１章\u3000ＡＢＣ</p>')).toEqual(['第1章 ABC']);
+    expect(chineseTexts('<p>研究表明（Smith, 2020）如此［3］。</p>')).toEqual(['研究表明如此。']);
+    expect(chineseTexts('<p>Wait… ﬁne，ok</p>', 'en')).toEqual(['Wait... fine,ok']);
+  });
+});
+
+describe('regression: Chinese page furniture', () => {
+  it('joins a short title set wide with spaces', () => {
+    expect(chineseTexts('<h1>目\u3000录</h1><h1>後 \u3000 記</h1>')).toEqual(['目录', '後記']);
+    expect(chineseTexts('<h1>第一章\u3000开端</h1>')).toEqual(['第一章 开端']);
+  });
+
+  it('does not queue lines that hold only marks', () => {
+    expect(chineseTexts('<p>他走了。</p><p>＊\u3000＊\u3000＊</p><p>※</p><p>……</p><p>◆◆◆</p><p>天亮了。<br>。</p>')).toEqual(['他走了。', '天亮了。']);
+    expect(chineseTexts('<p>第二天</p><p>1</p>', 'zh')).toContain('第二天');
+  });
+
+  it('skips a ruby text container', () => {
+    expect(chineseTexts('<p><ruby>漢<rt>ㄏㄢˋ</rt><rtc>hàn</rtc></ruby>字很美。</p>', 'zh-TW')).toEqual(['漢字很美。']);
+  });
+
+  it('says a negative power in the script of the book', () => {
+    expect(chineseTexts('<p>約10<sup>-6</sup>米。</p>', 'zh-Hant')).toEqual(['約10的負6次方米。']);
+    expect(chineseTexts('<p>约10<sup>-6</sup>米。</p>', 'zh-CN')).toEqual(['约10的负6次方米。']);
   });
 });
 

@@ -236,7 +236,7 @@ test("a real request fills the meters and the log, and today's spend survives a 
   await page.goto('/settings/genai');
   const total = sent.generate + sent.embed;
   await expect(spend).toHaveText(`${total} requests (all devices, all pools)`);
-  const model = page.getByRole('row', { name: / Edit limits for Gemini 3\.8 Flash$/ });
+  const model = page.getByRole('row').filter({ hasText: /gemini-3\.8-flash(?!-)/ });
   await expect(model.getByRole('cell').nth(3)).toHaveText(`${sent.generate}/20`);
 
   // The log came back too: exported in full, without the key.

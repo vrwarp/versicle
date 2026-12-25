@@ -190,3 +190,64 @@ describe('regression: a repaired file opens, and needs no second repair', () => 
     }
   });
 });
+
+describe('regression: a package in GBK reads the same in the Drive preview and after the import', () => {
+  it.each(['', '<?xml version="1.0" encoding="gb2312"?>', '<?xml version="1.0" encoding="utf-8"?>'])('declared as %s', async (declaration) => {
+    const [before, after] = `${declaration}<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>#</dc:title><dc:publisher>A & B</dc:publisher></metadata><manifest/><spine/></package>`.split('#');
+    const title = 'baa3b1dfb5c4b5c6cbfe'.match(/../g)!.map((byte) => String.fromCharCode(parseInt(byte, 16))).join('');
+    const zip = new JSZip();
+    zip.file('META-INF/container.xml', container('content.opf'));
+    zip.file('content.opf', before + title + after, { binary: true });
+    const file = new File([await zip.generateAsync({ type: 'arraybuffer' })], 'a.epub');
+    const repaired = await repairEpubContainer(file);
+    expect((await readRemoteEpubPreview(blobRangeReader(file))).title).toBe('海边的灯塔');
+    expect((await readRemoteEpubPreview(blobRangeReader(repaired))).title).toBe('海边的灯塔');
+    expect(await titleInEpubJs(repaired)).toBe('海边的灯塔');
+  });
+});
+
+describe('regression: files named in GBK or Big5 are found', () => {
+  const bytes = (hex: string) => Uint8Array.from(hex.match(/../g)!, (byte) => parseInt(byte, 16));
+
+  it.each([
+    ['GBK', '第一章', '第二章', 'b5dad2bbd5c2', 'b5dab6fed5c2'],
+    // The last character ends in the byte of a backslash.
+    ['Big5', '第一章', '成功', 'b2c4a440b3b9', 'a6a8a55c'],
+  ])('%s', async (_, first, second, firstBytes, secondBytes) => {
+    const names: Record<string, string> = { 'x1.xhtml': firstBytes, 'x2.xhtml': secondBytes };
+    const zip = new JSZip();
+    const add = (name: string, text: string) => zip.file(name, text, { createFolders: false });
+    add('META-INF/container.xml', container('OEBPS/content.opf'));
+    add('OEBPS/content.opf', OPF);
+    for (const name of Object.keys(names)) add(`OEBPS/${name}`, `<p>${name}</p>`);
+    const written = await zip.generateAsync({
+      type: 'uint8array',
+      // JSZip takes the bytes of a name from here, though its type says a string.
+      encodeFileName: (name) => {
+        const hex = names[name.slice('OEBPS/'.length)];
+        const plain = Array.from(new TextEncoder().encode(hex ? 'OEBPS/' : name));
+        return Uint8Array.from(hex ? [...plain, ...bytes(hex), ...new TextEncoder().encode('.xhtml')] : plain) as unknown as string;
+      },
+    });
+    const file = new File([written as BlobPart], 'a.epub');
+
+    const repaired = await repairEpubContainer(file);
+    expect(await namesIn(repaired)).toEqual(expect.arrayContaining([`OEBPS/${first}.xhtml`, `OEBPS/${second}.xhtml`]));
+    expect(await (await open(repaired)).file(`OEBPS/${second}.xhtml`)!.async('string')).toBe('<p>x2.xhtml</p>');
+    expect(await repairEpubContainer(repaired)).toBe(repaired);
+  });
+});
+
+describe('regression: a book with links epub.js cannot decode opens', () => {
+  it.each([
+    ['escaped in GBK', '%B5%DA%D2%BB%D5%C2.xhtml', '第一章.xhtml'],
+    ['with a bare percent sign', '进度100%.xhtml', '进度100%.xhtml'],
+  ])('%s', async (_, href, name) => {
+    const opf = `<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>海</dc:title></metadata><manifest><item id="a" href="${href}" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>`;
+    const repaired = await repairEpubContainer(await epubFile({ ...book(), 'OEBPS/content.opf': opf, [`OEBPS/${name}`]: CHAPTER }));
+    expect(await titleInEpubJs(repaired)).toBe('海');
+    const stored = /href="([^"]*)"/.exec(await (await open(repaired)).file('OEBPS/content.opf')!.async('string'))![1];
+    expect(decodeURIComponent(stored)).toBe(name);
+    expect(await repairEpubContainer(repaired)).toBe(repaired);
+  }, 15_000);
+});

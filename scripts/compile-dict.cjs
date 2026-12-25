@@ -35,7 +35,7 @@ const https = require('https');
 const crypto = require('crypto');
 const { unzipSync } = require('fflate');
 
-const COMPILER_VERSION = 2;
+const COMPILER_VERSION = 3;
 const ZIP_URL = 'https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.zip';
 const SOURCE_PAGE = 'https://www.mdbg.net/chinese/dictionary?page=cc-cedict';
 const REPO_ROOT = path.join(__dirname, '..');
@@ -87,8 +87,9 @@ function parse(content) {
     const trad = match[1];
     const simp = match[2];
 
-    // Filter: Must contain at least 1 Chinese character
-    if (!/[一-鿿]/.test(simp) && !/[一-鿿]/.test(trad)) {
+    // Filter: Must contain at least 1 Chinese character — by script, so 〇 and
+    // the Extension A/B headwords (astral code points) are kept.
+    if (!/\p{Script=Han}/u.test(simp + trad)) {
       continue;
     }
 
@@ -243,7 +244,11 @@ async function main() {
   console.log(`Artifact: ${OUTPUT_PATH}\nSidecar:  ${META_PATH}`);
 }
 
-main().catch((err) => {
-  console.error('Pipeline failed:', err.message || err);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('Pipeline failed:', err.message || err);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { parse, COMPILER_VERSION };

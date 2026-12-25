@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import { loadBibleLexicon } from './bible-lexicon';
 import { lexiconApplier } from './LexiconApplier';
+import { bibleLexiconProvider } from './systemLexicon';
 import type { LexiconRule } from '~types/user-data';
 
 describe('Bible Lexicon Rules', () => {
@@ -86,6 +87,93 @@ describe('regression: loadBibleLexicon does not cache a failed load', () => {
 
         await expect(freshLoad()).rejects.toThrow('chunk load failed');
         await expect(freshLoad()).resolves.toEqual({ abbreviations: ['Gen'], rules: [] });
+    });
+});
+
+/** What a Chinese book is read as with the shipped Bible rules. */
+const speakChinese = async (text: string): Promise<string> =>
+    lexiconApplier.applyLexicon(text, await bibleLexiconProvider.load('zh'));
+
+describe('regression: Chinese Bible abbreviations are only expanded in citations', () => {
+    it.each([
+        '太3个了',
+        '约3天后',
+        '诗3首。',
+        '“约30人”',
+        '提前30分钟到',
+        '出5人',
+        '可3天不够',
+        '但2个人',
+        '大约3:15到达',
+        '門3扇',
+    ])('leaves %s alone', async (text) => {
+        expect(await speakChinese(text)).toBe(text);
+    });
+
+    it.each([
+        ['太 5章', '馬太福音 5章'],
+        ['太5-7章', '馬太福音5-7章'],
+        ['創1至3章', '創世記1至3章'],
+        ['(诗23)', '(詩篇23)'],
+        ['林前 13', '哥林多前書 13'],
+        ['诗23篇', '詩篇23篇'],
+        ['太五3', '馬太福音五章3节'],
+        ['约三16', '約翰福音三章16节'],
+        ['约三 4', '約翰三書 4'],
+    ])('still expands %s', async (text, expected) => {
+        expect(await speakChinese(text)).toBe(expected);
+    });
+
+    it.each([
+        ['太5:3', '馬太福音5'],
+        ['約3：16', '約翰福音3'],
+        ['约一1:9', '約翰一書1'],
+        ['约三1:4', '約翰三書1'],
+        ['参太5:3', '参馬太福音5'],
+        ['請見羅3:23', '請見羅馬書3'],
+        ['太5:3和路6:20', '和路加福音6'],
+    ])('expands %s', async (text, expected) => {
+        expect(await speakChinese(text)).toContain(expected);
+    });
+});
+
+describe('regression: Chinese chapter and verse are not read as a clock time', () => {
+    it.each([
+        ['约3:16', '約翰福音3章16节'],
+        ['约翰福音 3：16。', '约翰福音3章16节。'],
+        ['诗23:1', '詩篇23篇1节'],
+        ['太5:3-12', '馬太福音5章3至12节'],
+        ['太5:3~12', '馬太福音5章3至12节'],
+        ['太5:3-6:2', '馬太福音5章3节至6章2节'],
+        ['羅八28', '羅馬書八章28节'],
+        ['林前十三4-7', '哥林多前書十三章4至7节'],
+    ])('%s', async (text, expected) => {
+        expect(await speakChinese(text)).toBe(expected);
+    });
+
+    it('keeps real times', async () => {
+        expect(await speakChinese('他3:16到家')).toBe('他3:16到家');
+    });
+});
+
+describe('regression: Latin verse and chapter marks in a Chinese book', () => {
+    it.each([
+        ['参v.5', '参第5節'],
+        ['见 vv 12', '见 第12節'],
+        ['(ch. 3)', '(第3章)'],
+    ])('%s', async (text, expected) => {
+        expect(await speakChinese(text)).toBe(expected);
+    });
+});
+
+describe('regression: printed variants of the Chinese Bible abbreviations', () => {
+    it.each([
+        ['约壹1:9', '約翰一書1章9节'],
+        ['約貳1:5', '約翰二書1章5节'],
+        ['約參1:4', '約翰三書1章4节'],
+        ['啓3:20', '啟示錄3章20节'],
+    ])('%s', async (text, expected) => {
+        expect(await speakChinese(text)).toBe(expected);
     });
 });
 

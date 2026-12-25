@@ -513,3 +513,153 @@ describe('resolveLanguage', () => {
     expect(await resolve('en', { 'a.xhtml': japanese })).toBe('ja');
   });
 });
+
+describe('regression: the Chinese imprint page names the book and its author', () => {
+  const REST = ['中国版本图书馆CIP数据核字（2012）第123456号', '责任编辑：王小明', '出版发行：作家出版社', '开本：880×1230 1/32', '字数：120千', 'ISBN 978-7-0000-0000-0', '定价：28.00元', '版权所有 侵权必究'];
+
+  it.each([
+    ['活着 / 余华著. —北京：作家出版社，2012.8', '活着', '余华'],
+    ['老人与海 / （美）海明威（Hemingway, E.）著；吴劳译. — 上海：上海译文出版社，2011', '老人与海', '海明威'],
+    ['百年孤独/(哥伦)加西亚·马尔克斯著;范晔译.--海口:南海出版公司,2011.6', '百年孤独', '加西亚·马尔克斯'],
+    ['了不起的盖茨比 = The Great Gatsby / （美）F.S.菲茨杰拉德著 ; 某某译. —北京：某出版社', '了不起的盖茨比', 'F.S.菲茨杰拉德'],
+    ['人类简史 : 从动物到上帝 / （以）赫拉利著 ; 林俊宏译. —北京：中信出版社', '人类简史：从动物到上帝', '赫拉利'],
+    ['两地书 ／ 鲁迅，许广平著． — 北京：人民文学出版社', '两地书', '鲁迅、许广平'],
+  ])('its catalog entry: %s', async (entry, title, author) => {
+    expect(await fromPage('图书在版编目（CIP）数据', entry, ...REST)).toEqual({ title, author });
+  });
+
+  it('a catalog entry wrapped over two lines, in Traditional characters, or on the line of its heading', async () => {
+    expect(await fromPage('图书在版编目(CIP)数据', '红楼梦 / （清）曹雪芹著；', '（清）高鹗续. —北京：人民文学出版社', ...REST)).toEqual({ title: '红楼梦', author: '曹雪芹' });
+    expect(await fromPage('圖書在版編目（CIP）資料', '傾城之戀 / 張愛玲著. -- 初版. -- 臺北市：皇冠, 2010')).toEqual({ title: '傾城之戀', author: '張愛玲' });
+    expect(await fromPage('图书在版编目（CIP）数据 活着 / 余华著. —北京：作家出版社')).toEqual({ title: '活着', author: '余华' });
+  });
+
+  it.each([
+    [['书　名：活着', '作　者：余　华']],
+    [['书名 《活着》', '作者 余华 著']],
+    [['【书名】活着', '【作者】余华']],
+  ])('its labelled fields: %j', async (lines) => {
+    expect(await fromPage('版权信息', ...lines, '译者：某某', ...REST)).toEqual({ title: '活着', author: '余华' });
+  });
+
+  it('the forms used in Taiwan', async () => {
+    const page = ['書　　名／傾城之戀', '作　　者／張愛玲', '譯　　者／某某某', '出 版 者／皇冠文化出版有限公司', '初版一刷／2010年8月', '國際書碼／978-957-0000-00-0', '定　　價／250元'];
+    expect(await fromPage(...page)).toEqual({ title: '傾城之戀', author: '張愛玲' });
+  });
+
+  it('credits no translator, organization or editor of the publisher as the author', async () => {
+    expect((await fromPage('书名：圣经故事', '译者：范晔', ...REST)).author).toBeUndefined();
+    expect((await fromPage('书名：新华字典', '编者：商务印书馆编辑部', ...REST)).author).toBeUndefined();
+    expect((await fromPage('书名：唐诗选', '主编：王力', ...REST)).author).toBe('王力');
+  });
+
+  it('while a chapter that mentions a price or an author is no imprint', async () => {
+    expect(await fromPage('作者：余华', '这本书定价很高。')).toEqual({ title: undefined, author: undefined });
+  });
+});
+
+describe('regression: a copyright notice in a Chinese book', () => {
+  it.each(['© 版权所有 侵权必究', 'Copyright © 2012 版權所有　翻印必究', '© 2015 保留一切权利', '© 2015 著作權所有'])(
+    'its legal phrase is nobody: %s',
+    async (notice) => expect(await authorOf(TITLE, { 'copy.xhtml': p('前言', '正文', notice) })).toBeUndefined(),
+  );
+
+  it('the phrase is no part of the name in front of it', async () => {
+    expect(await authorOf(TITLE, { 'copy.xhtml': p('© 2012 余华 版权所有 侵权必究') })).toBe('余华');
+    expect(await authorOf(TITLE, { 'copy.xhtml': p('© 2012 張愛玲。版權所有，翻印必究') })).toBe('張愛玲');
+  });
+
+  it.each(['© 2012 读客文化', '© 2012 磨铁图书', '© 2012 新經典圖書工作室'])('an imprint is no author: %s', async (notice) => {
+    expect(await authorOf(TITLE, { 'copy.xhtml': p(notice) })).toBeUndefined();
+  });
+
+  it.each(['版权信息', '版权页', '版權頁', '版权声明', '目录'])('the heading %s is not the title', async (heading) => {
+    expect((await fromPage(heading, 'Copyright © 2012 余华')).title).toBeUndefined();
+    expect((await fromPage('活着', 'Copyright © 2012 余华')).title).toBe('活着');
+  });
+});
+
+describe('regression: the language of a Chinese book', () => {
+  const resolve = (files: Record<string, string>, declared?: string) => resolveLanguage(book('', files), declared);
+  const TEXT = '那天夜里潮水涨了两次，港口的人都不知道该怎么办才好。';
+
+  it('is known from chapters of a few hundred characters, which hold as much text as a thousand letters', async () => {
+    const short = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`${i}.xhtml`, p(TEXT.repeat(18))]));
+    expect(await resolve(short)).toBe('zh');
+    expect(await resolve(short, 'en')).toBe('zh');
+  });
+
+  it('is known when every character is written as a numeric reference', async () => {
+    const hex = Array.from(TEXT.repeat(50), (c) => `&#x${c.codePointAt(0)!.toString(16)};`).join('');
+    const decimal = Array.from(TEXT.repeat(50), (c) => `&#${c.codePointAt(0)};`).join('');
+    expect(await resolve({ 'a.xhtml': p(hex) }, 'en')).toBe('zh');
+    expect(await resolve({ 'a.xhtml': p(decimal) }, 'en')).toBe('zh');
+  });
+});
+
+describe('regression: a Chinese title page credits the author behind the name', () => {
+  const byline = (...lines: string[]) => authorOf('<dc:title>老人与海</dc:title>', { 'title.xhtml': p('老人与海', ...lines) });
+
+  it.each([
+    [['[美] 海明威 著', '吴劳 译'], '海明威'],
+    [['（美）欧内斯特·海明威著'], '欧内斯特·海明威'],
+    [['作者：余华'], '余华'],
+    [['作　　者／余　華', '出 版 者／某某出版社'], '余華'],
+    [['鲁迅　许广平　著'], '鲁迅、许广平'],
+    [['余华◎著'], '余华'],
+    [['余华', '著'], '余华'],
+  ])('%j', async (lines, author) => expect(await byline(...lines)).toBe(author));
+
+  it('names no translator, publisher or unmarked line', async () => {
+    expect(await byline('吴劳 译', '上海译文出版社')).toBeUndefined();
+    expect(await byline('中篇小说', '名家名著')).toBeUndefined();
+    expect(await byline('某某出版社编著')).toBeUndefined();
+    expect(await byline('作者 简介', '作者：不详')).toBeUndefined();
+    expect(await byline('作者：余华，浙江海盐人，当代作家')).toBe('余华');
+  });
+
+  it('is found through the contents, however far back it stands', async () => {
+    const pages = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`${i}.xhtml`, p('正文')]));
+    pages['15.xhtml'] = p('书名：活着', '作者：余华', '字数：120千', '定价：28.00元');
+    for (const label of ['版权页', '版權頁', '版权信息', '扉页']) {
+      const { index, readText } = book('', pages);
+      expect((await resolveTitleAndAuthor({ index, readText, toc: [{ id: '1', href: '15.xhtml', label }] })).author).toBe('余华');
+    }
+  });
+});
+
+describe('regression: whom a Chinese copyright notice names', () => {
+  const holder = (...lines: string[]) => authorOf('<dc:title>活着</dc:title>', { 'copy.xhtml': p('前言', ...lines) });
+
+  it.each([['©余华，2012'], ['© 余华 2012'], ['Copyright © 余华, 2012 版权所有'], ['© 2012 余华著'], ['文字版权 © 2012 余华'], ['文字及插图 © 2012 余华']])(
+    'the author, wherever the year stands: %s',
+    async (notice) => expect(await holder(notice)).toBe('余华'),
+  );
+
+  it.each([['封面设计 © 2012 王小明'], ['中文译文 © 2012 范晔'], ['譯文 © 2012 范曄'], ['插图 © 2012 王小明']])('not whoever did something else: %s', async (notice) => {
+    expect(await holder(notice)).toBeUndefined();
+    expect(await holder(notice, '© 2012 余华')).toBe('余华');
+  });
+});
+
+describe('regression: the alt text of a Chinese cover credits the author', () => {
+  const cover = (alt: string) => authorOf('<dc:title>活着</dc:title>', { 'cover.xhtml': `<img src="c.jpg" alt="${alt}"/>` });
+
+  it.each(['《活着》 余华 著', '活着 余华著', '活着（余华 著）封面', '活着 作者：余华'])('%s', async (alt) => expect(await cover(alt)).toBe('余华'));
+
+  it('an English byline still counts', async () => expect(await cover('活着 by Yu Hua')).toBe('Yu Hua'));
+
+  it.each(['活着 封面', '活着', '兄弟 余华 著', '活着 王小明 译', '活着 王小明 绘'])('but not %s', async (alt) => expect(await cover(alt)).toBeUndefined());
+});
+
+describe('regression: placeholder titles of Chinese tools', () => {
+  it.each(['未命名', '未命名-1', '無標題', '无标题文档', '新建文本文档', '未知书名', '活着.TXT', '书名'])('flags %s', (t) => expect(isPlaceholderTitle(t)).toBe(true));
+  it.each(['活着', '未命名的爱', '书名的故事', '无标题故事集'])('keeps %s', (t) => expect(isPlaceholderTitle(t)).toBe(false));
+});
+
+describe('regression: a Chinese name that ends like a role', () => {
+  it.each(['张译', '王绘'])('keeps %s whole', async (name) => {
+    const page = p('书名：门道', `作者：${name}`, '定价：39元', '版次：2020年1月', 'ISBN 978-7-02-000000-0');
+    expect((await resolveTitleAndAuthor(book('<dc:title>门道</dc:title>', { 'copy.xhtml': page }))).author).toBe(name);
+  });
+});

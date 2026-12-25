@@ -193,8 +193,8 @@ describe('principalAuthor — how a creator string is read', () => {
     [' \u200bAda   Marsh ', 'Ada Marsh'],
     // other scripts are never reordered
     ['林小雨、陳大文', '林小雨、陳大文'],
-    ['（美）林小雨', '（美）林小雨'],
-    ['林小雨 著', '林小雨 著'],
+    ['（美）林小雨', '林小雨'],
+    ['林小雨 著', '林小雨'],
     ['Ólafur Björnsson', 'Ólafur Björnsson'],
   ])('%s', (raw, expected) => {
     expect(cleanNames(raw)).toBe(expected);
@@ -327,6 +327,55 @@ describe('principalAuthor — how a creator string is read', () => {
   });
 });
 
+describe('regression: Chinese credit lines', () => {
+  it.each([
+    ['（美）海明威', '海明威'],
+    ['[美]海明威 著', '海明威'],
+    ['【英】狄更斯', '狄更斯'],
+    ['〔清〕曹雪芹　著', '曹雪芹'],
+    ['[英] J.K.罗琳 著；马爱农 译', 'J.K.罗琳'],
+    ['（美）Ernest Hemingway 著', 'Ernest Hemingway'],
+    ['鲁迅 著', '鲁迅'],
+    ['魯迅 著', '魯迅'],
+    ['作者：余华', '余华'],
+    ['余华著', '余华'],
+    ['余华/著', '余华'],
+    ['刘慈欣(作者)', '刘慈欣'],
+    ['刘慈欣（作者）', '刘慈欣'],
+    ['金庸 著；张三 译', '金庸'],
+    ['作者：海明威 译者：余光中', '海明威'],
+    ['加西亚·马尔克斯著，范晔译', '加西亚·马尔克斯'],
+    ['曹雪芹 著 高鹗 续', '曹雪芹'],
+    ['曹雪芹，高鹗', '曹雪芹、高鹗'],
+    ['曹雪芹, 高鹗 著', '曹雪芹、高鹗'],
+    ['曹雪芹 & 高鹗', '曹雪芹、高鹗'],
+    ['余, 华', '余华'],
+    ['欧阳, 修', '欧阳修'],
+    ['张三主编；李四 译', '张三'],
+    ['张三等著', '张三等'],
+    ['\u{20BB7}野家 著', '\u{20BB7}野家'],
+  ])('%s is shown as %s', (declared, shown) => {
+    expect(cleanNames(declared)).toBe(shown);
+  });
+
+  it('reads Chinese role words given as the role', () => {
+    expect(authorOf(creator('范晔', ' opf:role="译者"') + creator('余华', ' opf:role="作者"'))).toBe('余华');
+  });
+
+  it('shortens a long list with 等, and skips placeholders', () => {
+    expect(cleanNames('甲一、乙二、丙三、丁四、戊五、己六、庚七')).toBe('甲一、乙二、丙三等');
+    expect(authorOf(creator('未知作者'))).toBeUndefined();
+    expect(authorOf(creator('作者不詳'))).toBeUndefined();
+  });
+
+  it.each(['罗贯中', '欧阳修', '李嘉译', '张著', '加西亚 马尔克斯', '海明威（Hemingway, E.）', '刘慈欣 / Ken Liu', '人民文学出版社'])(
+    'leaves %s as declared',
+    (name) => {
+      expect(cleanNames(name)).toBe(name);
+    },
+  );
+});
+
 describe('listedNames', () => {
   it('reads a plain list of names', () => {
     expect(listedNames('by Ada Marsh, Bo Quill, and Cy Reed')).toEqual(['Ada Marsh', 'Bo Quill', 'Cy Reed']);
@@ -433,6 +482,92 @@ describe('cleanTitle', () => {
   });
 });
 
+describe('regression: a Chinese publisher credited as the author', () => {
+  it.each([
+    ['人民文学出版社', '人民文学出版社有限公司'],
+    ['上海译文出版社有限公司', '上海译文出版社'],
+    ['三聯書店股份有限公司', '三聯書店'],
+  ])('%s, published by %s', (name, publisher) => {
+    const found = principalAuthor(metadata(creator(name) + `<dc:publisher>${publisher}</dc:publisher>`));
+    expect(found.author).toBeUndefined();
+    expect(found.publisher).toBe(name);
+  });
+
+  it('keeps an author whose name only opens the publisher', () => {
+    expect(authorOf(creator('张元济') + '<dc:publisher>张元济书局</dc:publisher>')).toBe('张元济');
+  });
+});
+
+describe('regression: Chinese title clutter', () => {
+  it.each([
+    ['《三体》', '三体'],
+    ['三体 (z-lib.org)', '三体'],
+    ['三体 [www.example.com]', '三体'],
+    ['活着（豆瓣高分）', '活着'],
+    ['活着【豆瓣9.4分】', '活着'],
+    ['活着【精校版】.epub', '活着'],
+    ['活着.txt', '活着'],
+    ['活着 (Chinese Edition)', '活着'],
+    ['三体（电子书）', '三体'],
+    ['三体：', '三体'],
+    ['百年孤独（精', '百年孤独'],
+    ['《三体', '《三体'],
+    ['红楼梦《上', '红楼梦'],
+  ])('%s becomes %s', (raw, clean) => {
+    expect(cleanTitle(raw)).toBe(clean);
+  });
+
+  it.each(['《三体》中的物理学', '三体（第一部）', '红楼梦（上册）', '金瓶梅（崇祯本）', '《论语》与《孟子》', '【推理】'])('keeps %s', (title) => {
+    expect(cleanTitle(title)).toBe(title);
+  });
+
+  it('leaves the same notes on a title in Latin script', () => {
+    expect(cleanTitle('Three Bodies (Chinese Edition)')).toBe('Three Bodies (Chinese Edition)');
+  });
+});
+
+describe('regression: the author inside a Chinese title', () => {
+  const titleOf = (title: string, author: string) =>
+    displayTitle(metadata(`<dc:title>${title}</dc:title>` + creator(author))).title;
+
+  it.each([
+    ['余华 - 活着', '余华'],
+    ['活着 - 余华', '余华'],
+    ['活着_余华', '余华'],
+    ['活着－余华 著', '余华 著'],
+    ['《活着》余华', '余华'],
+    ['《活着》作者：余华', '余华'],
+    ['余华：《活着》', '余华'],
+    ['活着（余华著）', '余华'],
+    ['活着 作者：余华', '余华'],
+  ])('%s by %s is 活着', (title, author) => {
+    expect(titleOf(title, author)).toBe('活着');
+  });
+
+  it.each([
+    ['鲁迅传', '鲁迅'],
+    ['鲁迅', '鲁迅'],
+    ['活着 - 莫言', '余华'],
+    ['鲁迅《野草》研究', '鲁迅'],
+    ['我与余华', '余华'],
+    ['鲁迅：一生', '鲁迅'],
+  ])('keeps %s by %s', (title, author) => {
+    expect(titleOf(title, author)).toBe(title);
+  });
+});
+
+describe('regression: a Chinese series name is completed by the NCX title', () => {
+  const series = metadata('<dc:title>三体</dc:title><meta name="calibre:series" content="三体"/>');
+  it.each([
+    ['三体：黑暗森林', '三体：黑暗森林'],
+    ['三体——死神永生', '三体：死神永生'],
+    ['三体', undefined],
+    ['三体人', undefined],
+  ])('%s', (ncx, title) => {
+    expect(completeTitle(series, ncx)).toBe(title);
+  });
+});
+
 describe('regression: a hostile title is read in no time', () => {
   it.each([' ,', '(', ')', '(a', '<', '&amp;', ': ', ' - eBook', 'a, The '])('%j repeated', (part) => {
     const text = part.repeat(8_000);
@@ -478,5 +613,38 @@ describe('detectLanguage', () => {
   it('does not decide on too little or too mixed text', () => {
     expect(detectLanguage(ENGLISH)).toBeUndefined();
     expect(detectLanguage('Harbor 12 Marsh 14 Quill 19 Reed 23 '.repeat(60))).toBeUndefined();
+  });
+});
+
+describe('regression: a file-edition note that also names the volume', () => {
+  it.each(['红楼梦（精校版下册）', '红楼梦（精校版上）', '西游记【精排插图版第二卷】'])('keeps %s', (title) => {
+    expect(cleanTitle(title, 'zh')).toBe(title);
+  });
+
+  it('still drops a note about the file alone', () => {
+    expect(cleanTitle('史记（全本精校版）', 'zh')).toBe('史记');
+  });
+});
+
+describe('regression: a Chinese co-author in a creator element of its own', () => {
+  const authorOf = (...creators: string[]) =>
+    principalAuthor(
+      parsePackageMetadata(
+        parseMarkup(
+          `<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">${creators
+            .map((name) => `<dc:creator>${name}</dc:creator>`)
+            .join('')}</metadata></package>`,
+          'application/xml',
+        )!,
+      ),
+    ).author;
+
+  it('is credited when the name says so', () => {
+    expect(authorOf('曹雪芹 著', '高鹗 著')).toBe('曹雪芹、高鹗');
+  });
+
+  it('is left out without an author role', () => {
+    expect(authorOf('海明威', '张三')).toBe('海明威');
+    expect(authorOf('海明威', '张三 译')).toBe('海明威');
   });
 });

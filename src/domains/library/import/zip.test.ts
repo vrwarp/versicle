@@ -312,6 +312,21 @@ describe('regression: the lazy lister reports read progress', () => {
   });
 });
 
+describe('regression: a batch zipped by Chinese software', () => {
+  it('keeps the names of books that are in GBK', async () => {
+    const zip = new JSZip();
+    const names: Record<string, string> = { '1.epub': 'baa3b1dfb5c4b5c6cbfe2e65707562', '2.epub': 'b5dab6fed5c22e65707562' };
+    for (const name of Object.keys(names)) zip.file(name, name);
+    const written = await zip.generateAsync({
+      type: 'uint8array',
+      encodeFileName: (name) => Uint8Array.from((names[name] ?? '').match(/../g) ?? [], (byte) => parseInt(byte, 16)) as unknown as string,
+    });
+    const files = await extractEpubsFromZip(new File([written as BlobPart], 'batch.zip'));
+    expect(files.map((f) => f.name)).toEqual(['海边的灯塔.epub', '第二章.epub']);
+    expect(await files[1].text()).toBe('2.epub');
+  });
+});
+
 describe('regression: an archive is not read whole to import its books', () => {
   const filler = 'x'.repeat(400_000);
 

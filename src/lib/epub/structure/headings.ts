@@ -68,15 +68,33 @@ const KEYWORD_ORDINAL = new RegExp(
 const LETTER_IS_WORD = /^(?:unit|lesson|lecture|letter|week|day|session|step|episode|scene)$/;
 /** The word without its number: never a name. */
 const LONE_KEYWORD = new RegExp(`^(?:${KEYWORD})[.:]?$`, 'iu');
-/** Chinese/Japanese `第三章`, `第12回`. */
-const CJK_ORDINAL = /^第\s*[〇零一二三四五六七八九十百千\d]+\s*[章节節回部卷篇話话集]/u;
+const CJK_NUMERAL = '[〇○零一二三四五六七八九十百千两兩廿卅壹贰貳叁參肆伍陆陸柒捌玖拾佰仟\\d０-９]';
+/**
+ * Chinese/Japanese `第三章`, `第１２回`, `第一部分`, `卷一`, `上篇`. The
+ * characters after some counters make another word of them: 第三回合 is a round
+ * and 第一集團 a group. The counters that also count everyday things (第一場雪)
+ * must end the number.
+ */
+const CJK_ORDINAL = new RegExp(
+  `^(?:第\\s*${CJK_NUMERAL}(?:\\s*${CJK_NUMERAL})*\\s*(?:部分|章|[节節](?![课課日目])|回(?![合见見到来來])|部(?![队隊门門])|[卷篇]|[話话](?![题題])|集(?![团團合])|[编編辑輯幕场場课課讲講册冊折](?!\\p{L}))` +
+    `|卷\\s*(?:之\\s*)?${CJK_NUMERAL}+(?!\\p{L})|卷\\s*[上中下](?!\\p{L})|[上中下]\\s*[篇卷部编編册冊](?!\\p{L}))`,
+  'u',
+);
+/** "附錄一", "附录A", "番外 2": numbered apart from the chapters. */
+const CJK_EXTRA_ORDINAL = new RegExp(`^(附[錄录]|番外)\\s*(?:${CJK_NUMERAL}+|[A-Z])(?![\\p{L}\\d])`, 'u');
 const BARE_NUMBER = new RegExp(`^(?:\\d{1,3}|${NUMBER_WORD})$`, 'i');
+/** "一", "十二", "一百零二": a chapter that is only numbered. 百 and 千 alone are words. */
+const BARE_CJK = /^(?=.*[〇○零一二三四五六七八九十廿卅])[〇○零一二三四五六七八九十百廿卅]{1,6}$/u;
+/** "一、雨夜", the way `joinOrdinal` writes such a number. */
+const BARE_CJK_TITLE = /^([〇○零一二三四五六七八九十百廿卅]{1,6})[、．.:：]\s*(\S.*)$/su;
+/** "1、雨夜", "１．雨夜": digits before a Chinese title need no space after them. "3．5" is a decimal. */
+const CJK_DIGIT_TITLE = /^([\d０-９]{1,3})[、．.：:]\s*(\p{Script=Han}.*)$/su;
 /** Longest text that can be nothing but a number, ornaments included. */
 const MAX_BARE_LENGTH = 60;
 /** A numeral with no keyword must be upper case and below 200: "Mix" and "MD" are words. */
 const BARE_ROMAN = /^(?=[CLXVI])(?!C$)C?(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/;
 const UPPER_ROMAN = /^[MDCLXVI]+$/;
-const TRAILING_SEPARATOR = /^\s*[:.,\-–—|•·]*\s*/;
+const TRAILING_SEPARATOR = /^\s*[:.,\-–—|•·：．，、。｜・／～】］）〕]*\s*/;
 
 export interface Ordinal {
   /** As written, without trailing punctuation. */
@@ -88,7 +106,9 @@ export interface Ordinal {
 
 /** Split a leading "Chapter 7" / "第三章" (or a text that is ONLY a number) from what follows. */
 export function parseOrdinal(value: string): Ordinal | null {
-  const text = value.replace(/\s+/g, ' ').trim().replace(/^[-–—•·*~[(\s]+(?=[\p{L}\d])/u, '');
+  const text = value.replace(/\s+/g, ' ').trim().replace(/^[-–—•·*~[(【［（〔\s]+(?=[\p{L}\d])/u, '')
+    // Converters of plain-text novels head every chapter "正文 第一章": the word only says it is the text.
+    .replace(/^正文[\s:：]+(?=第)/u, '');
   if (!text) return null;
   const keyed = KEYWORD_ORDINAL.exec(text);
   if (keyed) {
@@ -102,9 +122,11 @@ export function parseOrdinal(value: string): Ordinal | null {
   }
   const cjk = CJK_ORDINAL.exec(text);
   if (cjk) return { text: cjk[0], keyword: '第', rest: text.slice(cjk[0].length).replace(TRAILING_SEPARATOR, '').trim() };
+  const extra = CJK_EXTRA_ORDINAL.exec(text);
+  if (extra) return { text: extra[0], keyword: extra[1], rest: text.slice(extra[0].length).replace(TRAILING_SEPARATOR, '').trim() };
   if (text.length > MAX_BARE_LENGTH) return null;
-  const bare = text.replace(/[\s.:)\]\-–—*~·•|]+$/, '');
-  return BARE_NUMBER.test(bare) || BARE_ROMAN.test(bare) ? { text: bare, keyword: '', rest: '' } : null;
+  const bare = text.normalize('NFKC').replace(/[\s.:)\]\-–—*~·•|、．：）】］〕]+$/, '');
+  return BARE_NUMBER.test(bare) || BARE_CJK.test(bare) || BARE_ROMAN.test(bare) ? { text: bare, keyword: '', rest: '' } : null;
 }
 
 const WORD_VALUES = new Map<string, number>([
@@ -117,13 +139,20 @@ const ROMAN_VALUES: Record<string, number> = { I: 1, V: 5, X: 10, L: 50, C: 100,
 
 /** What the number counts: chapters (the default) or something that holds chapters. */
 function ordinalKind(ordinal: Ordinal): string {
-  if (ordinal.keyword === '第') return /[部卷篇集]$/u.test(ordinal.text) ? 'part' : 'chapter';
+  if (ordinal.keyword === '第') {
+    // A section lies inside a chapter: the first one's heading does not name the chapter.
+    if (/[节節]$/u.test(ordinal.text)) return 'section';
+    return /(?:部分|[部卷篇集编編辑輯册冊])$|^卷/u.test(ordinal.text) ? 'part' : 'chapter';
+  }
   const keyword = ordinal.keyword.replace(/\.$/, '');
   if (/^(?:|chapter|chap|ch|kapitel|chapitre|cap[ií]tulo|capitolo|hoofdstuk)$/.test(keyword)) return 'chapter';
   if (/^(?:part|teil|partie|parte|deel)$/.test(keyword)) return 'part';
   return keyword.replace(/^vol$/, 'volume').replace(/^sect$/, 'section');
 }
 
+/** The numerals of banknotes, printed on title pages (第壹章), in the order of the plain ones. */
+const FORMAL_NUMERALS = ['壹贰叁肆伍陆柒捌玖拾佰仟', '壹貳參肆伍陸柒捌玖拾佰仟'];
+const PLAIN_NUMERALS = '一二三四五六七八九十百千';
 const CJK_DIGITS = '〇一二三四五六七八九';
 const CJK_UNITS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 };
 
@@ -131,7 +160,12 @@ const CJK_UNITS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 };
 function cjkNumber(numeral: string): number {
   let total = 0;
   let digits = 0;
-  for (const char of numeral.replace(/零/g, '〇')) {
+  const written = Array.from(numeral, (char) => {
+    const at = Math.max(...FORMAL_NUMERALS.map((set) => set.indexOf(char)));
+    return at < 0 ? char : PLAIN_NUMERALS[at];
+  }).join('');
+  const plain = written.replace(/[零○]/g, '〇').replace(/[两兩]/g, '二').replace(/廿/g, '二十').replace(/卅/g, '三十');
+  for (const char of plain) {
     const unit = CJK_UNITS[char];
     if (unit) total += (digits || 1) * unit;
     digits = unit ? 0 : digits * 10 + CJK_DIGITS.indexOf(char);
@@ -141,14 +175,17 @@ function cjkNumber(numeral: string): number {
 
 /** The number as written, without what it counts: "XII", "twelve", "十二". */
 function numeralOf(ordinal: Ordinal): string {
-  return ordinal.keyword === '第' ? ordinal.text.slice(1, -1).trim() : ordinal.text.slice(ordinal.keyword.length).trim();
+  if (ordinal.keyword !== '第') return ordinal.text.slice(ordinal.keyword.length).trim();
+  const text = ordinal.text.replace(/\s+/g, '').normalize('NFKC');
+  return new RegExp(`${CJK_NUMERAL}+`, 'u').exec(text)?.[0] ?? text.replace(/[^上中下]/gu, '');
 }
 
 /** "XII", "12", "Twelve", "十二" → `12`; "3.4" and "B" stay as written. */
 function ordinalNumber(ordinal: Ordinal): number | string {
   const token = numeralOf(ordinal);
   if (/^\d+$/.test(token)) return Number(token);
-  if (ordinal.keyword === '第') return cjkNumber(token);
+  if (BARE_CJK.test(token)) return cjkNumber(token);
+  if (ordinal.keyword === '第') return /[上中下]/u.test(token) ? token : cjkNumber(token);
   const words = token.toLowerCase().split(/[\s-]+/).filter((w) => w !== 'and' && w !== 'a');
   if (words.length > 0 && words.every((w) => WORD_VALUES.has(w))) {
     return words.reduce((sum, w) => (w === 'hundred' ? (sum || 1) * 100 : sum + (WORD_VALUES.get(w) ?? 0)), 0);
@@ -206,13 +243,16 @@ export function joinOrdinal(ordinal: string, name: string): string {
   const number = presentOrdinal(ordinal.trim(), name);
   if (!name) return number;
   if (CJK_ORDINAL.test(number)) return `${number} ${name}`;
+  if (BARE_CJK.test(number)) return `${number}、${name}`;
+  // "楔子 風起": a Latin colon has no place between two Chinese words.
+  if (/^\p{Script=Han}+$/u.test(number) || CJK_EXTRA_ORDINAL.test(number)) return `${number} ${name}`;
   return /^(?:\d+|[MDCLXVI]+)$/.test(number) ? `${number}. ${name}` : `${number}: ${name}`;
 }
 
 /** Undo `joinOrdinal`: the number of a finished title (null when it has none) and the name after it. */
 export function splitTitle(title: string): { ordinal: Ordinal | null; name: string } {
   const text = title.trim();
-  const numbered = /^(\d{1,3}|[CLXVI]+)[.:)]\s+(\S.*)$/s.exec(text) ?? NUMBER_WORD_TITLE.exec(text);
+  const numbered = /^(\d{1,3}|[CLXVI]+)[.:)]\s+(\S.*)$/s.exec(text) ?? CJK_DIGIT_TITLE.exec(text) ?? NUMBER_WORD_TITLE.exec(text) ?? BARE_CJK_TITLE.exec(text);
   const ordinal = numbered ? parseOrdinal(numbered[1]) : parseOrdinal(text);
   if (!ordinal) return { ordinal: null, name: text };
   return { ordinal, name: numbered ? numbered[2] : ordinal.rest };
@@ -265,13 +305,22 @@ const FRONT_FILES = 12;
 
 /** A page name that stands on its own and takes a title after it ("Introduction" / "Why Trees Lean"). */
 const SECTION_WORD =
-  /^(?:cover(?: page)?|half[- ]title(?: page)?|title page|copyright(?: page| notice| information)?|dedication(?: page)?|epigraph|(?:table of )?contents|foreword|preface|prelude|prologue|introduction|interlude|epilogue|afterword|postscript|conclusion|coda|acknowledge?ments?|appendix|appendices|glossary|bibliography|notes?|endnotes|index|maps?|about the authors?|(?:also|(?:[\p{L}.]+ ){0,3}books) by .{3,50}|praise for .{3,80}|封面|扉[頁页]|書名頁|书名页|版[權权].{0,4}|目[錄录]|[獻献][詞词給给]?|序言?|前言|[導导]言|引言|致[謝谢]|謝辭|後記|后记|尾[聲声]|附[錄录])$/iu;
+  /^(?:cover(?: page)?|half[- ]title(?: page)?|title page|copyright(?: page| notice| information)?|dedication(?: page)?|epigraph|(?:table of )?contents|foreword|preface|prelude|prologue|introduction|interlude|epilogue|afterword|postscript|conclusion|coda|acknowledge?ments?|appendix|appendices|glossary|bibliography|notes?|endnotes|index|maps?|about the authors?|(?:also|(?:[\p{L}.]+ ){0,3}books) by .{3,50}|praise for .{3,80}|封[面底]|扉[頁页]|書名頁|书名页|版[權权](?:[頁页]|[聲声]明|信息|[資资][訊讯料]|所有)?|目[錄录次]|[獻献][詞词給给辭辞]?|[題题][詞词獻献]|(?:[總总自代原新前後后再小]|推[薦荐]|[譯译作編编]者|中文版|再版|新版)?序[言文]?|序[章幕曲]|前言|[導导][言讀读論论]|引[言子]|緒[論言]|绪[论言]|楔子|致[謝谢]|[謝谢鳴鸣][辭辞謝谢]|[後后跋][記记]|(?:[譯译作編编]者)?[後后][記记]|跋[文語语]?|尾[聲声]|[終终][章幕]|[結结][語语論论]|餘論|余论|番外篇?|附[錄录]|[註注][釋释]|[譯译]者[註注]|[參参]考(?:文[獻献]|[書书]目)|索引|作者[簡简]介|[關关][於于]作者)$/iu;
+
+/** Chinese pages space out a short name to fill the line: "目 錄", "前 言". */
+function closeUp(text: string): string {
+  return text.length <= MAX_SPACED_NAME ? text.replace(/(\p{Script=Han})\s+(?=\p{Script=Han})/gu, '$1') : text;
+}
+const MAX_SPACED_NAME = 12;
 
 /** The section words that are commonly followed by a title of their own. */
-const TITLED_SECTION = /^(?:preface|prelude|prologue|introduction|interlude|excursus|epilogue|afterword|postscript|conclusion|coda|appendix|[導导]言|引言|[導导][論论]|結語|结语|附[錄录])[.:]?$/iu;
+const TITLED_SECTION = /^(?:preface|prelude|prologue|introduction|interlude|excursus|epilogue|afterword|postscript|conclusion|coda|appendix|[導导][言論论]|引[言子]|緒論|绪论|楔子|序[章幕曲]|尾[聲声]|[終终][章幕]|番外篇?|[結结][語语論论]|附[錄录])[.:：]?$/iu;
+
+/** "番外 雪夜", "楔子 風起": a space is all that stands between the name of the page and its title. */
+const TITLED_CJK_SECTION = /^(?:[導导][言論论]|引[言子]|緒論|绪论|楔子|序[章幕曲]|尾[聲声]|[終终][章幕]|番外篇?|[結结][語语論论]|附[錄录])\s/u;
 
 export function isSectionWord(text: string): boolean {
-  return SECTION_WORD.test(text.replace(/\s+/g, ' ').trim().replace(/[.:]$/, ''));
+  return SECTION_WORD.test(closeUp(text.replace(/\s+/g, ' ').trim().replace(/[.:：]$/, '')));
 }
 
 /** "1. Overview", "1.1 Overview", "II. Overview", "A. Overview", "(a) Overview", "§ 1": the first section of a chapter. Not "A. B. Example". */
@@ -281,10 +330,10 @@ const STOCK_SECTION =
   /^(?:(?:chapter |lesson |unit |learning )?(?:overview|outline|objectives|outcomes|goals|summary|review)|abstract|background|key (?:terms|words|ideas|points|concepts)|before you (?:begin|start|read)|in this (?:chapter|lesson|unit)|exercises?(?: \d+)?|warm-?up)$/i;
 
 /** What a copyright page says and a photo credit does not. */
-const COPYRIGHT_MARK = /all rights reserved|\bISBN\b|^(?:first )?published (?:by|in)\b|版權所有|版权所有/imu;
+const COPYRIGHT_MARK = /all rights reserved|\bISBN\b|^(?:first )?published (?:by|in)\b|版[權权]所有|[圖图][書书]在版[編编]目|侵[權权]必究|翻印必究|著作[權权]所有|(?:[國国][際际]|[標标][準准])[書书][號号]/imu;
 const COPYRIGHT_NOTICE = /copyright infringement is against the law/i;
 /** Words that open a dedication and nothing else. */
-const DEDICATION = /^(?:(?:lovingly |affectionately )?dedicated (?:in .{3,20} )?to|in (?:loving |fond )?memory of|this book is (?:dedicated to|for))\b/i;
+const DEDICATION = /^(?:(?:lovingly |affectionately )?dedicated (?:in .{3,20} )?to|in (?:loving |fond )?memory of|this book is (?:dedicated to|for))\b|^(?:[謹谨]?以此[書书].{0,12}|[謹谨]以本[書书]|[謹谨]|本[書书])?[獻献][給给](?!\p{L}*(?:了|的.*[。，]))/iu;
 /** "For Anna", "To my parents, who kept the lamps lit", when that is all there is on the page: with more text below it may be a poem. */
 const DEDICATED_TO_NAME =
   /^(?:To|TO|For|FOR)\s+(?:my\s|our\s|\p{Lu}[\p{L}.’'-]*(?:\s\p{Lu}[\p{L}.’'-]*)*\s?(?:$|[,.:;&(]|(?:and|with|who|in)\b))/u;
@@ -357,7 +406,7 @@ const CHAPTER_TITLE_CLASS = /(?:^|[\s_-])chap(?:ter)?[_-]?(?:title|tit|name|head
 
 /** One CJK character carries about as much as two and a half Latin ones. */
 function weight(block: TextBlock): number {
-  const cjk = block.text.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g)?.length ?? 0;
+  const cjk = block.text.match(/[\u3040-\u30ff\p{Script=Han}\uac00-\ud7af]/gu)?.length ?? 0;
   return block.length + cjk * 1.5;
 }
 
@@ -399,12 +448,19 @@ function isLabel(text: string): boolean {
 }
 
 function isLabelled(block: TextBlock): boolean {
+  // "第一章里我們講過這個故事。": without spaces the text runs on right behind what looks like a number.
+  if (block.level === 0 && isCjkSentence(flat(block.text))) return false;
   return isLabel(flat(block.text)) || isLabel(flat(block.text.split('\n')[0]));
+}
+
+/** Chinese titles do not end in a full stop or a comma. A number may: "第一章：". */
+function isCjkSentence(text: string): boolean {
+  return /\p{Script=Han}.*[。，；、：][」』”’]?$/u.test(text) && !/^[^。，；、：]{1,8}[。、：]$/u.test(text);
 }
 
 /** "Nobody answered the door." Old books end headings in a full stop too, but short ones or in capitals: "THE MILL." */
 function isSentence(text: string): boolean {
-  return /[.,;…]$/.test(text) && /\s\p{Ll}{4}/u.test(text);
+  return (/[.,;…]$/.test(text) && /\s\p{Ll}{4}/u.test(text)) || (isCjkSentence(text) && !isLabel(text));
 }
 
 /** Anything but an ornament ("* * *"). */
@@ -426,7 +482,7 @@ function isHeading(block: TextBlock, base: number): boolean {
 /** A bold line that opens a page without any other heading. Bold are also the first words of many texts, so it must not look like a sentence. */
 function isBoldTitle(block: TextBlock): boolean {
   const text = flat(block.text);
-  return !!block.style?.bold && weight(block) <= MAX_LINE && !LONE_KEYWORD.test(text) && !/^\p{Ll}|[.,;…!?]["”’]?$/u.test(text);
+  return !!block.style?.bold && weight(block) <= MAX_LINE && !LONE_KEYWORD.test(text) && !/^\p{Ll}|[.,;…!?。，；！？：]["”’」』]?$/u.test(text);
 }
 
 // ── Assembly ────────────────────────────────────────────────────────────────
@@ -435,20 +491,23 @@ function isBoldTitle(block: TextBlock): boolean {
 export function shortenTitle(title: string, limit = MAX_HEADING_LENGTH): string {
   if (title.length <= limit) return title;
   const head = title.slice(0, limit);
-  const clause = Math.max(...Array.from(head.matchAll(/[:;]\s|\?(?=\s)|\s—\s/g), (m) => (m[0] === '?' ? m.index + 1 : m.index)), 0);
+  const clause = Math.max(...Array.from(head.matchAll(/[:;]\s|[：；。]|\?(?=\s)|\s—\s/g), (m) => (m[0] === '?' ? m.index + 1 : m.index)), 0);
   if (clause > limit * 0.4) return head.slice(0, clause);
   const space = head.lastIndexOf(' ');
-  return `${head.slice(0, space > limit * 0.5 ? space : limit).replace(/[\s,;:—–-]+$/, '')}…`;
+  const whole = /[\ud800-\udbff]$/.test(head) ? limit - 1 : limit;
+  return `${head.slice(0, space > limit * 0.5 ? space : whole).replace(/[\s,;:—–，、；：-]+$/, '')}…`;
 }
 
 /** The first words of the text, quoted so they cannot be mistaken for a title. */
 export function openingWords(text: string): string {
   const clean = flat(text).replace(/["“”«»「」]/g, '');
   if (!clean) return '';
-  const limit = /[\u3040-\u30ff\u3400-\u9fff]/.test(clean) ? MAX_OPENING_LENGTH / 2 : MAX_OPENING_LENGTH;
+  const limit = /[\u3040-\u30ff\p{Script=Han}]/u.test(clean) ? MAX_OPENING_LENGTH / 2 : MAX_OPENING_LENGTH;
   const space = clean.lastIndexOf(' ', limit);
-  const head = clean.length <= limit ? clean : clean.slice(0, space > limit * 0.5 ? space : limit);
-  return `“${head.replace(/[\s,;:.。，；…–—-]+$/, '')}…”`;
+  // A rare character takes two code units: never keep half of one.
+  const whole = /[\ud800-\udbff]/.test(clean[limit - 1] ?? '') ? limit - 1 : limit;
+  const head = clean.length <= limit ? clean : clean.slice(0, space > limit * 0.5 ? space : whole);
+  return `“${head.replace(/[\s,;:.。，；：、…–—-]+$/, '')}…”`;
 }
 
 /** Characters older imports kept of a chapter's first sentence, before "...". */
@@ -519,7 +578,10 @@ function pictureLabel(blocks: readonly TextBlock[], base: number, total: number)
  */
 function documentLabel(title = '', bookTitle: string): string | undefined {
   if (titleKey(title) === titleKey(bookTitle)) return undefined;
-  const line = flat(title);
+  const parts = flat(title).split(/\s*[｜－_]\s*/);
+  // "歸途－第一章 雨夜": Chinese tools put the book's title on either side of a fullwidth separator.
+  const own = parts.filter((part) => titleKey(part) !== titleKey(bookTitle));
+  const line = parts.length > 1 && own.length === 1 && /\p{Script=Han}/u.test(title) ? own[0] : flat(title);
   const page = line.split(/\s*[,|]\s+|\s*[–—]\s*|\s-\s/)[0];
   // "index" is what tools call a page nobody named.
   if (isSectionWord(page)) return /^\p{Ll}/u.test(page) ? undefined : page;
@@ -566,10 +628,12 @@ function readHeading(texts: readonly TextBlock[], start: number, base: number): 
   const broken = parseOrdinal(whole);
   const [lead, ...rest] = broken && !broken.rest ? [whole] : texts[start].text.split('\n').map(flat).filter(Boolean);
   const ordinal = parseOrdinal(lead);
-  const isNumber = !!ordinal && !ordinal.rest;
-  if (!isNumber && !TITLED_SECTION.test(lead)) return printed(extendTitle([lead, ...rest].join(' '), texts, start, base));
+  // "第一章（上）" is still only a number: the name of the chapter comes below it.
+  const isHalf = !!ordinal && /^[(（]\s?[上中下]\s?[)）]$/u.test(ordinal.rest);
+  const isNumber = !!ordinal && (!ordinal.rest || isHalf);
+  if (!isNumber && !TITLED_SECTION.test(closeUp(lead))) return printed(extendTitle([lead, ...rest].join(' '), texts, start, base));
 
-  const label = isNumber ? ordinal.text : lead.replace(/[.:]$/, '');
+  const label = isNumber ? (isHalf ? lead : ordinal.text) : closeUp(lead).replace(/[.:：]$/, '');
   const next = texts[start + 1];
   let name = rest.filter(hasWord).join(' ');
   if (!name && next && isName(next, texts.slice(start + 2), base)) name = extendTitle(flat(next.text), texts, start + 1, base);
@@ -580,10 +644,16 @@ function readHeading(texts: readonly TextBlock[], start: number, base: number): 
 /** A title that breaks off here goes on in the next line. Prepositions are not among them: "Moving On" is complete. */
 const OPEN_END = /(?:[:&,]|\s(?:and|the)|^to)$/iu;
 
+/** The two lines of a classical chapter title have the same number of characters: 甄士隱夢幻識通靈 / 賈雨村風塵懷閨秀. */
+function isCoupletHalf(first: string, second: string): boolean {
+  return /^\p{Script=Han}{5,}$/u.test(first) && /^\p{Script=Han}{5,}$/u.test(second) && first.length === second.length && !isLabel(second);
+}
+
 /** Add the rest of a title set as several elements ("Fire," / "Flood &" / "Famine"). */
 function extendTitle(title: string, texts: readonly TextBlock[], at: number, base: number): string {
   let name = title;
   for (const next of texts.slice(at + 1, at + 3)) {
+    if (isCoupletHalf(name, flat(next.text)) && next.level > 0 && next.level === texts[at].level) return `${name} ${flat(next.text)}`;
     if (!OPEN_END.test(name) || !isHeading(next, base) || parseOrdinal(next.text)) break;
     if (name.length + next.length > MAX_HEADING_LENGTH) break;
     name = `${name} ${flat(next.text)}`;
@@ -643,19 +713,20 @@ function isTitleCase(text: string): boolean {
 
 /** Without a separator left over at either end (": Rain"). ".NET" and "...And Then" are written that way. */
 function trimSeparators(text: string): string {
-  return flat(text).replace(/^[:.\-–—|•·]\s+(?=\S)/, '').replace(/[:|–—-]$/, '').trim();
+  return flat(text).replace(/^[:.\-–—|•·]\s+(?=\S)/, '').replace(/[:|–—：｜-]$/, '').trim();
 }
 
 /** A heading that stands on one line keeps the words, case and punctuation it was printed with. */
 function printed(text: string): ChapterHeading {
   const line = trimSeparators(text);
   if (isSectionWord(line)) {
-    const name = (line[0].toUpperCase() + line.slice(1)).replace(/[.:]$/, '');
+    const page = closeUp(line);
+    const name = (page[0].toUpperCase() + page.slice(1)).replace(/[.:：]$/, '');
     return { kind: 'matter', title: name, name };
   }
   const { ordinal, name } = splitTitle(line);
   if (ordinal && !name) return assemble(ordinal.text, '');
-  const isTitledSection = TITLED_SECTION.test(line.split(/[:–—]/)[0].trim());
+  const isTitledSection = TITLED_SECTION.test(closeUp(line.split(/[:–—：]/)[0].trim())) || TITLED_CJK_SECTION.test(line);
   return { kind: isTitledSection ? 'matter' : 'heading', title: shortenTitle(line), ...(ordinal ? { ordinal: ordinal.text } : {}), name };
 }
 

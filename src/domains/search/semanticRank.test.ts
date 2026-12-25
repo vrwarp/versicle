@@ -6,7 +6,7 @@
  * MATCHING stamp proves the guard is the cause (the query embed still fires).
  */
 import { describe, it, expect, vi } from 'vitest';
-import { semanticRank, type SemanticRankArgs } from './semanticRank';
+import { rederiveChunks, semanticRank, type SemanticRankArgs } from './semanticRank';
 import { CURRENT_QUANT, type EmbeddedRowView } from './embeddingPort';
 import type { SearchEngineProtocol, SearchTextSource } from './protocol';
 import { QueryEmbeddingCache } from './queryEmbeddingCache';
@@ -154,5 +154,51 @@ describe('semanticRank persisted char-offset read path (cleanup #10b)', () => {
     // The fallback path DID re-run the chunker for the legacy section.
     expect(chunkSpy).toHaveBeenCalled();
     chunkSpy.mockRestore();
+  });
+});
+
+describe('regression: Chinese rows without persisted offsets', () => {
+  it('still align with their text after Chinese windows got smaller', async () => {
+    // ~1000 characters: ONE window at the rate those rows were cut at.
+    const text = '他沿着河边慢慢地走回村子里去。'.repeat(66);
+    const { args } = makeArgs(
+      embeddedRow({ model: LIVE.model, dims: DIMS, quant: CURRENT_QUANT }),
+      LIVE,
+    );
+    args.textSource = {
+      get: vi.fn(async () => ({ extractionVersion: 3, sections: [{ href: 's0.xhtml', title: 's0', text }] })),
+    } as unknown as SearchTextSource;
+
+    expect(await semanticRank(args)).toHaveLength(1);
+  });
+});
+
+describe('regression: Chinese rows shared by another device', () => {
+  it('align with the windows of today though they carry no offsets', () => {
+    const section = { href: 's0', title: 's0', text: '他沿着河边慢慢地走回村子里去。'.repeat(200) };
+    const { chunks } = chunker.chunkSection(section);
+    expect(rederiveChunks(section, chunks.length)).toEqual(chunks);
+    expect(rederiveChunks(section, chunks.length + 50)).toBeNull();
+  });
+});
+
+describe('regression: a Chinese hit points at the sentence about the query', () => {
+  const rankChinese = async (query: string, text: string) => {
+    const { args } = makeArgs(
+      embeddedRow({ model: LIVE.model, dims: DIMS, quant: CURRENT_QUANT }, { charStart: 0, charEnd: text.length }),
+      LIVE,
+    );
+    args.query = query;
+    args.textSource = {
+      get: vi.fn(async () => ({ extractionVersion: 3, sections: [{ href: 's0.xhtml', title: 's0', text }] })),
+    } as unknown as SearchTextSource;
+    const [hit] = await semanticRank(args);
+    return text.slice(hit.charOffset, hit.charOffset + hit.matchLength);
+  };
+
+  it('moves onto the matching sentence across scripts, or keeps the passage', async () => {
+    const text = '媽媽買了雞蛋和麵包。戰爭結束後，許多士兵沒有回家。';
+    expect(await rankChinese('战争', text)).toBe('戰爭結束後，許多士兵沒有回家。');
+    expect(await rankChinese('孤独', text)).toBe(text);
   });
 });

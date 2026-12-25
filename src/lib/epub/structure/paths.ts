@@ -10,6 +10,7 @@
  * Conventions: paths are zip-relative or OPF-relative strings with no
  * leading slash; directories end in '/'; the empty string is the root.
  */
+import { decodeChineseEscapes } from './textEncoding';
 
 /** `a/b/c.xhtml` → `a/b/`; `c.xhtml` → `''`. */
 export function dirname(path: string): string {
@@ -34,12 +35,22 @@ export function withFragment(path: string, fragment: string): string {
   return fragment ? `${path}#${fragment}` : path;
 }
 
-/** `decodeURIComponent` that never throws on a malformed escape. */
+/** `decodeURIComponent` that never throws on a malformed escape, and reads escaped GBK and Big5 as well. */
 export function safeDecode(value: string): string {
   try {
     return decodeURIComponent(value);
   } catch {
-    return value;
+    return decodeChineseEscapes(value) ?? value;
+  }
+}
+
+/** Whether every escape in the URL is one: epub.js gives up on a book over any that is not. */
+export function hasSoundEscapes(url: string): boolean {
+  try {
+    decodeURIComponent(url);
+    return true;
+  } catch {
+    return false;
   }
 }
 

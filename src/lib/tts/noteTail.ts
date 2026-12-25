@@ -82,6 +82,18 @@ interface NoteReference {
 const NUMBERED_BOOK = String.raw`(?:Sam(?:uel)?|Kings|Kgs|Chr(?:on(?:icles)?)?|Cor(?:inthians)?|Thess(?:alonians)?|Tim(?:othy)?|Pet(?:er)?|John|Jn|Macc(?:abees)?|Esd(?:ras)?|Baruch)\b[.\s]*(?:[\d:(—–-]|$)`;
 
 /**
+ * Note numbers as Chinese and Japanese books print them, written plainly:
+ * "①" → "(1)", "〔１〕" → "[1]", "（1）" → "(1)".
+ */
+function plainLabel(text: string): string {
+    return text
+        .replace(/[①-⑳㉑-㉟㊱-㊿⑴-⒇]/gu, c => `(${c.normalize('NFKC').replace(/\D/g, '')})`)
+        .replace(/[０-９（）［］]/gu, c => c.normalize('NFKC'))
+        .replace(/[〔【]/g, '[')
+        .replace(/[〕】]/g, ']');
+}
+
+/**
  * A number opening a group's text: `12. Smith`, `[12] Smith`, `(12) Smith`,
  * `12 Smith`. A number followed by a colon is a verse ("3:16"), and one whose
  * period runs into more digits is a decimal or a section number ("3.5").
@@ -91,15 +103,24 @@ const TEXT_LABEL_RE = new RegExp(
     'i',
 );
 
+/** A label and what tells it from a book of the Bible lie within this many characters. */
+const MAX_LABEL_CONTEXT = 60;
+
 /** The label a group's own text opens with, or null. */
 function textLabel(fullText: string): string | null {
-    const m = TEXT_LABEL_RE.exec(fullText);
+    const m = TEXT_LABEL_RE.exec(plainLabel(fullText.slice(0, MAX_LABEL_CONTEXT)));
     return m ? m[1] ?? m[2] ?? m[3] : null;
 }
 
 const BARE_LABEL_RE = /^[^\p{L}\p{N}]*\d{1,4}[^\p{L}\p{N}]*$/u;
 
-const NOTES_WORD = String.raw`(?:(?:foot|end)?\s?notes?(?: de (?:bas de page|fin))?|notas(?:\s+al\s+pie)?|anmerkungen|fu(?:ß|ss)noten|endnoten|voetnoten|примечания|(?:章节|章節)?[注註](?:[释釋解脚腳]|脚注|腳註)?|[脚腳尾附][注註])`;
+/** "参考", "引用"… + "文献", "书目"…, in either script. */
+const CHINESE_SOURCES = '(?:(?:参考|參考|引用|引证|引證|征引|徵引)(?:文[献獻]|[书書][目籍]|[资資]料)|[书書]目)(?:目[录錄])?';
+
+/** What may stand before the word in a Chinese heading: "本章", "第三章". */
+const CHINESE_PART = '(?:[本全各][章篇卷书書]|第[\\d〇零一二三四五六七八九十百]{1,5}[章节節回篇卷])';
+
+const NOTES_WORD = String.raw`(?:(?:foot|end)?\s?notes?(?: de (?:bas de page|fin))?|notas(?:\s+al\s+pie)?|anmerkungen|fu(?:ß|ss)noten|endnoten|voetnoten|примечания|(?:章节|章節|${CHINESE_PART})?(?:(?:[原译譯校]|作者|[译譯编編]者)?[注註](?:[释釋解脚腳]|脚注|腳註)?|[脚腳尾附][注註])(?:[与與和及、]${CHINESE_SOURCES})?)`;
 
 const NOTES_HEADING_RE = new RegExp(
     String.raw`^[^\p{L}\p{N}]*(?:chapter \S+ ?[:.–—-]? ?)?${NOTES_WORD}(?: (?:to|for|on)\b.{0,60})?[^\p{L}\p{N}]*$`,
@@ -114,7 +135,7 @@ const NOTES_DIVISION_RE = /\s(?:to|for)\s/i;
 const BIBLIOGRAPHY_HEADING_RE = new RegExp(
     String.raw`^[^\p{L}\p{N}]*(?:chapter \S+ )?(?:(?:select(?:ed)?|annotated|general|brief|additional) )?` +
     String.raw`(?:bibliograph(?:y|ie)|bibliograf[ií]a|references|works cited|sources|références|fuentes|quellen|literatur(?:verzeichnis)?|` +
-    String.raw`литература|参考文献|參考文獻|(?:(?:suggest(?:ed|ions for)|recommended|additional|for) )?(?:further )?(?:readings?|study|resources))[^\p{L}\p{N}]*$`,
+    String.raw`литература|(?:附[录錄][一二三四五六七八九十\d]{0,2}[:：]?)?(?:主要|部分|${CHINESE_PART})?${CHINESE_SOURCES}|延伸[阅閱][读讀]|[资資]料[来來]源|(?:(?:suggest(?:ed|ions for)|recommended|additional|for) )?(?:further )?(?:readings?|study|resources))[^\p{L}\p{N}]*$`,
     'iu',
 );
 
@@ -124,7 +145,8 @@ const MAX_HEADING_LENGTH = 120;
 /** The group as a one-line heading, or null when it is too long to be one. */
 function headingText(fullText: string): string | null {
     if (fullText.length > MAX_HEADING_LENGTH * 3) return null;
-    const text = fullText.replace(/\s+/g, ' ').trim();
+    // Chinese headings are often spaced out for looks: "注 释", "参 考 文 献".
+    const text = fullText.replace(/\s+/g, ' ').replace(/(\p{Script=Han}) (?=\p{Script=Han})/gu, '$1').trim();
     return text.length <= MAX_HEADING_LENGTH ? text : null;
 }
 
@@ -146,9 +168,19 @@ const SOURCE_RE =
 /** Weaker signs that also occur in running text: chapter and verse, "see …", a closing page number. */
 const POINTER_RE = /\b\d{1,6}[:.]\d|\bcf\b|\bsee\s+(?:also\s+)?[a-z]|,\s*\d{1,6}(?:[–-]\d{1,6})?\W{0,8}$/i;
 
+const HAN_NUMBER = '[\\d〇零一二三四五六七八九十百]{1,6}';
+
+/** A publisher with its year, a page, "同上" or "参见" at the start: what Chinese notes hold besides titles. */
+const CJK_CITATION_RE = new RegExp(
+    String.raw`出版社|(?:[书書][局店]|印[书書][馆館]|出版(?:公司|集[团團]|中心))[,，]\s?(?:\d{4}|民[国國])` +
+    String.raw`|第\s?${HAN_NUMBER}\s?[页頁]|\d\s?[页頁]|[,，]\s?[页頁]\s?${HAN_NUMBER}` +
+    String.raw`|^[^\p{L}]*(?:同[上前]|[参參][见見阅閱看]|[详詳][见見]|前引|前揭)`,
+    'u',
+);
+
 /** True when the text might cite something. Sentences that mention a year or the press pass as well. */
 function mayCite(fullText: string): boolean {
-    return SOURCE_RE.test(fullText) || POINTER_RE.test(fullText);
+    return SOURCE_RE.test(fullText) || POINTER_RE.test(fullText) || CJK_CITATION_RE.test(fullText);
 }
 
 const YEAR = String.raw`(?:1[5-9]|20)\d{2}[a-z]?`;
@@ -169,14 +201,26 @@ const DATE_RE = new RegExp(
     String.raw`\p{Lu}\p{Ll}+\.? \d{1,2}, ${YEAR}\b|\b\d{1,2} \p{Lu}\p{Ll}+ ${YEAR}\b|[(（](?:c\. ?)?${YEAR} ?[–-] ?(?:c\. ?)?${YEAR}[)）]|${YEAR}年`, 'gu',
 );
 
-/** What marks a source in Chinese and Japanese, where years are written alike in lists and sentences. */
-const CJK_SOURCE_RE = /《[^》]{1,60}》|『[^』]{1,60}』|出版社|\d\s?[页頁]/u;
+/** Titles, which mark a source in Chinese and Japanese, where years are written alike in lists and sentences. */
+const CJK_TITLE_RE = /《[^》]{1,60}》|〈[^〉]{1,60}〉|『[^』]{1,60}』/u;
+
+/**
+ * A book title alone is also what an essay on that book is made of. In a citation
+ * the author, a pointer, a volume or the end of the entry stands next to it.
+ */
+const CITED_TITLE_RE =
+    /(?:[:：,，]\s?|(?:参[见見阅閱看]|參[見閱看]|[详詳][见見]|[^\p{L}][见見]|[引载載]自))[《〈『]|[》〉』]\s?(?:[,，(（·]|第[\d〇零一二三四五六七八九十百]+[卷页頁期章回]|卷)|[》〉』][^\p{L}\p{N}]{0,3}$/u;
 
 /** Pointers as notes print them: "Mark 4:35", "cf. Lowe", "See Hale", a closing page number. */
 const PRINTED_POINTER_RE = /\b\d{1,3}:\d|\b[Cc]f\b|\b[Ss]ee\s+(?:also\s+)?\p{Lu}|,\s*\d{1,6}(?:[–-]\d{1,6})?[^\p{L}\p{N}]{0,8}$/u;
 
 function namesSource(fullText: string): boolean {
-    return PRINTED_SOURCE_RE.test(fullText.replace(DATE_RE, '')) || CJK_SOURCE_RE.test(fullText);
+    return PRINTED_SOURCE_RE.test(fullText.replace(DATE_RE, '')) || CJK_TITLE_RE.test(fullText) || CJK_CITATION_RE.test(fullText);
+}
+
+/** {@link namesSource} for a list nothing else identifies: a title in brackets must be cited, not discussed. */
+function printsSource(fullText: string): boolean {
+    return namesSource(CITED_TITLE_RE.test(fullText) ? fullText : fullText.replace(/[《》〈〉『』]/g, ''));
 }
 
 function cites(fullText: string): boolean {
@@ -237,7 +281,7 @@ export const LINKED_RUN_MIN_POSITION = 0.5;
 
 /** "[12]" → "12", "12." → "12", "*" → "*". */
 function normalizeLabel(text: string): string {
-    return text.replace(/[\s[\]().:]/g, '').toLowerCase();
+    return plainLabel(text).replace(/[\s[\]().:]/g, '').toLowerCase();
 }
 
 const ID_ASSERTION_RE = /\[((?:\^.|[^\]^])*)\]/g;
@@ -458,7 +502,7 @@ function entryGaps(heads: ReadonlyArray<NoteHead>, first: NoteHead, last: NoteHe
 }
 
 /** "Back to text", "← Return", "***": nothing that is read as text. */
-const RETURN_LINK_RE = /^[^\p{L}\p{N}]*(?:(?:return|back)(?: to [\p{L}\p{N} ]{1,40})?)?[^\p{L}\p{N}]*$/iu;
+const RETURN_LINK_RE = /^[^\p{L}\p{N}]*(?:(?:return|back)(?: to [\p{L}\p{N} ]{1,40})?|(?:点击|點擊)?返回(?:正文|原文|本章|章首|文中|目[录錄]|[页頁]首|[顶頂]部|上文)?)?[^\p{L}\p{N}]*$/iu;
 
 const BRIEF_NOTE_RE = /^\W*(?:ibid|cf|see)\b/i;
 
@@ -545,7 +589,7 @@ function afterInterruptions(
         const from = block[i - 1].group + 1;
         const between = groups.slice(from, block[i].group);
         const interrupts = (g: NoteGroup, k: number) => citing.has(from + k)
-            || (readsAsHeading(g.fullText) && (between[k + 1]?.fullText.length ?? 0) >= MIN_PARAGRAPH_LENGTH);
+            || (readsAsHeading(g.fullText) && printedLength(between[k + 1]?.fullText ?? '') >= MIN_PARAGRAPH_LENGTH);
         if (between.some(interrupts)) return block[i];
     }
     return first;
@@ -749,9 +793,14 @@ function findLinkedRun(groupCount: number, heads: ReadonlyArray<NoteHead>): Note
 /** A bibliography needs this many entries, of which this share names a source. */
 const MIN_BIBLIOGRAPHY_ENTRIES = 3;
 const MIN_BIBLIOGRAPHY_SOURCES = 0.8;
-/** Shorter lines are subheadings ("Primary Sources"); longer entries than the second are prose. */
+/** Narrower lines are subheadings ("Primary Sources"); longer entries than the second are prose. */
 const MIN_SOURCE_LENGTH = 25;
 const MAX_TYPICAL_SOURCE_LENGTH = 400;
+/** The length in Latin letters: a Han character says and takes up as much as two of them. */
+function printedLength(text: string): number {
+    return text.length + (text.match(/\p{Script=Han}/gu)?.length ?? 0);
+}
+
 /** "Hale, Cora. …", or a dash for the same author again, as an entry opens and a sentence does not. */
 function opensAsEntry(fullText: string): boolean {
     return /^[^\p{L}\p{N}]*(?:\p{Lu}[\p{L}’'-]+,\s\p{Lu}|[—_]{2})/u.test(fullText);
@@ -790,9 +839,9 @@ function findBibliography(groups: ReadonlyArray<NoteGroup>, end: number): number
             if (sources >= MIN_BIBLIOGRAPHY_ENTRIES && sources >= list.length * MIN_BIBLIOGRAPHY_SOURCES
                 && list.length >= (end - 1 - i) * MIN_ENTRY_SHARE && typical <= MAX_TYPICAL_SOURCE_LENGTH) {
                 start = introduced ? list[list.length - 1].group : i;
-                while (start > i + 1 && groups[start - 1].fullText.length <= MIN_SOURCE_LENGTH) start--;
+                while (start > i + 1 && printedLength(groups[start - 1].fullText) <= MIN_SOURCE_LENGTH) start--;
             }
-        } else if (fullText.length > MIN_SOURCE_LENGTH) {
+        } else if (printedLength(fullText) > MIN_SOURCE_LENGTH) {
             const source = namesSource(fullText);
             if (entries.length === 0 && !source && !opensAsEntry(fullText)) return -1;
             entries.push({ group: i, length: fullText.length, source });
@@ -843,9 +892,9 @@ export function findNumberedTail(joined: ReadonlyArray<NoteGroup>): number {
         && (start === groups.length || Number(labels[start]) === Number(labels[start - 1]) + 1)) start--;
     const run = groups.slice(start);
     if (run.length < 2 || start < groups.length * 0.6) return -1;
-    if (share(run, g => g.fullText.includes('?')) >= 0.5) return -1;
-    const bracketed = run.every(g => /^\s*\[/.test(g.fullText));
-    return bracketed || share(run, g => namesSource(g.fullText)) >= MIN_UNLINKED_SOURCES ? start : -1;
+    if (share(run, g => /[?？]/.test(g.fullText)) >= 0.5) return -1;
+    const bracketed = run.every(g => /^\s*[[［〔]/.test(g.fullText));
+    return bracketed || share(run, g => printsSource(g.fullText)) >= MIN_UNLINKED_SOURCES ? start : -1;
 }
 
 /** A plain-text symbol label: "* See above", "*1 Smith". Not "* * *", which separates scenes. */

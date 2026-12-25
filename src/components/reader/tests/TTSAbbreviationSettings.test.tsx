@@ -1,5 +1,6 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { TTSAbbreviationSettings } from '../TTSAbbreviationSettings';
+import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { ConfirmHost } from '@components/ui/ConfirmDialog';
 import { useToastStore } from '@store/useToastStore';
 import { exportFile } from '@lib/export';
@@ -70,10 +71,10 @@ describe('TTSAbbreviationSettings', () => {
         const input = screen.getByTestId('csv-upload-abbreviations');
 
         // Mock FileReader
-        const mockReadAsText = vi.fn();
+        const mockReadFile = vi.fn();
 
         const MockFileReader = class {
-            readAsText = mockReadAsText;
+            readAsArrayBuffer = mockReadFile;
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             onload = null as any;
             result = '';
@@ -89,11 +90,11 @@ describe('TTSAbbreviationSettings', () => {
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const readerInstance = (global as any).__mockFileReader;
-        expect(mockReadAsText).toHaveBeenCalledWith(file);
+        expect(mockReadFile).toHaveBeenCalledWith(file);
 
         // Simulate onload (async — it awaits the dialog)
         readerInstance.result = 'Abbreviation\nNew1.\nNew2.';
-        readerInstance.onload({ target: { result: readerInstance.result } });
+        readerInstance.onload({ target: { result: new TextEncoder().encode(readerInstance.result).buffer } });
 
         fireEvent.click(await screen.findByTestId('confirm-dialog-confirm'));
         await waitFor(() => {
@@ -110,10 +111,10 @@ describe('TTSAbbreviationSettings', () => {
         // Sentence Starters is the 3rd section
         const input = screen.getByTestId('csv-upload-sentence-starters');
 
-        const mockReadAsText = vi.fn();
+        const mockReadFile = vi.fn();
 
         const MockFileReader = class {
-            readAsText = mockReadAsText;
+            readAsArrayBuffer = mockReadFile;
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             onload = null as any;
             result = '';
@@ -131,7 +132,7 @@ describe('TTSAbbreviationSettings', () => {
         const readerInstance = (global as any).__mockFileReader;
 
         readerInstance.result = 'NewStarter';
-        readerInstance.onload({ target: { result: readerInstance.result } });
+        readerInstance.onload({ target: { result: new TextEncoder().encode(readerInstance.result).buffer } });
 
         fireEvent.click(await screen.findByTestId('confirm-dialog-confirm'));
         await waitFor(() => {
@@ -207,6 +208,40 @@ describe('TTSAbbreviationSettings', () => {
             expect(screen.getByRole('textbox', { name: 'New abbreviations' })).toHaveValue('St');
             expect(chipIconRenders.count).toBe(before);
         });
+    });
+});
+
+describe('regression: Enter that commits an IME candidate does not add the entry', () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    it('waits for the Enter after composition ends', () => {
+        render(<TTSAbbreviationSettings />);
+        const input = screen.getByLabelText('New sentence starters');
+        fireEvent.change(input, { target: { value: "ta'men" } });
+
+        // Chinese pinyin IMEs use Enter to commit the raw letters.
+        fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+        // Safari reports the committing keydown as keyCode 229 only.
+        fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+        expect(mockSetSentenceStarters).not.toHaveBeenCalled();
+
+        fireEvent.change(input, { target: { value: '他们' } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+        expect(mockSetSentenceStarters).toHaveBeenCalledWith(['He', '他们']);
+    });
+});
+
+describe('regression: exported lists with Chinese entries open correctly in Excel', () => {
+    it('starts the CSV with a UTF-8 BOM', async () => {
+        vi.mocked(useTTSSettingsStore).mockReturnValueOnce({
+            customAbbreviations: ['甲醇'],
+            alwaysMerge: [],
+            sentenceStarters: [],
+        });
+        render(<TTSAbbreviationSettings />);
+        fireEvent.click(screen.getAllByTitle('Download CSV')[0]);
+
+        expect(vi.mocked(exportFile).mock.lastCall![0].data).toMatch(/^\uFEFF/);
     });
 });
 

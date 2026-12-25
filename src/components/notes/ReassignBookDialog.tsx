@@ -5,8 +5,8 @@ import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { ScrollArea } from '../ui/ScrollArea';
 import { useAllBooks } from '@store/libraryViewStore';
+import { foldForSearch } from '../library/librarySearch';
 import { useDebounce } from '@hooks/useDebounce';
-import { foldForSearch } from '@hooks/useGroupedAnnotations';
 import { cn } from '@lib/utils';
 import { compareTitles } from '@kernel/locale/format';
 
@@ -16,10 +16,11 @@ interface ReassignBookDialogProps {
     onConfirm: (newBookId: string, newTitle: string) => void;
 }
 
-const ReassignBookRow = React.memo(({ id, title, author, isSelected, onSelect }: {
+const ReassignBookRow = React.memo(({ id, title, author, language, isSelected, onSelect }: {
     id: string;
     title?: string;
     author?: string;
+    language?: string;
     isSelected: boolean;
     onSelect: (id: string) => void;
 }) => (
@@ -29,9 +30,9 @@ const ReassignBookRow = React.memo(({ id, title, author, isSelected, onSelect }:
         aria-pressed={isSelected}
         onClick={() => onSelect(id)}
     >
-        <span className="font-medium line-clamp-2">{title || 'Untitled'}</span>
+        <span lang={language} className="font-medium line-clamp-2">{title || 'Untitled'}</span>
         {author && (
-            <span className="text-xs text-muted-foreground line-clamp-1">{author}</span>
+            <span lang={language} className="text-xs text-muted-foreground line-clamp-1">{author}</span>
         )}
     </Button>
 ));
@@ -91,6 +92,7 @@ export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
                 id={book.id}
                 title={book.title}
                 author={book.author}
+                language={book.language}
                 isSelected={selectedBookId === book.id}
                 onSelect={setSelectedBookId}
             />

@@ -62,12 +62,16 @@ const BLOCK_TAGS = new Set([
   'figcaption', 'figure', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr', 'li', 'main', 'nav',
   'ol', 'p', 'pre', 'section', 'summary', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'ul',
 ]);
-const SKIPPED_TAGS = new Set(['script', 'style', 'head', 'template', 'noscript', 'math', 'audio', 'video', 'iframe', 'rt', 'rp']);
+const SKIPPED_TAGS = new Set(['script', 'style', 'head', 'template', 'noscript', 'math', 'audio', 'video', 'iframe', 'rt', 'rp', 'rtc']);
 
 /** Inline elements a book wraps a number and a title in (`<span>7</span><span>The Road</span>`). */
 const PART_TAGS = new Set(['span', 'b', 'strong']);
 /** What follows a number of its own: a word. Not the rest of "3D", "20th" or "21ST". */
 const WORD_START = /^[“"‘'(]?(?!(?:ST|ND|RD|TH)\b)\p{Lu}\p{L}/u;
+/** "第一章", "卷三": a Chinese chapter number, set apart from its title by markup alone. */
+const CJK_NUMBER_END = /(?:^|\s)(?:第[\d０-９〇零一二三四五六七八九十百千两兩]+[章回节節卷部篇集幕折话話讲講课課编編辑輯场場册冊]|[卷部篇][\d〇一二三四五六七八九十百]+)$/;
+/** A note mark as Chinese books set it: "①", "〔1〕", "［12］", "【三】", "注1". */
+const CJK_NOTE_MARK = /^(?:[①-⑳❶-❿㉑-㉟㊱-㊿]|[[(〔［【（][注註]?(?:[\d０-９]{1,3}|[〇一二三四五六七八九十百]{1,4})[\])〕］】）]|[[(〔［【（]?[注註][\d０-９]{0,3}[\])〕］】）]?)$/u;
 const PAGE_NUMBER_CLASS = /(?:^|[\s_-])(?:page-?break|page-?(?:no|num|number)?|pg-?(?:no|num)?|folio)(?=$|[\s_-])/i;
 
 const ELEMENT = 1;
@@ -96,6 +100,14 @@ export function cleanText(text: string): string {
     .trim();
 }
 
+/** Chinese has no spaces: a line the file breaks between ideographs goes on without one, unless a chapter number ends there. */
+function joinHanLines(text: string): string {
+  if (!/[\r\n]/.test(text)) return text;
+  return text.replace(/(\p{Script=Han})[^\S\r\n]*[\r\n]\s*(?=\p{Script=Han})/gu, (match, last: string, offset: number) =>
+    CJK_NUMBER_END.test(text.slice(0, offset) + last) ? match : last,
+  );
+}
+
 /** The number of a printed page, left in the text where that page began. */
 function isPageNumber(el: Element): boolean {
   const marked =
@@ -117,6 +129,7 @@ function isNoteReference(el: Element, before: string): boolean {
   const types = epubTypes(el);
   if (types.includes('noteref') || /\bdoc-noteref\b/.test(el.getAttribute('role') ?? '')) return true;
   const text = (el.textContent ?? '').trim();
+  if (CJK_NOTE_MARK.test(text)) return name === 'sup' || !!el.querySelector('sup') || ((el.getAttribute('href') ?? '').includes('#') && before.trim() !== '');
   if (!/^[[(]?(\d{1,3}|[*†‡§¶]+|[a-z])[\])]?$/.test(text)) return false;
   // "XIXᵉ siècle", "MᶜCarthy": a raised letter is part of the word unless it links to a note.
   if (/[a-z]/.test(text) && name === 'sup' && !el.querySelector('a') && localName(el.parentElement ?? el) !== 'a') return false;
@@ -150,9 +163,10 @@ function gather(nodes: readonly Node[], styleOf?: StyleReader): Gathered {
       return;
     }
     if (node.nodeType === TEXT) {
-      const piece = (node.nodeValue ?? '').replace(/\s+/g, ' ');
+      const piece = joinHanLines(node.nodeValue ?? '').replace(/\s+/g, ' ');
       if (!piece) return;
       if (boundary && /\d[.:]?$/.test(text) && WORD_START.test(piece)) text += ' ';
+      if (boundary && CJK_NUMBER_END.test(text) && /^\p{Script=Han}/u.test(piece)) text += ' ';
       boundary = false;
       text += piece;
       return;

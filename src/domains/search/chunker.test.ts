@@ -3,10 +3,11 @@
  * sentence-boundary snapping (no mid-sentence cuts), char-offset round-trip,
  * and the single-sentence / empty-text edge cases.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 // Reach the chunker via the published domain surface (the barrel), the same
 // way an in-domain consumer would.
 import { chunkSection, sectionHasEmbeddableText } from './index';
+import { LEGACY_CHARS_PER_TOKEN, segmentSentences } from './chunker';
 
 /**
  * Build N sentences of `wordsPer` words each (deterministic plain text). The
@@ -136,6 +137,81 @@ describe('chunkSection', () => {
     const { chunks } = chunkSection({ href: 'h', title: 't', text });
     for (const chunk of chunks) {
       expect(chunk.tokenCount).toBe(Math.ceil((chunk.charEnd - chunk.charStart) / 4));
+    }
+  });
+});
+
+describe('regression: Chinese window size', () => {
+  const chinese = Array.from({ length: 200 }, (_, i) => `第${i}天他沿着河边慢慢地走回村子里去。`).join('');
+
+  it('cuts Chinese near the token target instead of at the Latin character count', () => {
+    const { chunks } = chunkSection({ href: 'h', title: 't', text: chinese });
+    const chars = chunks.slice(0, -1).map((c) => c.charEnd - c.charStart);
+    expect(chars.length).toBeGreaterThan(3);
+    // 320 tokens of Chinese are ~480 characters plus the Latin digits' slack.
+    expect(Math.max(...chars)).toBeLessThanOrEqual(640);
+    expect(Math.min(...chars)).toBeGreaterThan(400);
+    for (const chunk of chunks) {
+      expect(chinese[chunk.charEnd - 1]).toBe('。');
+      expect(chunk.tokenCount).toBeLessThanOrEqual(320);
+      expect(chunk.tokenCount).toBeGreaterThan((chunk.charEnd - chunk.charStart) / 4);
+    }
+  });
+
+  it('re-derives the boundaries of rows cut at the single legacy rate', () => {
+    const { chunks } = chunkSection(
+      { href: 'h', title: 't', text: chinese },
+      { charsPerToken: LEGACY_CHARS_PER_TOKEN },
+    );
+    expect(chunks[0].charEnd).toBeGreaterThan(1200);
+    expect(chunks[0].charEnd).toBeLessThanOrEqual(1280);
+  });
+});
+
+describe('regression: Chinese text without sentence punctuation', () => {
+  it('splits an unpunctuated classical section into overlapping windows', () => {
+    const text = '子曰學而時習之不亦說乎有朋自遠方來不亦樂乎'.repeat(200);
+    const { chunks } = chunkSection({ href: 'h', title: 't', text });
+    expect(chunks.length).toBeGreaterThan(5);
+    expect(chunks[0].charStart).toBe(0);
+    expect(chunks[chunks.length - 1].charEnd).toBe(text.length);
+    for (let i = 0; i < chunks.length; i++) {
+      expect(chunks[i].tokenCount).toBeLessThanOrEqual(2 * 320);
+      if (i > 0) expect(chunks[i].charStart).toBeLessThan(chunks[i - 1].charEnd);
+    }
+  });
+
+  it('cuts after a comma when the oversized sentence has clauses', () => {
+    const text = '春江潮水连海平，海上明月共潮生，'.repeat(100);
+    const { chunks } = chunkSection({ href: 'h', title: 't', text });
+    expect(chunks.length).toBeGreaterThan(2);
+    for (const chunk of chunks) expect(text[chunk.charEnd - 1]).toBe('，');
+  });
+
+  it('never cuts a rare character (surrogate pair) in half', () => {
+    // The odd first unit puts a naive cut inside a pair for even windows.
+    const text = `一${'\u{20000}'.repeat(900)}`;
+    for (const targetTokens of [60, 61, 62, 63]) {
+      const { chunks } = chunkSection({ href: 'h', title: 't', text }, { targetTokens });
+      expect(chunks.length).toBeGreaterThan(2);
+      for (const chunk of chunks) expect(chunk.text).not.toMatch(/^[\udc00-\udfff]|[\ud800-\udbff]$/);
+    }
+  });
+});
+
+describe('regression: Chinese closing quotes without Intl.Segmenter', () => {
+  it('stay with the sentence they close', () => {
+    vi.stubGlobal('Intl', { ...Intl, Segmenter: undefined });
+    try {
+      for (const [text, expected] of [
+        ['他说：“你好。”我走了。', ['他说：“你好。”', '我走了。']],
+        ['他說：「快走！」\n她笑了。', ['他說：「快走！」', '她笑了。']],
+        ['One. Two? Three', ['One.', 'Two?', 'Three']],
+      ] as const) {
+        expect(segmentSentences(text, 'zh').map((s) => text.slice(s.start, s.end))).toEqual(expected);
+      }
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

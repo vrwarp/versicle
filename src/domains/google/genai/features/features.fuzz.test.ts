@@ -437,3 +437,137 @@ describe('regression: tableAdaptation image read failure', () => {
     expect(loadendThrew).toBeUndefined();
   });
 });
+
+describe('regression: ids with fullwidth characters echoed in ASCII', () => {
+  const books = new Set(['book1']);
+  const mapping = (readingListFilename: string) => ({ mappings: [{ readingListFilename, libraryBookId: 'book1' }] });
+
+  it('links a reading-list file whose fullwidth brackets the model rewrote', () => {
+    const entries = new Set(['三体（全集）.epub', '活着.epub']);
+    expect(validateLibraryMappings(mapping('三体(全集).epub'), entries, books)).toEqual([
+      { readingListFilename: '三体（全集）.epub', libraryBookId: 'book1' },
+    ]);
+  });
+
+  it('drops an echo that could name two files, and one that names none', () => {
+    const entries = new Set(['三体（全集）.epub', '三体（全集).epub']);
+    expect(validateLibraryMappings(mapping('三体(全集).epub'), entries, books)).toEqual([]);
+    expect(validateLibraryMappings(mapping('三體.epub'), entries, books)).toEqual([]);
+  });
+
+  it('keeps the title of a section whose id has fullwidth digits', () => {
+    expect(validateTocTitles([{ id: '第12章', title: '海岸' }], new Set(['第１２章']))).toEqual([
+      { id: '第１２章', title: '海岸' },
+    ]);
+  });
+});
+
+describe('regression: prompts about Chinese text', () => {
+  /** The prompt `ask` sends, whatever it is answered. */
+  async function promptOf(ask: (client: GenAIClient) => Promise<unknown>, answer: unknown): Promise<string> {
+    let sent = '';
+    await ask({
+      isConfigured: () => true,
+      generateText: async () => '',
+      generateStructured: async <T,>(request: GenAIRequest<T>) => {
+        sent = String(request.prompt);
+        return request.validate(answer);
+      },
+    });
+    return sent;
+  }
+  const tocPrompt = (text: string, language?: string) =>
+    promptOf((client) => generateTocTitles(client, [{ id: 'a', label: '7', text }], { language }), []);
+
+  it('asks for titles in Chinese when a Chinese book is tagged English or not tagged', async () => {
+    for (const language of [undefined, 'en']) {
+      const prompt = await tocPrompt('当探险队踏入这片荒芜的土地时', language);
+      expect(prompt).toContain('in the language of its section');
+      expect(prompt).toContain('at most 12 characters');
+    }
+    expect(await tocPrompt('When the expedition arrived', 'en')).not.toContain('Chinese');
+  });
+
+  it('asks a translation to keep the original in the characters of the book', async () => {
+    expect(await tocPrompt('被遗忘的废墟', 'zh-CN')).toContain('Simplified stays Simplified');
+    expect(await tocPrompt('Les ruines', 'fr')).not.toContain('Simplified');
+  });
+
+  it('tells the library mapping that Simplified and Traditional name one book', async () => {
+    const prompt = (title: string, author: string) =>
+      promptOf(
+        (client) =>
+          mapReadingListToLibrary(client, [{ filename: 'a.epub', title, author }], [{ bookId: 'b', title, author }]),
+        { mappings: [] },
+      );
+    expect(await prompt('三体', '刘慈欣')).toContain('三体 = 三體');
+    expect(await prompt('Dune', 'Frank Herbert')).not.toContain('Chinese');
+  });
+});
+
+describe('regression: reference detection samples Chinese text by characters', () => {
+  const sampled = async (texts: string[]): Promise<string[]> => {
+    let prompt = '';
+    const client = {
+      generateStructured: async (request: GenAIRequest<unknown>) => {
+        prompt = String(request.prompt);
+        return request.validate({ justification: '', referenceStartIndex: -1 });
+      },
+    } as unknown as GenAIClient;
+    await detectReferenceSection(
+      client,
+      texts.map((sampleText, i) => ({ id: String(i), sampleText })),
+      { enumeratorCandidate: -1, leadingMarkerCandidate: -1 },
+    );
+    const groups = JSON.parse(prompt.slice(prompt.lastIndexOf('Groups:') + 'Groups:'.length)) as { sampleText: string }[];
+    return groups.map((g) => g.sampleText);
+  };
+
+  it('shortens a body paragraph that has no spaces', async () => {
+    const paragraph = '他慢慢地走过那条长长的街道，'.repeat(200);
+    const [body] = await sampled([paragraph, '参考文献']);
+    expect(body).toBe(`${paragraph.slice(0, 24)}…`);
+  });
+
+  it('keeps the author and title of a tail entry whose only space follows its number', async () => {
+    const entry = `[1] ${'鲁迅：《中国小说史略》，北京：人民文学出版社。'.repeat(10)}`;
+    const [, , tail] = await sampled(['正文', '正文', entry]);
+    expect(tail).toBe(`${entry.slice(0, 120)}…`);
+  });
+
+  it('does not cut a rare character in half', async () => {
+    const [body] = await sampled(['一' + '𠮷'.repeat(100), '注释']);
+    expect(body).toBe('一' + '𠮷'.repeat(23) + '…');
+  });
+
+  it('still samples an English paragraph by words when it names something in Chinese', async () => {
+    const [body] = await sampled(['Laozi (老子) wrote that the way which can be told is not eternal', 'Notes']);
+    expect(body).toBe('Laozi (老子) wrote that the way which can…');
+  });
+
+  it('cuts an English tail entry between words though it names something in Chinese', async () => {
+    const entry = `[1] Laozi (老子), ${'translated commentary '.repeat(10)}`;
+    const [, , tail] = await sampled(['Body', 'Body', entry]);
+    expect(tail).toMatch(/(translated|commentary)…$/);
+  });
+
+  it('samples English by words, as before', async () => {
+    const [body] = await sampled(['one two three four five six seven eight nine ten', 'Notes']);
+    expect(body).toBe('one two three four five six seven eight…');
+  });
+});
+
+describe('regression: a Chinese table is narrated in Chinese', () => {
+  it('asks for the language and script of the table', async () => {
+    let prompt = '';
+    const client = {
+      generateStructured: async (request: GenAIRequest<unknown>) => {
+        prompt = JSON.stringify(request.prompt);
+        return request.validate([]);
+      },
+    } as unknown as GenAIClient;
+    await generateTableAdaptations(client, [{ rootCfi: 'epubcfi(/6/2!/4/2)', imageBlob: new Blob(['x'], { type: 'image/webp' }) }]);
+    expect(prompt).toMatch(/in the language of the table/);
+    expect(prompt).toMatch(/Simplified or Traditional/);
+  });
+});

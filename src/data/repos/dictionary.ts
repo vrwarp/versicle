@@ -87,6 +87,16 @@ export const dictionary = {
     await tx.done;
   },
 
+  /** Drop the headwords a newer edition no longer has, in one transaction. */
+  async deleteEntriesExcept(isKept: (word: string) => boolean): Promise<void> {
+    const db = await getDb();
+    const tx = db.transaction('entries', 'readwrite');
+    for (const word of await tx.store.getAllKeys()) {
+      if (!isKept(word)) void tx.store.delete(word);
+    }
+    await tx.done;
+  },
+
   async countEntries(): Promise<number> {
     const db = await getDb();
     return db.count('entries');

@@ -14,7 +14,7 @@ import type { ScriptureProfile } from '~types/book';
 export type { ScriptureProfile };
 
 /** Bump when the SCAN changes what it counts; stored profiles below it are rescanned. */
-export const SCRIPTURE_PROFILE_VERSION = 1;
+export const SCRIPTURE_PROFILE_VERSION = 2;
 
 /** Fewest citations that can ever qualify a book, however short. */
 const MIN_REFERENCES = 6;

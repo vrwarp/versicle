@@ -18,6 +18,8 @@ import { readerCommandsRegistry } from '@domains/reader/ui/ReaderCommands';
 import { getActiveReaderEngine } from '@domains/reader/engine/activeEngineRegistry';
 import { PillShell } from '../../ui/PillShell';
 import { Button } from '../../ui/Button';
+import { useTraditionalDisplay } from '../useTraditionalDisplay';
+import { chineseScriptOf, chineseStandInTitle } from '@lib/tts/chineseScript';
 import { cn } from '@lib/utils';
 
 export interface AudioPillProps {
@@ -125,14 +127,22 @@ export const AudioPill: React.FC<AudioPillProps> = ({
   // another one mid-playback, the pill still names the chapter being read.
   const audioElsewhere = status !== 'stopped' && !followingAudio && isOffScreenChapter(currentItem?.cfi);
   // Title priority: Subtitle Prop (real-time toggle) -> Queue Item Title -> Reader Store Title -> "Section X"
-  const sectionTitle =
-    (audioElsewhere && currentItem?.title) ||
-    subtitle || currentItem?.title || readerSectionTitle || `Section ${currentIndex + 1}`;
+  const positional = `Section ${currentIndex + 1}`;
+  const script = chineseScriptOf(book?.language, [book?.title ?? '']);
+  const storedSectionTitle = (audioElsewhere && currentItem?.title) || subtitle || currentItem?.title || readerSectionTitle || (script ? chineseStandInTitle(positional, script) : positional);
+  const storedTitle = title || book?.title || "Current Book";
+  // Same script as the page, the contents panel and the queue.
+  const toDisplayScript = useTraditionalDisplay(book?.language);
+  const sectionTitle = toDisplayScript ? toDisplayScript(storedSectionTitle) : storedSectionTitle;
+  const displayTitle = toDisplayScript ? toDisplayScript(storedTitle) : storedTitle;
+  // Converted text needs a Traditional `lang` for matching glyph forms.
+  const titleLang = toDisplayScript && !/^zh[-_](tw|hk|mo|hant)/i.test(book?.language ?? '')
+    ? 'zh-Hant'
+    : book?.language;
   // Before a chapter's sentences are loaded there is no time to report, so the
   // pill shows how far into the book the reader is instead of "0:00".
   const readLabel = `${Math.round(progress)}% read`;
   const hasQueue = queue.length > 0;
-  const displayTitle = title || book?.title || "Current Book";
 
   const toggleRef = useRef<HTMLElement | null>(null);
   const setToggleRef = (node: HTMLElement | null) => { toggleRef.current = node; };
@@ -282,7 +292,7 @@ export const AudioPill: React.FC<AudioPillProps> = ({
           ) : (
             <Play size={16} className="fill-current opacity-70 ml-0.5" data-testid="active-play-icon" />
           )}
-          <span className="truncate" title={sectionTitle}>{sectionTitle}</span>
+          <span lang={titleLang} className="truncate" title={sectionTitle}>{sectionTitle}</span>
         </div>
         <div className="text-xs font-mono text-muted-foreground">
           {hasQueue ? formatTime(timeRemaining) : readLabel}

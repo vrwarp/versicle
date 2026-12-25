@@ -906,3 +906,37 @@ describe('EmbeddingIndexer rate-limit backoff + pass summary', () => {
     expect(logs[0].payload).toMatchObject({ stoppedReason: 'error' });
   });
 });
+
+describe('regression: books prepared again by a newer build', () => {
+  const chinese = '他沿着河边慢慢地走回村子里去。'.repeat(200);
+  const setup = (text: string, rows: number, rowVersion: number) => {
+    const { client, calls } = makeEmbeddingClient();
+    const persisted = {
+      model: 'gemini-embedding-001', dims: 4, quant: 'int8-pervec' as const, extractionVersion: rowVersion,
+      sections: [{ href: 's0', sectionTextHash: 'h0', chunks: [], vectors: new Int8Array(rows * 4), scales: new Float32Array(rows) }],
+    };
+    const job = { bookId: 'b', extractionVersion: rowVersion, sections: [{ href: 's0', embeddedThroughChunk: rows, sectionTextHash: 'h0' }], updatedAt: 0 };
+    const { repo, puts, jobPuts } = makeRepo(job, persisted);
+    const textSource = makeTextSource([{ href: 's0', title: 't', text, sectionTextHash: 'h0' }], 6);
+    const indexer = new EmbeddingIndexer({ embeddingClient: client, textSource, embeddingsRepo: repo, quantize, getConfig: config });
+    return { indexer, calls, puts, jobPuts };
+  };
+
+  it('writes unchanged vectors under the new version, without embedding, so search still accepts them', async () => {
+    const { indexer, calls, puts, jobPuts } = setup('Call me Ishmael.', 1, 5);
+    await indexer.enqueue('b');
+    expect(calls).toHaveLength(0);
+    expect(puts.at(-1)).toMatchObject({ extractionVersion: 6, sections: [{ href: 's0' }] });
+    expect(jobPuts.at(-1)?.extractionVersion).toBe(6);
+  });
+
+  it('embeds Chinese text again whose windows were several pages long, once', async () => {
+    const old = setup(chinese, 3, 6);
+    await old.indexer.enqueue('b');
+    expect(old.calls).toHaveLength(1);
+    const again = setup(chinese, old.calls[0].texts.length, 6);
+    await again.indexer.enqueue('b');
+    expect(again.calls).toHaveLength(0);
+    expect(again.puts).toHaveLength(0);
+  });
+});

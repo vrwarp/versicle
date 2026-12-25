@@ -17,7 +17,7 @@ export interface BookAnnotationGroup {
  * dropped: in other scripts the marks are letters (Devanagari vowel signs,
  * Japanese voicing).
  */
-export const foldForSearch = (text: string): string =>
+const foldForSearch = (text: string): string =>
     text
         .normalize('NFKD')
         .replace(/[\u0300-\u036f\u00ad\u200b-\u200d\u2060\ufeff]/g, '')
@@ -46,11 +46,7 @@ export const useGroupedAnnotations = (searchQuery: string): BookAnnotationGroup[
         }
 
         Object.values(annotations).forEach(ann => {
-            // 1. Filter. A pending audio bookmark is listed by the inbox above
-            // the groups until it is kept or discarded; grouping it as well
-            // showed it twice and exported it as a highlight. The inbox steps
-            // aside during a search, so there the groups list it.
-            if (!query && ann.type === 'audio-bookmark') return;
+            // 1. Filter
             if (query &&
                 !matchedBooks.has(ann.bookId) &&
                 !foldForSearch(ann.text).includes(query) &&

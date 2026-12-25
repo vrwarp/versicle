@@ -5,15 +5,44 @@
  * read path uses to resolve a result back to a range/CFI in the book.
  *
  * Boundaries snap to sentence ends via the locale segmenter; window size uses
- * the same ~4-chars/token heuristic the chat client estimates tokens with. Pure:
+ * a per-script chars-per-token heuristic (~4 for alphabetic text, ~1.5 for
+ * CJK). Pure:
  * it does not compute the section's text hash (that is stamped at import) and
  * does not emit CFIs — a real CFI needs the live reader view, so CFIs are filled
  * in later at query time.
  */
 import { getCachedSegmenter } from '@kernel/locale/segmenterCache';
 
-/** ~4 chars per token (matches the chat client's token estimate). */
+/** ~4 chars per token of alphabetic text. */
 const CHARS_PER_TOKEN = 4;
+
+/**
+ * ~1.5 chars per token of CJK text. Measured with the alphabetic rate, a
+ * "320-token" window over Chinese holds some 850 tokens: one vector averages
+ * several pages, and a hit points at all of them.
+ */
+const CJK_CHARS_PER_TOKEN = 1.5;
+
+const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+
+/**
+ * The chars-per-token rate for one section's text, blended by its CJK share.
+ * One rate per section keeps the window arithmetic linear in characters; text
+ * without CJK gets exactly {@link CHARS_PER_TOKEN}.
+ */
+function charsPerTokenOf(text: string): number {
+  let cjk = 0;
+  for (const match of text.matchAll(CJK_CHAR)) cjk += match[0].length;
+  if (cjk === 0) return CHARS_PER_TOKEN;
+  const tokens = cjk / CJK_CHARS_PER_TOKEN + (text.length - cjk) / CHARS_PER_TOKEN;
+  return text.length / tokens;
+}
+
+/** Window size the index is cut at. */
+const TARGET_TOKENS = 320;
+
+/** The rate every row without persisted chunk offsets was cut at. */
+export const LEGACY_CHARS_PER_TOKEN = CHARS_PER_TOKEN;
 
 export interface SectionChunk {
   text: string;
@@ -21,7 +50,7 @@ export interface SectionChunk {
   charStart: number;
   /** Exclusive end offset into the section's concatenated text. */
   charEnd: number;
-  /** Coarse token count (~chars/4) of this chunk. */
+  /** Coarse token count (chars over the section's chars-per-token rate). */
   tokenCount: number;
 }
 
@@ -32,6 +61,13 @@ export interface ChunkSectionOptions {
   overlapPct?: number;
   /** BCP-47 locale for sentence segmentation (default 'en'). */
   locale?: string;
+  /**
+   * Fixed chars-per-token rate, replacing the per-script one. Rows written
+   * before chunk offsets were persisted were all cut at
+   * {@link LEGACY_CHARS_PER_TOKEN}; the read path re-derives their boundaries
+   * and must cut at the same rate, or a Chinese row stops aligning.
+   */
+  charsPerToken?: number;
 }
 
 /** A sentence span `[start, end)` in the section's text. */
@@ -50,7 +86,9 @@ export function segmentSentences(text: string, locale: string): Sentence[] {
   const segmenter = getCachedSegmenter(locale);
   if (!segmenter) {
     const sentences: Sentence[] = [];
-    const re = /([^.!?。！？\n]+[.!?。！？\n]*)/g;
+    // A closing quote or bracket belongs to the sentence it ends (他说：“好。”).
+    // Only after a CJK stop: after a Latin one the mark may open the next.
+    const re = /([^.!?。！？\n]+(?:[.!?。！？]*[。！？][”’」』）】》]+\n*|[.!?。！？\n]*))/g;
     let match;
     while ((match = re.exec(text)) !== null) {
       const matchText = match[0];
@@ -74,6 +112,43 @@ export function segmentSentences(text: string, locale: string): Sentence[] {
   return sentences;
 }
 
+/** Clause and closing punctuation an oversized CJK sentence may be cut after. */
+const CJK_CLAUSE_END = /[，、；：。！？…」』”’）》\s]/;
+
+/** `index`, moved off the middle of a surrogate pair onto the pair's start. */
+function snapToCodePoint(text: string, index: number): number {
+  const code = text.charCodeAt(index);
+  const before = text.charCodeAt(index - 1);
+  return code >= 0xdc00 && code <= 0xdfff && before >= 0xd800 && before <= 0xdbff ? index - 1 : index;
+}
+
+/**
+ * Cut every CJK sentence longer than `maxChars` into pieces of at most that
+ * size, after a clause mark in the second half of the piece when there is one.
+ * Unpunctuated classical text, verse and tables segment as ONE sentence
+ * covering the section; a single window over it exceeds the embedding model's
+ * input, which is truncated, so everything past the first pages would be
+ * unfindable. Sentences without CJK pass through whole.
+ */
+function splitOversizedCjk(text: string, sentences: Sentence[], maxChars: number): Sentence[] {
+  return sentences.flatMap((sentence) => {
+    if (sentence.end - sentence.start <= maxChars) return [sentence];
+    if (charsPerTokenOf(text.slice(sentence.start, sentence.end)) > CHARS_PER_TOKEN / 2) return [sentence];
+    const pieces: Sentence[] = [];
+    let start = sentence.start;
+    while (sentence.end - start > maxChars) {
+      const limit = start + maxChars;
+      let cut = limit;
+      while (cut > start + maxChars / 2 && !CJK_CLAUSE_END.test(text[cut - 1])) cut -= 1;
+      if (cut <= start + maxChars / 2) cut = Math.max(start + 2, snapToCodePoint(text, limit));
+      pieces.push({ start, end: cut });
+      start = cut;
+    }
+    pieces.push({ start, end: sentence.end });
+    return pieces;
+  });
+}
+
 /**
  * Whether a section's text can yield at least one embedding chunk. This is the
  * SAME empty/whitespace guard {@link chunkSection} applies before it produces
@@ -93,6 +168,20 @@ export function sectionHasEmbeddableText(text: string): boolean {
 }
 
 /**
+ * Was a section's row of `rowCount` vectors cut at the single legacy rate, in
+ * windows too long for its CJK text? The count settles it: once the section is
+ * embedded again it equals the chunker's, so no row is judged outdated twice.
+ */
+export function hasOversizedWindows(section: { href: string; title: string; text: string }, rowCount: number): boolean {
+  const { text } = section;
+  // Enough windows even for text that is all CJK: the common case, without a scan.
+  if (rowCount * TARGET_TOKENS * CJK_CHARS_PER_TOKEN >= text.length) return false;
+  const rate = charsPerTokenOf(text);
+  if (rate === CHARS_PER_TOKEN || rowCount * Math.floor(TARGET_TOKENS * rate) >= text.length) return false;
+  return chunkSection(section).chunks.length !== rowCount;
+}
+
+/**
  * Chunk a section into sentence-snapped, ~targetTokens windows with ~overlapPct
  * overlap. Each chunk's `text` is exactly `text.slice(charStart, charEnd)`, so
  * the offsets round-trip the source. Empty/whitespace-only text yields no
@@ -102,14 +191,19 @@ export function chunkSection(
   section: { href: string; title: string; text: string },
   options: ChunkSectionOptions = {},
 ): { chunks: SectionChunk[] } {
-  const { targetTokens = 320, overlapPct = 0.15, locale = 'en' } = options;
+  const { targetTokens = TARGET_TOKENS, overlapPct = 0.15, locale = 'en' } = options;
   const text = section.text;
   if (!sectionHasEmbeddableText(text)) return { chunks: [] };
 
-  const targetChars = Math.max(1, targetTokens * CHARS_PER_TOKEN);
+  const charsPerToken = options.charsPerToken ?? charsPerTokenOf(text);
+  const targetChars = Math.max(1, Math.floor(targetTokens * charsPerToken));
   const overlapChars = Math.max(0, Math.floor(targetChars * overlapPct));
 
-  const sentences = segmentSentences(text, locale);
+  const segmented = segmentSentences(text, locale);
+  // A fixed rate asks for the boundaries of an existing row, which was cut
+  // before oversized sentences were split.
+  const sentences =
+    options.charsPerToken === undefined ? splitOversizedCjk(text, segmented, targetChars) : segmented;
   if (sentences.length === 0) return { chunks: [] };
 
   const chunks: SectionChunk[] = [];
@@ -139,7 +233,7 @@ export function chunkSection(
       text: chunkText,
       charStart: windowStart,
       charEnd: windowEnd,
-      tokenCount: Math.ceil(chunkText.length / CHARS_PER_TOKEN),
+      tokenCount: Math.ceil(chunkText.length / charsPerToken),
     });
 
     if (j + 1 >= sentences.length) break;
@@ -167,7 +261,7 @@ export function chunkSection(
     // share ~overlapChars, then still advance `i` past this sentence (no
     // re-chunking of the oversized sentence, guaranteed forward progress).
     if (next > j && overlapChars > 0) {
-      const ov = Math.max(windowStart + 1, overlapStart);
+      const ov = snapToCodePoint(text, Math.max(windowStart + 1, overlapStart));
       if (ov > windowStart && ov < sentences[next].start) {
         charStartOverride = ov;
       }

@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { useContentAnalysisStore } from '@store/useContentAnalysisStore';
 import { useReaderUIStore } from '@store/useReaderUIStore';
+import { useBook } from '@store/libraryViewStore';
+import { useTraditionalDisplay } from './useTraditionalDisplay';
 import { Dialog } from '../ui/Dialog';
 import { Button } from '../ui/Button';
 import { TYPE_COLORS, type ContentType } from '~types/content-analysis';
@@ -32,6 +34,13 @@ const ReportBody: React.FC<ReportBodyProps> = ({ onClose, engine, filterType, se
     // churn) while mounted.
     const currentBookId = useReaderUIStore(state => state.currentBookId);
     const toc = useReaderUIStore(state => state.toc);
+    // Section titles are book text, so they carry the content language.
+    const contentLang = useBook(currentBookId)?.language;
+    // Under "Force Traditional" they follow the page, with a Traditional `lang`.
+    const toDisplay = useTraditionalDisplay(contentLang);
+    const displayLang = toDisplay && !/^zh[-_](tw|hk|mo|hant)/i.test(contentLang ?? '')
+        ? 'zh-Hant'
+        : contentLang;
 
     const analysisData = useMemo(() => {
         if (!currentBookId) return [];
@@ -53,31 +62,26 @@ const ReportBody: React.FC<ReportBodyProps> = ({ onClose, engine, filterType, se
 
     // Resolve titles and sort
     const sortedSections = useMemo(() => {
-        const findTitleAndOrder = (id: string, items: NavigationItem[]): { title: string, order: number } | null => {
-            for (let i = 0; i < items.length; i++) {
-                const item = items[i];
-                // Check if href matches id (ignoring hash if id has none, or exact match)
-                const itemPath = item.href.split('#')[0];
-                const sectionPath = id.split('#')[0];
-
-                if (item.href === id || itemPath === sectionPath) {
-                     return { title: item.label, order: i };
-                }
-
-                if (item.subitems) {
-                    const found = findTitleAndOrder(id, item.subitems);
-                    if (found) return { title: found.title, order: i }; // Use parent index for rough sorting
-                }
-            }
-            return null;
+        // The position counts nested entries too: the chapters of one part share
+        // their parent's index, and sorting them by file name puts 第三章 before
+        // 第二章.
+        const flatten = (items: NavigationItem[]): NavigationItem[] =>
+            items.flatMap(item => [item, ...flatten(item.subitems ?? [])]);
+        const entries = flatten(toc);
+        const findTitleAndOrder = (id: string): { title: string, order: number } | null => {
+            // Check if href matches id (ignoring hash if id has none, or exact match)
+            const sectionPath = id.split('#')[0];
+            const order = entries.findIndex(item => item.href === id || item.href.split('#')[0] === sectionPath);
+            return order === -1 ? null : { title: entries[order].label, order };
         };
 
         const enriched = analysisData.map(section => {
-             const found = findTitleAndOrder(section.sectionId, toc);
+             const found = findTitleAndOrder(section.sectionId);
+             const title = section.title || found?.title;
              return {
                  ...section,
-                 displayTitle: section.title || found?.title || section.sectionId,
-                 order: found?.order ?? 9999
+                 displayTitle: title ? (toDisplay?.(title) ?? title) : section.sectionId,
+                 order: found?.order ?? Infinity
              };
         });
 
@@ -86,7 +90,7 @@ const ReportBody: React.FC<ReportBodyProps> = ({ onClose, engine, filterType, se
             if (a.order !== b.order) return a.order - b.order;
             return a.sectionId.localeCompare(b.sectionId);
         });
-    }, [analysisData, toc]);
+    }, [analysisData, toc, toDisplay]);
 
     const filteredSections = useMemo(() => {
         return sortedSections.map(section => {
@@ -170,7 +174,7 @@ const ReportBody: React.FC<ReportBodyProps> = ({ onClose, engine, filterType, se
                             >
                                 <div className="flex items-center gap-2 font-medium min-w-0">
                                     {expandedSections.has(section.sectionId) ? <ChevronDown className="w-4 h-4 shrink-0" aria-hidden="true" /> : <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />}
-                                    <span className="truncate" title={section.displayTitle}>{section.displayTitle}</span>
+                                    <span className="truncate" lang={displayLang} title={section.displayTitle}>{section.displayTitle}</span>
                                 </div>
                                 <span className="text-xs bg-muted px-2 py-1 rounded-full text-muted-foreground shrink-0">
                                     1 item

@@ -35,6 +35,7 @@ import { useImportController } from '@app/library/useImportController';
 import { presentError } from '@app/errors/presentError';
 import { LibrarySearchBar, type LibrarySearchBarRef } from './LibrarySearchBar';
 import { collationRanks } from './libraryOrder';
+import { foldForSearch } from './librarySearch';
 import {
   LIBRARY_PAGE_SIZE,
   recallLibraryPager,
@@ -62,22 +63,6 @@ const CONTEXT_HEADINGS: Record<string, string> = {
   search: 'Search',
   drive: 'Google Drive',
 };
-
-/**
- * Folds text for the shelf search, so that what is typed on a plain keyboard
- * finds what the metadata spells differently: accents ("bronte" finds Brontë,
- * composed or decomposed) and typographic quotes and dashes ("ender's" finds
- * Ender’s). The sort already collates accented letters with their base letter.
- */
-function foldForSearch(text: string): string {
-  return text
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .replace(/[\u2018\u2019\u02BC\u2032]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/[\u2010-\u2015]/g, '-')
-    .toLowerCase();
-}
 
 let libraryMountedMeasured = false;
 function measureLibraryMountedOnce(): void {
@@ -465,7 +450,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
   const filteredAndSortedBooks = useMemo(() => {
     if (context !== 'library') return books;
     // BOLT OPTIMIZATION: Use debounced search query to prevent filtering/sorting on every keystroke
-    const words = foldForSearch(debouncedSearchQuery).split(/\s+/).filter(Boolean);
+    // Split before folding: the fold drops the spaces next to Han characters.
+    const words = debouncedSearchQuery.split(/\s+/).map(foldForSearch).filter(Boolean);
     const isDownloadedFilter = libraryFilterMode === 'downloaded';
 
     // 1 & 2. Mapless single-pass filter to prevent intermediate array allocations and GC thrashing

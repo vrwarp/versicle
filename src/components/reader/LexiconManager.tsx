@@ -13,7 +13,8 @@ import { Dialog as UiDialog } from '../ui/Dialog';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useBookStore } from '@store/useBookStore';
 import { LEXICON_SAMPLE_CSV } from '@lib/tts/lexiconSample';
-import { LexiconCSV } from '@lib/tts/CsvUtils';
+import { LexiconCSV, decodeCsvBytes } from '@lib/tts/CsvUtils';
+import { lexiconLanguageKey } from '@lib/tts/LexiconApplier';
 import { exportFile, isExportCancelled } from '@lib/export';
 import { useConfirm } from '../ui/ConfirmDialog';
 import { useToastStore } from '@store/useToastStore';
@@ -315,7 +316,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
     const inventory = useBookStore(state => currentBookId ? state.books[currentBookId] : undefined);
     const bookLanguage = inventory?.language || 'en';
     const [scope, setScope] = useState<'global' | 'book'>('global');
-    const [languageFilter, setLanguageFilter] = useState<string>(bookLanguage);
+    const [languageFilter, setLanguageFilter] = useState<string>(lexiconLanguageKey(bookLanguage));
 
     const [testInput, setTestInput] = useState('');
     const [testOutput, setTestOutput] = useState('');
@@ -352,7 +353,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
             if (languageFilter === 'unscoped') {
                 filtered = filtered.filter(r => !r.language);
             } else {
-                filtered = filtered.filter(r => r.language === languageFilter || !r.language);
+                filtered = filtered.filter(r => !r.language || lexiconLanguageKey(r.language) === languageFilter);
             }
         }
         return { rules: filtered, scopeCount };
@@ -599,7 +600,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
             if (scope === 'global') {
                 baseRules = await lexiconService.getRules();
             } else if (currentBookId) {
-                baseRules = await lexiconService.getRules(currentBookId);
+                baseRules = await lexiconService.getRules(currentBookId, bookLanguage);
             }
 
             rulesToApply = [...baseRules];
@@ -694,7 +695,9 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
         const filename = `lexicon_${scope}${scope === 'book' ? '_' + (bookName || currentBookId) : ''}.csv`;
         await saveFile({
             filename,
-            data: csv,
+            // Without a byte-order mark Excel on Chinese Windows opens UTF-8 as
+            // GBK and shows mojibake. The importer ignores the mark.
+            data: /\p{Script=Han}/u.test(csv) ? `\uFEFF${csv}` : csv,
             mimeType: 'text/csv'
         });
     };
@@ -712,7 +715,9 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
         reader.onload = async (evt) => {
             // Cleared first, so choosing the same file again is still a change.
             input.value = '';
-            const parsed = LexiconCSV.parse((evt.target?.result as string) || '');
+            // By its bytes: Excel on a Chinese Windows saves CSV as GBK, not UTF-8.
+            const data = evt.target?.result as ArrayBuffer | null | undefined;
+            const parsed = LexiconCSV.parse(data ? decodeCsvBytes(data) : '');
             const newRules = parsed.filter(r => r.original.trim() && r.replacement && (matchTypeOf(r) !== 'regex' || isValidRegex(r.original)));
             const skipped = parsed.length - newRules.length;
             if (newRules.length === 0) {
@@ -767,7 +772,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                 setIsImporting(false);
             }
         };
-        reader.readAsText(file);
+        reader.readAsArrayBuffer(file);
     };
 
     return (

@@ -5,6 +5,7 @@ import type { TTSOptions, TTSVoice, SpeechSegment } from './types';
 import type { AudioSink } from '../engine/AudioSink';
 import type { TTSCache } from '../TTSCache';
 import { PiperRuntime, fetchWithBackoff, stitchWavs } from './PiperRuntime';
+import { HAN, splitLongSentence } from './splitLongSentence';
 import type { PiperGenerateRequest, PiperGenerateResult } from './PiperRuntime';
 import { TextSegmenter } from '../TextSegmenter';
 
@@ -25,49 +26,6 @@ interface PiperVoiceInfo {
   num_speakers: number;
   speaker_id_map: Record<string, number>;
   files: Record<string, { size_bytes: number; md5_digest: string }>;
-}
-
-function splitLongSentence(text: string, maxLen: number): string[] {
-    if (text.length <= maxLen) return [text];
-
-    const chunks: string[] = [];
-    let currentText = text;
-
-    while (currentText.length > maxLen) {
-        let splitIndex = -1;
-
-        // 1. Clause Boundary Scan
-        // A comma or colon between digits belongs to a number or a time ("12,500", "10:30").
-        const clauseRegex = /(?<!\d)[,:]|[,:](?!\d)|[;—–，；：、。！？]/g;
-        let match;
-        while ((match = clauseRegex.exec(currentText)) !== null && match.index < maxLen) {
-            if (match[0].length === 0) {
-                clauseRegex.lastIndex++;
-                continue;
-            }
-
-            splitIndex = match.index + 1; // Inclusive of punctuation
-        }
-
-        // 2. Lexical Boundary Scan
-        if (splitIndex === -1) {
-            splitIndex = currentText.lastIndexOf(' ', maxLen);
-        }
-
-        // 3. Pathological Hard Split
-        if (splitIndex <= 0) {
-            splitIndex = maxLen;
-        }
-
-        chunks.push(currentText.substring(0, splitIndex).trim());
-        currentText = currentText.substring(splitIndex).trim();
-    }
-
-    if (currentText) {
-        chunks.push(currentText);
-    }
-
-    return chunks;
 }
 
 /** Settles like `work`, except that an abort rejects at once instead of waiting for it. */
@@ -361,7 +319,7 @@ export class PiperProvider extends BaseCloudProvider {
     // Input sanitization:
     // Split long requests to prevent worker crashes
     // Chinese characters are semantically denser; use smaller chunks to prevent OOM
-    const isCJK = /[一-鿿]/.test(text);
+    const isCJK = HAN.test(text);
     const MAX_CHARS = isCJK ? 100 : 500;
 
     let segments: string[] = [];

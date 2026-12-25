@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { GlobalNotesView } from '../GlobalNotesView';
 import { useLibraryStore } from '@store/useLibraryStore';
+import { useBookStore } from '@store/useBookStore';
+import type { UserInventoryItem } from '~types/user-data';
 import { useAnnotationStore } from '@store/useAnnotationStore';
 import { useToastStore } from '@store/useToastStore';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
@@ -227,7 +229,9 @@ describe('GlobalNotesView', () => {
 
     describe('regression: search feedback', () => {
         const announce = (groups: { bookId: string; annotations: { id: string }[] }[]) => {
-            (useGroupedAnnotations as Mock).mockReturnValue(groups);
+            (useGroupedAnnotations as Mock).mockReturnValue(
+                groups.map(g => ({ ...g, annotations: g.annotations.map(a => ({ ...a, text: 'the query' })) })),
+            );
             renderComponent();
             act(() => {
                 fireEvent.change(screen.getByTestId('notes-search-bar'), { target: { value: 'query' } });
@@ -357,5 +361,60 @@ describe('GlobalNotesView', () => {
             expect(mockOnContentMissing).toHaveBeenCalledWith('book-1');
             expect(mockNavigate).not.toHaveBeenCalled();
         });
+    });
+
+    describe('regression: notes search matches Chinese across script, width and spacing', () => {
+        const ann = (id: string, text: string, note?: string) => ({ id, bookId: id, text, note, created: 1 });
+
+        it.each([
+            ['Simplified query, Traditional highlight', '红楼梦'],
+            ['spaced IME query', '紅樓　夢'],
+            ['fullwidth query, halfwidth note', '第１２回'],
+        ])('%s', (_label, query) => {
+            (useGroupedAnnotations as Mock).mockImplementation((q: string) => [
+                { bookId: 'hit', annotations: [ann('hit', '開卷《紅樓夢》', '第12回')], latestActivity: 1 },
+                { bookId: 'miss', annotations: [ann('miss', '西遊記')], latestActivity: 1 },
+            ].filter(g => g.annotations.some(a => a.text.includes(q) || a.note?.includes(q))));
+            renderComponent();
+
+            fireEvent.change(screen.getByTestId('notes-search-bar'), { target: { value: query } });
+
+            const blocks = screen.getAllByTestId('book-notes-block');
+            expect(blocks.map(b => b.getAttribute('data-book'))).toEqual(['hit']);
+        });
+
+        it('finds the notes of a book by its title in the other script', () => {
+            useBookStore.setState({
+                books: { hit: { bookId: 'hit', title: '紅樓夢', author: '曹雪芹', language: 'zh' } as UserInventoryItem },
+            });
+            (useGroupedAnnotations as Mock).mockReturnValue([
+                { bookId: 'hit', annotations: [ann('hit', '滿紙荒唐言')], latestActivity: 1 },
+                { bookId: 'miss', annotations: [ann('miss', '西遊記')], latestActivity: 1 },
+            ]);
+            renderComponent();
+            fireEvent.change(screen.getByTestId('notes-search-bar'), { target: { value: '红楼梦' } });
+            expect(screen.getAllByTestId('book-notes-block').map(b => b.getAttribute('data-book'))).toEqual(['hit']);
+            useBookStore.setState({ books: {} });
+        });
+    });
+
+    it('regression: tags inbox bookmarks with the book language so Han glyphs match it', () => {
+        (useBook as Mock).mockReturnValue({ title: 'Book One', language: 'zh' });
+        useBookStore.setState({
+            books: { 'book-1': { bookId: 'book-1', title: '紅樓夢', author: '曹雪芹', language: 'zh' } as UserInventoryItem },
+        });
+        (useAnnotationStore as unknown as Mock).mockImplementation((selector) => selector({
+            annotations: { b: { id: 'b', bookId: 'book-1', type: 'audio-bookmark', text: '滿紙荒唐言', created: 1 } },
+        }));
+        (useLibraryStore.getState as Mock).mockReturnValue({
+            staticMetadata: { 'book-1': { title: '紅樓夢' } },
+            offloadedBookIds: new Set(),
+        });
+
+        renderComponent();
+
+        expect(screen.getByText(/滿紙荒唐言/)).toHaveAttribute('lang', 'zh');
+        expect(screen.getByText('Book One')).toHaveAttribute('lang', 'zh');
+        useBookStore.setState({ books: {} });
     });
 });

@@ -2,6 +2,7 @@ import * as React from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { X } from "lucide-react"
 import { cn } from "@lib/utils"
+import { keepOpenWhileComposing } from "./ime"
 
 /** Root Modal component (alias for Radix Dialog.Root). */
 const Modal = DialogPrimitive.Root
@@ -87,7 +88,7 @@ interface ModalContentProps
 const ModalContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   ModalContentProps
->(({ className, children, hideCloseButton, ...props }, ref) => (
+>(({ className, children, hideCloseButton, onEscapeKeyDown, ...props }, ref) => (
   <ModalPortal>
     <ModalOverlay />
     <DialogPrimitive.Content
@@ -97,6 +98,7 @@ const ModalContent = React.forwardRef<
         className
       )}
       {...props}
+      onEscapeKeyDown={keepOpenWhileComposing(onEscapeKeyDown)}
     >
       <RestoreFocusOnClose />
       {children}

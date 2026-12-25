@@ -36,6 +36,7 @@ import { diagnostics } from '@data/repos/diagnostics';
 import type { FlightSnapshot } from '~types/flight-recorder';
 import type { TtsEngine, FlightRecorderExport } from '@lib/tts/engine/TtsEngine';
 import { isAudiblePlayback } from '@lib/tts/engine/TtsEngine';
+import { voicesForLanguage } from '@lib/tts/providers/voiceLanguage';
 import type { TTSVoice } from '@lib/tts/providers/types';
 import { LexiconService } from '@lib/tts/LexiconService';
 import {
@@ -246,7 +247,7 @@ export class TtsController {
             return;
         }
 
-        const languageVoices = voices.filter((v) => v.lang.startsWith(lang));
+        const languageVoices = voicesForLanguage(voices, lang);
         if (languageVoices.length === 0) {
             // Warn user if no voices for this language
             import('@store/useToastStore').then(({ useToastStore }) => {
@@ -491,7 +492,7 @@ export class TtsController {
         const currentVoice = useTTSPlaybackStore.getState().voice;
         const activeLang = settings.activeLanguage;
         const profileVoiceId = settings.profiles[activeLang]?.voiceId;
-        const languageVoices = voices.filter(v => v.lang.startsWith(activeLang));
+        const languageVoices = voicesForLanguage(voices, activeLang);
 
         // Keep the current voice if it is still offered and speaks the active
         // language, else the profile's saved voice, else any voice of the language.

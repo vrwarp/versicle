@@ -25,9 +25,9 @@ import {
   type DictionaryProgress,
 } from '@domains/chinese/dictionary/DictionaryService';
 import type { CompoundHit } from '@domains/chinese/dictionary/compoundLookup';
-import { definitionToToneMarks, toToneMarks } from '@domains/chinese/dictionary/toneMarks';
-import { canonicalizeChar } from '@domains/chinese/vocabulary/canonicalize';
+import { canonicalizeChar, canonicalKnownChars } from '@domains/chinese/vocabulary/canonicalize';
 import { HAN_RE, ensurePinyin, getPinyin } from '@domains/chinese';
+import { chineseLang, readingInCompound } from './tileReading';
 import { GraduationCap, X, Check } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { cn } from '@lib/utils';
@@ -37,8 +37,10 @@ import { createLogger } from '@lib/logger';
 const logger = createLogger('VocabTriageCard');
 
 interface TileData {
-  /** Every reading the dictionary has, "zhōng / zhòng". */
-  readings: string;
+  /** The reading a compound settles; null when none does. */
+  reading: string | null;
+  /** Every standalone reading, for the details popover. */
+  pinyin: string;
   definition: string;
   compound: CompoundHit | null;
 }
@@ -49,17 +51,18 @@ interface TileData {
  */
 const VocabTile = React.memo<{
   char: string;
-  /** The reading in the selected text. */
-  pinyin: string;
+  /** The one reading on the tile face, in context. */
+  reading: string;
   /** Every reading the dictionary has; empty until (or unless) it answers. */
-  readings: string;
+  pinyin: string;
   definition: string;
   compound: CompoundHit | null;
   /** Shown in place of a definition when the lookup found none. */
   emptyText: string;
   isKnown: boolean;
+  lang: string;
   onToggle: (char: string) => void;
-}>(({ char, pinyin, readings, definition, compound, emptyText, isKnown, onToggle }) => {
+}>(({ char, reading, pinyin, definition, compound, emptyText, isKnown, lang, onToggle }) => {
   // 'hover' closes again when the mouse leaves; 'pinned' (tap, click, Enter)
   // stays until dismissed and takes focus like any other popover.
   const [meaning, setMeaning] = useState<'closed' | 'hover' | 'pinned'>('closed');
@@ -74,7 +77,7 @@ const VocabTile = React.memo<{
         // Touch also fires enter events just before its click, which would
         // open the meaning on every tap — only a real mouse can hover.
         onPointerEnter={(e) => {
-          if (e.pointerType !== 'mouse' || meaning !== 'closed' || !(pinyin || definition)) return;
+          if (e.pointerType !== 'mouse' || meaning !== 'closed' || !(reading || definition)) return;
           pinnedRef.current = false;
           setMeaning('hover');
         }}
@@ -94,7 +97,7 @@ const VocabTile = React.memo<{
           aria-pressed={isKnown}
         >
           <span className="text-[10px] text-muted-foreground leading-none h-3 select-none font-pinyin">
-            {pinyin}
+            {reading}
           </span>
           <span className="text-lg font-semibold leading-none mt-1 select-none">
             {char}
@@ -140,16 +143,15 @@ const VocabTile = React.memo<{
         style={{ textShadow: 'none' }}
       >
         <div className="font-semibold border-b border-border/40 pb-1 mb-1.5 flex items-center justify-between">
-          <span lang="zh" className="text-base">{char}</span>
-          {(readings || pinyin) && (
-            <span className="text-muted-foreground font-normal">[{readings || pinyin}]</span>
-          )}
+          {/* The popover is portalled out of the card's `lang` subtree. */}
+          <span lang={lang} className="text-base">{char}</span>
+          {(pinyin || reading) && <span className="text-muted-foreground font-normal">[{pinyin || reading}]</span>}
         </div>
         <p className="text-muted-foreground break-words mb-1.5">{definition || emptyText}</p>
         {compound && (
           <div className="border-t border-border/40 pt-1.5 mt-1.5">
             <span className="font-semibold text-primary">In selection: </span>
-            <span lang="zh" className="font-semibold">{compound.word}</span> <span className="text-muted-foreground">[{compound.pinyin}]</span>
+            <span lang={lang} className="font-semibold">{compound.word}</span> <span className="text-muted-foreground">[{compound.pinyin}]</span>
             <p className="text-muted-foreground mt-0.5 break-words">{compound.definition}</p>
           </div>
         )}
@@ -159,20 +161,11 @@ const VocabTile = React.memo<{
 });
 VocabTile.displayName = 'VocabTile';
 
-/** A compound hit with its readings written with tone marks. */
-function displayCompound(hit: CompoundHit | null | undefined): CompoundHit | null {
-  if (!hit) return null;
-  return {
-    word: hit.word,
-    pinyin: toToneMarks(hit.pinyin),
-    definition: definitionToToneMarks(hit.definition),
-  };
-}
-
 export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
   // Scoped selectors: re-render only when these slices change, not on
   // every vocabulary store change.
   const knownCharacters = useVocabularyStore(state => state.knownCharacters);
+  const known = useMemo(() => canonicalKnownChars(knownCharacters), [knownCharacters]);
   const toggleKnownCharacter = useVocabularyStore(state => state.toggleKnownCharacter);
   // Kept with the text it was looked up for: tiles are matched by position,
   // so another selection must not borrow them while its own lookup runs.
@@ -224,10 +217,12 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
         const next = new Map<number, TileData>();
         for (const index of hanIndices) {
           const entry = entries.get(chars[index]);
+          const compound = compounds.get(index) ?? null;
           next.set(index, {
-            readings: entry ? toToneMarks(entry[0]) : '',
-            definition: entry ? definitionToToneMarks(entry[1]) : '',
-            compound: displayCompound(compounds.get(index)),
+            reading: compound && readingInCompound(chars, index, compound),
+            pinyin: entry ? entry[0] : '',
+            definition: entry ? entry[1] : '',
+            compound,
           });
         }
         if (!cancelled) {
@@ -256,6 +251,8 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
     : tiles
       ? 'No standalone definition'
       : 'Loading meaning…';
+
+  const lang = chineseLang(text);
 
   const close = () => {
     useReaderUIStore.getState().dispatchCompass({ type: 'DISMISSED' });
@@ -330,7 +327,7 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
       {/* Body: Tactile Character Tiles — lang: the tiles render Chinese
           book text + dictionary entries (i18n ADR §3: content language for
           Han-unification glyph selection + SR voice choice) */}
-      <div lang="zh" className="flex flex-wrap items-center gap-2 mb-4 justify-center max-h-[min(300px,40vh)] overflow-y-auto p-1.5 custom-scrollbar">
+      <div lang={lang} className="flex flex-wrap items-center gap-2 mb-4 justify-center max-h-[min(300px,40vh)] overflow-y-auto p-1.5 custom-scrollbar">
         {chars.map((char, index) => {
           if (!HAN_RE.test(char)) {
             return (
@@ -346,23 +343,25 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
           // isKnown compares the CANONICAL (simplified) form (CH-6 read
           // path, CRDT v7) — the tile shows known-state regardless of the
           // display script; the store action canonicalizes the write.
-          const isKnown = !!knownCharacters[canonicalizeChar(char)];
+          const isKnown = known.has(canonicalizeChar(char));
           const tile = tiles?.get(index);
           // The engine answers a character it cannot read with the character
           // itself; then the dictionary's first reading is the best there is.
-          const reading = contextReadings?.[index];
-          const pinyin = reading && !HAN_RE.test(reading) ? reading : (tile?.readings.split(' / ')[0] ?? '');
+          const inContext = contextReadings?.[index];
+          const reading = tile?.reading
+            || (inContext && !HAN_RE.test(inContext) ? inContext : (tile?.pinyin.split(' / ')[0] ?? ''));
 
           return (
             <VocabTile
               key={`${char}-${index}`}
               char={char}
-              pinyin={pinyin}
-              readings={tile?.readings || ''}
+              reading={reading}
+              pinyin={tile?.pinyin || ''}
               definition={tile?.definition || ''}
               compound={tile?.compound ?? null}
               emptyText={emptyText}
               isKnown={isKnown}
+              lang={lang}
               onToggle={toggleKnownCharacter}
             />
           );

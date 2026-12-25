@@ -21,16 +21,19 @@
  * a worker may drive it directly.
  */
 import { dictionary, type DictEntryTuple } from '@data/repos/dictionary';
+import { DICTIONARY_EDITION } from './edition';
 
 /** Rows written per readwrite transaction. */
 const IMPORT_CHUNK_SIZE = 5000;
 
-const DICT_URL = '/dict/cedict.json';
-const DICT_META_URL = '/dict/cedict.meta.json';
+// The service worker keeps /dict/* by URL for good, so each edition has its own.
+const DICT_URL = `/dict/cedict.json?v=${encodeURIComponent(DICTIONARY_EDITION)}`;
+const DICT_META_URL = `/dict/cedict.meta.json?v=${encodeURIComponent(DICTIONARY_EDITION)}`;
 
 /** `versicle-dict` meta keys the import stamps and the service reads back. */
 export const META_IMPORTED_AT = 'importedAt';
 export const META_ENTRY_COUNT = 'entryCount';
+export const META_EDITION = 'edition';
 
 /** Rows written so far / total. Emitted once per chunk, plus once after the parse. */
 export interface DictionaryImportProgress {
@@ -111,8 +114,10 @@ export async function runDictionaryImport({
   const total = keys.length;
   await onProgress({ imported: 0, total });
 
-  // A previous half-built index (crash mid-import) must not survive.
-  await dictionary.clearAll();
+  // A previous half-built index (crash mid-import) must not survive. A whole one
+  // of an older edition is written over instead: lookups go on meanwhile.
+  const isUpdate = (await dictionary.getMeta(META_IMPORTED_AT)) !== undefined;
+  if (!isUpdate) await dictionary.clearAll();
 
   for (let offset = 0; offset < total; offset += IMPORT_CHUNK_SIZE) {
     const end = Math.min(offset + IMPORT_CHUNK_SIZE, total);
@@ -129,6 +134,8 @@ export async function runDictionaryImport({
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
 
+  if (isUpdate) await dictionary.deleteEntriesExcept((word) => Object.hasOwn(data, word));
+
   // Provenance sidecar (written by `npm run compile-dict`) — best effort, never fatal.
   try {
     const meta = await fetchLocal(DICT_META_URL);
@@ -140,6 +147,7 @@ export async function runDictionaryImport({
   }
 
   await dictionary.setMeta(META_ENTRY_COUNT, total);
+  await dictionary.setMeta(META_EDITION, DICTIONARY_EDITION);
   await dictionary.setMeta(META_IMPORTED_AT, Date.now());
   return total;
 }

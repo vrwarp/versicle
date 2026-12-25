@@ -5,7 +5,6 @@ import { useGenAIStore } from '@store/useGenAIStore';
 import { getEmbeddingClient } from '@domains/google';
 import {
   createWorkerSearchEngineFactory,
-  chunkSection,
   sectionHasEmbeddableText,
   QueryEmbeddingCache,
   segmentSentences,
@@ -18,6 +17,9 @@ import { searchTextRepo } from '@data/repos/searchText';
 import { getExcerpt, getExcerptMatchStart, SearchEngine } from '@lib/search-engine';
 import { AppError } from '~types/errors';
 import type { DetailedSearchResult } from '~types/search';
+import { rederiveChunks } from '@domains/search/semanticRank';
+import { normalizeQueryKey } from '@domains/search/queryEmbeddingCache';
+import { scoreSentences } from '@domains/search/sentenceScores';
 import type { EmbeddedRowView } from '@domains/search/embeddingPort';
 import type { CacheSearchTextRow, CacheEmbedJobsRow } from '@data/rows/cache';
 
@@ -35,6 +37,8 @@ export interface GroupedBookMatches {
   bookId: string;
   bookTitle: string;
   author: string;
+  /** Content language of the title, author and excerpts (Han glyphs differ by locale). */
+  language?: string;
   coverPalette?: number[];
   coverUrl?: string;
   coverBlob?: Blob | null;
@@ -46,6 +50,7 @@ export interface BookIndexingStatus {
   bookId: string;
   title: string;
   author: string;
+  language?: string;
   coverPalette?: number[];
   coverUrl?: string;
   coverBlob?: Blob | null;
@@ -406,6 +411,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
           bookId: book.id,
           title: book.title,
           author: book.author || '',
+          language: book.language,
           coverPalette: book.coverPalette,
           coverUrl: book.coverUrl,
           coverBlob: book.coverBlob,
@@ -477,7 +483,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
     // 1. Offline, only a query whose vector is already stored can run. Online,
     //    the query cache makes this lookup itself when the vector is needed.
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      const queryNorm = trimmed.toLowerCase();
+      const queryNorm = normalizeQueryKey(trimmed);
       // An unreadable cache counts as a miss.
       const cachedRow = await ports.queryEmbeddingsRepo
         .get(`${embeddingModel}|${embeddingDims}|${queryNorm}`)
@@ -620,6 +626,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
             bookId: hit.bookId,
             bookTitle: book.title,
             author: book.author || '',
+            language: book.language,
             coverPalette: book.coverPalette,
             coverUrl: book.coverUrl,
             coverBlob: book.coverBlob,
@@ -659,7 +666,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
             const sentences: Sentence[] = ports.segmentSentences(hit.excerpt, 'en');
             const chunkSentences = [sentences.map((s) => hit.excerpt.slice(s.start, s.end))];
 
-            const bestSentences = await handle.engine.findBestSentences(trimmed, chunkSentences);
+            const bestSentences = await scoreSentences(handle.engine, trimmed, chunkSentences);
             const best = bestSentences[0];
 
             if (best && best.scores && best.scores.length > 0) {
@@ -728,7 +735,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
       const sentences: Sentence[] = depsRef.current.segmentSentences(excerpt, 'en');
       const chunkSentences = [sentences.map((s) => excerpt.slice(s.start, s.end))];
 
-      const bestSentences = await handle.engine.findBestSentences(query, chunkSentences);
+      const bestSentences = await scoreSentences(handle.engine, query, chunkSentences);
       if (runTokenRef.current !== runToken) return;
       const best = bestSentences[0];
 
@@ -823,8 +830,8 @@ async function rankBook(args: {
         },
       });
     } else {
-      const { chunks } = chunkSection({ href: section.href, title: source.title, text: source.text });
-      if (chunks.length !== rowCount) continue;
+      const chunks = rederiveChunks({ href: section.href, title: source.title, text: source.text }, rowCount);
+      if (!chunks) continue;
       resolved.push({
         section,
         title: source.title,

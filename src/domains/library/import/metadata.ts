@@ -60,7 +60,9 @@ export function sanitizeString(input: string, maxLength: number = 255): string {
   // Use the robust DOMPurify-based sanitizer
   const text = sanitizeMetadata(input);
 
-  return text.trim().slice(0, maxLength);
+  // The cut counts UTF-16 units: one that falls inside a surrogate pair (rare
+  // Han, emoji) must not leave half a character behind.
+  return text.trim().slice(0, maxLength).replace(/[\uD800-\uDBFF]$/, '');
 }
 
 /** A title as stored: sanitized, at most 500 characters. */

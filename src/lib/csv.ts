@@ -17,6 +17,27 @@ const HEADERS = {
 };
 
 /**
+ * What a Chinese spreadsheet or a Douban export calls the same columns. An
+ * unrecognised title column is not a missing nicety: every row then becomes
+ * 'Unknown Title' by 'Unknown Author' and they all collapse into one entry.
+ */
+const CHINESE_HEADERS: Readonly<Record<string, string>> = {
+    书名: HEADERS.TITLE, 書名: HEADERS.TITLE, 标题: HEADERS.TITLE, 標題: HEADERS.TITLE,
+    作者: HEADERS.AUTHOR,
+    我的评分: HEADERS.RATING, 我的評分: HEADERS.RATING, 评分: HEADERS.RATING, 評分: HEADERS.RATING,
+    状态: HEADERS.SHELF, 狀態: HEADERS.SHELF, 阅读状态: HEADERS.SHELF, 閱讀狀態: HEADERS.SHELF,
+    读完日期: HEADERS.DATE_READ, 讀完日期: HEADERS.DATE_READ, 阅读日期: HEADERS.DATE_READ, 閱讀日期: HEADERS.DATE_READ,
+    文件名: HEADERS.FILENAME, 檔案名稱: HEADERS.FILENAME,
+    进度: HEADERS.PERCENTAGE, 進度: HEADERS.PERCENTAGE, 阅读进度: HEADERS.PERCENTAGE, 閱讀進度: HEADERS.PERCENTAGE,
+};
+
+const CHINESE_SHELVES: Readonly<Record<string, string>> = {
+    读过: 'read', 讀過: 'read', 已读: 'read', 已讀: 'read', 读完: 'read', 讀完: 'read',
+    在读: 'currently-reading', 在讀: 'currently-reading', 正在读: 'currently-reading', 正在讀: 'currently-reading',
+    想读: 'to-read', 想讀: 'to-read', 未读: 'to-read', 未讀: 'to-read',
+};
+
+/**
  * A calendar date in the reader's OWN time zone (`YYYY-MM-DD`). The UTC date
  * (`toISOString()`) is a different day for part of every day west or east of
  * Greenwich, so a finish date drifted by one on each export/import round trip.
@@ -32,7 +53,9 @@ function formatLocalDate(date: Date): string {
  * in the Americas); anything else is left to `Date`. NaN when unparseable.
  */
 function parseDateCell(cell: string): number {
-    const iso = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/.exec(cell);
+    // Chinese Excel saves a date cell the way it displays it: 2024年3月5日.
+    const iso = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/.exec(cell)
+        ?? /^\s*(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*$/.exec(cell);
     if (iso) return new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])).getTime();
     return new Date(cell).getTime();
 }
@@ -40,13 +63,14 @@ function parseDateCell(cell: string): number {
 /**
  * Entry key for a row with neither a Filename nor an ISBN (a Goodreads
  * export). ASCII-only folding is kept for Latin-script titles, so existing
- * keys stay stable. A title with letters of any other script keeps its
- * letters instead: folded, 红楼梦 is `___`, and 活着1 and 家春1 are both
- * `__1` — different books collapsing into one entry.
+ * keys stay stable. A title or author with letters of any other script keeps
+ * its letters instead: folded, 红楼梦 is `___`, 活着1 and 家春1 are both
+ * `__1`, and one Latin title by 张伟 or by 王芳 is one key — different books
+ * collapsing into one entry.
  */
 function fallbackKey(title: string, author: string): string {
     const raw = `${title}-${author}`;
-    const latinOnly = !/[^\p{Script=Latin}\P{L}]/u.test(title);
+    const latinOnly = !/[^\p{Script=Latin}\P{L}]/u.test(raw);
     return raw.replace(latinOnly ? /[^a-z0-9]/gi : /[^\p{L}\p{N}]/gu, '_').toLowerCase();
 }
 
@@ -116,7 +140,11 @@ export function exportReadingListToCSV(entries: ReadingListEntry[]): string {
         ];
     });
 
-    return Papa.unparse([headerRow, ...rows], { newline: '\n' });
+    // The UTF-8 byte-order mark is how Excel tells UTF-8 from the system code
+    // page: without it a Chinese title opens as mojibake. Papa strips it on parse.
+    // A plain ASCII list reads the same either way and stays as it always was.
+    const csv = Papa.unparse([headerRow, ...rows], { newline: '\n' });
+    return /\P{ASCII}/u.test(csv) ? `\uFEFF${csv}` : csv;
 }
 
 /**
@@ -144,6 +172,11 @@ export function parseReadingListCSV(csv: string): ReadingListEntry[] {
     // Map headers to indices to support arbitrary column ordering
     const indices: {[key: string]: number} = {};
     headers.forEach((h, i) => indices[h] = i);
+    headers.forEach((h, i) => {
+        const field = CHINESE_HEADERS[h.normalize('NFKC')]?.toLowerCase();
+        // The first column wins (我的评分 beside 评分), and never over an exact name.
+        if (field && !(field in indices)) indices[field] = i;
+    });
 
     const getIdx = (key: string) => indices[key.toLowerCase()];
 
@@ -171,10 +204,13 @@ export function parseReadingListCSV(csv: string): ReadingListEntry[] {
         }
 
         const filename = values[getIdx(HEADERS.FILENAME)];
-        const percentageStr = values[getIdx(HEADERS.PERCENTAGE)];
-        const shelf = values[getIdx(HEADERS.SHELF)];
-        const dateRead = values[getIdx(HEADERS.DATE_READ)];
-        const ratingStr = values[getIdx(HEADERS.RATING)];
+        // A Chinese input method types full-width digits (５０％), which
+        // parseFloat, parseInt and Date all reject; NFKC folds them.
+        const percentageStr = values[getIdx(HEADERS.PERCENTAGE)]?.normalize('NFKC');
+        const shelfCell = values[getIdx(HEADERS.SHELF)];
+        const shelf = CHINESE_SHELVES[shelfCell?.trim()] ?? shelfCell;
+        const dateRead = values[getIdx(HEADERS.DATE_READ)]?.normalize('NFKC');
+        const ratingStr = values[getIdx(HEADERS.RATING)]?.normalize('NFKC');
 
         // Filename Strategy:
         // 1. Use explicit Filename column if present (Versicle export).

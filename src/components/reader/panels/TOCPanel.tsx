@@ -8,6 +8,7 @@ import { Wand2 } from 'lucide-react';
 import { cn } from '@lib/utils';
 import { ReadingHistoryPanel } from '../ReadingHistoryPanel';
 import { DeviceIcon } from '../DeviceIcon';
+import { useTraditionalDisplay } from '../useTraditionalDisplay';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import { useToastStore } from '@store/useToastStore';
 
@@ -61,6 +62,12 @@ interface TocListProps extends Pick<TOCPanelProps, 'activeTocId' | 'deviceMarker
  */
 const TocList = memo(function TocList({ items, emptyHint, activeTocId, deviceMarkers, contentLang, onNavigate }: TocListProps) {
     const showToast = useToastStore(state => state.showToast);
+    // Labels follow the page into Traditional under "Force Traditional";
+    // converted text needs a Traditional `lang` for matching glyph forms.
+    const toDisplay = useTraditionalDisplay(contentLang);
+    const displayLang = toDisplay && !/^zh[-_](tw|hk|mo|hant)/i.test(contentLang ?? '')
+        ? 'zh-Hant'
+        : contentLang;
 
     const renderTOCItem = (item: NavigationItem, index: number, level: number = 0, parentId: string = 'toc-item') => {
         // Every level renders: a five-level book (part › chapter › section ›
@@ -78,7 +85,7 @@ const TocList = memo(function TocList({ items, emptyHint, activeTocId, deviceMar
 
         const itemHref = item.href.split('#')[0];
         const markers = deviceMarkers[itemHref] || deviceMarkers[item.href];
-        const label = item.label.trim();
+        const label = toDisplay ? toDisplay(item.label.trim()) : item.label.trim();
         const readBy = markers?.length ? `Read by: ${markers.map(m => m.name).join(', ')}` : undefined;
 
         return (
@@ -99,7 +106,7 @@ const TocList = memo(function TocList({ items, emptyHint, activeTocId, deviceMar
                     style={{ paddingLeft: `${Math.min(level, MAX_TOC_INDENT_LEVEL) * 1.0 + 0.5}rem` }}
                     onClick={() => (isBroken ? showToast(BROKEN_TOC_LINK_MESSAGE, 'info') : onNavigate(item.href))}
                 >
-                    <span className="min-w-0 line-clamp-3 break-words" lang={contentLang}>{label}</span>
+                    <span className="min-w-0 line-clamp-3 break-words" lang={displayLang}>{label}</span>
                     {readBy && (
                         <div className="flex -space-x-1 ml-2 flex-shrink-0" role="img" aria-label={readBy} title={readBy}>
                             {markers.map(m => (

@@ -30,6 +30,7 @@ import { SearchSession, createWorkerSearchEngineFactory, EmbeddingIndexer } from
 import { getEmbeddingClient, type EmbeddingClient } from '@domains/google';
 import { retryAfterMsOf } from '~types/errors';
 import { getArtifactConsult } from '@app/google/artifactConsult';
+import { textWithoutRuby } from '@lib/utils';
 import { registerChineseReading, getBookBaseLanguage } from '@domains/chinese';
 import type { PinyinPosition, PinyinPositionsSource } from '@domains/chinese/types';
 import type { BookMetadata } from '~types/book';
@@ -313,6 +314,8 @@ export function useReaderController(
 
   const [searchParams] = useSearchParams();
   const cfiOverride = searchParams.get('cfi');
+  // Already decoded by URLSearchParams. A second decode throws on a chapter file
+  // name holding '%' and turns an escaped Chinese name into one the spine lacks.
   const locationOverride = searchParams.get('location');
   const deepOffset = searchParams.get('offset');
   const deepLength = searchParams.get('length');
@@ -322,7 +325,7 @@ export function useReaderController(
   // the DISPLAY target resolves live via getInitialLocation below.)
   const initialLocation = useMemo(() => {
     if (cfiOverride) return decodeURIComponent(cfiOverride);
-    if (locationOverride) return decodeURIComponent(locationOverride);
+    if (locationOverride) return locationOverride;
     return bookId ? useReadingStateStore.getState().getProgress(bookId)?.currentCfi : undefined;
   }, [bookId, cfiOverride, locationOverride]);
 
@@ -354,7 +357,7 @@ export function useReaderController(
     if (cfiOverride) {
       location = decodeURIComponent(cfiOverride);
     } else if (locationOverride) {
-      location = decodeURIComponent(locationOverride);
+      location = locationOverride;
     } else {
       location = bookId
         ? useReadingStateStore.getState().getProgress(bookId)?.currentCfi || undefined
@@ -398,8 +401,8 @@ export function useReaderController(
     currentTheme,
     customTheme,
     fontFamily,
-    fontSize: (fontProfiles[(bookLanguage || 'en').split('-')[0]] || {}).fontSize || fontSize,
-    lineHeight: (fontProfiles[(bookLanguage || 'en').split('-')[0]] || {}).lineHeight || lineHeight,
+    fontSize: (fontProfiles[getBookBaseLanguage(bookLanguage)] || {}).fontSize || fontSize,
+    lineHeight: (fontProfiles[getBookBaseLanguage(bookLanguage)] || {}).lineHeight || lineHeight,
     shouldForceFont,
     initialLocation,
     getInitialLocation,
@@ -462,7 +465,7 @@ export function useReaderController(
         // report a degenerate rect (column-break / off-screen / not-yet-laid-
         // out range), so a zero-size-rect early-return would silently drop
         // it. Gate only on there being real selected text.
-        const text = range?.toString() ?? '';
+        const text = range ? textWithoutRuby(range, range.toString()) : '';
         if (!cfiRange || !text.trim()) return;
 
         // Best-effort screen coordinates (kept for any future anchored UI).
@@ -1021,8 +1024,9 @@ export function useReaderController(
         const view = currentEngine.getContentViews()[0];
         const selection = view?.window.getSelection();
         if (selection && selection.rangeCount > 0 && selection.toString().trim()) {
-          const cfiRange = view.cfiFromRange(selection.getRangeAt(0));
-          const text = selection.toString();
+          const range = selection.getRangeAt(0);
+          const cfiRange = view.cfiFromRange(range);
+          const text = textWithoutRuby(range, selection.toString());
           selection.removeAllRanges();
           if (cfiRange) return { cfiRange, text };
         }
@@ -1038,7 +1042,7 @@ export function useReaderController(
     if (!isReady || !locationOverride || !deepOffset || !deepLength) return;
 
     const result: DetailedSearchResult = {
-      href: decodeURIComponent(locationOverride),
+      href: locationOverride,
       charOffset: Number(deepOffset),
       matchLength: Number(deepLength),
       occurrence: 1,

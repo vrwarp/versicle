@@ -665,3 +665,189 @@ describe('regression: hostile text', () => {
     expect(performance.now() - started).toBeLessThan(1000);
   });
 });
+
+describe('regression: Chinese chapter numbers', () => {
+  it.each([
+    ['第１２章　雨夜', '第１２章', '雨夜'],
+    ['第一部分 春天', '第一部分', '春天'],
+    ['第兩百零三章', '第兩百零三章', ''],
+    ['第 一 章　雨夜', '第 一 章', '雨夜'],
+    ['第一章：雨夜', '第一章', '雨夜'],
+    ['第三章、雨夜', '第三章', '雨夜'],
+    ['【第三章】雨夜', '第三章', '雨夜'],
+    ['第三幕', '第三幕', ''],
+    ['第二編 制度', '第二編', '制度'],
+    ['第五課', '第五課', ''],
+    ['第二冊', '第二冊', ''],
+    ['卷一　風起', '卷一', '風起'],
+    ['卷之三', '卷之三', ''],
+    ['上篇', '上篇', ''],
+    ['下卷 歸來', '下卷', '歸來'],
+  ])('%j', (text, ordinal, rest) => {
+    expect(parseOrdinal(text)).toMatchObject({ text: ordinal, rest });
+  });
+
+  it.each(['第三回合', '第一集團軍', '第一場雪', '第二部隊', '卷一百姓', '上部隊', '第一節課'])('leaves the word %j whole', (text) => {
+    expect(parseOrdinal(text)).toBeNull();
+  });
+
+  it('counts parts, chapters and sections apart', () => {
+    const same = (a: string, b: string) => sameOrdinal(parseOrdinal(a)!, parseOrdinal(b)!);
+    expect(same('第１２章', '第十二章')).toBe(true);
+    expect(same('第兩百章', '第二百章')).toBe(true);
+    expect(same('第廿一回', '第二十一回')).toBe(true);
+    expect(same('卷二', '第二卷')).toBe(true);
+    expect(same('第 二 十 章', '第20章')).toBe(true);
+    expect(mayCountSame(parseOrdinal('第一章')!, parseOrdinal('第一節')!)).toBe(false);
+    for (const part of ['第一部分', '第二編', '卷一', '上篇']) expect(isGroupOrdinal(parseOrdinal(part)!)).toBe(true);
+  });
+
+  it('joins a number that ends in a fullwidth colon to the title below it', () => {
+    expect(headingOf(`<h1>第一章：</h1><h2>雨夜</h2>${PROSE}`)).toMatchObject({ title: '第一章 雨夜', ordinal: '第一章', name: '雨夜' });
+    expect(headingOf(`<h1>第１章</h1><h2>雨夜</h2>${PROSE}`).title).toBe('第１章 雨夜');
+    expect(headingOf(`<h1>上篇</h1><h2>雨夜</h2>${PROSE}`).title).toBe('上篇 雨夜');
+  });
+});
+
+describe('regression: Chinese names of front and back matter', () => {
+  it.each(['楔子', '序章', '終章', '终章', '自序', '代序', '推薦序', '推荐序', '导读', '導讀', '跋', '结语', '番外', '鸣谢', '作者簡介', '參考文獻', '目次'])(
+    '%s names a page',
+    (name) => {
+      expect(headingOf(`<p>${name}</p><p>${'夜色漸漸深了，街上沒有人說話。'.repeat(20)}</p>`)).toMatchObject({ kind: 'matter', title: name });
+    },
+  );
+
+  it.each([
+    ['前　言', '前言'],
+    ['目　　錄', '目錄'],
+    ['後 記', '後記'],
+  ])('closes up the spaced-out %j', (printed, name) => {
+    expect(headingOf(`<h2>${printed}</h2>${PROSE}`)).toMatchObject({ kind: 'matter', title: name });
+  });
+
+  it('joins the title below without a Latin colon', () => {
+    expect(headingOf(`<h2>楔子</h2><h3>風起</h3>${PROSE}`)).toMatchObject({ kind: 'matter', title: '楔子 風起' });
+    expect(headingOf(`<h2>附錄：</h2><h3>年表</h3>${PROSE}`)).toMatchObject({ kind: 'matter', title: '附錄 年表' });
+    expect(headingOfTitle('楔子 風起').kind).toBe('matter');
+  });
+
+  it('leaves titles that only begin with such a word alone', () => {
+    expect(isSectionWord('序列之謎')).toBe(false);
+    expect(isSectionWord('版權戰爭')).toBe(false);
+    expect(headingOf(`<h1>結論 之前</h1>${PROSE}`).title).toBe('結論 之前');
+  });
+});
+
+describe('regression: chapters numbered with a Chinese numeral alone', () => {
+  it.each([
+    ['一', '一'],
+    ['十二', '十二'],
+    ['（三）', '三'],
+    ['二、', '二'],
+  ])('%j is a number', (text, number) => {
+    expect(parseOrdinal(text)).toMatchObject({ text: number, rest: '' });
+  });
+
+  it.each(['百', '千', '一生', '三十而立', '一百萬'])('%j is a word', (text) => {
+    expect(parseOrdinal(text)).toBeNull();
+  });
+
+  it('joins the number to its title the Chinese way and takes it apart again', () => {
+    expect(headingOf(`<h2>一</h2><h2>雨夜</h2>${PROSE}`)).toMatchObject({ title: '一、雨夜', ordinal: '一', name: '雨夜' });
+    expect(splitTitle('一、雨夜')).toMatchObject({ ordinal: { text: '一' }, name: '雨夜' });
+    expect(headingOfTitle('十二、雨夜')).toMatchObject({ ordinal: '十二', name: '雨夜' });
+    expect(sameOrdinal(parseOrdinal('十二')!, parseOrdinal('第12章')!)).toBe(true);
+  });
+});
+
+describe('regression: Chinese text that is no title', () => {
+  const BODY = `<p>${'夜色漸漸深了，街上沒有人說話。'.repeat(20)}</p>`;
+  const styled = (html: string, context?: HeadingContext) => {
+    document.body.innerHTML = html;
+    return findHeading(collectTextBlocks(document.body, { styleOf: computedStyleReader(document) }), context, document.body.textContent ?? '');
+  };
+
+  it('does not take a sentence set in large or bold type for the heading', () => {
+    expect(styled(`<p style="font-size:24px">那天夜裡，他終於回到了家。</p>${BODY}`)).toMatchObject({ kind: 'opening' });
+    expect(styled(`<p style="font-weight:bold">那天夜裡，他終於回到了家。</p>${BODY}`)).toMatchObject({ kind: 'opening' });
+    expect(styled(`<p style="font-size:24px">歸途</p>${BODY}`)).toMatchObject({ kind: 'heading', title: '歸途' });
+  });
+
+  it.each(['謹以此書獻給我的母親', '谨以此书献给我的母亲', '獻給所有遠行的人', '献给小明'])('reads %j as the dedication', (text) => {
+    expect(headingOf(`<p>${text}</p>`, { index: 2 })).toEqual({ kind: 'matter', title: 'Dedication' });
+  });
+
+  it.each(['图书在版编目（CIP）数据', '侵权必究', '國際書號：978-957-00-0000-0'])('reads a page with %j as the copyright page', (text) => {
+    expect(headingOf(`<p>歸途</p><p>${text}</p>`, { index: 1 })).toEqual({ kind: 'matter', title: 'Copyright' });
+  });
+
+  it('never cuts a rare character in half', () => {
+    expect(openingWords(`${'山'.repeat(23)}𠮷野家${'水'.repeat(20)}`)).toBe(`“${'山'.repeat(23)}…”`);
+    expect(shortenTitle(`${'山'.repeat(99)}𠮷野家`)).toBe(`${'山'.repeat(99)}…`);
+  });
+
+  it('shortens a long title at its punctuation', () => {
+    expect(shortenTitle(`${'山'.repeat(60)}：${'水'.repeat(60)}`)).toBe('山'.repeat(60));
+  });
+});
+
+describe('regression: Chinese numbers in running text and unusual places', () => {
+  it.each(['第一章里我们讲过这个故事。', '第二部电影上映后，他就出名了。'])('takes %j for text', (text) => {
+    expect(headingOf(`<p>${text}</p>${PROSE}`)).toMatchObject({ kind: 'opening' });
+  });
+
+  it('keeps both lines of a classical chapter title', () => {
+    expect(headingOf(`<h1>第一回</h1><h2>甄士隱夢幻識通靈</h2><h2>賈雨村風塵懷閨秀</h2>${PROSE}`).title).toBe(
+      '第一回 甄士隱夢幻識通靈 賈雨村風塵懷閨秀',
+    );
+    expect(headingOf(`<h1>第一回</h1><h2>雨夜</h2><h2>歸途</h2>${PROSE}`).title).toBe('第一回 雨夜');
+  });
+
+  it('reads digits before a Chinese title', () => {
+    expect(headingOf(`<h2>１</h2><h2>雨夜</h2>${PROSE}`)).toMatchObject({ title: '1. 雨夜', ordinal: '1', name: '雨夜' });
+    expect(headingOfTitle('1、雨夜')).toMatchObject({ title: '1、雨夜', ordinal: '1', name: '雨夜' });
+    expect(headingOfTitle('１２．雨夜')).toMatchObject({ ordinal: '12', name: '雨夜' });
+    expect(headingOfTitle('3.5億人').ordinal).toBeUndefined();
+  });
+
+  it('joins a numbered appendix or side story to its title', () => {
+    expect(headingOf(`<h2>附錄一</h2><h2>年表</h2>${PROSE}`)).toMatchObject({ title: '附錄一 年表', name: '年表' });
+    expect(headingOf(`<h2>番外2</h2><h2>雪夜</h2>${PROSE}`).title).toBe('番外2 雪夜');
+    expect(mayCountSame(parseOrdinal('第一章')!, parseOrdinal('附錄一')!)).toBe(false);
+  });
+});
+
+describe('regression: Chinese document titles', () => {
+  it.each(['第一章 雨夜｜歸途', '歸途－第一章 雨夜', '第一章 雨夜_歸途'])('reads the chapter out of %j', (docTitle) => {
+    expect(headingOf('<p>夜色漸深</p>', { docTitle, bookTitle: '歸途' })).toMatchObject({ title: '第一章 雨夜', ordinal: '第一章', name: '雨夜' });
+  });
+
+  it('splits a number from its title at a fullwidth tilde or slash', () => {
+    expect(parseOrdinal('第一章～雨夜')).toMatchObject({ rest: '雨夜' });
+    expect(parseOrdinal('第一章／雨夜')).toMatchObject({ rest: '雨夜' });
+  });
+});
+
+describe('regression: formal Chinese numerals', () => {
+  it('reads 第壹章 as a chapter number', () => {
+    expect(headingOf(`<h2>第壹章</h2><h2>雨夜</h2>${PROSE}`)).toMatchObject({ title: '第壹章 雨夜', ordinal: '第壹章', name: '雨夜' });
+    expect(sameOrdinal(parseOrdinal('卷貳拾參')!, parseOrdinal('第二十三卷')!)).toBe(true);
+    expect(sameOrdinal(parseOrdinal('第贰章')!, parseOrdinal('第2章')!)).toBe(true);
+  });
+});
+
+describe('regression: a Chinese chapter in halves, its name on the next line', () => {
+  it.each(['第一章（上）', '第一章 (下)'])('keeps the name under %s', (number) => {
+    const found = headingOf(`<h2>${number}</h2><h2>雨夜</h2>${PROSE}`);
+    expect(found.title).toBe(`${number} 雨夜`);
+    expect(found.name).toBe('雨夜');
+  });
+});
+
+describe('regression: 正文 in front of a chapter number', () => {
+  it('does not hide the number', () => {
+    expect(parseOrdinal('正文 第一章 雨夜')).toMatchObject({ text: '第一章', rest: '雨夜' });
+    expect(headingOf(`<h1>正文 第一章</h1><h2>雨夜</h2>${PROSE}`).title).toBe('第一章 雨夜');
+    expect(parseOrdinal('正文第一页')).toBeNull();
+  });
+});

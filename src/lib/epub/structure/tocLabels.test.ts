@@ -576,6 +576,22 @@ describe('regression: a part that opens the file of its first chapter', () => {
   });
 });
 
+describe('regression: Chinese junk labels', () => {
+  it.each(['一', '第１２章', '卷一', '第一部分', '第一章.xhtml', '未命名', '無標題', '未知'])('junk: %j', (label) => {
+    expect(isLowQualityLabel(label)).toBe(true);
+  });
+
+  it('gives a bare Chinese number the title printed on its page', () => {
+    const items: NavigationItem[] = [
+      { id: '1', href: 'a.xhtml', label: '一' },
+      { id: '2', href: 'b.xhtml', label: '第二章' },
+    ];
+    const repaired = repairTocLabels(items, [], headingsOf([['a.xhtml', '雨夜'], ['b.xhtml', '第一節 緣起']]));
+    // The first section inside chapter 2 is not the name of chapter 2.
+    expect(repaired.map(({ label }) => label)).toEqual(['一、雨夜', '第二章']);
+  });
+});
+
 describe('regression: a book in one file under one entry', () => {
   it('goes through the sections of the group a fixed number of times, not once per section', () => {
     let reads = 0;

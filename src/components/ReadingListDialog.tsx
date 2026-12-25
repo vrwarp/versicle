@@ -11,7 +11,7 @@ import { ArrowUpDown, Trash2, Edit2, Download, ArrowUp, ArrowDown, BookOpen, Wan
 import { EditReadingListEntryDialog } from './EditReadingListEntryDialog';
 import { exportFile, isExportCancelled } from '@lib/export';
 import { exportReadingListToCSV } from '@lib/csv';
-import { formatDate, formatNumber } from '@kernel/locale/format';
+import { compareTitles, formatDate, formatNumber } from '@kernel/locale/format';
 import { useGenAIStore } from '@store/useGenAIStore';
 import { getGenAIClient } from '@domains/google';
 import { SmartLinkDialog } from './SmartLinkDialog';
@@ -23,13 +23,6 @@ interface ReadingListDialogProps {
 
 /** Extends the small checkbox's touch area to about 44px without changing how it looks. */
 const CHECKBOX_HIT_AREA = "relative after:absolute after:-inset-3.5 after:content-['']";
-
-/**
- * Text sorts the way a reader expects: `<` on strings is code-unit order, which
- * puts every lowercase or accented title after "Z". One collator serves every
- * comparison, since `localeCompare` with options builds one per call.
- */
-const textCollator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 const NO_ENTRIES: Record<string, ReadingListEntry> = {};
 
@@ -172,7 +165,7 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
             if (bVal === undefined) return -1;
 
             if (typeof aVal === 'string' && typeof bVal === 'string') {
-                const order = textCollator.compare(aVal, bVal);
+                const order = compareTitles(aVal, bVal);
                 return sortDirection === 'asc' ? order : -order;
             }
 

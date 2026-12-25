@@ -41,7 +41,7 @@ const MIN_UNTITLED_CHARS = 300;
 /** A title page has little more on it than the names. */
 const TITLE_PAGE_CHARS = 300;
 /** Pages that come before the first chapter and any part. */
-const FRONT_MATTER = /^(?:copyright\b.*|(?:table of )?contents|版[權权].*|目[錄录])$/i;
+const FRONT_MATTER = /^(?:copyright\b.*|(?:table of )?contents|版[權权].*|目\s*[錄录次])$/i;
 /** Pages a book has once. */
 const FRONT_PAGES: ReadonlySet<string> = new Set(['Cover', 'Title Page', 'Half Title', 'Copyright', 'Dedication']);
 
@@ -68,6 +68,52 @@ function pageFromFileName(href: string): string | undefined {
   const words = base.replace(/\.[^.]*$/, '').toLowerCase().split(/[_-]+/);
   const name = words.filter((word) => word && !/^(?:[a-z]*\d[a-z0-9]*|epub|oeb)$/.test(word)).join('-');
   return PAGE_FILES.find(([pattern]) => pattern.test(name))?.[1];
+}
+
+/** What a Chinese book calls the pages that do not say it themselves: Simplified, Traditional. */
+const CHINESE_PAGES: ReadonlyMap<string, readonly [string, string]> = new Map([
+  ['Cover', ['封面', '封面']],
+  ['Back Cover', ['封底', '封底']],
+  ['Half Title', ['扉页', '扉頁']],
+  ['Title Page', ['书名页', '書名頁']],
+  ['Copyright', ['版权页', '版權頁']],
+  ['Copyright Notice', ['版权声明', '版權聲明']],
+  ['Dedication', ['献词', '獻詞']],
+  ['Epigraph', ['题词', '題詞']],
+  ['Contents', ['目录', '目錄']],
+  ['Foreword', ['序', '序']],
+  ['Preface', ['前言', '前言']],
+  ['Prologue', ['序章', '序章']],
+  ['Introduction', ['引言', '引言']],
+  ['Epilogue', ['尾声', '尾聲']],
+  ['Afterword', ['后记', '後記']],
+  ['Conclusion', ['结语', '結語']],
+  ['Acknowledgments', ['致谢', '致謝']],
+  ['Bibliography', ['参考文献', '參考文獻']],
+  ['Glossary', ['词汇表', '詞彙表']],
+  ['Index', ['索引', '索引']],
+  ['Notes', ['注释', '註釋']],
+  ['About the Author', ['关于作者', '關於作者']],
+  ['Map', ['地图', '地圖']],
+]);
+/** Frequent characters that only one of the two scripts writes. */
+const SIMPLIFIED = /[这们来时说国会过对开关门见东书长张马风飞龙云电车战爱梦乡乐无旧网远归节后记录华汉岁阳阴]/gu;
+const TRADITIONAL = /[這們來時說國會過對開關門見東書長張馬風飛龍雲電車戰愛夢鄉樂無舊網遠歸節後記錄華漢歲陽陰]/gu;
+
+/**
+ * Names a page in the language of the book: the name we give a page without a
+ * heading is English, and stands out in a list of Chinese titles. Null when
+ * the book is not Chinese; kana make it Japanese.
+ */
+function chinesePageNames(bookTitle: string, headings: Iterable<ChapterHeading>): ((label: string) => string) | null {
+  const printed = [...headings].filter(({ kind, name, ordinal }) => kind !== 'none' && (kind !== 'matter' || name || ordinal)).map(({ title }) => title);
+  const text = [bookTitle, ...printed].join('\n');
+  const count = (title: string, script: RegExp) => title.match(script)?.length ?? 0;
+  const isHan = (title: string) => count(title, /\p{Script=Han}/gu) * 2 > count(title, /\p{Script=Latin}/gu);
+  const han = printed.filter(isHan).length;
+  if (han === 0 || han * 2 < printed.length || /[\u3041-\u30fa]/.test(text)) return null;
+  const script = count(text, TRADITIONAL) > count(text, SIMPLIFIED) ? 1 : 0;
+  return (label) => CHINESE_PAGES.get(label)?.[script] ?? label;
 }
 
 interface Section {
@@ -125,23 +171,25 @@ function isPart(section: Section): boolean {
   return section.ordinal !== null && isGroupOrdinal(section.ordinal);
 }
 
-const PART_RANK: readonly RegExp[] = [/^vol/, /^book/, /^(?:part|teil|partie|parte|deel|第)/, /./];
+/** Outermost first. In a Chinese book a 部 holds 卷, and a 卷 holds 篇. */
+const PART_RANK: readonly RegExp[] = [/^vol|[册冊]$/, /^book/, /^(?:part|teil|partie|parte|deel)|(?:部|集|部分)$/, /^卷|卷$/, /[編编輯辑]$/, /./];
 
 function partRank(section: Section): number {
-  return PART_RANK.findIndex((pattern) => pattern.test(section.ordinal?.keyword ?? ''));
+  const { keyword = '', text = '' } = section.ordinal ?? {};
+  return PART_RANK.findIndex((pattern) => pattern.test(keyword === '第' ? text : keyword));
 }
 
 /** Rows among which the copyright page and the contents are looked for. */
 const FRONT_ROWS = 15;
 const BACK_MATTER =
-  /\b(?:index(?:es)?|indices|notes|bibliography|glossary|credits|permissions|acknowledge?ments?|appendi(?:x|ces)|epilogue|afterword|postscript|conclusion|works cited|further reading|about the (?:authors?|publishers?|translators?)|books by|also by)\b/i;
+  /\b(?:index(?:es)?|indices|notes|bibliography|glossary|credits|permissions|acknowledge?ments?|appendi(?:x|ces)|epilogue|afterword|postscript|conclusion|works cited|further reading|about the (?:authors?|publishers?|translators?)|books by|also by)\b|^(?:(?:[譯译作編编]者)?[後后][記记]|跋(?![\p{L}\p{N}])|跋[文語语]|尾[聲声]|[終终]章|[結结][語语論论]|番外|附[錄录]|[註注][釋释]|[譯译]者[註注]|[參参]考|索引|致[謝谢]|[謝谢鳴鸣][辭辞謝谢]|作者[簡简]介|[關关][於于]作者)/iu;
 
 /**
  * Where the last part ends: after the last numbered chapter when chapters are
  * numbered, else before the run of indexes, notes and the like at the end.
  */
 function lastChapterIndex(rows: readonly Section[]): number {
-  const numbered = rows.flatMap((row, i) => (row.ordinal && !isPart(row) && row.ordinal.keyword !== 'appendix' ? [i] : []));
+  const numbered = rows.flatMap((row, i) => (row.ordinal && !isPart(row) && !/^(?:appendix|附[錄录]|番外)$/u.test(row.ordinal.keyword) ? [i] : []));
   if (numbered.length > 2) return numbered[numbered.length - 1];
   let last = rows.length - 1;
   while (last >= 0 && (rows[last].kind !== 'titled' || BACK_MATTER.test(rows[last].item.label))) last--;
@@ -197,8 +245,27 @@ export function buildStoredToc(publisher: NavigationItem[], spine: RenderedSpine
   const headings = new Map(
     spine.syntheticToc.map(({ href, label }) => [href, spine.chapterTitles?.get(href) ?? headingOfTitle(label)]),
   );
-  if (publisher.length > 0) return repairTocLabels(publisher, [], headings, bookTitle);
+  const pageName = chinesePageNames(bookTitle, headings.values());
+  // A page that prints its own name keeps it, in whatever language.
+  const isUnprinted = (heading?: ChapterHeading) => heading?.name === undefined && !heading?.ordinal;
+  if (publisher.length > 0) {
+    if (pageName) {
+      for (const [href, heading] of headings) {
+        if (heading.kind === 'matter' && isUnprinted(heading)) headings.set(href, { ...heading, title: pageName(heading.title) });
+      }
+    }
+    return repairTocLabels(publisher, [], headings, bookTitle);
+  }
   const rows = listedSections(readSections(spine, headings, bookTitle));
   // Nothing readable at all: one row per file still lets the reader move about.
-  return rows.length > 0 ? nestUnderParts(rows) : spine.syntheticToc;
+  if (rows.length === 0) return spine.syntheticToc;
+  const toc = nestUnderParts(rows);
+  if (!pageName) return toc;
+  const rename = (items: NavigationItem[]): NavigationItem[] =>
+    items.map((item) => ({
+      ...item,
+      label: headings.get(item.href)?.name === item.label ? item.label : pageName(item.label),
+      ...(item.subitems ? { subitems: rename(item.subitems) } : {}),
+    }));
+  return rename(toc);
 }
