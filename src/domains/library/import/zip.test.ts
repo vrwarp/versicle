@@ -55,6 +55,13 @@ describe('extractEpubsFromZip', () => {
 
       expect(files.map((f) => f.name)).toEqual(['a.epub']);
     });
+
+    it('skips them next to the book too, where tools other than Finder put them', async () => {
+      const zip = await makeZip({ 'books/a.epub': 'one', 'books/._a.epub': 'stub', '._b.epub': 'stub' });
+      const files = await extractEpubsFromZip(zip);
+
+      expect(files.map((f) => f.name)).toEqual(['a.epub']);
+    });
   });
 
   it('matches the extension case-insensitively', async () => {

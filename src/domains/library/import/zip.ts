@@ -80,7 +80,11 @@ export async function listZipEpubEntries(
   onProgress?: (percent: number) => void,
   signal?: AbortSignal,
 ): Promise<ZipEpubEntry[]> {
-  const { default: JSZipCtor } = await import('jszip');
+  // The junk filter comes with the package parser, so it loads here too.
+  const [{ default: JSZipCtor }, { isArchiveJunk }] = await Promise.all([
+    import('jszip'),
+    import('@lib/epub/structure/packageModel'),
+  ]);
   const zip = new JSZipCtor();
 
   try {
@@ -93,10 +97,11 @@ export async function listZipEpubEntries(
     zipContent.forEach((_, zipEntry) => {
       if (zipEntry.dir) return; // Skip directories
       if (!zipEntry.name.toLowerCase().endsWith('.epub')) return; // Skip non-epubs
-      // macOS Archive Utility adds AppleDouble resource-fork stubs
-      // (`__MACOSX/._book.epub`) that carry the .epub suffix but are not
-      // EPUBs; importing them would report a spurious failure per book.
-      if (zipEntry.name.startsWith('__MACOSX/')) return;
+      // macOS adds AppleDouble resource-fork stubs that carry the .epub
+      // suffix but are not EPUBs: Archive Utility under `__MACOSX/`, other
+      // tools next to the book (`books/._book.epub`). Importing them would
+      // report a spurious failure per book.
+      if (isArchiveJunk(zipEntry.name)) return;
 
       // The full relative path is flattened to the basename (collisions
       // surface as duplicates downstream).
