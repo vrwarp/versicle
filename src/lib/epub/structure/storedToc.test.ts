@@ -292,3 +292,37 @@ describe('regression: Chinese parts inside parts', () => {
     ]);
   });
 });
+
+describe('regression: page names in a Chinese book', () => {
+  const matter = (title: string): Partial<ChapterHeading> => ({ kind: 'matter', title, name: undefined });
+
+  it('names unlabelled pages in the script of the book', () => {
+    const build = (chapter: string, next: string) =>
+      outline(buildStoredToc([], spine(
+        ['cover.xhtml', 'Cover', 0, matter('Cover')],
+        ['c.xhtml', 'Copyright', 900, matter('Copyright')],
+        ['d.xhtml', 'Dedication', 20, matter('Dedication')],
+        ['1.xhtml', chapter, 9000],
+        ['2.xhtml', next, 9000],
+      )));
+    expect(build('第一章 归来', '第二章 远行')).toEqual(['封面', '版权页', '献词', '第一章 归来', '第二章 远行']);
+    expect(build('第一章 歸來', '第二章 遠行')).toEqual(['封面', '版權頁', '獻詞', '第一章 歸來', '第二章 遠行']);
+    expect(build('第一章 はじまり', '第二章 遠行')[0]).toBe('Cover');
+    expect(build('Chapter 1: Rain', 'Chapter 2: 遠行 and I')[0]).toBe('Cover');
+  });
+
+  it('gives a junk label of the publisher the Chinese name, and keeps one that is printed', () => {
+    const items: NavigationItem[] = [
+      { id: '1', href: 'c.xhtml', label: 'c.xhtml' },
+      { id: '2', href: 'n.xhtml', label: 'n.xhtml' },
+      { id: '3', href: '1.xhtml', label: '第一章 歸來' },
+    ];
+    const toc = buildStoredToc(items, spine(
+      ['c.xhtml', 'Copyright', 900, matter('Copyright')],
+      ['n.xhtml', 'Notes', 900],
+      ['1.xhtml', '第一章 歸來', 9000],
+      ['2.xhtml', '第二章 遠行', 9000],
+    ));
+    expect(outline(toc)).toEqual(['版權頁', 'Notes', '第一章 歸來']);
+  });
+});
