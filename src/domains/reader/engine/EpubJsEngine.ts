@@ -33,6 +33,7 @@ import { HighlightLayerManager, type AnnotatingRendition } from './HighlightLaye
 import { tolerateBadFiles } from './bookFiles';
 import { markProgrammaticSelection } from './selectionBridge';
 import { displayExact } from './displayExact';
+import { BOTTOM_SPACER_PX } from './epubTheming';
 import { estimatePercentage, type SectionLengths } from './progressEstimate';
 import type {
   ContentView,
@@ -618,17 +619,39 @@ export class EpubJsEngine implements ReaderEngine {
     return bookInternals(this.deps.book).locations.total === 0 && !this.locationsAreReady;
   }
 
+  /**
+   * Whether the end of the book is on screen. In the scrolled layout epub.js
+   * counts whole screens and rounds up, which puts the end up to two screens
+   * early, so there it also takes the scroll position: nothing but the blank
+   * space under the text may be left below the screen.
+   */
+  private isAtEnd(location: Location): boolean {
+    if (!location.atEnd) return false;
+    const { manager, settings } = internals(this.deps.rendition);
+    const container = manager?.container;
+    if (!container || !String(settings?.flow ?? '').startsWith('scrolled')) return true;
+    return container.scrollHeight - container.scrollTop - container.clientHeight <= BOTTOM_SPACER_PX;
+  }
+
   private toEngineLocation(location: Location): EngineLocation {
+    // A position is where its page STARTS, and the last page starts short of
+    // the end — far short, in a short book. Read to its last line, one of
+    // those stayed at 70 or 80% and was never marked read.
+    const atEnd = this.isAtEnd(location);
     let percentage = 0;
     let isEstimate = false;
     try {
-      isEstimate = this.registryIsPartial();
-      percentage = isEstimate
-        ? estimatePercentage(bookInternals(this.deps.book).spine.spineItems ?? [], this.sectionLengths, {
-            sectionIndex: location.start.index,
-            displayed: location.start.displayed,
-          })
-        : this.deps.book.locations.percentageFromCfi(location.start.cfi) ?? 0;
+      isEstimate = !atEnd && this.registryIsPartial();
+      if (atEnd) {
+        percentage = 1;
+      } else if (isEstimate) {
+        percentage = estimatePercentage(bookInternals(this.deps.book).spine.spineItems ?? [], this.sectionLengths, {
+          sectionIndex: location.start.index,
+          displayed: location.start.displayed,
+        });
+      } else {
+        percentage = this.deps.book.locations.percentageFromCfi(location.start.cfi) ?? 0;
+      }
     } catch {
       // ignore — registry may not be generated yet
     }
@@ -639,7 +662,7 @@ export class EpubJsEngine implements ReaderEngine {
       percentage,
       ...(isEstimate ? { percentageIsEstimate: true } : {}),
       atStart: !!location.atStart,
-      atEnd: !!location.atEnd,
+      atEnd,
       displayed: location.start.displayed,
     };
   }

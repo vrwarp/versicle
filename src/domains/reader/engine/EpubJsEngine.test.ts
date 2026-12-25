@@ -447,6 +447,43 @@ describe('EpubJsEngine — currentLocation', () => {
     expect(engine.currentLocation()?.percentage).toBe(0);
   });
 
+  describe('regression: the last page of a book is its end', () => {
+    const locations = { percentageFromCfi: () => 0.67, length: () => 4, cfiFromPercentage: () => '' };
+
+    it('is 100%, not the position the page starts at', () => {
+      const { engine } = build({ rendition: { location: locationAt({ atEnd: true }) }, book: { locations } });
+
+      expect(engine.currentLocation()).toMatchObject({ percentage: 1, atEnd: true });
+    });
+
+    it('is known before the registry is generated', () => {
+      const { engine } = build({
+        rendition: { location: locationAt({ atEnd: true }) },
+        book: { locations: { ...locations, total: 0 } },
+      });
+
+      expect(engine.currentLocation()?.percentage).toBe(1);
+      expect(engine.currentLocation()?.percentageIsEstimate).toBeUndefined();
+    });
+
+    it('in the scrolled layout it is reached when the text is scrolled to its end', () => {
+      // epub.js already says "at the end" here: it rounds up to whole screens.
+      const container = { scrollHeight: 2000, clientHeight: 600, scrollTop: 900 };
+      const { engine } = build({
+        rendition: {
+          location: locationAt({ atEnd: true }),
+          settings: { flow: 'scrolled-doc' },
+          manager: { container },
+        },
+        book: { locations },
+      });
+
+      expect(engine.currentLocation()).toMatchObject({ percentage: 0.67, atEnd: false });
+      container.scrollTop = 1250; // only the 150px spacer is left below
+      expect(engine.currentLocation()).toMatchObject({ percentage: 1, atEnd: true });
+    });
+  });
+
   it('coerces the boundary flags to real booleans', () => {
     const { engine } = build({
       rendition: { location: locationAt({ atStart: undefined, atEnd: 1 }) },
