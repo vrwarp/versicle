@@ -326,3 +326,10 @@ describe('regression: page names in a Chinese book', () => {
     expect(outline(toc)).toEqual(['版權頁', 'Notes', '第一章 歸來']);
   });
 });
+
+describe('regression: a chapter whose title only begins like 跋', () => {
+  it('stays in its part', () => {
+    const toc = buildStoredToc([], spine(['p1.xhtml', '第一部 春', 30], ['a.xhtml', '雨夜', 9000], ['b.xhtml', '跋涉', 9000]));
+    expect(outline(toc)).toEqual([['第一部 春', ['雨夜', '跋涉']]]);
+  });
+});

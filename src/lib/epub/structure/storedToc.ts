@@ -182,7 +182,7 @@ function partRank(section: Section): number {
 /** Rows among which the copyright page and the contents are looked for. */
 const FRONT_ROWS = 15;
 const BACK_MATTER =
-  /\b(?:index(?:es)?|indices|notes|bibliography|glossary|credits|permissions|acknowledge?ments?|appendi(?:x|ces)|epilogue|afterword|postscript|conclusion|works cited|further reading|about the (?:authors?|publishers?|translators?)|books by|also by)\b|^(?:(?:[譯译作編编]者)?[後后][記记]|跋|尾[聲声]|[終终]章|[結结][語语論论]|番外|附[錄录]|[註注][釋释]|[譯译]者[註注]|[參参]考|索引|致[謝谢]|[謝谢鳴鸣][辭辞謝谢]|作者[簡简]介|[關关][於于]作者)/iu;
+  /\b(?:index(?:es)?|indices|notes|bibliography|glossary|credits|permissions|acknowledge?ments?|appendi(?:x|ces)|epilogue|afterword|postscript|conclusion|works cited|further reading|about the (?:authors?|publishers?|translators?)|books by|also by)\b|^(?:(?:[譯译作編编]者)?[後后][記记]|跋(?![\p{L}\p{N}])|跋[文語语]|尾[聲声]|[終终]章|[結结][語语論论]|番外|附[錄录]|[註注][釋释]|[譯译]者[註注]|[參参]考|索引|致[謝谢]|[謝谢鳴鸣][辭辞謝谢]|作者[簡简]介|[關关][於于]作者)/iu;
 
 /**
  * Where the last part ends: after the last numbered chapter when chapters are
