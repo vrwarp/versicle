@@ -124,4 +124,38 @@ describe('DeviceList', () => {
             expect(renameButton.closest('.group')).not.toBeNull();
         });
     });
+
+    const renderList = (devices: DeviceInfo[]) => {
+        const props = { currentDeviceId: 'device-1', onRename: mockOnRename, onDelete: mockOnDelete, onClone: mockOnClone };
+        const view = render(<DeviceList devices={devices} {...props} />);
+        return { ...view, update: (next: DeviceInfo[]) => view.rerender(<DeviceList devices={next} {...props} />) };
+    };
+
+    describe('regression: last seen is never in the future', () => {
+        it('shows "now" for a device whose clock runs ahead', () => {
+            renderList([{ ...mockDevices[1], lastActive: Date.now() + 3 * 3600000 }]);
+            expect(screen.getByText('now')).toBeInTheDocument();
+        });
+    });
+
+    describe('regression: rename draft starts from the current name', () => {
+        it('picks up a name that changed after the row mounted and drops cancelled drafts', () => {
+            const { update } = renderList([mockDevices[0]]);
+            update([{ ...mockDevices[0], name: 'Synced Name' }]);
+            fireEvent.click(screen.getByLabelText('Rename device'));
+            expect(screen.getByLabelText('Device name')).toHaveValue('Synced Name');
+            fireEvent.change(screen.getByLabelText('Device name'), { target: { value: 'draft' } });
+            fireEvent.click(screen.getByLabelText('Cancel editing'));
+            fireEvent.click(screen.getByLabelText('Rename device'));
+            expect(screen.getByLabelText('Device name')).toHaveValue('Synced Name');
+        });
+    });
+
+    describe('regression: renaming does not change the device icon', () => {
+        it('derives the icon from the platform, not the name', () => {
+            const { container } = renderList([{ ...mockDevices[0], name: 'Phone stand desktop', platform: 'Windows' }]);
+            expect(container.querySelector('.lucide-monitor')).toBeInTheDocument();
+            expect(container.querySelector('.lucide-smartphone')).not.toBeInTheDocument();
+        });
+    });
 });
