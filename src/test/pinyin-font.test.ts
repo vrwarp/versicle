@@ -18,6 +18,7 @@
  * dependency in the JS toolchain.
  */
 import { describe, expect, it } from 'vitest';
+import { pinyin } from 'pinyin-pro';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, matchesGlob } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -168,5 +169,22 @@ describe('regression: pinyin font is available offline before first use', () => 
         `fonts/${file} is not in the precache`,
       ).toBe(true);
     }
+  });
+});
+
+describe.each(FONT_FILES)('regression: whole pinyin syllables stay in one face: %s', (file) => {
+  const buf = readFileSync(join(fontsDir, file));
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const cmap = tableDirectory(view).get('cmap')!;
+
+  it('maps every letter of the readings for common interjections (嗯 is ǹg, 欸 can be ế or ề)', () => {
+    const readings = [
+      pinyin('嗯，好的'),
+      ...pinyin('欸', { multiple: true, type: 'array' }).filter((r) => r.length === 1),
+    ].join('');
+    const missing = [...new Set(readings)].filter(
+      (ch) => /\p{L}/u.test(ch) && !cmapHasCodepoint(view, cmap, ch.codePointAt(0)!),
+    );
+    expect(missing).toEqual([]);
   });
 });
