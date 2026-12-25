@@ -35,6 +35,9 @@ import { coverUrl } from '@data/covers';
 
 const logger = createLogger('PlaybackController');
 
+/** How long opening a book waits for its saved session before going on without it. */
+const SESSION_LOAD_TIMEOUT_MS = 8_000;
+
 /**
  * PlaybackController — the TTS engine's orchestration core.
  *
@@ -512,7 +515,7 @@ export class PlaybackController implements TtsEngine {
                 if (this.currentBookId === bookId) this.playlist = sections;
             });
             const left = new Promise<void>(resolve => { this.leaveBook = resolve; });
-            this.restoreQueue(bookId, Promise.race([this.playlistPromise, left]));
+            this.restoreQueue(bookId, Promise.race([this.playlistPromise, left]), left);
             this.playlistPromise = this.playlistPromise.catch(e => logger.error("Failed to load playlist", e));
         } else {
             this.playlistPromise = null;
@@ -526,7 +529,7 @@ export class PlaybackController implements TtsEngine {
      * caller asks for next (play, a section load) finds the saved session in
      * place. A restore that ran later stopped audio that had just started.
      */
-    private restoreQueue(bookId: string, playlistSettled: Promise<void>) {
+    private restoreQueue(bookId: string, playlistSettled: Promise<void>, left: Promise<void>) {
         // NOTE: the book-id guard below is deliberately NOT converted to
         // ctx.checkpoint(): stop() also bumps the epoch, and a user stop
         // between setBookId and the playlist resolving must not cancel the
@@ -536,7 +539,7 @@ export class PlaybackController implements TtsEngine {
                 await playlistSettled;
                 if (this.currentBookId !== bookId) return;
 
-                const session = await this.ctx.session.loadSession(bookId);
+                const session = await this.loadSessionWhileWanted(bookId, left);
                 const state = session ? { bookId, queue: session.playbackQueue, updatedAt: session.updatedAt } : undefined;
                 const progress = this.ctx.readingState.getProgress(bookId);
 
@@ -604,6 +607,24 @@ export class PlaybackController implements TtsEngine {
                 logger.error("Failed to restore TTS queue", e);
             }
         });
+    }
+
+    /**
+     * The saved session, unless the read never answers (a hung IndexedDB
+     * transaction on WebKit). The restore holds the command queue, so an
+     * unbounded wait left every later button press dead, in any book.
+     */
+    private async loadSessionWhileWanted(bookId: string, left: Promise<void>) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const gaveUp = new Promise<undefined>(resolve => {
+            timer = setTimeout(() => resolve(undefined), SESSION_LOAD_TIMEOUT_MS);
+            void left.then(() => resolve(undefined));
+        });
+        try {
+            return await Promise.race([this.ctx.session.loadSession(bookId), gaveUp]);
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
     public setBackgroundAudioMode(mode: BackgroundAudioMode) {

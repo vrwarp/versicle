@@ -149,4 +149,40 @@ describe('closing and reopening', () => {
         await playsFrom(line('A', 1, 3));
         await rig.close();
     });
+
+    /** A read queued behind a hung IndexedDB transaction never settles. */
+    const hang = () => new Promise<undefined>(() => {});
+
+    it('still plays when the saved session never loads', async () => {
+        rig = await TtsRig.create();
+        rig.host.ctx.session.loadSession = hang;
+        await rig.open('A');
+        await rig.loadChapter(0);
+        await rig.until('sentence 1', () => rig.audible === line('A', 1, 1), 30_000);
+        await rig.close();
+    });
+
+    it('finds the sentence by the saved page position when the session never loads', async () => {
+        await listenTo(line('A', 1, 3));
+        await rig.pause();
+        const store = kill();
+        rig = await TtsRig.create({ store });
+        rig.host.ctx.session.loadSession = hang;
+        await rig.open('A');
+        await rig.loadChapter(0, false);
+        await rig.advance(10_000);
+        await playsFrom(line('A', 1, 3));
+        await rig.close();
+    });
+
+    it('does not hold up the next book while one book\'s session never loads', async () => {
+        rig = await TtsRig.create();
+        const load = rig.host.ctx.session.loadSession;
+        rig.host.ctx.session.loadSession = (bookId) => (bookId === 'A' ? hang() : load(bookId));
+        await rig.open('A');
+        await rig.open('B');
+        await rig.loadChapter(0);
+        await rig.until('book B', () => rig.audible === line('B', 1, 1), 1_000);
+        await rig.close();
+    });
 });
