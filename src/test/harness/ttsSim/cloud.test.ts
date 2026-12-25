@@ -69,7 +69,7 @@ describe('a cloud service in trouble', () => {
         await session.close();
     });
 
-    it.each(faults.filter((fault) => fault !== 'hang'))('hands over to the local voice mid-chapter when it goes %s', async (fault) => {
+    it.each(faults)('hands over to the local voice mid-chapter when it goes %s', async (fault) => {
         session = await CloudSession.open('openai', oneChapter);
         const { rig, server } = session;
         await rig.open('A');
@@ -80,6 +80,24 @@ describe('a cloud service in trouble', () => {
         await rig.until('the book to end', () => rig.status === 'completed');
         expect(rig.heard).toEqual(chapter(1));
         expect(session.audio.records).toHaveLength(2);
+        await session.close();
+    });
+
+    it('shows loading, not playing, while the next sentence hangs', async () => {
+        session = await CloudSession.open('openai', oneChapter);
+        const { rig, server } = session;
+        await rig.open('A');
+        await rig.loadChapter(0);
+        await rig.until('sentence 1', () => rig.audible === sentence(1));
+        await rig.until('the preload of sentence 2', () => server.requests.at(1)?.outcome === 'answered');
+        server.down = 'hang';
+        await rig.until('silence', () => rig.heard.length === 2 && rig.audible === null);
+        await rig.advance(1_500);
+        expect(rig.status).toBe('loading');
+        expect(rig.engine.snapshot().providerFellBack).toBe(false);
+        await rig.until('the device voice', () => rig.audible === sentence(3));
+        expect(rig.status).toBe('playing');
+        expect(rig.engine.snapshot().providerFellBack).toBe(true);
         await session.close();
     });
 

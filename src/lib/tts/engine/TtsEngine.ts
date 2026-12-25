@@ -52,6 +52,8 @@ export interface PlaybackSnapshot {
     readonly index: number;
     readonly sectionIndex: number;
     readonly activeCfi: string | null;
+    /** True while the local voice stands in for a provider that failed. */
+    readonly providerFellBack: boolean;
     /** Non-null exactly on the publish that surfaces a failure. */
     readonly error: PlaybackError | null;
     /** Non-null exactly on download-progress publishes. */

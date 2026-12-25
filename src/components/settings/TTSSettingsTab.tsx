@@ -35,6 +35,9 @@ export interface TTSSettingsTabProps {
     // Provider
     providerId: TTSProviderId;
     onProviderChange: (providerId: TTSProviderId) => void;
+    /** The provider failed and the device voice is reading instead. */
+    providerFellBack?: boolean;
+    onRetryProvider?: () => void;
     // API Keys — buffered edits: committed on blur / "Test Key", never per keystroke
     apiKeys: Record<string, string>;
     onApiKeyChange: (provider: TTSApiKeyProviderId, key: string) => void;
@@ -115,6 +118,8 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
     profiles = {},
     providerId,
     onProviderChange,
+    providerFellBack = false,
+    onRetryProvider,
     apiKeys,
     onApiKeyChange,
     onTestApiKey,
@@ -201,6 +206,12 @@ export const TTSSettingsTab: React.FC<TTSSettingsTabProps> = ({
                                 ))}
                             </SelectContent>
                         </Select>
+                        {providerFellBack && (
+                            <div role="status" data-testid="tts-provider-fallback" className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                                <span>{activeOption?.displayName ?? 'This provider'} did not respond, so your device&apos;s voice is reading instead.</span>
+                                <Button variant="outline" size="sm" onClick={onRetryProvider}>Try again</Button>
+                            </div>
+                        )}
                     </div>
 
                     <div className="space-y-4 pt-4 border-t">

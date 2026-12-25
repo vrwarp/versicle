@@ -55,9 +55,7 @@ describe('TTS simulator: skipped notes', () => {
         await rig.close();
     });
 
-    // Known gap: the previous chapter starts at its very end before the
-    // verdict for it is applied, so the last note is read aloud.
-    it.fails('going back into the previous chapter lands on its last read sentence', async () => {
+    it('going back into the previous chapter lands on its last read sentence', async () => {
         const rig = await rigWithSkipping();
         markNotes(rig, 1, 3);
         await rig.open('A');

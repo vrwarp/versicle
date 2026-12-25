@@ -87,24 +87,9 @@ export class TtsController {
      * killed in-flight audio — the "TTS stops when I come back into the book from
      * the library" bug. Pinned by regression: reader re-entry keeps playing.
      *
-     * KNOWN GAP (audited, not closable from here): the engine can move off this
-     * provider on its own. `PlaybackController.recoverWithLocalProvider` swaps to
-     * 'local' when a cloud provider fails, and it is silent — it publishes no
-     * error (the fallback deliberately does not surface one) and
-     * {@link PlaybackSnapshot} carries no provider identity, so nothing on the
-     * subscription below reports it. The swap does reach the main thread, but
-     * only as `EngineHost.backendSetProviderById` into the TTSProviderManager
-     * that createWorkerEngineClient owns — no store, no host command, nothing
-     * this controller sees. So after a self-recovery this field still names the
-     * configured provider while the engine runs 'local', and the next
-     * `loadVoices()` skips the swap that would put the user's provider back.
-     * Closing it needs the engine to say which provider it has: one
-     * `readonly providerId` on PlaybackSnapshot, filled from
-     * `PlaybackController.currentProviderId` in `publishSnapshot()`/`snapshot()`
-     * (it rides the existing structured-clone channel — no new channel) and
-     * mirrored onto this field below. The API-key path must stop expressing
-     * "rebuild me" as `null` at the same time (a snapshot would overwrite it);
-     * an explicit force flag replaces it.
+     * The engine can move off this provider on its own: a failing cloud voice is
+     * replaced by the local one. The snapshot says so (`providerFellBack`), and the
+     * next `loadVoices()` that finds playback at rest puts the user's provider back.
      */
     private appliedProviderId: string | null = null;
     /**
@@ -172,6 +157,7 @@ export class TtsController {
                 currentIndex: snap.index,
                 ...(snap.queue ? { queue: snap.queue } : {}),
                 lastError: snap.error?.message ?? null,
+                providerFellBack: snap.providerFellBack,
                 ...(snap.download ? {
                     downloadProgress: snap.download.percent,
                     downloadStatus: snap.download.status,
@@ -416,6 +402,12 @@ export class TtsController {
         }
     };
 
+    /** Put the chosen provider back after the engine fell back to the local voice. Stops playback. */
+    retryProvider = (): Promise<void> => {
+        this.appliedProviderId = null;
+        return this.loadVoices();
+    };
+
     private async applyProviderAndLoadVoices(): Promise<void> {
         // Ensure provider is set on player (in case of fresh load). The id is plain
         // data on both engine paths; the main-thread backend constructs the live
@@ -424,12 +416,15 @@ export class TtsController {
         // The swap is DESTRUCTIVE (the engine stops playback before rebuilding the
         // provider), so it is issued only when something actually changed.
         const { providerId } = useTTSSettingsStore.getState();
-        const swapNeeded = this.appliedProviderId !== providerId;
+        const { providerFellBack, status } = useTTSPlaybackStore.getState();
+        const atRest = status === 'stopped' || status === 'completed';
+        const swapNeeded = this.appliedProviderId !== providerId || (providerFellBack && atRest);
         const swap = swapNeeded ? ++this.providerSwaps : this.providerSwaps;
         if (swapNeeded) {
             // Marked before the await so an overlapping call does not swap again
             // (each swap stops playback).
             this.appliedProviderId = providerId;
+            useTTSPlaybackStore.setState({ providerFellBack: false });
             try {
                 await this.engine.setProviderById(providerId);
             } catch (e) {

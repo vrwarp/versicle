@@ -53,8 +53,7 @@ const REACTIONS: Record<string, { act: () => Promise<void>; thenHears: (at: numb
     },
     'skips forward': {
         act: () => rig.next(),
-        // Skipping past the last sentence of a chapter stops, fault or no fault.
-        thenHears: (at) => (at % SENTENCES === SENTENCES - 1 ? [] : bookA.slice(at + 1)),
+        thenHears: (at) => bookA.slice(at + 1),
     },
     'skips to the next chapter': {
         act: () => rig.nextChapter(),

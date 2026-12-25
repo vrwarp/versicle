@@ -75,6 +75,7 @@ function makeFakeEngine() {
             index: 0,
             sectionIndex: -1,
             activeCfi: null,
+            providerFellBack: false,
             error: null,
             download: null,
             ...partial,
@@ -534,6 +535,39 @@ describe('TtsController', () => {
 
             expect(raw.setProviderById).not.toHaveBeenCalled();
             expect(raw.getVoices).toHaveBeenCalledTimes(2);
+        });
+
+        describe('regression: a failed cloud provider stayed replaced for the whole session', () => {
+            const fallBack = async (status: PlaybackSnapshot['status']) => {
+                useTTSSettingsStore.setState({ providerId: 'google' });
+                const { engine, raw, fire } = makeFakeEngine();
+                const controller = new TtsController(engine);
+                controller.initialize();
+                await controller.loadVoices();
+                raw.setProviderById.mockClear();
+                fire({ status, providerFellBack: true });
+                return { controller, raw };
+            };
+
+            it('puts it back on the next load once playback is at rest', async () => {
+                const { controller, raw } = await fallBack('stopped');
+                expect(useTTSPlaybackStore.getState().providerFellBack).toBe(true);
+                await controller.loadVoices();
+                expect(raw.setProviderById).toHaveBeenCalledExactlyOnceWith('google');
+                expect(useTTSPlaybackStore.getState().providerFellBack).toBe(false);
+            });
+
+            it.each(['playing', 'loading', 'paused'] as const)('leaves the device voice alone while %s', async (status) => {
+                const { controller, raw } = await fallBack(status);
+                await controller.loadVoices();
+                expect(raw.setProviderById).not.toHaveBeenCalled();
+            });
+
+            it('tries again at once when asked to', async () => {
+                const { controller, raw } = await fallBack('playing');
+                await controller.retryProvider();
+                expect(raw.setProviderById).toHaveBeenCalledExactlyOnceWith('google');
+            });
         });
 
         it('an API-key commit still forces the swap a later loadVoices would skip', async () => {

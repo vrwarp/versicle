@@ -59,6 +59,17 @@ describe('TTSSettingsTab', () => {
         expect(screen.getByText('Active Provider')).toBeInTheDocument();
     });
 
+    it('says that the device voice stands in for a failed provider, and retries on request', () => {
+        const onRetryProvider = vi.fn();
+        const { rerender } = render(<TTSSettingsTab {...defaultProps} providerId="openai" onRetryProvider={onRetryProvider} />);
+        expect(screen.queryByTestId('tts-provider-fallback')).not.toBeInTheDocument();
+
+        rerender(<TTSSettingsTab {...defaultProps} providerId="openai" providerFellBack onRetryProvider={onRetryProvider} />);
+        expect(screen.getByTestId('tts-provider-fallback')).toHaveTextContent("OpenAI did not respond, so your device's voice is reading instead.");
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+        expect(onRetryProvider).toHaveBeenCalledOnce();
+    });
+
     it('renders background audio section', () => {
         render(<TTSSettingsTab {...defaultProps} />);
 

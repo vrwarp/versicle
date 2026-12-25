@@ -38,6 +38,7 @@ function snap(partial: Partial<PlaybackSnapshot> & { seq: number }): PlaybackSna
         index: 0,
         sectionIndex: -1,
         activeCfi: null,
+        providerFellBack: false,
         error: null,
         download: null,
         ...partial,
