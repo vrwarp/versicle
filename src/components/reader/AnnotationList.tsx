@@ -40,6 +40,10 @@ export const AnnotationList: React.FC<Props> = ({ onNavigate, bookId }) => {
   // A highlight keeps the script it was made in; show it in the page's.
   const toDisplayScript = useTraditionalDisplay(contentLang);
   const displayText = (text: string) => (toDisplayScript ? toDisplayScript(text) : text);
+  // Converted text needs a Traditional `lang` for matching glyph forms.
+  const excerptLang = toDisplayScript && !/^zh[-_](tw|hk|mo|hant)/i.test(contentLang ?? '')
+    ? 'zh-Hant'
+    : contentLang;
 
   const handleDelete = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
@@ -137,7 +141,7 @@ export const AnnotationList: React.FC<Props> = ({ onNavigate, bookId }) => {
                         <span data-testid="annotation-note-text" className="truncate">{annotation.note}</span>
                       </div>
                     )}
-                    <p data-testid="annotation-text" lang={contentLang} className="text-sm text-foreground line-clamp-3 border-l-2 pl-2" style={{ borderColor: annotation.color }}>
+                    <p data-testid="annotation-text" lang={excerptLang} className="text-sm text-foreground line-clamp-3 border-l-2 pl-2" style={{ borderColor: annotation.color }}>
                       {displayText(annotation.text)}
                     </p>
                     <p className="text-xs text-muted-foreground mt-1">

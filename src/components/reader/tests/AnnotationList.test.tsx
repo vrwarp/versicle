@@ -144,6 +144,8 @@ describe('AnnotationList', () => {
     usePreferencesStore.setState({ forceTraditionalChinese: true });
     render(<AnnotationList bookId="b1" onNavigate={vi.fn()} />);
     expect(await screen.findByText('滿紙荒唐言')).toBeInTheDocument();
+    // Converted text takes Traditional glyph forms.
+    expect(screen.getByText('滿紙荒唐言')).toHaveAttribute('lang', 'zh-Hant');
     usePreferencesStore.setState({ forceTraditionalChinese: false });
     useBookStore.setState({ books: {} });
   });

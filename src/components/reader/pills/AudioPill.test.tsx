@@ -274,6 +274,7 @@ describe('AudioPill', () => {
         usePreferencesStore.setState({ forceTraditionalChinese: true });
         render(<AudioPill title="红楼梦" subtitle="贾宝玉初试云雨情" />);
         expect(await screen.findByText('賈寶玉初試雲雨情')).toBeInTheDocument();
+        expect(screen.getByText('賈寶玉初試雲雨情')).toHaveAttribute('lang', 'zh-Hant');
         readerUIState.currentBookId = null;
         usePreferencesStore.setState({ forceTraditionalChinese: false });
     });

@@ -114,6 +114,10 @@ export const AudioPill: React.FC<AudioPillProps> = ({
   const toDisplayScript = useTraditionalDisplay(book?.language);
   const sectionTitle = toDisplayScript ? toDisplayScript(storedSectionTitle) : storedSectionTitle;
   const displayTitle = toDisplayScript ? toDisplayScript(storedTitle) : storedTitle;
+  // Converted text needs a Traditional `lang` for matching glyph forms.
+  const titleLang = toDisplayScript && !/^zh[-_](tw|hk|mo|hant)/i.test(book?.language ?? '')
+    ? 'zh-Hant'
+    : book?.language;
 
   const handleRecenter = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -257,7 +261,7 @@ export const AudioPill: React.FC<AudioPillProps> = ({
           ) : (
             <Play size={16} className="fill-current opacity-70 ml-0.5" data-testid="active-play-icon" />
           )}
-          <span lang={book?.language} className="truncate">{sectionTitle}</span>
+          <span lang={titleLang} className="truncate">{sectionTitle}</span>
         </div>
         <div className="text-xs font-mono text-muted-foreground">
           {formatTime(timeRemaining)}
