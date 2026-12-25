@@ -74,7 +74,11 @@ export async function snapCfiToSentence(
         const text = startNode.textContent || '';
 
         // Use cached segmenter if available (locale-aware)
-        const segmenter = getCachedSegmenter(language || bookLanguage(source) || 'en');
+        // OPF languages are free text: 'zh_TW' is common and Intl rejects the
+        // underscore form, so normalize it, and fall back to the root rules
+        // (which know 。！？) when the tag is not a language tag at all.
+        const locale = (language || bookLanguage(source) || 'en').trim().replace(/_/g, '-');
+        const segmenter = getCachedSegmenter(locale) ?? getCachedSegmenter('und');
         if (segmenter) {
             const segments = segmenter.segment(text);
             let bestStart = 0;

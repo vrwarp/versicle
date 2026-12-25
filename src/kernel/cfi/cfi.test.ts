@@ -850,6 +850,19 @@ describe('cfi-utils', () => {
            expect(consoleSpy).toHaveBeenCalled();
            consoleSpy.mockRestore();
       });
+  
+      describe('regression: non-BCP-47 Chinese book languages still snap', () => {
+          it.each(['zh_TW', ' zh_Hant_HK ', '繁體中文'])('snaps a mid-sentence start for %j', async (language) => {
+              const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+              const textNode = { nodeType: 3, textContent: '今天天氣很好。我們去公園散步。' };
+              mockBook.getRange.mockResolvedValue({ startContainer: textNode, startOffset: 10 });
+
+              await snapCfiToSentence(mockBook, 'epubcfi(/6/2!/4/2:10)', language);
+
+              expect(mockSetStart).toHaveBeenCalledWith(textNode, 7);
+              consoleSpy.mockRestore();
+          });
+      });
   });
 
 });
