@@ -115,6 +115,33 @@ describe('useSectionDuration', () => {
          expect(result.current.timeRemaining).toBeCloseTo(1.0);
     });
 
+    describe('regression: sentences content skipping leaves out take no time', () => {
+        it('counts only the items that will be spoken', () => {
+             // 900 spoken characters (1 min) around a masked 9000-character table.
+             mockState.queue = [
+                 { text: 'a'.repeat(450) },
+                 { text: 'b'.repeat(9000), isSkipped: true },
+                 { text: 'c'.repeat(450) },
+             ];
+             mockState.currentIndex = 0;
+
+             const { result } = renderHook(() => useSectionDuration());
+             expect(result.current.timeRemaining).toBeCloseTo(1.0);
+        });
+
+        it('leaves half the time once the first half is spoken', () => {
+             mockState.queue = [
+                 { text: 'a'.repeat(450) },
+                 { text: 'b'.repeat(9000), isSkipped: true },
+                 { text: 'c'.repeat(450) },
+             ];
+             mockState.currentIndex = 1;
+
+             const { result } = renderHook(() => useSectionDuration());
+             expect(result.current.timeRemaining).toBeCloseTo(0.5);
+        });
+    });
+
     it('Rate Scaling: rate 2.0 should halve the time remaining', () => {
          mockBookState.books['test-book-id'].language = 'zh';
          const text = 'a'.repeat(300); // 1 min at 1.0 rate

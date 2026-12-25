@@ -35,11 +35,13 @@ export function useSectionDuration() {
   // Memoize cumulative lengths to avoid O(N) iteration on every render/sentence change.
   // This array stores the cumulative character count up to each index.
   // prefixSums[i] = total characters in queue[0...i-1]
+  // Items content skipping has masked are never spoken, so they take no time
+  // (the engine's own QueueModel counts them the same way).
   const prefixSums = useMemo(() => {
     if (!queue || queue.length === 0) return [0];
     const sums = new Array(queue.length + 1).fill(0);
     for (let i = 0; i < queue.length; i++) {
-        sums[i + 1] = sums[i] + (queue[i].text?.length || 0);
+        sums[i + 1] = sums[i] + (queue[i].isSkipped ? 0 : queue[i].text?.length || 0);
     }
     return sums;
   }, [queue]);
