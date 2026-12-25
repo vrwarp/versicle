@@ -2,6 +2,8 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { TTSAbbreviationSettings } from '../TTSAbbreviationSettings';
 import { ConfirmHost } from '@components/ui/ConfirmDialog';
 import { vi } from 'vitest';
+import { captureToasts, resetStore } from '@test/harness';
+import { useToastStore } from '@store/useToastStore';
 
 // Mock Lucide icons
 vi.mock('lucide-react', () => ({
@@ -167,5 +169,22 @@ describe('regression: CSV import with repeated rows', () => {
         await waitFor(() => {
             expect(mockSetCustomAbbreviations).toHaveBeenCalledWith(['No.', 'Fig.']);
         });
+    });
+});
+
+describe('regression: CSV import where every row is invalid', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        resetStore(useToastStore);
+    });
+
+    it('keeps the current list instead of offering to replace it with nothing', async () => {
+        const toasts = captureToasts();
+        importAbbreviations('Abbreviation\none two three\nfour five six');
+
+        await waitFor(() => expect(toasts.toasts).toHaveLength(1));
+
+        expect(screen.queryByTestId('confirm-dialog-confirm')).not.toBeInTheDocument();
+        expect(mockSetCustomAbbreviations).not.toHaveBeenCalled();
     });
 });

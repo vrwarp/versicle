@@ -115,7 +115,8 @@ const StringListManager: React.FC<StringListManagerProps> = ({
                     showToast({ key: 'abbrev.import.skippedInvalid', params: { count: invalidItems.length } }, 'info');
                     // Drop the invalid items and offer to import only the valid ones
                     const validLines = lines.filter(item => validateItem(item) === null);
-                    if (await confirm({
+                    // With nothing valid (a wrong file), "replace" would just empty the list.
+                    if (validLines.length > 0 && await confirm({
                         titleKey: 'abbrev.import.replaceValid.title',
                         bodyKey: 'abbrev.import.replaceValid.body',
                         params: { validCount: validLines.length, invalidCount: invalidItems.length },
