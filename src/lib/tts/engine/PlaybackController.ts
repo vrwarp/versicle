@@ -323,7 +323,10 @@ export class PlaybackController implements TtsEngine {
                 // Sequenced: a store subscription must not drive the FSM
                 // outside the sequencer.
                 if (this.status === 'playing' || this.status === 'loading') {
-                    void this.enqueue('languageSync.restart', () => this.playInternal(true));
+                    void this.enqueue('languageSync.restart', async () => {
+                        // A preview reports 'playing' too, but there is no sentence to restart.
+                        if (!this.isPreviewing) await this.playInternal(true);
+                    });
                 }
             }
         });

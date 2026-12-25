@@ -397,6 +397,14 @@ describe('PlaybackController', () => {
             expect(errors).toEqual(['Playback Error: Media error 2']);
         });
 
+        it('does not start the book when the book language syncs mid-preview', async () => {
+            const { svc, ctx, backend } = await startPreview();
+            ctx.bookLanguages['book1'] = 'fr';
+            ctx.emitBookChange();
+            await sequenced(svc, () => {});
+            expect(texts(backend)).toEqual(['Sample']);
+        });
+
         it('does not mark the current book sentence as heard', async () => {
             const { svc, backend, completed } = await startPreview();
             backend.fireEnd();
