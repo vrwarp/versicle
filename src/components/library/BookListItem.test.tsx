@@ -108,3 +108,15 @@ describe('BookListItem', () => {
         });
     });
 });
+
+describe('regression: reading time on a Chinese list row', () => {
+    it('counts Chinese characters at a Chinese reading rate', () => {
+        const book: BookMetadata = { id: 'zh', title: '活着', author: '余华', addedAt: 0, totalChars: 9000, language: 'zh' };
+        render(
+            <MemoryRouter>
+                <BookListItem book={book} onOpen={vi.fn()} onDelete={vi.fn()} onOffload={vi.fn()} onRestore={vi.fn()} />
+            </MemoryRouter>
+        );
+        expect(screen.getByText(/30m/)).toBeInTheDocument();
+    });
+});
