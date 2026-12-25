@@ -12,7 +12,7 @@ import { useReadingStateStore } from '@store/useReadingStateStore';
 import { useBookStore } from '@store/useLibraryStore';
 import { maintenanceService } from '@lib/MaintenanceService';
 import { backupService } from '@lib/BackupService';
-import { wipeAllData } from '@data/wipe';
+import { WipeBlockedError, wipeAllData } from '@data/wipe';
 import { restoreWillUseNewCloudLibrary, runWithRestoreFork } from '@app/sync/restoreFork';
 import { exportReadingListToCSV, parseReadingListCSV } from '@lib/csv';
 import { exportFile } from '@lib/export';
@@ -206,7 +206,8 @@ const DataPanel: React.FC = () => {
       } catch (e) {
         logger.error('Failed to clear data', e);
         setIsClearing(false);
-        showToast('data.clearAll.failed', 'error');
+        if (e instanceof WipeBlockedError) showToast('data.clearAll.blocked', 'error', 10000);
+        else showToast('data.clearAll.failed', 'error');
       }
     }
   };

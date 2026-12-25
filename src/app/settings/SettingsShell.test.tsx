@@ -21,13 +21,15 @@ import { ConfirmHost } from '@components/ui/ConfirmDialog';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { CheckpointService } from '@domains/sync/checkpoints/CheckpointService';
-import { wipeAllData } from '@data/wipe';
+import { WipeBlockedError, wipeAllData } from '@data/wipe';
+import { useToastStore } from '@store/useToastStore';
 import { renderWithStores, storeSeed, makeTTSVoice } from '@test/harness';
 
 // The data wipe must only be reachable through wipeAllData (see the
 // absorbed regression below) — never let the real wipe run in jsdom.
 vi.mock('@data/wipe', () => ({
   wipeAllData: vi.fn().mockResolvedValue(undefined),
+  WipeBlockedError: class extends Error {},
   registerWipeHook: vi.fn(),
 }));
 
@@ -330,5 +332,15 @@ describe('regression: wipe-all-data — Clear All Data must route through wipeAl
       expect(screen.queryByTestId('confirm-dialog')).toBeNull();
     });
     expect(wipeAllData).not.toHaveBeenCalled();
+  });
+
+  it('says that another tab is in the way when that is why the wipe is incomplete', async () => {
+    vi.mocked(wipeAllData).mockRejectedValueOnce(new WipeBlockedError(['versicle-yjs']));
+    renderDataPanel();
+
+    fireEvent.click(screen.getByText('Clear All Data'));
+    fireEvent.click(await screen.findByTestId('confirm-dialog-confirm'));
+
+    await waitFor(() => expect(useToastStore.getState().toasts.at(-1)?.message).toMatch(/open in another tab/));
   });
 });

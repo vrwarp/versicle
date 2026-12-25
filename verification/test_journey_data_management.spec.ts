@@ -152,6 +152,33 @@ test.describe('Data management and General settings', () => {
     await expect(page.locator('[data-testid^="book-card-"]')).toHaveCount(0);
   });
 
+  test('Clear All Data asks for the other tab to be closed when one holds the library open', async ({ page, context }) => {
+    const other = await context.newPage();
+    // A tab that never lets go: frozen in the background, it does not answer
+    // the browser's request to release the database.
+    await other.goto('/');
+    await expect(other.getByTestId('header-settings-button')).toBeVisible({ timeout: 30000 });
+    await other.evaluate(() => new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open('versicle-yjs');
+      open.onsuccess = () => {
+        (window as unknown as { __held: IDBDatabase }).__held = open.result;
+        resolve();
+      };
+      open.onerror = () => reject(open.error);
+    }));
+
+    await openDataTab(page);
+    await page.getByRole('button', { name: 'Clear All Data' }).click();
+    await acceptConfirm(page);
+    await expect(page.getByTestId('toast').filter({ hasText: 'open in another tab' })).toBeVisible({ timeout: 30000 });
+
+    // With the other tab gone, trying again finishes the job.
+    await other.close();
+    await page.getByRole('button', { name: 'Clear All Data' }).click();
+    await acceptConfirm(page);
+    await expect(page.getByRole('button', { name: 'Load Demo Book' })).toBeVisible({ timeout: 30000 });
+  });
+
   test('a ZIP archive imported from General settings adds its book', async ({ page }) => {
     const zip = zipSync({
       'frankenstein.epub': new Uint8Array(fs.readFileSync(path.join(here, 'frankenstein.epub'))),

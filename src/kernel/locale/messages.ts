@@ -159,6 +159,8 @@ export const messages = {
     'Are you sure you want to delete ALL data? This includes books, annotations, and settings.',
   'data.clearAll.confirm': 'Delete everything',
   'data.clearAll.failed': 'Failed to clear data. Please check console.',
+  'data.clearAll.blocked':
+    'Some data could not be deleted because Versicle is open in another tab or window. Close it, then clear all data again.',
   'data.exportReadingList.empty': 'Reading list is empty.',
   'data.exportReadingList.failed': 'Failed to export reading list.',
   'data.orphans.title': 'Delete orphaned data?',
