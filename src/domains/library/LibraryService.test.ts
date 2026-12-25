@@ -307,6 +307,36 @@ describe('regression: a local import does not re-hydrate the whole library', () 
   });
 });
 
+describe('regression: a pass does not read manifests it would discard', () => {
+  it('asks the bulk read only for books missing from the projection', async () => {
+    const bulk = vi.fn(async (ids: string[]) => ids.map((id) => meta(id)));
+    const f = build({
+      inventory: { a: item('a'), b: item('b'), c: item('c') },
+      persistence: { getBookMetadataBulk: bulk },
+    });
+    f.statics.set('a', meta('a'));
+
+    await f.service.hydrate(['b']);
+
+    expect(bulk.mock.calls).toEqual([[['c']]]);
+    expect(f.calls.filter((c) => c.startsWith('getBookMetadata:'))).toEqual(['getBookMetadata:b']);
+  });
+
+  it('skips the bulk read when only a forced book is left to read', async () => {
+    const bulk = vi.fn(async (ids: string[]) => ids.map((id) => meta(id)));
+    const f = build({
+      inventory: { a: item('a'), b: item('b') },
+      persistence: { getBookMetadataBulk: bulk },
+    });
+    f.statics.set('a', meta('a'));
+    f.statics.set('b', meta('b'));
+
+    await f.service.hydrate(['a']);
+
+    expect(bulk).not.toHaveBeenCalled();
+  });
+});
+
 describe('LibraryService.hydrate — the empty shelf', () => {
   it('marks hydrated immediately and reads nothing', async () => {
     const f = build({ inventory: {} });

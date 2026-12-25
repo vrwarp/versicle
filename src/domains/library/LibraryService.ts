@@ -79,9 +79,16 @@ export class LibraryService {
 
     this.knownBookIds = new Set(Object.keys(this.deps.inventory.all()));
     const unsubscribe = this.deps.inventory.subscribe((books) => {
-      const ids = Object.keys(books);
-      const added = ids.filter((id) => !this.knownBookIds.has(id));
-      this.knownBookIds = new Set(ids);
+      // Every inventory write lands here, nearly all of them on a book that
+      // is already known: the id set is rebuilt only when it changed.
+      let count = 0;
+      const added: string[] = [];
+      for (const id in books) {
+        count++;
+        if (!this.knownBookIds.has(id)) added.push(id);
+      }
+      if (added.length === 0 && count === this.knownBookIds.size) return;
+      this.knownBookIds = new Set(Object.keys(books));
       if (added.length > 0) this.scheduleDeltaHydration(added);
     });
     this.unsubscribeInventory = () => {
@@ -140,25 +147,28 @@ export class LibraryService {
       // concurrent removals during the DB read (I-5).
       const offloadedBefore = new Set(projection.offloaded());
 
-      let manifests: (Awaited<ReturnType<LibraryPersistence['getBookMetadata']>>)[];
+      const force = new Set(forceBookIds ?? []);
+      // An entry already in the projection is kept unless forced (I-1), so
+      // reading its manifest again would only be thrown away.
+      const presentIds = projection.staticIds();
+      const wantedIds = bookIds.filter((id) => force.has(id) || !presentIds.has(id));
+
+      let manifests: (Awaited<ReturnType<LibraryPersistence['getBookMetadata']>>)[] = [];
       if (persistence.getBookMetadataBulk) {
-        manifests = await persistence.getBookMetadataBulk(bookIds);
+        // The bulk read is the boot projection (no stored TOC, no cover bytes).
+        // A forced id is an explicit "refresh THIS book" and replaces whatever
+        // is in the projection, so it must not downgrade a full entry — those
+        // few are read through the single-book path instead.
+        const bulkIds = wantedIds.filter((id) => !force.has(id));
+        const forcedIds = wantedIds.filter((id) => force.has(id));
+        if (bulkIds.length > 0) manifests = await persistence.getBookMetadataBulk(bulkIds);
+        if (forcedIds.length > 0) {
+          manifests = manifests.concat(await Promise.all(forcedIds.map((id) => persistence.getBookMetadata(id))));
+        }
       } else {
-        manifests = await Promise.all(bookIds.map((id) => persistence.getBookMetadata(id)));
+        manifests = await Promise.all(wantedIds.map((id) => persistence.getBookMetadata(id)));
       }
 
-      const force = new Set(forceBookIds ?? []);
-      // The bulk read is the boot projection (no stored TOC, no cover bytes).
-      // A forced id is an explicit "refresh THIS book" and replaces whatever
-      // is in the projection, so it must not downgrade a full entry — re-read
-      // those few through the single-book path.
-      if (persistence.getBookMetadataBulk && force.size > 0) {
-        await Promise.all(
-          bookIds.map(async (id, i) => {
-            if (force.has(id)) manifests[i] = await persistence.getBookMetadata(id);
-          }),
-        );
-      }
       const staticIds = projection.staticIds();
       // Collected, then written ONCE (boot critical path): a per-book write
       // re-derives the whole library view per book, so hydrating an N-book
