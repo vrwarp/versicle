@@ -1286,13 +1286,18 @@ export class PlaybackController implements TtsEngine {
         let newQueue: TTSQueueItem[] | null = null;
         let content: SectionContent | null = null;
         try {
-            const ttsContent = await this.ctx.content.getTTSPreparation(bookId, section.sectionId);
+            // Independent reads (one IndexedDB, two host round-trips) overlap:
+            // the listener hears their total as the gap between chapters.
+            const [ttsContent, bookMetadata, biblePref] = await Promise.all([
+                this.ctx.content.getTTSPreparation(bookId, section.sectionId),
+                this.ctx.book.getMetadata(bookId),
+                this.ctx.lexicon.getBibleLexiconPreference(bookId),
+            ]);
             content = {
                 sentences: ttsContent?.sentences || [],
                 citationMarkers: ttsContent?.citationMarkers || [],
             };
 
-            const bookMetadata = await this.ctx.book.getMetadata(bookId);
             const language = bookMetadata?.language || 'en';
 
             const title = await resolveSectionTitle(
@@ -1301,7 +1306,6 @@ export class PlaybackController implements TtsEngine {
             );
 
             const settings = this.ctx.config.getSettings();
-            const biblePref = await this.ctx.lexicon.getBibleLexiconPreference(bookId);
             const includeBible = resolveBiblePreference(biblePref, settings.isBibleLexiconEnabled);
 
             const built = buildSectionQueue(content.sentences, {

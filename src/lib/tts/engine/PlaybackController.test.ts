@@ -589,6 +589,31 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: section inputs are read together', () => {
+        it('starts the metadata and lexicon-preference reads while the content read is pending', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [{ sectionId: 'sec1', title: 'Chapter 1', characterCount: 100 }];
+            const { svc } = makeEngine(ctx);
+            await svc.setBookId('book1');
+
+            let releaseContent = () => {};
+            ctx.content.getTTSPreparation = () => new Promise((resolve) => {
+                releaseContent = () => resolve({ sentences: [{ text: 'Hello.', cfi: 'c1' }] } as never);
+            });
+            const getMetadata = vi.spyOn(ctx.book, 'getMetadata');
+            const getPreference = vi.spyOn(ctx.lexicon, 'getBibleLexiconPreference');
+
+            const loaded = svc.loadSection(0, false);
+            await vi.waitFor(() => expect(getMetadata).toHaveBeenCalledTimes(1));
+            expect(getPreference).toHaveBeenCalledTimes(1);
+            expect(svc.getQueue()).toHaveLength(0);
+
+            releaseContent();
+            await loaded;
+            expect(svc.getQueue().map((item) => item.text)).toEqual(['Hello.']);
+        });
+    });
+
     describe('regression: each sentence takes one lexicon pass', () => {
         it('reuses the pass made for the preload when that sentence plays', async () => {
             const applyLexicon = vi.spyOn(lexiconApplier, 'applyLexicon');
