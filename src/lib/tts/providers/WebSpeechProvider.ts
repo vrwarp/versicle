@@ -15,6 +15,26 @@ function scriptLanguage(text: string): string | undefined {
   return undefined;
 }
 
+/**
+ * How far past the slowest plausible reading a sentence may run before it counts
+ * as stalled. Many voices report no word boundaries, so a slow one looks just
+ * like a dead one and gets much longer than a voice that has been reporting.
+ */
+const STALL_MARGIN_MS = 60_000;
+const STALL_MARGIN_WITH_BOUNDARIES_MS = 10_000;
+
+/**
+ * The longest a healthy voice could need for `text`. Generous on purpose: about
+ * half normal speed for alphabetic letters, and far more for digits, symbols
+ * and ideographs, where one character can be a whole word. A rate above 1 earns no
+ * reduction, because many voices cap it.
+ */
+function slowestReadingMs(text: string, rate: number): number {
+  const spoken = text.replace(/\s+/g, '').length;
+  const letters = text.match(/[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]/gu)?.length ?? 0;
+  return (letters * 150 + (spoken - letters) * 500) / Math.min(rate || 1, 1);
+}
+
 /** The typed rejection for a play() that was stopped or superseded before it started. */
 function interruption(): DOMException {
   return new DOMException('Speech interrupted before it started', 'AbortError');
@@ -25,6 +45,8 @@ interface ActiveSpeech {
   readonly utterance: SpeechSynthesisUtterance;
   /** Rejects the pending play(); a no-op once it has settled. */
   readonly interrupt: () => void;
+  /** The deadline by which started speech must finish or show progress. */
+  stallTimer?: ReturnType<typeof setTimeout>;
 }
 
 /**
@@ -166,9 +188,23 @@ export class WebSpeechProvider implements ITTSProvider {
         // cache), so the engine legitimately speaks live at the requested rate here.
         utterance.rate = options.speed;
 
+        // Chrome's network voices, and Android after a screen lock, can go quiet
+        // mid-sentence without another event. Nothing else would ever end the
+        // sentence, so the reader would show 'playing' in silence for good.
+        const expectProgress = (remaining: string, marginMs = STALL_MARGIN_MS) => {
+            clearTimeout(speech.stallTimer);
+            speech.stallTimer = setTimeout(() => {
+                if (isStale()) return;
+                this.cancel();
+                const message = 'The voice stopped responding';
+                this.emit({ type: 'error', error: { error: 'stalled', message, type: 'error' } });
+            }, marginMs + slowestReadingMs(remaining, options.speed));
+        };
+
         let started = false;
         const markStarted = () => {
             started = true;
+            expectProgress(text);
             clearTimeout(startTimer);
             this.emit({ type: 'start' });
             resolve();
@@ -182,6 +218,7 @@ export class WebSpeechProvider implements ITTSProvider {
             // Text with nothing to pronounce can end without ever starting; report
             // it as an instantly finished sentence so playback moves on.
             if (!started) markStarted();
+            clearTimeout(speech.stallTimer);
             this.active = null;
             this.emit({ type: 'end' });
         };
@@ -189,6 +226,7 @@ export class WebSpeechProvider implements ITTSProvider {
             if (isStale()) return;
             this.active = null;
             clearTimeout(startTimer);
+            clearTimeout(speech.stallTimer);
             const errorMsg = `SpeechSynthesisError: ${e.error}`;
             if (!started) {
                 // Single-shot contract: a failure to START surfaces through the
@@ -210,7 +248,13 @@ export class WebSpeechProvider implements ITTSProvider {
         };
         utterance.onboundary = (e) => {
             if (isStale()) return;
+            if (!this.synth.paused) expectProgress(text.slice(e.charIndex), STALL_MARGIN_WITH_BOUNDARIES_MS);
             this.emit({ type: 'boundary', charIndex: e.charIndex });
+        };
+        // The browser or OS can pause speech by itself; that silence is no stall.
+        utterance.onpause = () => { clearTimeout(speech.stallTimer); };
+        utterance.onresume = () => {
+            if (!isStale() && started) expectProgress(text);
         };
 
         this.synth.speak(utterance);
@@ -228,6 +272,8 @@ export class WebSpeechProvider implements ITTSProvider {
   }
 
   pause(): void {
+    // Paused speech is silent on purpose; play() starts the sentence afresh.
+    clearTimeout(this.active?.stallTimer);
     if (this.synth && this.synth.speaking) {
       this.synth.pause();
     }
@@ -289,6 +335,7 @@ export class WebSpeechProvider implements ITTSProvider {
     // events synchronously from inside it.
     const speech = this.active;
     this.active = null;
+    clearTimeout(speech?.stallTimer);
     speech?.interrupt();
     if (this.synth) {
       this.synth.cancel();
