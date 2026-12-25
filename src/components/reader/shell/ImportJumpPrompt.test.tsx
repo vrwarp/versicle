@@ -68,7 +68,9 @@ describe('ImportJumpPrompt', () => {
       const engine = {
         currentLocation: () => ({ startCfi: 'epubcfi(/6/2!/4/2/1:0)', percentage: 0 }),
       } as unknown as ReaderEngine;
-      render(<Harness areLocationsReady engine={engine} />);
+      // The engine arrives after the first render, as it does in the reader.
+      const { rerender } = render(<Harness areLocationsReady={false} />);
+      rerender(<Harness areLocationsReady engine={engine} />);
       expect(useReadingStateStore.getState().getProgress('book-1')).toBeNull();
 
       act(() => {

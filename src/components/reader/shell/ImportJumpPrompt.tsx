@@ -112,7 +112,7 @@ export function useImportJumpPrompt(opts: {
       // updateLocation handles saving to Yjs
       useReadingStateStore.getState().updateLocation(bookId, location.startCfi, location.percentage);
     }
-  }, [bookId]);
+  }, [bookId, engine]);
 
   // Back answers the open prompt instead of leaving the book.
   useNavigationGuard(handleJumpCancel, BackButtonPriority.MODAL, showImportJumpDialog);
