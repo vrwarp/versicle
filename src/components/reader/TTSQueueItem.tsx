@@ -9,6 +9,8 @@ interface TTSQueueItemProps {
     onJump: (index: number) => void;
     /** Content language of the book (`book.language`) — `lang=` on the sentence text (i18n ADR §3). */
     contentLang?: string;
+    /** Display-only script conversion; `item.text` itself is never changed. */
+    toDisplay?: ((text: string) => string) | null;
 }
 
 /**
@@ -16,7 +18,7 @@ interface TTSQueueItemProps {
  * Memoized to prevent re-renders of inactive items when the current index changes.
  */
 export const TTSQueueItem = memo(forwardRef<HTMLButtonElement, TTSQueueItemProps>(
-    ({ item, index, isActive, onJump, contentLang }, ref) => {
+    ({ item, index, isActive, onJump, contentLang, toDisplay }, ref) => {
         return (
             <button
                 data-testid={`tts-queue-item-${index}`}
@@ -32,7 +34,7 @@ export const TTSQueueItem = memo(forwardRef<HTMLButtonElement, TTSQueueItemProps
                 )}
             >
                 <p lang={contentLang} className={cn("line-clamp-2", item.isSkipped && "line-through decoration-muted-foreground/50")}>
-                    {item.text}
+                    {toDisplay ? toDisplay(item.text) : item.text}
                 </p>
                 {item.isSkipped && <span className="text-xs italic ml-1 block mt-0.5">Skipped</span>}
             </button>

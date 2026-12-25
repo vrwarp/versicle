@@ -1,11 +1,17 @@
 import { render, screen } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { TTSQueue } from '../TTSQueue';
+import { usePreferencesStore } from '@store/usePreferencesStore';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 
 // Mock the store
 vi.mock('@store/useTTSPlaybackStore', () => ({
   useTTSPlaybackStore: vi.fn(),
+}));
+
+const mockBook = vi.hoisted(() => ({ current: undefined as { language: string } | undefined }));
+vi.mock('@store/libraryViewStore', () => ({
+  useBook: () => mockBook.current,
 }));
 
 // Mock scrollIntoView
@@ -227,5 +233,38 @@ describe('regression: TTSQueue auto-scroll follows playback (D13 absorption)', (
 
     rerender(<TTSQueue />);
     expect(scrollIntoViewMock).toHaveBeenCalled();
+  });
+});
+
+describe('regression: TTSQueue shows the same Chinese script as the page', () => {
+  const text = '汉语学习很难。';
+  const show = (language: string) => {
+    mockBook.current = { language };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (useTTSPlaybackStore as any).mockReturnValue({ queue: [{ text, cfi: 'c' }], currentIndex: 0 });
+    render(<TTSQueue />);
+  };
+
+  afterEach(() => {
+    mockBook.current = undefined;
+    usePreferencesStore.setState({ forceTraditionalChinese: false });
+  });
+
+  it('shows Traditional with zh-Hant when forced on a Chinese book', async () => {
+    usePreferencesStore.setState({ forceTraditionalChinese: true });
+    show('zh-CN');
+    const shown = await screen.findByText('漢語學習很難。');
+    expect(shown).toHaveAttribute('lang', 'zh-Hant');
+  });
+
+  it('leaves the text alone when the preference is off', () => {
+    show('zh');
+    expect(screen.getByText(text)).toHaveAttribute('lang', 'zh');
+  });
+
+  it('leaves a non-Chinese book alone', () => {
+    usePreferencesStore.setState({ forceTraditionalChinese: true });
+    show('ja');
+    expect(screen.getByText(text)).toHaveAttribute('lang', 'ja');
   });
 });

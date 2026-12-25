@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
 import { TTSQueueItem } from './TTSQueueItem';
+import { useTraditionalDisplay } from './useTraditionalDisplay';
 import { useShallow } from 'zustand/react/shallow';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useBook } from '@store/libraryViewStore';
@@ -21,6 +22,11 @@ export const TTSQueue: React.FC = () => {
     // Content-language attribution for sentence text (i18n ADR §3).
     const currentBookId = useReaderUIStore(state => state.currentBookId);
     const contentLang = useBook(currentBookId)?.language;
+    const toDisplay = useTraditionalDisplay(contentLang);
+    // Converted text needs a Traditional `lang` for matching glyph forms.
+    const displayLang = toDisplay && !/^zh[-_](tw|hk|mo|hant)/i.test(contentLang ?? '')
+        ? 'zh-Hant'
+        : contentLang;
     // Engine commands come from the TtsController facade (stable identity).
     const { jumpTo } = useAudioCommands();
     // Reduced motion: the follow-scroll is JS-driven motion —
@@ -119,7 +125,8 @@ export const TTSQueue: React.FC = () => {
                             index={index}
                             isActive={isActive}
                             onJump={jumpTo}
-                            contentLang={contentLang}
+                            contentLang={displayLang}
+                            toDisplay={toDisplay}
                             ref={isActive ? activeRef : null}
                         />
                     );
