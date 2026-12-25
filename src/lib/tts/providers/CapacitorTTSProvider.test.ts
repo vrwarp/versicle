@@ -516,4 +516,32 @@ describe('CapacitorTTSProvider', () => {
         expect.objectContaining({ text: 'Second.', queueStrategy: 0, ...spoken }));
     });
   });
+
+  describe('regression: at most one native range listener stays registered', () => {
+    let live: number;
+
+    beforeEach(() => {
+      live = 0;
+      vi.mocked(TextToSpeech.addListener).mockReset().mockImplementation(async () => {
+        live++;
+        return { remove: async () => { live--; } };
+      });
+    });
+
+    it('when init() runs twice at once', async () => {
+      await Promise.all([provider.init(), provider.init()]);
+      expect(live).toBe(1);
+
+      provider.dispose();
+      expect(live).toBe(0);
+    });
+
+    it('when dispose() lands while init() is still running', async () => {
+      const initialized = provider.init();
+      provider.dispose();
+      await initialized;
+
+      expect(live).toBe(0);
+    });
+  });
 });

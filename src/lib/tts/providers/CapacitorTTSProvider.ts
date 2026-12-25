@@ -35,12 +35,7 @@ export class CapacitorTTSProvider implements ITTSProvider {
   async init(): Promise<void> {
     await this.getVoices();
     try {
-        if (this.listenerHandle) {
-            await this.listenerHandle.remove();
-            this.listenerHandle = null;
-        }
-
-        this.listenerHandle = await TextToSpeech.addListener('onRangeStart', (info) => {
+        const handle = await TextToSpeech.addListener('onRangeStart', (info) => {
              if (!this.lastText) return;
 
              // If the index is outside the bounds of the current text,
@@ -49,6 +44,12 @@ export class CapacitorTTSProvider implements ITTSProvider {
 
              this.emit({ type: 'boundary', charIndex: info.start });
         });
+
+        // Decided after the registration round trip: another init() or a dispose()
+        // may have run meanwhile, and exactly one listener (or none) may survive.
+        const surplus = this.disposed ? handle : this.listenerHandle;
+        if (!this.disposed) this.listenerHandle = handle;
+        await surplus?.remove();
     } catch (e) {
         console.warn('Failed to add listener for TTS', e);
     }
