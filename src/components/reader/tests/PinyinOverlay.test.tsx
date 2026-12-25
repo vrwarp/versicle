@@ -126,4 +126,22 @@ describe('regression: marking a character known keeps the other spans mounted', 
     expect(after[0]).toBe(before[1]);
     expect(after[1]).toBe(before[2]);
   });
+
+  it('does not rebuild any span when a character is toggled', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    useVocabularyStore.setState({ knownCharacters: {} });
+    let reads = 0;
+    const positions = ['中', '文', '书'].map((char, i) => {
+      const entry = pos(char, '', i);
+      return Object.defineProperty(entry, 'pinyin', { get: () => { reads++; return 'x'; } });
+    });
+    render(<PinyinOverlay positions={positions} pinyinSize={100} containerNode={container} />);
+    reads = 0;
+
+    act(() => useVocabularyStore.setState({ knownCharacters: { 中: 1 } }));
+
+    expect(container.querySelectorAll('span').length).toBe(2);
+    expect(reads).toBe(0);
+  });
 });
