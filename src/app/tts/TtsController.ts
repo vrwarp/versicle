@@ -148,6 +148,15 @@ export class TtsController {
             (e) => logger.error('TTS engine did not become ready', e),
         );
 
+        // Some browsers announce their voices only after the local provider gave up
+        // waiting, which would leave the voice list empty for the whole session.
+        // `appliedProviderId` is null until someone has asked for voices.
+        window.speechSynthesis?.addEventListener?.('voiceschanged', () => {
+            if (this.appliedProviderId !== null && useTTSPlaybackStore.getState().voices.length === 0) {
+                void this.loadVoices();
+            }
+        });
+
         // Engine → store mirror (the single PlaybackSnapshot channel), writing
         // into the EPHEMERAL playback store. The handle delivers
         // FULL snapshots (queue re-attached from its cache when a broadcast

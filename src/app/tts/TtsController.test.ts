@@ -664,6 +664,41 @@ describe('TtsController', () => {
         });
     });
 
+    describe('regression: browser voices announced after the first load gave up', () => {
+        const realSpeech = window.speechSynthesis;
+        let speech: EventTarget;
+
+        beforeEach(() => {
+            speech = new EventTarget();
+            Object.assign(window, { speechSynthesis: speech });
+        });
+        afterEach(() => {
+            Object.assign(window, { speechSynthesis: realSpeech });
+        });
+
+        it('fills the empty voice list, and leaves a filled one alone', async () => {
+            const { engine, raw } = makeFakeEngine();
+            const controller = new TtsController(engine);
+            controller.initialize();
+
+            // Nothing asked for voices yet: an announcement must not start the provider.
+            speech.dispatchEvent(new Event('voiceschanged'));
+            expect(raw.setProviderById).not.toHaveBeenCalled();
+
+            await controller.loadVoices();
+            expect(playback().voices).toEqual([]);
+
+            raw.getVoices.mockResolvedValue([VOICE_EN]);
+            speech.dispatchEvent(new Event('voiceschanged'));
+            await vi.waitFor(() => expect(playback().voices).toEqual([VOICE_EN]));
+            expect(playback().voice).toEqual(VOICE_EN);
+
+            raw.getVoices.mockClear();
+            speech.dispatchEvent(new Event('voiceschanged'));
+            expect(raw.getVoices).not.toHaveBeenCalled();
+        });
+    });
+
     describe('regression: failures of un-awaited engine calls', () => {
         it('loadVoices settles and reports the reason when the voice list cannot be fetched', async () => {
             const { engine, raw } = makeFakeEngine();
