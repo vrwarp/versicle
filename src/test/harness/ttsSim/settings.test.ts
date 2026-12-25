@@ -4,7 +4,7 @@
  * listener can be in.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { TtsRig, type SpeechEngineName } from './index';
+import { TtsRig, makeSimBook, type SpeechEngineName } from './index';
 
 const engines: SpeechEngineName[] = ['polite', 'lateCancelEnd', 'silent', 'strictPaused'];
 let rig: TtsRig;
@@ -135,6 +135,29 @@ describe.each(engines)('changing settings on a %s speech engine', (speech) => {
         await rig.until('the sample to finish', () => rig.status !== 'playing' && rig.status !== 'loading');
         await rig.advance(5_000);
         expect([rig.status, rig.current, rig.audible]).toEqual([state, place, null]);
+        await rig.close();
+    });
+});
+
+describe('regression: a rule edited while the rules are being read', () => {
+    it('is used from the next sentence', async () => {
+        rig = await TtsRig.create({ books: [makeSimBook('A')] });
+        const { ctx } = rig.host;
+        const read = ctx.lexicon.getCompiled;
+        // Reading the rules takes a moment in the app (IndexedDB).
+        ctx.lexicon.getCompiled = async (bookId, language) => {
+            const compiled = await read(bookId, language);
+            await new Promise((resolve) => { setTimeout(resolve, 200); });
+            return compiled;
+        };
+        await rig.open('A');
+        await rig.loadChapter(0, false);
+        await rig.play();
+        await rig.advance(50);
+        ctx.lexiconRules = [{ id: 'r', original: 'sentence', replacement: 'line', created: 0 }];
+        ctx.emitLexiconChange();
+        await rig.until('sentence 2', () => rig.audible?.endsWith('2.') === true);
+        expect(rig.audible).toContain('line 2');
         await rig.close();
     });
 });

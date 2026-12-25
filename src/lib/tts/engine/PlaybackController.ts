@@ -98,6 +98,8 @@ export class PlaybackController implements TtsEngine {
     private lastPersistedQueueId: string | null = null;
     /** The assembled lexicon handle: null → refetch on next sentence. */
     private activeLexicon: CompiledLexicon | null = null;
+    /** Counts lexicon edits, so rules read before an edit are not kept. */
+    private lexiconChanges = 0;
     /** The status a voice preview hands back when it is over. */
     private statusAfterPreview: TTSStatus = 'stopped';
     /** Speed and voice of the latest sentence sent to the provider. */
@@ -270,6 +272,7 @@ export class PlaybackController implements TtsEngine {
         // the next sentence refetches the assembled rules.
         this.ctx.lexicon.subscribe(() => {
             this.activeLexicon = null;
+            this.lexiconChanges++;
         });
 
         this.analysis = new AnalysisApplier({
@@ -980,12 +983,16 @@ export class PlaybackController implements TtsEngine {
         try {
             const voiceId = this.voiceId || '';
 
-            if (!this.activeLexicon) {
+            let rules = this.activeLexicon?.rules;
+            if (!rules) {
                 const bookLang = normalizeLanguageCode(initialBookId ? this.ctx.book.getBookLanguage(initialBookId) : 'en');
-                this.activeLexicon = await this.ctx.lexicon.getCompiled(initialBookId || undefined, bookLang);
+                const changes = this.lexiconChanges;
+                const compiled = await this.ctx.lexicon.getCompiled(initialBookId || undefined, bookLang);
                 if (this.currentBookId !== initialBookId) return;
+                rules = compiled.rules;
+                // Edited during the read: use these once and read again next sentence.
+                if (changes === this.lexiconChanges) this.activeLexicon = compiled;
             }
-            const rules = this.activeLexicon.rules;
 
             const processedText = lexiconApplier.applyLexicon(item.text, rules);
 
