@@ -585,3 +585,20 @@ describe('regression: Chinese headings over notes and sources', () => {
         expect(locate([...text, heading, '1. 见《史记·项羽本纪》。', '2. 见《汉书·高帝纪》。', '3. 同上，第15页。'])).toBeNull();
     });
 });
+
+describe('regression: a Chinese bibliography has short entries', () => {
+    const text = Array.from({ length: 5 }, (_, i) => `他沿着河岸慢慢地走，想起了第${i + 1}次来这里的情形。`);
+    const sources = [
+        '鲁迅：《呐喊》，人民文学出版社，1979年。', '钱穆：《国史大纲》，商务印书馆，1996年。',
+        '费孝通：《乡土中国》，三联书店，1985年。', '钱锺书：《谈艺录》，中华书局，1984年。',
+    ];
+
+    it('counts them, and passes over the subheadings', () => {
+        expect(locate([...text, '参考文献', ...sources])).toEqual({ start: 5, evidence: 'bibliography', pairs: 0 });
+        expect(locate([...text, '參考文獻', '一、专著', ...sources])?.start).toBe(5);
+    });
+
+    it('sees a short closing line that is no source', () => {
+        expect(locate([...text, '参考文献', ...sources, '谨以此书献给我的父亲和母亲，愿他们安息。'])).toBeNull();
+    });
+});

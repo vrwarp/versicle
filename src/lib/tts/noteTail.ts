@@ -722,9 +722,14 @@ function findLinkedRun(groupCount: number, heads: ReadonlyArray<NoteHead>): Note
 /** A bibliography needs this many entries, of which this share names a source. */
 const MIN_BIBLIOGRAPHY_ENTRIES = 3;
 const MIN_BIBLIOGRAPHY_SOURCES = 0.8;
-/** Shorter lines are subheadings ("Primary Sources"); longer entries than the second are prose. */
+/** Narrower lines are subheadings ("Primary Sources"); longer entries than the second are prose. */
 const MIN_SOURCE_LENGTH = 25;
 const MAX_TYPICAL_SOURCE_LENGTH = 400;
+/** The length in Latin letters: a Han character says and takes up as much as two of them. */
+function printedLength(text: string): number {
+    return text.length + (text.match(/\p{Script=Han}/gu)?.length ?? 0);
+}
+
 /** "Hale, Cora. …", or a dash for the same author again, as an entry opens and a sentence does not. */
 function opensAsEntry(fullText: string): boolean {
     return /^[^\p{L}\p{N}]*(?:\p{Lu}[\p{L}’'-]+,\s\p{Lu}|[—_]{2})/u.test(fullText);
@@ -763,9 +768,9 @@ function findBibliography(groups: ReadonlyArray<NoteGroup>, end: number): number
             if (sources >= MIN_BIBLIOGRAPHY_ENTRIES && sources >= list.length * MIN_BIBLIOGRAPHY_SOURCES
                 && list.length >= (end - 1 - i) * MIN_ENTRY_SHARE && typical <= MAX_TYPICAL_SOURCE_LENGTH) {
                 start = introduced ? list[list.length - 1].group : i;
-                while (start > i + 1 && groups[start - 1].fullText.length <= MIN_SOURCE_LENGTH) start--;
+                while (start > i + 1 && printedLength(groups[start - 1].fullText) <= MIN_SOURCE_LENGTH) start--;
             }
-        } else if (fullText.length > MIN_SOURCE_LENGTH) {
+        } else if (printedLength(fullText) > MIN_SOURCE_LENGTH) {
             const source = namesSource(fullText);
             if (entries.length === 0 && !source && !opensAsEntry(fullText)) return -1;
             entries.push({ group: i, length: fullText.length, source });
