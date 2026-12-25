@@ -419,6 +419,22 @@ describe('regression: bytes already fetched are not requested again', () => {
     expect(new Set(starts).size).toBe(starts.length);
   });
 
+  it('completes a directory longer than the tail from the part in front of it', async () => {
+    const zip = new JSZip();
+    zip.file('META-INF/container.xml', CONTAINER_XML);
+    zip.file('OEBPS/content.opf', opf);
+    zip.file('OEBPS/padding.bin', new Uint8Array(100_000));
+    for (let i = 0; i < 1500; i++) zip.file(`OEBPS/images/a-picture-with-a-long-name-${i}.png`, '');
+    const reader = bufferReader(await zip.generateAsync({ type: 'arraybuffer', compression: 'STORE' }));
+    const ranges: [number, number][] = [];
+    const preview = await readRemoteEpubPreview({
+      size: reader.size,
+      readRange: (a, b) => (ranges.push([a, b]), reader.readRange(a, b)),
+    });
+    expect(preview.title).toBe('The Tide');
+    expect(ranges[1][1]).toBe(ranges[0][0] - 1);
+  });
+
   it('parses the package document once', async () => {
     const parse = vi.spyOn(DOMParser.prototype, 'parseFromString');
     try {

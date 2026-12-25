@@ -222,10 +222,18 @@ export async function readZipDirectory(port: RangeReader): Promise<ZipDirectory>
   const tail = await port.readRange(tailStart, port.size - 1);
   const { cdOffset, cdSize, entryCount, position } = parseEocd(tail);
 
-  const read = async (start: number): Promise<ArrayBuffer> =>
-    start >= tailStart
-      ? tail.slice(start - tailStart, start - tailStart + cdSize)
-      : port.readRange(start, start + cdSize - 1);
+  const read = async (start: number): Promise<ArrayBuffer> => {
+    const end = start + cdSize;
+    if (start >= tailStart) return tail.slice(start - tailStart, end - tailStart);
+    if (end <= tailStart) return port.readRange(start, end - 1);
+    // The directory of a book with many files begins in front of the tail: only that part is missing.
+    const front = await port.readRange(start, tailStart - 1);
+    const rest = tail.slice(0, end - tailStart);
+    const whole = new Uint8Array(front.byteLength + rest.byteLength);
+    whole.set(new Uint8Array(front));
+    whole.set(new Uint8Array(rest), front.byteLength);
+    return whole.buffer;
+  };
   // Bytes in front of the archive shift everything in it: the directory then
   // sits right before its end record rather than at the recorded offset.
   const recorded = await read(cdOffset);
