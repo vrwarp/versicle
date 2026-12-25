@@ -25,13 +25,15 @@ export const TtsAnnouncements: React.FC = () => {
     let lastStatus = useTTSPlaybackStore.getState().status;
     let lastSection = useReaderUIStore.getState().currentSectionTitle;
     let sectionTimer: ReturnType<typeof setTimeout> | null = null;
+    // Whether a session has been announced, so its end is too. The status just
+    // before 'stopped' can be 'loading' or 'completed', which cannot tell.
+    let sessionHeard = lastStatus === 'playing' || lastStatus === 'paused';
 
     const sectionLabel = () =>
       useReaderUIStore.getState().currentSectionTitle || 'current section';
 
     const unsubscribeStatus = useTTSPlaybackStore.subscribe((state) => {
       if (state.status === lastStatus) return;
-      const previous = lastStatus;
       lastStatus = state.status;
 
       // A pending section announcement says "Playing", which would be false
@@ -42,10 +44,13 @@ export const TtsAnnouncements: React.FC = () => {
       }
 
       if (state.status === 'playing') {
+        sessionHeard = true;
         announce({ key: 'announce.tts.playing', params: { section: sectionLabel() } });
       } else if (state.status === 'paused') {
+        sessionHeard = true;
         announce('announce.tts.paused');
-      } else if (state.status === 'stopped' && (previous === 'playing' || previous === 'paused')) {
+      } else if (state.status === 'stopped' && sessionHeard) {
+        sessionHeard = false;
         announce('announce.tts.stopped');
       }
     });

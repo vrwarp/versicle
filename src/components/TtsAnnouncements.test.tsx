@@ -147,4 +147,27 @@ describe('TtsAnnouncements (adapter: playback transitions → announcements)', (
       expect(screen.getByTestId('live-announcer-polite')).toHaveTextContent(expected);
     });
   });
+
+  describe('regression: stop while a resume is still loading', () => {
+    it('announces Stopped for a session the listener already heard about', () => {
+      renderAdapter();
+      const set = (status: 'playing' | 'paused' | 'loading' | 'stopped') => {
+        act(() => { useTTSPlaybackStore.setState({ status }); });
+        flushAnnouncementFrame();
+      };
+      set('playing');
+      set('paused');
+      set('loading');
+      set('stopped');
+      expect(screen.getByTestId('live-announcer-polite')).toHaveTextContent('Stopped');
+    });
+
+    it('stays silent when a start never got as far as playing', () => {
+      renderAdapter();
+      act(() => { useTTSPlaybackStore.setState({ status: 'loading' }); });
+      act(() => { useTTSPlaybackStore.setState({ status: 'stopped' }); });
+      flushAnnouncementFrame();
+      expect(screen.getByTestId('live-announcer-polite')).toHaveTextContent('');
+    });
+  });
 });
