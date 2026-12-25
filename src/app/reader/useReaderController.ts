@@ -47,6 +47,7 @@ import { useToastStore } from '@store/useToastStore';
 import { useBook } from '@store/libraryViewStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
 import { createSearchNavigator, type SearchNavigator } from '@app/reader/searchNavigation';
+import { lastItemStartingBy } from '@app/reader/queuePosition';
 import { ColdOpenResumeGuard } from '@app/reader/coldOpenResumeGuard';
 import { isYjsSyncSettled, flushYjsPersistence } from '@store/yjs-provider';
 import { getActiveReaderEngine } from '@domains/reader/engine/activeEngineRegistry';
@@ -871,27 +872,7 @@ export function useReaderController(
       const selectionRange = currentEngine.getRenderedRange(cfiRange);
       if (!selectionRange) return -1;
 
-      let bestIndex = -1;
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        if (!item.cfi) continue;
-
-        // Get range for item
-        const itemRange = currentEngine.getRenderedRange(item.cfi);
-        if (!itemRange) continue;
-
-        // Compare start points
-        const comparison = itemRange.compareBoundaryPoints(Range.START_TO_START, selectionRange);
-
-        if (comparison <= 0) {
-          bestIndex = i;
-        } else {
-          // Found an item that starts after the selection.
-          // The previous item (bestIndex) is the one we want.
-          break;
-        }
-      }
-      return bestIndex;
+      return lastItemStartingBy(items, selectionRange, (cfi) => currentEngine.getRenderedRange(cfi));
     };
 
     try {
