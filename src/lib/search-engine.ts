@@ -18,8 +18,46 @@ export function getExcerpt(text: string, index: number, length: number, context 
     return (start > 0 ? '...' : '') + text.substring(start, end) + (end < text.length ? '...' : '');
 }
 
-/** Characters typed one way and typeset another; each matches its whole group. */
-const EQUIVALENT_FORMS = ["'\u2018\u2019\u02bc", '"\u201c\u201d'];
+/**
+ * Characters typed one way and typeset another; each matches its whole group.
+ * The middle dot joining the parts of a transliterated name has many code points.
+ */
+const EQUIVALENT_FORMS = [
+    "'\u2018\u2019\u02bc\uff07",
+    '"\u201c\u201d\uff02',
+    '·‧・･•∙⋅',
+    '。｡．',
+    '、､',
+    '—―─',
+    '…⋯',
+    '~～〜',
+];
+
+/**
+ * Quotation marks across styles: a curly mark finds the corner brackets that
+ * open (or close) like it (which pair is the outer one depends on the region),
+ * never the other curly kind, so an English query
+ * still tells single from double.
+ */
+const QUOTE_FORMS: Record<string, string> = {
+    '\u2018': '「『﹁﹃｢',
+    '\u201c': '「『﹁﹃｢',
+    '\u2019': '」』﹂﹄｣',
+    '\u201d': '」』﹂﹄｣',
+    '"': '「」『』﹁﹂﹃﹄｢｣',
+    '\uff02': '「」『』﹁﹂﹃﹄｢｣',
+};
+for (const mark of '「『﹁﹃｢') QUOTE_FORMS[mark] = '\u2018\u201c"「『﹁﹃｢';
+for (const mark of '」』﹂﹄｣') QUOTE_FORMS[mark] = '\u2019\u201d"」』﹂﹄｣';
+
+/** A printable ASCII character and its fullwidth form (IMEs type either). */
+function otherWidth(char: string): string {
+    const code = char.charCodeAt(0);
+    if (char.length !== 1) return '';
+    if (code > 0x20 && code < 0x7f) return String.fromCharCode(code + 0xfee0);
+    if (code > 0xff00 && code < 0xff5f) return String.fromCharCode(code - 0xfee0);
+    return '';
+}
 
 /**
  * In-memory full-text scan over a book's plain text (one entry per spine
@@ -95,6 +133,8 @@ export class SearchEngine {
      *    typeset `don’t`; keyboards type `don't`);
      *  - a run of whitespace matches any run of whitespace (a phrase that
      *    wraps across a line break in the source still matches);
+     *  - other quotes, dashes and dots match their typeset forms, and
+     *    halfwidth matches fullwidth ({@link EQUIVALENT_FORMS});
      *  - a character with `variants` matches any of those forms.
      * None can backtrack: a character class is one character, and `\s+`
      * is always followed by a non-space literal or the end of the pattern.
@@ -109,8 +149,11 @@ export class SearchEngine {
     /** One query character: itself, or a class of the forms it is typeset in. */
     private static charPattern(char: string, variants: Record<string, string>): string {
         const forms = new Set([char]);
-        const group = EQUIVALENT_FORMS.find((g) => g.includes(char));
-        for (const form of group ?? '') forms.add(form);
+        for (const group of EQUIVALENT_FORMS) {
+            if (group.includes(char)) for (const form of group) forms.add(form);
+        }
+        for (const form of QUOTE_FORMS[char] ?? '') forms.add(form);
+        for (const form of otherWidth(char)) forms.add(form);
         if (Object.prototype.hasOwnProperty.call(variants, char)) {
             for (const form of variants[char]) forms.add(form);
         }

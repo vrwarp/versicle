@@ -230,6 +230,39 @@ describe('SearchEngine', () => {
         });
     });
 
+    describe('regression: Chinese typed text matches its typeset form', () => {
+        const hit = (text: string, query: string) => {
+            engine.indexBook('zh', [{ id: '1', href: 'c.html', text }]);
+            const { results } = engine.searchDetailed('zh', query);
+            return results.map((r) => text.substring(r.charOffset, r.charOffset + r.matchLength));
+        };
+
+        it('matches punctuation, digits and letters of either width', () => {
+            expect(hit('他说：你好，世界（一）！', '他说:你好,世界(一)!')).toEqual(['他说：你好，世界（一）！']);
+            expect(hit('他说:你好,世界', '他说：你好，世界')).toEqual(['他说:你好,世界']);
+            expect(hit('在２０２４年ＡＢＣ公司', '2024年abc公司')).toEqual(['２０２４年ＡＢＣ公司']);
+            expect(hit('在2024年ABC公司', '２０２４年ａｂｃ')).toEqual(['2024年ABC']);
+        });
+
+        it('keeps a range or bracket character literal inside a class', () => {
+            expect(hit('甲-乙－丙', '-')).toEqual(['-', '－']);
+            expect(hit('甲[乙］', '[乙]')).toEqual(['[乙］']);
+            expect(hit('甲\\乙^丙', '\\乙^')).toEqual(['\\乙^']);
+        });
+
+        it('matches corner brackets with curly and straight quotes', () => {
+            expect(hit('他道：「好『極』了」', '“好‘極’了”')).toEqual(['「好『極』了」']);
+            expect(hit('他道：“好了”', '「好了」')).toEqual(['“好了”']);
+            expect(hit('他道：「好了」', '"好了"')).toEqual(['「好了」']);
+            expect(hit('“Hello” he said', '‘Hello')).toEqual([]);
+        });
+
+        it('matches the name separator, dashes and ellipsis in any code point', () => {
+            expect(hit('列夫‧托尔斯泰、列夫・托尔斯泰、列夫•托尔斯泰', '列夫·托尔斯泰')).toHaveLength(3);
+            expect(hit('他说──算了⋯⋯', '——算了……')).toEqual(['──算了⋯⋯']);
+        });
+    });
+
     describe('searchDetailed (Phase 7 §F: per-occurrence offsets + honest truncation)', () => {
         it('reports charOffset/matchLength/occurrence against the ORIGINAL string', () => {
             const text = 'Apple banana apple orange Apple.';
