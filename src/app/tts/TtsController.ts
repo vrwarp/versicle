@@ -418,14 +418,17 @@ export class TtsController {
      * requested provider is already the applied one (see {@link appliedProviderId}).
      *
      * Never rejects: most callers do not await it, so a failure (a rejected API
-     * key, no network) is reported through `lastError` instead.
+     * key, no network) is reported as a toast. Not through `lastError`: only the
+     * reader shows that, and the provider can be changed from the library.
      */
     loadVoices = async (): Promise<void> => {
         try {
             await this.applyProviderAndLoadVoices();
         } catch (e) {
             logger.warn('Loading voices failed', e);
-            useTTSPlaybackStore.setState({ lastError: e instanceof Error ? e.message : 'Loading voices failed' });
+            const reason = e instanceof Error ? e.message : String(e);
+            const { useToastStore } = await import('@store/useToastStore');
+            useToastStore.getState().showToast(`Could not load voices. ${reason}`, 'error');
         }
     };
 

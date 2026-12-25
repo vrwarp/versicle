@@ -13,6 +13,7 @@
  *   4. the voice-fallback algorithm (the voice-recall regression).
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { captureToasts } from '@test/harness';
 import type { PlaybackSnapshot, SnapshotListener, TtsEngine } from '@lib/tts/engine/TtsEngine';
 import type { TTSVoice } from '@lib/tts/providers/types';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
@@ -786,12 +787,13 @@ describe('TtsController', () => {
 
     describe('regression: failures of un-awaited engine calls', () => {
         it('loadVoices settles and reports the reason when the voice list cannot be fetched', async () => {
+            const toasts = captureToasts();
             const { engine, raw } = makeFakeEngine();
             raw.getVoices.mockRejectedValueOnce(new Error('Google TTS List Voices Error: Forbidden'));
 
             await expect(new TtsController(engine).loadVoices()).resolves.toBeUndefined();
 
-            expect(playback().lastError).toBe('Google TTS List Voices Error: Forbidden');
+            expect(toasts.messages()).toEqual(['Could not load voices. Google TTS List Voices Error: Forbidden']);
         });
 
         it('an engine that fails to boot is not an unhandled rejection', async () => {
