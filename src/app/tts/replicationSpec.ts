@@ -241,7 +241,9 @@ const SLICE_BUILDERS: Record<
         kind: 'analysis',
         replication: 'boot',
         snapshot: () => [
-            { kind: 'analysis', snapshot: { sections: plain(useContentAnalysisStore.getState().sections) } },
+            // Sent as is: entries are plain synced data with no functions to strip, and the
+            // message channel makes its own structured clone of the whole-library map.
+            { kind: 'analysis', snapshot: { sections: useContentAnalysisStore.getState().sections } },
         ],
         subscribe: (push) =>
             useContentAnalysisStore.subscribe((state, prev) => {

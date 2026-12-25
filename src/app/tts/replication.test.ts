@@ -378,6 +378,14 @@ describe('replication spec completeness', () => {
             fakeStores.analysis.state = { sections: { 'b1/s1': a1, 'b2/s9': b1 } };
         }
 
+        it('hands the boot map to the channel without a second deep copy', () => {
+            seed();
+            const [update] = makeSlices().find((s) => s.kind === 'analysis')!.snapshot();
+            const { sections } = (update as unknown as { snapshot: { sections: unknown } }).snapshot;
+            expect(sections).toBe(fakeStores.analysis.state.sections);
+            expect(structuredClone(sections)).toEqual({ 'b1/s1': a1, 'b2/s9': b1 });
+        });
+
         it('pushes a single-entry delta for the current book and nothing for other books', () => {
             seed();
             const slice = makeSlices('b1').find((s) => s.kind === 'analysis')!;
