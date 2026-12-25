@@ -703,8 +703,9 @@ export class PlaybackController implements TtsEngine {
     public async skipToPreviousSection(): Promise<boolean> {
         const loaded = await this.enqueue('skipToPreviousSection', async () => {
             if (!this.currentBookId || this.playlist.length === 0) return false;
+            const bookId = this.currentBookId;
             let prevSectionIndex = this.stateManager.currentSectionIndex - 1;
-            while (prevSectionIndex >= 0) {
+            while (this.currentBookId === bookId && prevSectionIndex >= 0) {
                 const ok = await this.loadSectionInternal(prevSectionIndex, true);
                 if (ok) return true;
                 prevSectionIndex--;
@@ -1334,6 +1335,9 @@ export class PlaybackController implements TtsEngine {
                 speed: this.speed,
                 characterCount: section.characterCount,
             });
+            // Another book was opened during the reads above: anything written from
+            // here on would be saved as that book's queue and position.
+            if (this.currentBookId !== bookId) return false;
             newQueue = built.queue;
 
             // Sync the Reader UI (CompassPill stays accurate during auto-advance).
@@ -1366,6 +1370,7 @@ export class PlaybackController implements TtsEngine {
                 this.setStatus('loading');
             } else {
                 await this.stopInternal();
+                if (this.currentBookId !== bookId) return false;
             }
 
             if (leftPausedAt && leftPausedAt.section >= 0 && leftPausedAt.index > 0) {
@@ -1381,9 +1386,10 @@ export class PlaybackController implements TtsEngine {
 
             if (autoPlay) {
                 await this.playInternal();
+                if (this.currentBookId !== bookId) return false;
             }
 
-            this.analysis.applyCachedAnalysis(this.currentBookId, section.sectionId);
+            this.analysis.applyCachedAnalysis(bookId, section.sectionId);
             // ONE analysis trigger, carrying {sentences, citationMarkers} TOGETHER.
             void this.analysisDriver.triggerAnalysis(
                 bookId,
@@ -1392,7 +1398,7 @@ export class PlaybackController implements TtsEngine {
                 this.analysis.maskCallback(bookId, sectionIndex, section.sectionId),
                 this.analysis.adaptationsCallback(bookId, sectionIndex)
             );
-            void this.analysisDriver.prewarmNextSection(this.currentBookId, sectionIndex, this.playlist);
+            void this.analysisDriver.prewarmNextSection(bookId, sectionIndex, this.playlist);
             return true;
         }
 
@@ -1402,10 +1408,11 @@ export class PlaybackController implements TtsEngine {
     private async advanceToNextChapter(): Promise<boolean> {
         if (!this.currentBookId || this.playlist.length === 0) return false;
 
+        const bookId = this.currentBookId;
         let nextSectionIndex = this.stateManager.currentSectionIndex + 1;
         if (this.stateManager.currentSectionIndex === -1) nextSectionIndex = 0;
 
-        while (nextSectionIndex < this.playlist.length) {
+        while (this.currentBookId === bookId && nextSectionIndex < this.playlist.length) {
             flightRecorder.record('APS', 'playNext.advance', {
                 fromSection: this.stateManager.currentSectionIndex,
                 toSection: nextSectionIndex
@@ -1420,9 +1427,10 @@ export class PlaybackController implements TtsEngine {
     private async retreatToPreviousChapter(): Promise<boolean> {
         if (!this.currentBookId || this.playlist.length === 0) return false;
 
+        const bookId = this.currentBookId;
         let prevSectionIndex = this.stateManager.currentSectionIndex - 1;
 
-        while (prevSectionIndex >= 0) {
+        while (this.currentBookId === bookId && prevSectionIndex >= 0) {
             // Autoplay hops inside the live session; loading without it would stop
             // the media session, which can end background playback on Android.
             const loaded = await this.loadSectionInternal(prevSectionIndex, true, { startAtEnd: true });

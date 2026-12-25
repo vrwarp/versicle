@@ -286,6 +286,50 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: opening another book cancels navigation of the previous one', () => {
+        function twoBooks() {
+            const ctx = new FakeEngineContext();
+            for (const book of ['book1', 'book2']) {
+                ctx.sections[book] = [0, 1, 2].map((i) => ({ sectionId: `${book}-s${i}`, title: `${book} ${i}`, characterCount: 100 }));
+                for (const { sectionId } of ctx.sections[book]) {
+                    ctx.ttsContent[`${book}/${sectionId}`] = {
+                        sentences: [{ text: `One of ${sectionId}.`, cfi: `${sectionId}-0` }, { text: `Two of ${sectionId}.`, cfi: `${sectionId}-1` }],
+                    };
+                }
+            }
+            return ctx;
+        }
+
+        it('a chapter still loading is not saved, shown or played as the new book', async () => {
+            const ctx = twoBooks();
+            const { svc, backend } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.loadSection(0, false);
+            const read = ctx.content.getTTSPreparation;
+            let release = () => {};
+            const gate = new Promise<void>((resolve) => { release = resolve; });
+            let reading = false;
+            ctx.content.getTTSPreparation = async (bookId, sectionId) => {
+                reading = true;
+                await gate;
+                return read(bookId, sectionId);
+            };
+
+            const skip = svc.skipToNextSection();
+            await vi.waitFor(() => expect(reading).toBe(true));
+            const titlesBefore = ctx.sectionTitles.length;
+            const switched = svc.setBookId('book2');
+            release();
+            expect(await skip).toBe(false);
+            await switched;
+
+            expect(ctx.persistedQueues.filter((p) => p.bookId === 'book2')).toEqual([]);
+            expect(ctx.ttsProgressWrites.filter((p) => p.bookId === 'book2')).toEqual([]);
+            expect(ctx.sectionTitles.length).toBe(titlesBefore);
+            expect(backend.played).toEqual([]);
+        });
+    });
+
     describe('regression: a restored queue index from another device is kept in range', () => {
         it('starts at the first item instead of pointing past the end of the local queue', async () => {
             const ctx = new FakeEngineContext();
