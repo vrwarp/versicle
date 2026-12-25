@@ -254,9 +254,21 @@ export class TtsController {
 
         const selected = languageVoices.find((v) => v.id === profileVoiceId) ?? languageVoices[0];
         // Record the resolution in the profile.
-        settings.setVoiceId(selected.id, lang);
+        this.recordProfileVoice(lang, selected.id);
         useTTSPlaybackStore.setState({ voice: selected });
         void this.engine.setVoice(selected.id);
+    }
+
+    /**
+     * Save a resolved voice id in the language's profile, unless it is already there.
+     * Every settings write rebuilds `profiles`, which re-persists the store, wakes all of
+     * its subscribers and replicates the settings into the worker; `loadVoices()` runs on
+     * every reader mount and nearly always resolves the voice the profile already names.
+     */
+    private recordProfileVoice(lang: string, voiceId: string): void {
+        const settings = useTTSSettingsStore.getState();
+        if (settings.profiles[lang]?.voiceId === voiceId) return;
+        settings.setVoiceId(voiceId, lang);
     }
 
     // --- Playback commands (bound: components destructure them from useAudioCommands) ---
@@ -464,7 +476,7 @@ export class TtsController {
             useTTSPlaybackStore.setState({ voice: targetVoice });
         }
         if (languageVoice) {
-            settings.setVoiceId(languageVoice.id, activeLang);
+            this.recordProfileVoice(activeLang, languageVoice.id);
         }
     }
 

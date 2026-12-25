@@ -16,7 +16,26 @@ interface CompiledLexiconRule {
     originalRule: LexiconRule;
     regex: RegExp;
     replacement: string;
+    /** The pattern can only match where a digit follows, so digit-free text skips it. */
+    requiresDigit: boolean;
 }
+
+const HAS_DIGIT_RE = /\d/;
+
+/**
+ * The shape of the shipped Bible book rules: one alternation group, then a
+ * lookahead for a number — `\b(Gen|Ge)\.?(?=\s?\d+)`, `(?<![…])(創)(?=\s?\d+)`.
+ * Hundreds of them run on every sentence, and most sentences hold no digit.
+ * The match is structural (nothing outside the one group may alternate), so it
+ * proves the lookahead is mandatory for any rule it accepts.
+ */
+const NUMBER_LOOKAHEAD_RULE_RE = /^(?:\\b|\(\?<!\[[^\]]*\]\))?\((?!\?)[^()[\]]*\)(?:\\\.\?)?\(\?=\\s\?\\d\+\)$/;
+
+/**
+ * Outputs remembered per rule array: a sentence is processed once to preload
+ * it and again to play it, and a pause or a seek back asks for it once more.
+ */
+const MAX_REMEMBERED_OUTPUTS = 8;
 
 const INITIALISM_PHONETIC_MAP: Record<string, string> = {
     'A': 'Eigh',
@@ -100,6 +119,8 @@ class LexiconApplier {
     // Secondary cache for individual compiled rules, to avoid expensive regex re-compilation
     // when the rule array is regenerated but the rules themselves haven't changed.
     private compiledRegexCache = new Map<string, CompiledLexiconRule>();
+    /** Recent default-option outputs, oldest first; dropped with their rule array. */
+    private recentOutputs = new WeakMap<ReadonlyArray<LexiconRule>, Map<string, string>>();
 
     private compileRule(rule: LexiconRule, effectiveMatchType: string): CompiledLexiconRule {
         const normalizedOriginal = rule.original.normalize('NFKD');
@@ -129,7 +150,12 @@ class LexiconApplier {
             regex = new RegExp(regexStr, flags);
         }
 
-        return { originalRule: rule, regex, replacement };
+        return {
+            originalRule: rule,
+            regex,
+            replacement,
+            requiresDigit: effectiveMatchType === 'regex' && NUMBER_LOOKAHEAD_RULE_RE.test(normalizedOriginal),
+        };
     }
 
     private getCompiledRules(rules: ReadonlyArray<LexiconRule>): CompiledLexiconRule[] {
@@ -198,25 +224,54 @@ class LexiconApplier {
         }
         processedText = processedText.normalize('NFKD');
         const compiledRules = this.getCompiledRules(rules);
+        let hasDigit = HAS_DIGIT_RE.test(processedText);
 
         for (const compiled of compiledRules) {
+            if (compiled.requiresDigit && !hasDigit) continue;
             const before = processedText;
             const after = processedText.replace(compiled.regex, compiled.replacement);
             if (before !== after) {
                 trace.push({ rule: compiled.originalRule, before, after });
                 processedText = after;
+                hasDigit = HAS_DIGIT_RE.test(after);
             }
         }
         return { final: processedText, trace };
     }
 
     applyLexicon(text: string, rules: ReadonlyArray<LexiconRule>, options: ApplyLexiconOptions = {}): string {
-        let processedText = options.initialisms !== false ? processInitialisms(text) : text;
-        processedText = processedText.normalize('NFKD');
-        const compiledRules = this.getCompiledRules(rules);
+        if (options.initialisms === false) return this.transform(text, rules);
 
-        for (const compiled of compiledRules) {
-            processedText = processedText.replace(compiled.regex, compiled.replacement);
+        let outputs = this.recentOutputs.get(rules);
+        if (!outputs) {
+            outputs = new Map();
+            this.recentOutputs.set(rules, outputs);
+        }
+        const remembered = outputs.get(text);
+        if (remembered !== undefined) return remembered;
+
+        const output = this.transform(processInitialisms(text), rules);
+        if (outputs.size >= MAX_REMEMBERED_OUTPUTS) {
+            for (const oldest of outputs.keys()) {
+                outputs.delete(oldest);
+                break;
+            }
+        }
+        outputs.set(text, output);
+        return output;
+    }
+
+    private transform(text: string, rules: ReadonlyArray<LexiconRule>): string {
+        let processedText = text.normalize('NFKD');
+        let hasDigit = HAS_DIGIT_RE.test(processedText);
+
+        for (const compiled of this.getCompiledRules(rules)) {
+            if (compiled.requiresDigit && !hasDigit) continue;
+            const after = processedText.replace(compiled.regex, compiled.replacement);
+            if (after !== processedText) {
+                processedText = after;
+                hasDigit = HAS_DIGIT_RE.test(after);
+            }
         }
         return processedText;
     }

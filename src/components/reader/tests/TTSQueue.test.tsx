@@ -229,3 +229,61 @@ describe('regression: TTSQueue auto-scroll follows playback (D13 absorption)', (
     expect(scrollIntoViewMock).toHaveBeenCalled();
   });
 });
+
+describe('regression: a sentence change reconciles only the rows around it', () => {
+  it('reads two chunks of a long queue, not all of it', () => {
+    let reads = 0;
+    const queue = Array.from({ length: 1000 }, (_, i) => ({ text: `Line ${i}`, cfi: `${i}` }));
+    for (let i = 0; i < queue.length; i++) {
+      const item = queue[i];
+      // Chunk arrays are plain slices, so row work shows up as item.text reads.
+      Object.defineProperty(item, 'text', { get: () => { reads++; return `Line ${i}`; } });
+    }
+    const mapSpy = vi.spyOn(Array.prototype, 'map');
+    const mappedRows = () =>
+      mapSpy.mock.contexts.reduce<number>(
+        (n, ctx) => n + (Array.isArray(ctx) && queue.includes(ctx[0]) ? ctx.length : 0), 0);
+
+    const mockStore = vi.mocked(useTTSPlaybackStore);
+    mockStore.mockReturnValue({ queue, currentIndex: 49 });
+    const { rerender } = render(<TTSQueue />);
+    expect(screen.getByTestId('tts-queue-list').children.length).toBe(1000);
+    reads = 0;
+    mapSpy.mockClear();
+
+    mockStore.mockReturnValue({ queue, currentIndex: 50 });
+    rerender(<TTSQueue />);
+
+    const rowsVisited = mappedRows();
+    mapSpy.mockRestore();
+    expect(rowsVisited).toBe(100);
+    expect(reads).toBe(2);
+    expect(screen.getByTestId('tts-queue-item-50')).toHaveAttribute('data-current', 'true');
+    expect(screen.getByTestId('tts-queue-item-49')).toHaveAttribute('data-current', 'false');
+  });
+});
+
+describe('regression: a republished queue re-renders only the rows that changed', () => {
+  it('renders one row when a cloned queue marks one sentence skipped', () => {
+    const reads: string[] = [];
+    const makeQueue = (skipped: number) =>
+      Array.from({ length: 60 }, (_, i) => ({
+        text: `Line ${i}`,
+        cfi: `${i}`,
+        // The comparator reads it once per queue; a row render reads it again.
+        get isSkipped() { reads.push(`${i}`); return i === skipped; },
+      }));
+    const mockStore = vi.mocked(useTTSPlaybackStore);
+    mockStore.mockReturnValue({ queue: makeQueue(-1), currentIndex: 0 });
+    const { rerender } = render(<TTSQueue />);
+    reads.length = 0;
+
+    mockStore.mockReturnValue({ queue: makeQueue(7), currentIndex: 0 });
+    rerender(<TTSQueue />);
+
+    expect(reads.filter(id => id === '8')).toHaveLength(2);
+    expect(reads.filter(id => id === '7').length).toBeGreaterThan(2);
+    expect(screen.getByTestId('tts-queue-item-7')).toHaveTextContent('Skipped');
+    expect(screen.getByTestId('tts-queue-item-8')).not.toHaveTextContent('Skipped');
+  });
+});

@@ -216,7 +216,10 @@ export type SerializableEmbeddingRow = Pick<
  * type, so the caller can pass `embeddingsRepo.get(...)` straight through.
  */
 export function serializeArtifactBlob(row: SerializableEmbeddingRow): ArrayBuffer {
-  const bodyChunks: Uint8Array[] = [];
+  // Lay the body out first, then copy each buffer once, straight into the final
+  // blob: a book's vectors run to megabytes, and an intermediate body would hold
+  // further whole copies of them.
+  const spans: { bytes: Uint8Array; offset: number }[] = [];
   const headerSections: ArtifactBlobHeader['sections'] = [];
   let offset = 0;
   for (const s of row.sections) {
@@ -228,9 +231,10 @@ export function serializeArtifactBlob(row: SerializableEmbeddingRow): ArrayBuffe
     const vectorBytes = asBytes(s.vectors);
     const scaleBytes = asBytes(s.scales);
     const sliceLen = vectorBytes.byteLength + scaleBytes.byteLength;
-    const slice = new Uint8Array(sliceLen);
-    slice.set(vectorBytes, 0);
-    slice.set(scaleBytes, vectorBytes.byteLength);
+    spans.push(
+      { bytes: vectorBytes, offset },
+      { bytes: scaleBytes, offset: offset + vectorBytes.byteLength },
+    );
     headerSections.push({
       href: s.href,
       sectionTextHash: s.sectionTextHash,
@@ -238,20 +242,9 @@ export function serializeArtifactBlob(row: SerializableEmbeddingRow): ArrayBuffe
       byteLen: sliceLen,
       vectorsByteLen: vectorBytes.byteLength,
     });
-    bodyChunks.push(slice);
     offset += sliceLen;
     // Pad to a 4-byte boundary before the next slice.
-    const pad = (4 - (offset % 4)) % 4;
-    if (pad > 0) {
-      bodyChunks.push(new Uint8Array(pad));
-      offset += pad;
-    }
-  }
-  const body = new Uint8Array(offset);
-  let cursor = 0;
-  for (const chunk of bodyChunks) {
-    body.set(chunk, cursor);
-    cursor += chunk.byteLength;
+    offset += (4 - (offset % 4)) % 4;
   }
 
   const header: ArtifactBlobHeader = {
@@ -263,9 +256,10 @@ export function serializeArtifactBlob(row: SerializableEmbeddingRow): ArrayBuffe
     sections: headerSections,
   };
   const headerJson = new TextEncoder().encode(JSON.stringify(header));
-  const bytes = new Uint8Array(4 + headerJson.byteLength + body.byteLength);
+  const bodyStart = 4 + headerJson.byteLength;
+  const bytes = new Uint8Array(bodyStart + offset); // zero-filled, so the padding is too
   new DataView(bytes.buffer).setUint32(0, headerJson.byteLength, true);
   bytes.set(headerJson, 4);
-  bytes.set(body, 4 + headerJson.byteLength);
+  for (const span of spans) bytes.set(span.bytes, bodyStart + span.offset);
   return bytes.buffer;
 }

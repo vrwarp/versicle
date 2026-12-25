@@ -82,6 +82,10 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 export class PiperProvider extends BaseCloudProvider {
   id = 'piper';
   private voiceMap: Map<string, { modelUrl: string; configUrl: string; speakerId?: number }> = new Map();
+  /** A network copy of the catalog has reached the cache since construction. */
+  private catalogRefreshed = false;
+  /** {@link voices} was built from that network copy, so init() has nothing to redo. */
+  private catalogCurrent = false;
   private segmenter: TextSegmenter;
   private readonly runtime: PiperRuntime;
   /**
@@ -114,17 +118,22 @@ export class PiperProvider extends BaseCloudProvider {
    * Voice catalog with offline support:
    *  1. The HuggingFace voices.json is cached stale-while-revalidate in the model
    *     cache — a cached catalog is served immediately and refreshed in the
-   *     background for the next init.
+   *     background for the next init. The URL names a fixed release, so one
+   *     refresh per provider instance is enough: init() runs on every reader
+   *     mount and is a no-op once the refreshed catalog is applied.
    *  2. If NO catalog is reachable (offline with a cold catalog cache), locally
    *     downloaded voices are enumerated from the model store, so a downloaded
    *     voice is always listed and synthesizable — `fetchAudioData` never
    *     throws 'Voice not found' for it.
    */
   async init(): Promise<void> {
+    if (this.catalogCurrent) return;
     try {
-      const catalog = await this.loadVoicesCatalog();
+      const refreshedBefore = this.catalogRefreshed;
+      const { catalog, fromNetwork } = await this.loadVoicesCatalog();
       if (catalog) {
         this.applyCatalog(catalog);
+        this.catalogCurrent = fromNetwork || refreshedBefore;
         return;
       }
       this.voices = await this.enumerateDownloadedVoices();
@@ -134,25 +143,31 @@ export class PiperProvider extends BaseCloudProvider {
   }
 
   /** Cached-first (stale-while-revalidate), network fallback, null when offline. */
-  private async loadVoicesCatalog(): Promise<Record<string, PiperVoiceInfo> | null> {
+  private async loadVoicesCatalog(): Promise<{
+    catalog: Record<string, PiperVoiceInfo> | null;
+    fromNetwork: boolean;
+  }> {
     const cached = await this.runtime.cacheMatch(VOICES_CATALOG_URL);
     if (cached) {
       // Serve stale now; refresh in the background.
-      void this.refreshVoicesCatalog().catch(() => { /* offline refresh is fine */ });
+      if (!this.catalogRefreshed) {
+        void this.refreshVoicesCatalog().catch(() => { /* offline refresh is fine */ });
+      }
       try {
-        return await cached.clone().json();
+        return { catalog: await cached.clone().json(), fromNetwork: false };
       } catch {
         // Corrupt cache entry — fall through to the network.
       }
     }
     try {
-      return await this.refreshVoicesCatalog();
+      return { catalog: JSON.parse(await this.refreshVoicesCatalog()), fromNetwork: true };
     } catch {
-      return null;
+      return { catalog: null, fromNetwork: false };
     }
   }
 
-  private async refreshVoicesCatalog(): Promise<Record<string, PiperVoiceInfo>> {
+  /** Fetch the catalog into the cache; returns its raw JSON for a caller that needs it. */
+  private async refreshVoicesCatalog(): Promise<string> {
     // 'hf-piper-catalog' is offline:'cache-fallback' — NET_OFFLINE rejects here
     // and loadVoicesCatalog() serves the Cache API copy (the caller contract).
     const response = await egress('hf-piper-catalog', VOICES_CATALOG_URL);
@@ -160,11 +175,14 @@ export class PiperProvider extends BaseCloudProvider {
     const text = await response.text();
     // Parse before caching: a captive portal answers 200 with its login page, which must
     // not replace the good catalog that the next offline start depends on.
-    const catalog: Record<string, PiperVoiceInfo> = JSON.parse(text);
+    JSON.parse(text);
     await this.runtime.cachePut(VOICES_CATALOG_URL, new Response(text, {
       headers: { 'Content-Type': 'application/json' },
-    })).catch(() => { /* best-effort catalog cache */ });
-    return catalog;
+    })).then(
+      () => { this.catalogRefreshed = true; },
+      () => { /* best-effort catalog cache */ },
+    );
+    return text;
   }
 
   private applyCatalog(data: Record<string, PiperVoiceInfo>): void {

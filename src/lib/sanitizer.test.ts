@@ -1,6 +1,7 @@
 
-import { describe, it, expect } from 'vitest';
-import { sanitizeContent } from './sanitizer';
+import { describe, it, expect, vi } from 'vitest';
+import DOMPurify from 'dompurify';
+import { sanitizeContent, sanitizeMetadata } from './sanitizer';
 
 describe('Sanitizer Link Safety', () => {
     it('should add rel="noopener noreferrer" to links with target="_blank"', () => {
@@ -63,5 +64,77 @@ describe('regression: remote-resource stripping (Phase 8 §H — tracking pixels
         const dirty = '<a href="https://example.com/source">Source</a>';
         const clean = sanitizeContent(dirty);
         expect(clean).toContain('https://example.com/source');
+    });
+});
+
+describe('regression: plain metadata skips the HTML parse', () => {
+    it('returns plain text unchanged without calling DOMPurify', () => {
+        const spy = vi.spyOn(DOMPurify, 'sanitize');
+        try {
+            const plain = 'War and Peace: Vol. 1 > "Annotated"  \n红楼梦 ';
+            expect(sanitizeMetadata(plain)).toBe(plain);
+            expect(spy).not.toHaveBeenCalled();
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    it('still parses markup, entities and carriage returns', () => {
+        expect(sanitizeMetadata('<b>Bold</b> &amp; more')).toBe('Bold & more');
+        expect(sanitizeMetadata('  padded\r\nline')).toBe('  padded\nline');
+    });
+});
+
+describe('regression: sanitizing a chapter must not move the text a CFI points at', () => {
+    /** Every text node of the body with its CFI-relevant address: element ordinals and offsets. */
+    const addresses = (html: string): string[] => {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        doc.querySelectorAll('script, noscript, title, iframe').forEach((el) => { el.textContent = ''; });
+        const found: string[] = [];
+        const visit = (node: Node, path: string) => {
+            let elements = 0;
+            node.childNodes.forEach((child, i) => {
+                if (child.nodeType === Node.ELEMENT_NODE) visit(child, `${path}/${(elements += 1) * 2}`);
+                else if (child.nodeType === Node.TEXT_NODE && child.nodeValue) found.push(`${path}[${i}]:${child.nodeValue}`);
+            });
+        };
+        visit(doc.body, '');
+        return found;
+    };
+
+    it.each([
+        ['scripts and comments', '<p>a</p><script>x()</script><!-- <b>note</b> --><p>b<!-- c -->d</p>'],
+        ['forms and embedded documents', '<form action="/x"><p>a</p></form><iframe src="x.html"></iframe><p>b</p>'],
+        ['unknown elements', '<section><foo>a</foo><my-note>b</my-note></section><p>c</p>'],
+        ['a leading newline in pre', '<pre>\n\n  code</pre><p>b</p>'],
+        ['a base and a title in the body', '<p>a</p><base href="/x"><title>t</title><p>b</p>'],
+    ])('keeps every position across %s', (_name, html) => {
+        expect(addresses(sanitizeContent(html))).toEqual(addresses(html));
+    });
+
+    it('keeps the ids a table of contents links to, whatever they are called', () => {
+        expect(sanitizeContent('<h1 id="title">T</h1><div id="body">B</div>')).toMatch(/id="title".*id="body"/);
+    });
+
+    it('keeps blob images but not links to blob pages', () => {
+        const clean = sanitizeContent('<img src="blob:https://app.example/1"><a href="blob:https://app.example/2">x</a>');
+        expect(clean).toContain('src="blob:https://app.example/1"');
+        expect(clean).not.toContain('blob:https://app.example/2');
+    });
+
+    it.each([
+        '<script>alert(1)</script>',
+        '<p onclick="alert(1)">x</p>',
+        '<a href="javascript:alert(1)">x</a>',
+        '<svg><script>alert(1)</script><a xlink:href="javascript:alert(1)"><text>x</text></a></svg>',
+        '<svg><foreignObject><img src="x" onerror="alert(1)"></foreignObject></svg>',
+        '<iframe srcdoc="<script>alert(1)</script>"></iframe>',
+        '<object data="javascript:alert(1)"></object>',
+        '<meta http-equiv="refresh" content="0;url=javascript:alert(1)">',
+        '<foo onclick="alert(1)">x</foo>',
+        '<template><img src="x" onerror="alert(1)"></template>',
+    ])('leaves nothing that runs in %s', (html) => {
+        const clean = sanitizeContent(html);
+        expect(clean).not.toMatch(/<script|<iframe|\son\w+=|http-equiv|srcdoc|(?:href|data|src)="javascript:/i);
     });
 });

@@ -11,6 +11,10 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Contents, Rendition } from 'epubjs';
+// @ts-expect-error — epubjs ships declarations only for its package barrel
+import EpubThemes from 'epubjs/src/themes';
+// @ts-expect-error — epubjs ships declarations only for its package barrel
+import EpubContents from 'epubjs/src/contents';
 import {
   applyNeutralPresentation,
   applyReaderTheme,
@@ -688,5 +692,98 @@ describe('injectContentExtras — per-section normalization', () => {
     expect((contents.document.styleSheets[0].cssRules[0] as CSSStyleRule).style.fontSize).toBe(
       '2rem'
     );
+  });
+});
+
+/** The REAL epub.js themes over one real section. */
+const makeThemed = () => {
+  const { document: doc } = makeContents();
+  const contents = [Object.assign(Object.create(EpubContents.prototype), { document: doc, window: doc.defaultView, content: doc.body })];
+  const rendition = {
+    getContents: () => contents,
+    hooks: { content: { register: () => {} } },
+    flow: () => {},
+    themes: undefined as unknown,
+  };
+  rendition.themes = new EpubThemes(rendition);
+  const sheet = (name: string) =>
+    Array.from((doc.getElementById(`epubjs-inserted-css-${name}`) as HTMLStyleElement).sheet!.cssRules).map((r) => r.cssText);
+  return { rendition: rendition as unknown as Rendition, sheet, doc };
+};
+
+describe('regression: each settings tweak left another copy of the theme rules in the section', () => {
+  it('keeps one set of rules, with the last values, however often the size changes', () => {
+    const { rendition, sheet } = makeThemed();
+    registerBaseThemes(rendition);
+    applyReaderTheme(rendition, spec({ lineHeight: 1.4 }), { flowModeChanged: false });
+    const once = [sheet('default').length, sheet('light').length];
+
+    for (let fontSize = 101; fontSize <= 120; fontSize++) {
+      applyReaderTheme(rendition, spec({ fontSize, lineHeight: 1.6 }), { flowModeChanged: false });
+    }
+
+    expect([sheet('default').length, sheet('light').length]).toEqual(once);
+    expect(sheet('default').filter((rule) => rule.includes('line-height: 1.6'))).toHaveLength(1);
+    expect(sheet('default').join('')).not.toContain('line-height: 1.4');
+  });
+
+  it('shows the last custom colours only', () => {
+    const { rendition, sheet } = makeThemed();
+    const custom = (bg: string) => spec({ currentTheme: 'custom', customTheme: { bg, fg: '#010203' } });
+    applyReaderTheme(rendition, custom('#111111'), { flowModeChanged: false });
+    const once = sheet('custom').length;
+    applyReaderTheme(rendition, custom('#222222'), { flowModeChanged: false });
+
+    expect(sheet('custom')).toHaveLength(once);
+    expect(sheet('custom')[0]).toMatch(/#222222|rgb\(34, 34, 34\)/);
+  });
+});
+
+describe('regression: a settings tweak restyled the section twice', () => {
+  it('writes every rule before epub.js reads a computed style back', () => {
+    const { rendition, doc } = makeThemed();
+    registerBaseThemes(rendition);
+    applyReaderTheme(rendition, spec(), { flowModeChanged: false });
+
+    const log: string[] = [];
+    const view = doc.defaultView!;
+    const compute = view.getComputedStyle.bind(view);
+    vi.spyOn(view, 'getComputedStyle').mockImplementation((...args) => {
+      log.push('read');
+      return compute(...args);
+    });
+    for (const style of doc.querySelectorAll('style')) {
+      const insert = style.sheet!.insertRule.bind(style.sheet);
+      style.sheet!.insertRule = (...args) => {
+        log.push('write');
+        return insert(...args);
+      };
+    }
+
+    applyReaderTheme(rendition, spec({ fontSize: 140, fontFamily: 'Arial' }), { flowModeChanged: false });
+
+    expect(log).toContain('write');
+    expect(log.indexOf('read')).toBe(log.length - 1);
+    expect(doc.body.style.fontFamily).toBe('Arial');
+  });
+});
+
+describe('regression: forced styles were rewritten into sections that already had them', () => {
+  it('touches the sheet only when the CSS differs', () => {
+    const contents = makeContents();
+    const r = makeRendition({ contents: [contents] });
+    const reapply = applyReaderTheme(r.rendition, spec({ currentTheme: 'dark' }), { flowModeChanged: false });
+    const sheet = (contents.document.getElementById('force-theme-style') as HTMLStyleElement).sheet!;
+    const remove = vi.spyOn(sheet, 'deleteRule');
+    const insert = vi.spyOn(sheet, 'insertRule');
+
+    reapply(); // another section loaded
+    applyReaderTheme(r.rendition, spec({ currentTheme: 'dark', lineHeight: 1.9 }), { flowModeChanged: false });
+    expect(remove).not.toHaveBeenCalled();
+    expect(insert).not.toHaveBeenCalled();
+
+    applyReaderTheme(r.rendition, spec({ currentTheme: 'dark', fontSize: 130 }), { flowModeChanged: false });
+    expect(insert).toHaveBeenCalled();
+    expect(sheet.cssRules[0].cssText).toContain('130%');
   });
 });

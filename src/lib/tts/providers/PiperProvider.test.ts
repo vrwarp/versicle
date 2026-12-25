@@ -8,7 +8,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { PiperProvider } from './PiperProvider';
 import { FakePiperRuntime } from './FakePiperRuntime';
-import { PiperRuntime } from './PiperRuntime';
+import { PiperRuntime, stitchWavs } from './PiperRuntime';
 import { FakeAudioSink } from '../engine/FakeAudioSink';
 import { InMemoryTTSCache } from './describeProviderContract';
 
@@ -163,6 +163,35 @@ describe('PiperProvider', () => {
             await provider.init();
 
             expect((await provider.getVoices()).map((v) => v.id)).toEqual(['piper:en_US-ryan-high']);
+        });
+    });
+
+
+    describe('regression: repeated init() does not reload the catalog', () => {
+        // init() runs on every reader mount.
+        it('warm cache: refreshes once, applies the refreshed copy once, then does nothing', async () => {
+            const { 'en_US-ryan-high': ryan } = mockVoicesJson;
+            runtime.catalogJson = { 'en_US-ryan-high': ryan };
+            const cacheReads = vi.spyOn(runtime, 'cacheMatch');
+
+            await provider.init();
+            expect(await provider.getVoices()).toHaveLength(1);
+            await vi.waitFor(() => expect(runtime.catalogJson).toEqual(mockVoicesJson));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+
+            for (let i = 0; i < 4; i++) await provider.init();
+
+            expect(await provider.getVoices()).toHaveLength(2);
+            expect(global.fetch).toHaveBeenCalledTimes(1);
+            expect(cacheReads).toHaveBeenCalledTimes(2);
+        });
+
+        it('keeps retrying while no network copy has been seen', async () => {
+            runtime.catalogJson = mockVoicesJson;
+            global.fetch = vi.fn().mockRejectedValue(new TypeError('network down'));
+            await provider.init();
+            await provider.init();
+            expect(global.fetch).toHaveBeenCalledTimes(2);
         });
     });
 
@@ -447,6 +476,115 @@ describe('PiperProvider', () => {
             runtime.dispose();
             expect(vi.getTimerCount(), 'dispose() must not leave the idle timer armed').toBe(0);
             expect(StubWorker.created[0].terminated).toBe(true);
+        });
+    });
+
+    describe('regression: worker-fetched models stay within the memory budget (PiperRuntime)', () => {
+        type InitMessage = {
+            requestId: number;
+            modelUrl: string;
+            modelConfigUrl: string;
+            piperPhonemizeDataUrl: string;
+            blobs: Record<string, Blob>;
+        };
+        const inits: InitMessage[] = [];
+
+        /** Mirrors the vendored worker: fetches what `blobs` lacks and reports it back. */
+        class FetchingWorker {
+            onmessage: ((event: { data: unknown }) => void) | null = null;
+            onerror: ((event: unknown) => void) | null = null;
+            postMessage(data: InitMessage) {
+                inits.push(data);
+                void Promise.resolve().then(() => {
+                    for (const url of [data.modelConfigUrl, data.piperPhonemizeDataUrl, data.modelUrl]) {
+                        if (data.blobs[url]) continue;
+                        this.onmessage?.({ data: { kind: 'fetch', url } });
+                        for (let loaded = 1; loaded <= 1000; loaded++) {
+                            this.onmessage?.({ data: { kind: 'fetch', url, loaded, total: 1000 } });
+                        }
+                        this.onmessage?.({ data: { kind: 'fetch', url, blob: new Blob([url]) } });
+                    }
+                    this.onmessage?.({
+                        data: { kind: 'output', requestId: data.requestId, file: new Blob(), duration: 1 },
+                    });
+                });
+            }
+            terminate() {}
+        }
+
+        const voice = (name: string) => ({
+            text: 'Hello.',
+            modelUrl: `https://example.test/${name}.onnx`,
+            configUrl: `https://example.test/${name}.onnx.json`,
+        });
+        const modelsIn = (init: InitMessage) => Object.keys(init.blobs).filter((url) => url.endsWith('.onnx'));
+
+        beforeEach(() => {
+            inits.length = 0;
+            vi.stubGlobal('Worker', FetchingWorker);
+            vi.stubGlobal('caches', { open: async () => ({ match: async () => undefined, delete: async () => true }) });
+        });
+
+        afterEach(() => {
+            vi.unstubAllGlobals();
+        });
+
+        it('reuses a fetched model, sends only the requested one, and evicts beyond the budget', async () => {
+            const runtime = new PiperRuntime({ maxModelsInMemory: 2, idleTeardownMs: 0 });
+            for (const name of ['a', 'a', 'b', 'c', 'c', 'a']) await runtime.generate(voice(name));
+
+            const url = (name: string) => voice(name).modelUrl;
+            expect(inits.map(modelsIn)).toEqual([[], [url('a')], [], [], [url('c')], []]);
+            // The shared assets are fetched once, whichever voice is active.
+            expect(inits.slice(1).every((init) => init.blobs[init.piperPhonemizeDataUrl])).toBe(true);
+            runtime.dispose();
+        });
+
+        it('drops the fetched blobs of a deleted model', async () => {
+            const runtime = new PiperRuntime({ idleTeardownMs: 0 });
+            const { modelUrl, configUrl } = voice('a');
+            await runtime.generate(voice('a'));
+            await runtime.deleteModel(modelUrl, configUrl);
+            await runtime.generate(voice('a'));
+            expect(modelsIn(inits[1])).toEqual([]);
+            runtime.dispose();
+        });
+
+        it('reports each download percent once', async () => {
+            const runtime = new PiperRuntime({ idleTeardownMs: 0 });
+            const percents: number[] = [];
+            await runtime.generate({ ...voice('a'), onProgress: (percent) => percents.push(percent) });
+
+            // Three files, 0..100 each, instead of one report per XHR progress event.
+            expect(percents).toEqual([0, 1, 2].flatMap(() => Array.from({ length: 101 }, (_, i) => i)));
+            runtime.dispose();
+        });
+    });
+
+    describe('stitchWavs', () => {
+        /** A WAV with an extra chunk before `data`, so the header is not the plain 44 bytes. */
+        const wav = (samples: number[]): Blob => {
+            const bytes = new Uint8Array(54 + samples.length);
+            const view = new DataView(bytes.buffer);
+            const ascii = (offset: number, text: string) =>
+                [...text].forEach((char, i) => { bytes[offset + i] = char.charCodeAt(0); });
+            ascii(0, 'RIFF');
+            view.setUint32(4, bytes.length - 8, true);
+            ascii(8, 'WAVEfmt ');
+            view.setUint32(16, 16, true);
+            ascii(36, 'LIST');
+            view.setUint32(40, 2, true);
+            ascii(46, 'data');
+            view.setUint32(50, samples.length, true);
+            bytes.set(samples, 54);
+            return new Blob([bytes]);
+        };
+
+        it('joins the sample data of every part under one header', async () => {
+            const parts = [wav([1, 2, 3, 4]), wav([5, 6]), wav([7, 8])];
+            const joined = new Uint8Array(await (await stitchWavs(parts)).arrayBuffer());
+            const expected = new Uint8Array(await wav([1, 2, 3, 4, 5, 6, 7, 8]).arrayBuffer());
+            expect([...joined]).toEqual([...expected]);
         });
     });
 });

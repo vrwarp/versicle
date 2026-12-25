@@ -70,6 +70,46 @@ describe('CapacitorTTSProvider', () => {
     });
   });
 
+  describe('regression: a voice load costs one voice-list read and one listener', () => {
+    const voices = [{ voiceURI: 'v1', name: 'Voice 1', lang: 'en-US', default: false, localService: true }];
+
+    beforeEach(() => {
+      vi.mocked(TextToSpeech.getSupportedVoices).mockResolvedValue({ voices });
+    });
+
+    it('reads the native list once per init + getVoices, and afresh the next time', async () => {
+      await provider.init();
+      expect(await provider.getVoices()).toHaveLength(1);
+      expect(TextToSpeech.getSupportedVoices).toHaveBeenCalledTimes(1);
+
+      vi.mocked(TextToSpeech.getSupportedVoices).mockResolvedValue({
+        voices: [...voices, { ...voices[0], voiceURI: 'v2' }],
+      });
+      expect(await provider.getVoices()).toHaveLength(2);
+      await provider.init();
+      expect(await provider.getVoices()).toHaveLength(2);
+      expect(TextToSpeech.getSupportedVoices).toHaveBeenCalledTimes(3);
+    });
+
+    it('adds one native listener across overlapping and repeated inits', async () => {
+      await Promise.all([provider.init(), provider.init()]);
+      await provider.init();
+      expect(TextToSpeech.addListener).toHaveBeenCalledTimes(1);
+    });
+
+    it('removes a listener that arrives after dispose()', async () => {
+      const remove = vi.fn().mockResolvedValue(undefined);
+      let arrive: (handle: { remove: () => Promise<void> }) => void = () => {};
+      vi.mocked(TextToSpeech.addListener).mockReturnValueOnce(new Promise((resolve) => { arrive = resolve; }));
+      const init = provider.init();
+      await vi.waitFor(() => expect(TextToSpeech.addListener).toHaveBeenCalled());
+      provider.dispose();
+      arrive({ remove });
+      await init;
+      expect(remove).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('should use queueStrategy 0 (Flush) for play without preload', async () => {
     // Setup voices
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -407,7 +447,7 @@ describe('CapacitorTTSProvider', () => {
     }));
   });
 
-  it('should remove existing listener on init to prevent leaks', async () => {
+  it('should hold a single live listener across inits to prevent leaks', async () => {
      const removeSpy = vi.fn();
      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (TextToSpeech.addListener as any).mockResolvedValue({ remove: removeSpy });
@@ -417,7 +457,8 @@ describe('CapacitorTTSProvider', () => {
     // Call init again
     await provider.init();
 
-    expect(removeSpy).toHaveBeenCalled();
+    const added = vi.mocked(TextToSpeech.addListener).mock.calls.length;
+    expect(added - removeSpy.mock.calls.length).toBe(1);
   });
 
   describe('regression: nothing is spoken after a stop', () => {

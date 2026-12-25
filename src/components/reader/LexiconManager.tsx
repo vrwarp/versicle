@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo, useEffect } from 'react';
+import { useState, useRef, useMemo, useEffect, useCallback, memo } from 'react';
 import { LexiconService } from '@lib/tts/LexiconService';
 import { effectiveBiblePreference, resolveBiblePreference, type BiblePreference } from '@lib/tts/biblePreference';
 import { citesScripture, type ScriptureProfile } from '@lib/tts/scriptureProfile';
@@ -76,6 +76,68 @@ function isValidRegex(pattern: string): boolean {
     }
 }
 
+interface RuleRowProps {
+    rule: LexiconRule;
+    index: number;
+    isLast: boolean;
+    onMove: (index: number, direction: 'up' | 'down') => void;
+    onEdit: (rule: Partial<LexiconRule>) => void;
+    onDelete: (id: string) => void;
+}
+
+/**
+ * A saved rule's row. Memoized: the dialog re-renders on every keystroke in
+ * its forms, and a lexicon can hold thousands of rules.
+ */
+const RuleRow = memo(function RuleRow({ rule, index, isLast, onMove, onEdit, onDelete }: RuleRowProps) {
+    return (
+        <>
+            <div className="flex-1 flex flex-col gap-1 min-w-0 py-1">
+                {/* No flex-wrap: a long original (a regex) wraps inside its own
+                    column, beside the badges, instead of dropping below them. */}
+                <div className="flex items-baseline gap-2">
+                    {(rule.matchType === 'regex' || (!rule.matchType && rule.isRegex)) && <span data-testid="lexicon-regex-badge" className="text-[10px] uppercase font-bold text-purple-600 border border-purple-200 bg-purple-50 px-1 rounded shrink-0">Re</span>}
+                    {rule.matchType === 'match_case' && <span data-testid="lexicon-match-case-badge" className="text-[10px] uppercase font-bold text-blue-600 border border-blue-200 bg-blue-50 px-1 rounded shrink-0">Aa</span>}
+                    {rule.applyBeforeGlobal && <span data-testid="lexicon-priority-badge" className="text-[10px] uppercase font-bold text-orange-600 border border-orange-200 bg-orange-50 px-1 rounded shrink-0">Pre</span>}
+                    <span data-testid="lexicon-rule-original" className="font-mono text-sm break-all text-foreground min-w-0">{rule.original}</span>
+                </div>
+                <div className="flex items-center gap-2 pl-1">
+                    <CornerDownRight size={14} className="text-muted-foreground shrink-0" />
+                    <span className="font-semibold text-foreground/80 text-sm break-words">{rule.replacement}</span>
+                </div>
+            </div>
+            <div className="flex gap-2 items-center">
+                <div className="flex flex-col mr-2">
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label="Move rule up"
+                        data-testid={`lexicon-move-up-${index}`}
+                        onClick={() => onMove(index, 'up')}
+                        disabled={index === 0}
+                        className="h-5 w-5 text-muted-foreground hover:text-foreground"
+                    >
+                        <ArrowUp size={12} />
+                    </Button>
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label="Move rule down"
+                        data-testid={`lexicon-move-down-${index}`}
+                        onClick={() => onMove(index, 'down')}
+                        disabled={isLast}
+                        className="h-5 w-5 text-muted-foreground hover:text-foreground"
+                    >
+                        <ArrowDown size={12} />
+                    </Button>
+                </div>
+                <Button variant="ghost" size="sm" aria-label="Edit rule" onClick={() => onEdit({ ...rule, matchType: rule.matchType || (rule.isRegex ? 'regex' : 'ignore_case') })} className="h-7 px-2 text-xs text-primary hover:text-primary hover:bg-primary/10">Edit</Button>
+                <Button variant="ghost" size="icon" aria-label="Delete rule" onClick={() => onDelete(rule.id)} className="h-7 w-7 text-destructive hover:bg-destructive/10 hover:text-destructive"><Trash2 size={16} /></Button>
+            </div>
+        </>
+    );
+});
+
 interface LexiconManagerProps {
     /** Whether the dialog is open. */
     open: boolean;
@@ -90,9 +152,12 @@ interface LexiconManagerProps {
  * Supports adding, editing, deleting, importing/exporting rules, and testing pronunciation.
  *
  * @param props - Component props.
+ * Memoized: it stays mounted while closed in panels that re-render during
+ * playback, and builds one row per rule on each render.
+ *
  * @returns The LexiconManager dialog component.
  */
-export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManagerProps) {
+export const LexiconManager = memo(function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManagerProps) {
     const [editingRule, setEditingRule] = useState<Partial<LexiconRule> | null>(null);
     const [isAdding, setIsAdding] = useState(false);
     // The draft whose save was refused; the message clears as soon as it is edited.
@@ -217,7 +282,12 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
         </p>
     );
 
-    const moveRule = async (index: number, direction: 'up' | 'down') => {
+    const startEditing = useCallback((rule: Partial<LexiconRule>) => {
+        setIsAdding(false);
+        setEditingRule(rule);
+    }, []);
+
+    const moveRule = useCallback(async (index: number, direction: 'up' | 'down') => {
         const newRules = [...rules];
         const targetIndex = direction === 'up' ? index - 1 : index + 1;
 
@@ -239,11 +309,11 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
             .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
             .map((r, idx) => ({ id: visible.has(r.id) ? newRules[next++].id : r.id, order: idx }));
         await lexiconService.reorderRules(updates);
-    };
+    }, [rules, rulesMap, scope, currentBookId, lexiconService]);
 
-    const handleDelete = async (id: string) => {
+    const handleDelete = useCallback(async (id: string) => {
         await lexiconService.deleteRule(id);
-    };
+    }, [lexiconService]);
 
     const performReplacement = async (useAllRules: boolean) => {
         let rulesToApply: LexiconRule[] = [];
@@ -373,17 +443,15 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
                     await lexiconService.deleteRules(rulesToDelete.map(r => r.id));
                 }
 
-                for (const r of newRules) {
-                    await lexiconService.saveRule({
-                        original: r.original,
-                        replacement: r.replacement,
-                        isRegex: r.isRegex,
-                        matchType: r.matchType,
-                        bookId: scope === 'book' ? (currentBookId || undefined) : undefined,
-                        applyBeforeGlobal: r.applyBeforeGlobal,
-                        language: r.language
-                    });
-                }
+                await lexiconService.addRules(newRules.map((r) => ({
+                    original: r.original,
+                    replacement: r.replacement,
+                    isRegex: r.isRegex,
+                    matchType: r.matchType,
+                    bookId: scope === 'book' ? (currentBookId || undefined) : undefined,
+                    applyBeforeGlobal: r.applyBeforeGlobal,
+                    language: r.language
+                })));
             }
             // Reset input
             if (fileInputRef.current) fileInputRef.current.value = '';
@@ -597,50 +665,14 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
                                     </div>
                                 </div>
                             ) : (
-                                <>
-                                    <div className="flex-1 flex flex-col gap-1 min-w-0 py-1">
-                                        {/* No flex-wrap: a long original (a regex) wraps inside its own
-                                            column, beside the badges, instead of dropping below them. */}
-                                        <div className="flex items-baseline gap-2">
-                                            {(rule.matchType === 'regex' || (!rule.matchType && rule.isRegex)) && <span data-testid="lexicon-regex-badge" className="text-[10px] uppercase font-bold text-purple-600 border border-purple-200 bg-purple-50 px-1 rounded shrink-0">Re</span>}
-                                            {rule.matchType === 'match_case' && <span data-testid="lexicon-match-case-badge" className="text-[10px] uppercase font-bold text-blue-600 border border-blue-200 bg-blue-50 px-1 rounded shrink-0">Aa</span>}
-                                            {rule.applyBeforeGlobal && <span data-testid="lexicon-priority-badge" className="text-[10px] uppercase font-bold text-orange-600 border border-orange-200 bg-orange-50 px-1 rounded shrink-0">Pre</span>}
-                                            <span data-testid="lexicon-rule-original" className="font-mono text-sm break-all text-foreground min-w-0">{rule.original}</span>
-                                        </div>
-                                        <div className="flex items-center gap-2 pl-1">
-                                            <CornerDownRight size={14} className="text-muted-foreground shrink-0" />
-                                            <span className="font-semibold text-foreground/80 text-sm break-words">{rule.replacement}</span>
-                                        </div>
-                                    </div>
-                                    <div className="flex gap-2 items-center">
-                                        <div className="flex flex-col mr-2">
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                aria-label="Move rule up"
-                                                data-testid={`lexicon-move-up-${index}`}
-                                                onClick={() => moveRule(index, 'up')}
-                                                disabled={index === 0}
-                                                className="h-5 w-5 text-muted-foreground hover:text-foreground"
-                                            >
-                                                <ArrowUp size={12} />
-                                            </Button>
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                aria-label="Move rule down"
-                                                data-testid={`lexicon-move-down-${index}`}
-                                                onClick={() => moveRule(index, 'down')}
-                                                disabled={index === rules.length - 1}
-                                                className="h-5 w-5 text-muted-foreground hover:text-foreground"
-                                            >
-                                                <ArrowDown size={12} />
-                                            </Button>
-                                        </div>
-                                        <Button variant="ghost" size="sm" aria-label="Edit rule" onClick={() => { setIsAdding(false); setEditingRule({ ...rule, matchType: rule.matchType || (rule.isRegex ? 'regex' : 'ignore_case') }); }} className="h-7 px-2 text-xs text-primary hover:text-primary hover:bg-primary/10">Edit</Button>
-                                        <Button variant="ghost" size="icon" aria-label="Delete rule" onClick={() => handleDelete(rule.id)} className="h-7 w-7 text-destructive hover:bg-destructive/10 hover:text-destructive"><Trash2 size={16} /></Button>
-                                    </div>
-                                </>
+                                <RuleRow
+                                    rule={rule}
+                                    index={index}
+                                    isLast={index === rules.length - 1}
+                                    onMove={moveRule}
+                                    onEdit={startEditing}
+                                    onDelete={handleDelete}
+                                />
                             )}
                         </div>
                     ))}
@@ -834,4 +866,4 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
             </div>
         </UiDialog>
     );
-}
+});

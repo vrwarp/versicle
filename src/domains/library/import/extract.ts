@@ -161,6 +161,31 @@ export interface BookPreamble {
   toc: NavigationItem[];
 }
 
+/**
+ * `archive`, inflating and decoding each document for its first reader only:
+ * the table of contents, cover, title, author and language checks look at
+ * overlapping sets of pages.
+ */
+function withTextsReadOnce(archive: ReturnType<typeof archiveOfEpubJsBook>): typeof archive {
+  if (!archive) return null;
+  const { port } = archive;
+  const texts = new Map<string, Promise<string | undefined>>();
+  return {
+    ...archive,
+    port: {
+      ...port,
+      readText: (zipPath) => {
+        let text = texts.get(zipPath);
+        if (!text) {
+          text = port.readText(zipPath);
+          texts.set(zipPath, text);
+        }
+        return text;
+      },
+    },
+  };
+}
+
 /** Open the EPUB once and pull metadata, cover (+palette) and the publisher TOC. */
 export async function extractPreamble(file: Blob, options: PreambleOptions): Promise<BookPreamble> {
   throwIfAborted(options.signal);
@@ -181,7 +206,7 @@ export async function extractPreamble(file: Blob, options: PreambleOptions): Pro
     // epub.js already holds — drives TOC resolution and cover finding for
     // malformed books (plan/epub-toc-cover-hardening.md). `null` only for a
     // non-archived book, where epub.js's own answers are used unchanged.
-    const archive = archiveOfEpubJsBook(book);
+    const archive = withTextsReadOnce(archiveOfEpubJsBook(book));
     const {
       readBookStructure,
       resolveStructureCover,

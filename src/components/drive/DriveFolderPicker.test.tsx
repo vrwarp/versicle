@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { DriveFolderPicker } from './DriveFolderPicker';
 import { useDriveBrowser } from './useDriveBrowser';
 
@@ -78,7 +78,7 @@ describe('DriveFolderPicker', () => {
         });
     });
 
-    it('calls onSelect when "Select This Folder" is clicked', async () => {
+    it('calls onSelect when "Select This Folder" is clicked', () => {
         render(<DriveFolderPicker onSelect={mockOnSelect} onCancel={mockOnCancel} />);
 
         const selectButton = screen.getByText('Select This Folder');
@@ -86,10 +86,8 @@ describe('DriveFolderPicker', () => {
 
         fireEvent.click(selectButton);
 
-        // Wait for async delay
-        await waitFor(() => {
-            expect(mockOnSelect).toHaveBeenCalledWith('f1', 'SubFolder');
-        });
+        // On the click itself: linking a folder has nothing to wait for.
+        expect(mockOnSelect).toHaveBeenCalledWith('f1', 'SubFolder');
     });
 
     it('shows loading skeleton when loading', () => {

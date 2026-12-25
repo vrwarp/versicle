@@ -459,3 +459,44 @@ describe('regression: the first moments of a sentence play at the chosen speed',
     expect(rateAtStart).toBe(2);
   });
 });
+
+describe('regression: a preloaded segment is not read back from the cache', () => {
+  const options: TTSOptions = { voiceId: 'v1', speed: 1.0 };
+  let provider: TestProvider;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    provider = new TestProvider(new FakeAudioSink(), spyCache);
+  });
+
+  it('reads each cached sentence once across preload + play', async () => {
+    mockGet.mockImplementation(async () => ({ audio: new ArrayBuffer(4) }));
+
+    await provider.play('s0', options);
+    for (let i = 1; i <= 5; i++) {
+      await provider.preload(`s${i}`, options);
+      await provider.play(`s${i}`, options);
+    }
+
+    expect(mockGet).toHaveBeenCalledTimes(6);
+    expect(provider.fetchAudioDataMock).not.toHaveBeenCalled();
+  });
+
+  it('serves only the matching key, and only the newest preload', async () => {
+    let releaseOld: (row: { audio: ArrayBuffer }) => void = () => {};
+    mockGet.mockImplementationOnce(() => new Promise((resolve) => { releaseOld = resolve; }));
+    mockGet.mockImplementation(async () => ({ audio: new ArrayBuffer(4) }));
+
+    const old = provider.preload('old', options);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await provider.preload('new', options);
+    releaseOld({ audio: new ArrayBuffer(4) });
+    await old;
+
+    mockGet.mockClear();
+    await provider.play('new', options);
+    expect(mockGet).not.toHaveBeenCalled();
+    await provider.play('old', options);
+    expect(mockGet).toHaveBeenCalledTimes(1);
+  });
+});

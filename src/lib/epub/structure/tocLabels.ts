@@ -61,20 +61,38 @@ function glossaryLetters(items: NavigationItem[]): NavigationItem[] {
   return letters.some(({ label }) => !isLowQualityLabel(label)) ? [...letters, ...nested] : nested;
 }
 
+type EntrySet = ReadonlySet<NavigationItem>;
+
+/**
+ * `read`, asked once per tree. Trees are replaced, never edited in place, and
+ * opening a book rates the same one while choosing the source, while borrowing
+ * labels and again against the stored copy.
+ */
+function oncePerTree(read: (items: NavigationItem[]) => EntrySet): (items: NavigationItem[]) => EntrySet {
+  const known = new WeakMap<NavigationItem[], EntrySet>();
+  return (items) => {
+    let entries = known.get(items);
+    if (!entries) known.set(items, (entries = read(items)));
+    return entries;
+  };
+}
+
 /** The entries whose label says nothing: placeholders, and every entry of a tree of three or more that repeats one label. */
-export function emptyEntries(items: NavigationItem[]): Set<NavigationItem> {
+export const emptyEntries = oncePerTree((items) => {
   const flat = flatten(items);
   const isRepeated = flat.length >= 3 && new Set(flat.map(({ label }) => label.trim().toLowerCase())).size === 1;
   return new Set(isRepeated ? flat : flat.filter(({ label }) => isPlaceholderLabel(label)));
-}
+});
 
 /** The entries whose label carries no title: those that say nothing, and those that are only a number. */
-export function junkEntries(items: NavigationItem[]): Set<NavigationItem> {
+export const junkEntries = oncePerTree((items) => {
   const letters = new Set(glossaryLetters(items));
-  const junk = emptyEntries(items);
-  for (const item of flatten(items)) if (isLowQualityLabel(item.label) && !letters.has(item)) junk.add(item);
+  const junk = new Set(emptyEntries(items));
+  for (const item of flatten(items)) {
+    if (!junk.has(item) && !letters.has(item) && isLowQualityLabel(item.label)) junk.add(item);
+  }
   return junk;
-}
+});
 
 /** Share of entries whose labels are junk (0 for an empty tree). */
 export function junkLabelRate(items: NavigationItem[]): number {
@@ -109,6 +127,7 @@ function runningHeadTest(
     if (ordinal) numbered.push(titleKey(name));
     else alone.set(titleKey(name), (alone.get(titleKey(name)) ?? 0) + 1);
   }
+  const bookKey = titleKey(bookTitle);
   const least = Math.max(RUNNING_HEAD_REPEATS, opened.length * RUNNING_HEAD_SHARE);
   const repeats = (name: string) => (alone.get(titleKey(name)) ?? 0) >= least;
   const hasRunningHead = opened.some(([, { kind, ordinal, name }]) => kind === 'heading' && !ordinal && !!name && repeats(name));
@@ -116,7 +135,7 @@ function runningHeadTest(
   return ({ kind, ordinal, name }, label) => {
     if (!name) return false;
     if (ordinal) return isEveryNumber;
-    return titleKey(name) === titleKey(bookTitle) || repeats(name) || (hasRunningHead && kind === 'heading' && !!label);
+    return titleKey(name) === bookKey || repeats(name) || (hasRunningHead && kind === 'heading' && !!label);
   };
 }
 
@@ -167,6 +186,16 @@ function groupOwnsHeading(group: NavigationItem, heading: ChapterHeading): boole
     return !!ordinal && !!number && sameOrdinal(ordinal, number);
   };
   return !!number && sameOrdinal(own, number) && !below.some((child) => child.href === group.href && isNumbered(child));
+}
+
+/** `ask`, answered once per entry. */
+function oncePerEntry(ask: (item: NavigationItem) => boolean): (item: NavigationItem) => boolean {
+  const known = new Map<NavigationItem, boolean>();
+  return (item) => {
+    let answer = known.get(item);
+    if (answer === undefined) known.set(item, (answer = ask(item)));
+    return answer;
+  };
 }
 
 /** The labels of one source, by what they name. */
@@ -226,9 +255,17 @@ export function repairTocLabels(
     const altJunk = junkEntries(alt);
     return (entry) => !altJunk.has(entry);
   });
-  const numbers = indexLabels(alternatives, (alt) => {
+  // Only an entry that says nothing takes a number, and most books have none.
+  let numbers: LabelIndex | undefined;
+  const numberLabels = () => (numbers ??= indexLabels(alternatives, (alt) => {
     const altEmpty = emptyEntries(alt);
     return (entry) => !altEmpty.has(entry);
+  }));
+  // Every entry in a group's file asks about the group, and a book in one file has them all in one group.
+  const sharesHref = oncePerEntry(sharesChildHref);
+  const ownsHeading = oncePerEntry((group) => {
+    const heading = headings?.get(splitFragment(group.href)[0]);
+    return !!heading && groupOwnsHeading(group, heading);
   });
   // "ch02.xhtml" is a file name, not a chapter number to hold a title to.
   const numberOf = (entry: NavigationItem) => (empty.has(entry) ? null : parseOrdinal(entry.label));
@@ -258,7 +295,7 @@ export function repairTocLabels(
   // Where "Chapter 1" and "Chapter 2" both open one file, its heading belongs to one of them.
   const numbersInto = new Map<string, number>();
   for (const entry of junk) {
-    if (numberOf(entry) && !sharesChildHref(entry)) numbersInto.set(entry.href, (numbersInto.get(entry.href) ?? 0) + 1);
+    if (numberOf(entry) && !sharesHref(entry)) numbersInto.set(entry.href, (numbersInto.get(entry.href) ?? 0) + 1);
   }
   // A part may open the file of its first chapter, which then has the heading.
   const numberedIn = new Map<string, number>();
@@ -274,7 +311,7 @@ export function repairTocLabels(
 
   const lookUp = (item: NavigationItem, { byIdHref, byHref, groupByHref, byFile }: LabelIndex): string | undefined => {
     const [file, fragment] = splitFragment(item.href);
-    const borrowed = sharesChildHref(item);
+    const borrowed = sharesHref(item);
     const isFree = (label: string) => !isShown(file, label) && mayName(numberOf(item), splitTitle(label).ordinal);
     // Where a part and its first chapter have one address, the label found
     // there may be the other's. A part is indexed apart, unless it is a row of
@@ -300,12 +337,12 @@ export function repairTocLabels(
     const heading = headings?.get(file);
     const own = numberOf(item);
     if (!heading || isRunningHead(heading, own)) return undefined;
-    if (sharesChildHref(item) && !groupOwnsHeading(item, heading)) return undefined;
+    if (sharesHref(item) && !ownsHeading(item)) return undefined;
     if (own && isGroupOrdinal(own) && (numberedIn.get(file) ?? 0) > 1 && !mayName(own, heading.ordinal ? parseOrdinal(heading.ordinal) : null)) {
       return undefined;
     }
     const isInside = ancestors.some((outer) =>
-      splitFragment(outer.href)[0] === file && (!sharesChildHref(outer) || groupOwnsHeading(outer, heading)));
+      splitFragment(outer.href)[0] === file && (!sharesHref(outer) || ownsHeading(outer)));
     if (own && (isInside || taken.has(file))) return undefined;
     const isPart = !!fragment || (!!own && (numbersInto.get(file) ?? 0) > 1);
     const title = headingFor(own, isPart, heading);
@@ -316,7 +353,7 @@ export function repairTocLabels(
 
   const pick = (item: NavigationItem, ancestors: readonly NavigationItem[]): string | undefined => {
     if (item.unresolved || !item.href) return undefined;
-    return lookUp(item, titles) ?? pageTitle(item, ancestors) ?? (empty.has(item) ? lookUp(item, numbers) : undefined);
+    return lookUp(item, titles) ?? pageTitle(item, ancestors) ?? (empty.has(item) ? lookUp(item, numberLabels()) : undefined);
   };
 
   const walk = (list: NavigationItem[], ancestors: readonly NavigationItem[] = []): NavigationItem[] =>
@@ -434,6 +471,7 @@ export function chooseTocSource(candidates: TocSourceCandidate[]): TocChoice {
     source: best.kind,
     score: best.score,
     junkRateBefore: best.junk,
-    junkRateAfter: junkLabelRate(toc),
+    // A tree without junk comes back as it is.
+    junkRateAfter: toc === best.items ? best.junk : junkLabelRate(toc),
   };
 }

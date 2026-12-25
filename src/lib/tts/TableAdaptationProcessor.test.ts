@@ -372,3 +372,28 @@ describe('regression: the model is told which chapter the table is in', () => {
         expect(generate.mock.calls[0]).toContainEqual(expect.objectContaining({ sectionTitle: 'Trade Routes' }));
     });
 });
+
+describe('regression: sentences are looked up by path, not tested against every table', () => {
+    const processor = new TableAdaptationProcessor(new FakeEngineContext());
+    const inCell = (table: number, cell: number) => `epubcfi(/6/4!/4/${table}/${cell}/1:0)`;
+
+    it('keeps the innermost table and the step boundary with many tables in the section', () => {
+        const roots = new Map(Array.from({ length: 200 }, (_, i) => [`epubcfi(/6/4!/4/${4 * i + 2})`, `Table ${i}`]));
+        roots.set('epubcfi(/6/4!/4/2/8)', 'Nested');
+        const sentences = [inCell(2, 2), inCell(2, 8), inCell(4, 2), inCell(20, 2), inCell(202, 4)]
+            .map(cfi => ({ text: 'Cell.', cfi }));
+
+        const startsWith = vi.spyOn(String.prototype, 'startsWith');
+        const result = processor.mapSentencesToAdaptations(sentences, roots);
+        const calls = startsWith.mock.calls.length;
+        startsWith.mockRestore();
+
+        expect(result).toEqual([
+            { indices: [0], text: 'Table 0' },
+            { indices: [1], text: 'Nested' },
+            { indices: [4], text: 'Table 50' },
+        ]);
+        // Unwrapping the roots takes a few checks each; the sentences add a few of their own.
+        expect(calls).toBeLessThan(roots.size * 4);
+    });
+});

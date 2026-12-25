@@ -20,7 +20,7 @@ import ePub, { type Book, type Contents, type Rendition, type Location } from 'e
 import { createLogger } from '@lib/logger';
 import { CfiComparator, tryParseCfiPoint, type ParsedCfiPoint } from '@kernel/cfi';
 import type { NavigationItem } from '~types/book';
-import { bookInternals, internals } from './epubjsInternals';
+import { bookInternals, internals, type BookInternals } from './epubjsInternals';
 import { PackageIndex } from '@lib/epub/structure/packageIndex';
 import { packageModelFromEpubJs } from '@lib/epub/structure/packageModel';
 import { splitFragment } from '@lib/epub/structure/paths';
@@ -111,6 +111,9 @@ export interface EpubJsEngineDeps {
   locationsReady: Promise<void>;
 }
 
+/** How long loadSectionText() holds its parsed file after the last call. */
+const TEXT_SOURCE_IDLE_MS = 5_000;
+
 export class EpubJsEngine implements ReaderEngine {
   readonly highlights: HighlightLayerManager;
   readonly locations: EngineLocations;
@@ -121,11 +124,19 @@ export class EpubJsEngine implements ReaderEngine {
   private locationsAreReady = false;
   private sectionLengths: SectionLengths = new Map();
   private destroyed = false;
+  /** loadSectionText()'s last parsed file, let go of once the calls stop. */
+  private textSource: { file: string; content: Promise<unknown>; expiry?: ReturnType<typeof setTimeout> } | undefined;
   /** Lazily-built manifest/spine index for href resolution (null: book not open). */
   private packageIndex: PackageIndex | null | undefined;
   private resolvedToc: { source: NavigationItem[]; toc: NavigationItem[] } | undefined;
   /** loadToc()'s arbitrated TOC, keyed by the navigation tree it started from. */
   private arbitratedToc: { source: NavigationItem[]; toc: NavigationItem[] } | undefined;
+  /** getNavLabel()'s first TOC entry per spine file, for the TOC it was built from. */
+  private navByFile: { toc: NavigationItem[]; items: Map<string, NavigationItem> } | undefined;
+  /** getNavLabel()'s fallback labels by spine index, for the navigation they were read from. */
+  private navByIndex: { navigation: object; labels: Map<number, string | undefined> } | undefined;
+  /** Parsed positions of the TOC anchors met by anchorAt(); null for one without a usable CFI. */
+  private readonly anchorPoints = new WeakMap<Element, ParsedCfiPoint | null>();
 
   constructor(private readonly deps: EpubJsEngineDeps) {
     this.highlights = new HighlightLayerManager(
@@ -177,6 +188,7 @@ export class EpubJsEngine implements ReaderEngine {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.dropTextSource();
     this.detachFns.forEach((fn) => {
       try {
         fn();
@@ -399,18 +411,13 @@ export class EpubJsEngine implements ReaderEngine {
     }
     if (!contents) return null;
 
-    // Runs on every relocation: the position is parsed once, each anchor once.
+    // Runs on every relocation: the position is parsed once, each anchor once per render.
     const comparator = new CfiComparator();
     let best: { fragment: string; point: ParsedCfiPoint } | null = null;
     for (const fragment of fragments) {
       const el = contents.document.getElementById(fragment);
       if (!el) continue;
-      let point: ParsedCfiPoint | null = null;
-      try {
-        point = tryParseCfiPoint(contents.cfiFromNode(el));
-      } catch {
-        /* an unparsable CFI cannot win */
-      }
+      const point = this.anchorPoint(contents, el);
       if (!point) continue;
       // An ancestor CFI sorts before its descendants, so a heading whose
       // text starts the page counts as reached.
@@ -418,6 +425,23 @@ export class EpubJsEngine implements ReaderEngine {
       if (!best || comparator.compare(point, best.point) > 0) best = { fragment, point };
     }
     return best?.fragment ?? null;
+  }
+
+  /**
+   * Where an anchor stands. Kept per element: a book in one file has hundreds
+   * of anchors, and nothing the reader adds to a page moves them.
+   */
+  private anchorPoint(contents: Contents, el: Element): ParsedCfiPoint | null {
+    let point = this.anchorPoints.get(el);
+    if (point === undefined) {
+      try {
+        point = tryParseCfiPoint(contents.cfiFromNode(el));
+      } catch {
+        point = null; // an unparsable CFI cannot win
+      }
+      this.anchorPoints.set(el, point);
+    }
+    return point;
   }
 
   resolveSection(cfiOrHref: string): ResolvedSection | null {
@@ -455,7 +479,7 @@ export class EpubJsEngine implements ReaderEngine {
       // hrefs, which miss for a nav document outside the OPF's folder.
       const sectionFile = splitFragment(section.href)[0];
       const navItem =
-        flattenToc(this.getToc()).find((i) => !i.unresolved && splitFragment(i.href)[0] === sectionFile) ??
+        this.navItemByFile().get(sectionFile) ??
         book.navigation?.get(section.href);
       if (navItem?.label && navItem.label.trim() !== 'Chapter') {
         return navItem.label.trim();
@@ -467,26 +491,48 @@ export class EpubJsEngine implements ReaderEngine {
     // Try to find nav item by checking all nav items for matching spine index
     // This handles cases where href lookup fails or is mismatched
     if (spinePos >= 0 && book.navigation) {
-      let foundLabel: string | null = null;
-      // Upstream annotates forEach's callback as `(item) => {}` (an object
-      // return type), so a void callback is not assignable — one local cast.
-      const forEach = book.navigation.forEach.bind(book.navigation) as unknown as (
-        fn: (item: { href?: string; label?: string }) => void,
-      ) => void;
-      forEach((item) => {
-        // Check if nav item's href points to our spine item
-        const itemHref = item.href ? item.href.split('#')[0] : null;
-        const itemSection = itemHref ? book.spine.get(itemHref) : null;
-        if (itemSection && itemSection.index === spinePos) {
-          foundLabel = item.label ?? null;
-        }
-      });
-      if (foundLabel && typeof foundLabel === 'string' && (foundLabel as string).trim() !== 'Chapter') {
-        return (foundLabel as string).trim();
+      const foundLabel = this.navLabelsBySpineIndex(book).get(spinePos);
+      if (foundLabel && foundLabel.trim() !== 'Chapter') {
+        return foundLabel.trim();
       }
     }
 
     return spinePos >= 0 ? `Chapter ${spinePos + 1}` : null;
+  }
+
+  /** Asked once per session of the reading history, so the TOC is walked once per TOC instead. */
+  private navItemByFile(): ReadonlyMap<string, NavigationItem> {
+    const toc = this.getToc();
+    if (this.navByFile?.toc !== toc) {
+      const items = new Map<string, NavigationItem>();
+      for (const item of flattenToc(toc)) {
+        if (item.unresolved || !item.href) continue;
+        const file = splitFragment(item.href)[0];
+        if (!items.has(file)) items.set(file, item);
+      }
+      this.navByFile = { toc, items };
+    }
+    return this.navByFile.items;
+  }
+
+  /** Labels of the raw navigation by the spine index each href resolves to; the last entry of a section wins. */
+  private navLabelsBySpineIndex(book: BookInternals): ReadonlyMap<number, string | undefined> {
+    const { navigation } = book;
+    if (this.navByIndex?.navigation !== navigation) {
+      const labels = new Map<number, string | undefined>();
+      // Upstream annotates forEach's callback as `(item) => {}` (an object
+      // return type), so a void callback is not assignable — one local cast.
+      const forEach = navigation.forEach.bind(navigation) as unknown as (
+        fn: (item: { href?: string; label?: string }) => void,
+      ) => void;
+      forEach((item) => {
+        const itemHref = item.href ? item.href.split('#')[0] : null;
+        const itemSection = itemHref ? book.spine.get(itemHref) : null;
+        if (itemSection && itemSection.index !== undefined) labels.set(itemSection.index, item.label);
+      });
+      this.navByIndex = { navigation, labels };
+    }
+    return this.navByIndex.labels;
   }
 
   /**
@@ -496,7 +542,7 @@ export class EpubJsEngine implements ReaderEngine {
    */
   async loadSectionText(href: string): Promise<string> {
     const [file, fragment] = splitFragment(this.resolveTarget(href));
-    const contentOrDoc: unknown = await this.deps.book.load(file);
+    const contentOrDoc: unknown = await this.loadTextSource(file);
     let doc: Document | null = null;
 
     if (typeof contentOrDoc === 'string') {
@@ -508,13 +554,45 @@ export class EpubJsEngine implements ReaderEngine {
     const root = doc?.body ?? doc?.documentElement;
     if (!doc || !root) return '';
     const anchor = fragment ? findAnchor(doc, fragment) : null;
-    const plain = root.textContent ?? '';
     // innerText keeps line breaks only for a laid-out document. A section the
     // book merely parsed runs its heading into the first paragraph, so its
     // opening blocks are read one per line instead.
-    const laidOut = root.innerText;
-    if (!anchor && laidOut && laidOut !== plain) return laidOut;
-    return collectTextBlocks(root, { from: anchor }).map((block) => block.text).filter(Boolean).join('\n') || plain;
+    // The whole text is read only where needed: with an anchor per TOC entry,
+    // one file can be asked about hundreds of times.
+    if (!anchor) {
+      const laidOut = root.innerText;
+      if (laidOut && laidOut !== root.textContent) return laidOut;
+    }
+    return (
+      collectTextBlocks(root, { from: anchor }).map((block) => block.text).filter(Boolean).join('\n') ||
+      (root.textContent ?? '')
+    );
+  }
+
+  /** One unzip and parse for the run of TOC entries that point into the same file. */
+  private async loadTextSource(file: string): Promise<unknown> {
+    if (this.textSource?.file !== file) {
+      this.dropTextSource();
+      this.textSource = { file, content: Promise.resolve(this.deps.book.load(file)) };
+    }
+    const source = this.textSource;
+    clearTimeout(source.expiry);
+    try {
+      return await source.content;
+    } catch (e) {
+      if (this.textSource === source) this.textSource = undefined; // ask again next time
+      throw e;
+    } finally {
+      clearTimeout(source.expiry);
+      source.expiry = setTimeout(() => {
+        if (this.textSource === source) this.textSource = undefined;
+      }, TEXT_SOURCE_IDLE_MS);
+    }
+  }
+
+  private dropTextSource(): void {
+    clearTimeout(this.textSource?.expiry);
+    this.textSource = undefined;
   }
 
   // --- metadata ------------------------------------------------------------
@@ -594,9 +672,13 @@ export class EpubJsEngine implements ReaderEngine {
       sectionHref: this.sectionHrefOf(contents),
       document: contents.document,
       window: contents.window,
-      iframeOffset: {
-        top: iframe?.offsetTop || 0,
-        left: iframe?.offsetLeft || 0,
+      // Measured when asked for: it forces a layout of the page, and most
+      // readers of a view (every relocation and section render) do not need it.
+      get iframeOffset() {
+        return {
+          top: iframe?.offsetTop || 0,
+          left: iframe?.offsetLeft || 0,
+        };
       },
       cfiFromRange: (range: Range) => contents.cfiFromRange(range),
     };

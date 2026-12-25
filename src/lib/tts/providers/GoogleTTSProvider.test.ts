@@ -153,6 +153,30 @@ describe('GoogleTTSProvider', () => {
     });
   });
 
+  describe('regression: the voice list is fetched once per key', () => {
+    beforeEach(() => {
+      (global.fetch as Mock).mockImplementation(async () => ({
+        ok: true,
+        json: async () => ({ voices: [{ name: 'en-US-Standard-A', ssmlGender: 'FEMALE', languageCodes: ['en-US'] }] }),
+      }));
+    });
+
+    it('shares one request between overlapping init and getVoices calls', async () => {
+      const [, voices] = await Promise.all([provider.init(), provider.getVoices(), provider.init()]);
+      expect(voices).toHaveLength(1);
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the loaded list on a later init, and refetches for a new key', async () => {
+      await provider.init();
+      await provider.init();
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      provider.setApiKey('other-key');
+      await provider.init();
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+    });
+  });
+
   describe('regression: speed policy — synthesis always at 1.0', () => {
     it('does not send speakingRate even for a non-1.0 playback speed', async () => {
       const audioContent = Buffer.from('Hello').toString('base64');

@@ -26,6 +26,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useShallow } from 'zustand/react/shallow';
 import { Cloud, FolderSearch, Loader2, RefreshCw } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/Select';
@@ -71,7 +72,11 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
   const isScanning = useDriveStore((s) => s.isScanning);
   const linkedFolderId = useDriveStore((s) => s.linkedFolderId);
   const linkedFolderName = useDriveStore((s) => s.linkedFolderName);
-  const books = useBookStore((s) => s.books);
+  // Only the source filenames, compared shallowly: a progress or metadata
+  // write to the library must not re-filter the shelf or re-render its rows.
+  const sourceFilenames = useBookStore(
+    useShallow((s) => Object.values(s.books).map((b) => b.sourceFilename)),
+  );
   const showToast = useToastStore((state) => state.showToast);
 
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -83,34 +88,38 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
   const searchBarRef = useRef<LibrarySearchBarRef>(null);
 
   /** Filenames the library already holds — the "already imported" signal. */
-  const libraryFilenames = useMemo(
-    () => new Set(Object.values(books).map((b) => b.sourceFilename)),
-    [books],
+  const libraryFilenames = useMemo(() => new Set(sourceFilenames), [sourceFilenames]);
+
+  // Sorted once per index/sort change, so typing only filters.
+  const sortedIndex = useMemo(
+    () =>
+      [...index].sort((a, b) => {
+        switch (sortOrder) {
+          case 'name':
+            return compareTitles(a.name, b.name);
+          case 'size':
+            return b.size - a.size;
+          case 'recent':
+          default:
+            // ISO-8601 stamps compare lexicographically; newest first.
+            return (b.modifiedTime || '').localeCompare(a.modifiedTime || '');
+        }
+      }),
+    [index, sortOrder],
   );
 
   const filteredFiles = useMemo(() => {
     const query = debouncedQuery.trim().toLowerCase();
     // Single-pass filter (no intermediate arrays): the index can hold
-    // thousands of entries and this runs on every filter/sort change.
+    // thousands of entries and this runs on every query change.
     const filtered: DriveFileIndex[] = [];
-    for (const file of index) {
+    for (const file of sortedIndex) {
       if (query && !file.name.toLowerCase().includes(query)) continue;
       if (filterMode === 'new' && libraryFilenames.has(file.name)) continue;
       filtered.push(file);
     }
-    return filtered.sort((a, b) => {
-      switch (sortOrder) {
-        case 'name':
-          return compareTitles(a.name, b.name);
-        case 'size':
-          return b.size - a.size;
-        case 'recent':
-        default:
-          // ISO-8601 stamps compare lexicographically; newest first.
-          return (b.modifiedTime || '').localeCompare(a.modifiedTime || '');
-      }
-    });
-  }, [index, debouncedQuery, filterMode, libraryFilenames, sortOrder]);
+    return filtered;
+  }, [sortedIndex, debouncedQuery, filterMode, libraryFilenames]);
 
   // Paging state, keyed to the active query/filter/sort so a changed list
   // starts back at page one. Adjusted DURING RENDER (React's "reset state on
@@ -152,7 +161,7 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
     try {
       // User gesture: interactive token acquisition.
       const bookId = await getDriveLibrarySync().importFile(file.id, file.name, options, { interactive: true });
-      const storedBook = bookId ? (useBookStore.getState?.()?.books?.[bookId] ?? books[bookId]) : undefined;
+      const storedBook = bookId ? useBookStore.getState().books[bookId] : undefined;
       const label = formatToastBookTitle(file.name, storedBook?.customTitle || storedBook?.title);
       showToast(
         options?.overwrite ? `Replaced "${label}"` : `Imported "${label}"`,
@@ -163,7 +172,7 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
     } finally {
       setImportingId(null);
     }
-  }, [books, navigate, showToast]);
+  }, [navigate, showToast]);
 
   /** Toast for a genuinely failed import/replace (never for a duplicate). */
   const reportFailure = useCallback((verb: 'import' | 'replace', file: DriveFileIndex, error: unknown) => {

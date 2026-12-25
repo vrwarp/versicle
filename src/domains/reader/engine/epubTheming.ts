@@ -142,8 +142,10 @@ export const normalizeAbsoluteToRem = (cssValue: string): string | null => {
  * Prefers Adopted Stylesheets if supported, falling back to rule insertion.
  */
 const safeInjectStyles = (doc: Document, css: string, styleId: string) => {
-  // Tagged sheets: the styleId expando lets re-injection replace in place.
-  type VersicleSheet = CSSStyleSheet & { _versicle_id?: string };
+  // Tagged sheets: the styleId expando lets re-injection replace in place, the
+  // css expando lets it leave a sheet that already says the same alone. Even an
+  // identical rewrite makes the browser restyle and lay out the whole section.
+  type VersicleSheet = CSSStyleSheet & { _versicle_id?: string; _versicle_css?: string };
   try {
     // 1. Try Adopted Stylesheets (Modern & CSP-friendly). The iframe doc may
     // predate the API, so the property stays optional (duck-typed, no
@@ -155,13 +157,17 @@ const safeInjectStyles = (doc: Document, css: string, styleId: string) => {
         const existingIndex = sheets.findIndex((s) => s._versicle_id === styleId);
 
         if (existingIndex !== -1) {
-          sheets[existingIndex].replaceSync(css);
+          const existing = sheets[existingIndex];
+          if (existing._versicle_css === css) return;
+          existing.replaceSync(css);
+          existing._versicle_css = css;
           return;
         }
 
         const newSheet: VersicleSheet = new window.CSSStyleSheet();
         newSheet._versicle_id = styleId;
         newSheet.replaceSync(css);
+        newSheet._versicle_css = css;
         adoptable.adoptedStyleSheets = [...sheets, newSheet];
         return;
       } catch {
@@ -177,8 +183,9 @@ const safeInjectStyles = (doc: Document, css: string, styleId: string) => {
       doc.head.appendChild(style);
     }
 
-    const sheet = style.sheet;
+    const sheet = style.sheet as VersicleSheet | null;
     if (sheet) {
+      if (sheet._versicle_css === css) return;
       // Clear rules
       while (sheet.cssRules.length > 0) {
         sheet.deleteRule(0);
@@ -192,6 +199,7 @@ const safeInjectStyles = (doc: Document, css: string, styleId: string) => {
           // Skip rules that fail parsing in this browser
         }
       }
+      sheet._versicle_css = css;
       return;
     }
 
@@ -210,6 +218,24 @@ const safeInjectStyles = (doc: Document, css: string, styleId: string) => {
  * has those, so `a { color }` painted whole chapters link-blue.
  */
 const LINK_SELECTOR = 'a:any-link';
+
+/** The id epub.js gives the `<style>` it inserts a theme's rules into. */
+const epubJsSheetId = (themeName: string): string => `epubjs-inserted-css-${themeName}`;
+
+/**
+ * Empties the sheets epub.js keeps for these themes in the sections on screen.
+ * `addStylesheetRules` only ever appends, so without this every settings tweak
+ * — each step of the font-size slider — leaves another full set of the same
+ * rules to match in the section, until it is unloaded.
+ */
+function emptyThemeSheets(rendition: Rendition, themeNames: readonly string[]): void {
+  for (const { document: doc } of internals(rendition).getContents()) {
+    for (const name of themeNames) {
+      const sheet = (doc?.getElementById(epubJsSheetId(name)) as HTMLStyleElement | null)?.sheet;
+      while (sheet && sheet.cssRules.length > 0) sheet.deleteRule(sheet.cssRules.length - 1);
+    }
+  }
+}
 
 /** Registers the built-in light/dark/sepia themes. */
 export function registerBaseThemes(rendition: Rendition): void {
@@ -395,18 +421,13 @@ export function applyReaderTheme(
     [LINK_SELECTOR]: { 'color': `${spec.customTheme?.fg || '#0000ee'} !important` }
   });
 
+  // epub.js puts these two back below, in the same task.
+  emptyThemeSheets(rendition, ['default', spec.currentTheme]);
+
   // Highlight theme rules from the ONE styles registry (highlightStyles.ts).
   themes.default(iframeHighlightThemeCss(spec.currentTheme));
 
   themes.select(spec.currentTheme);
-
-  // Set the theme font family. The font SIZE is deliberately not pushed
-  // through `themes.fontSize()`: that writes an inline `font-size` on <body>,
-  // which (a) overrides the book's own body size — a size the base
-  // measurement included — and (b) multiplies with the root scale below, so
-  // a 120% preference rendered body-inherited text at 144% and rem-rewritten
-  // text at 120%. The root scale in the forced styles is the only lever.
-  themes.font(normalizeFontFamily(spec.fontFamily));
 
   const { finalFSScalePct, finalLH } = computeFontScale(spec);
 
@@ -447,6 +468,19 @@ export function applyReaderTheme(
   };
 
   applyStyles();
+
+  // Set the theme font family. The font SIZE is deliberately not pushed
+  // through `themes.fontSize()`: that writes an inline `font-size` on <body>,
+  // which (a) overrides the book's own body size — a size the base
+  // measurement included — and (b) multiplies with the root scale below, so
+  // a 120% preference rendered body-inherited text at 144% and rem-rewritten
+  // text at 120%. The root scale in the forced styles is the only lever.
+  //
+  // Last, because epub.js reads a computed style back after writing the
+  // override: every rule written after it would cost the section a second
+  // full style recalculation.
+  themes.font(normalizeFontFamily(spec.fontFamily));
+
   return applyStyles;
 }
 

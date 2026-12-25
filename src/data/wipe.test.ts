@@ -222,4 +222,23 @@ describe('wipeAllData', () => {
       expect(localStorage.getItem('versicle-device-id')).toBeNull();
     });
   });
+
+  describe('regression: databases are deleted together', () => {
+    it('requests every deletion without waiting for the one before it', async () => {
+      const requests: IDBOpenDBRequest[] = [];
+      vi.spyOn(indexedDB, 'deleteDatabase').mockImplementation(() => {
+        const request = {} as IDBOpenDBRequest;
+        requests.push(request);
+        return request;
+      });
+
+      const wipe = wipeAllData({ reload: false });
+      // Nothing settles until all five are outstanding.
+      await vi.waitFor(() => expect(requests).toHaveLength(5));
+      for (const request of requests) {
+        request.onsuccess?.call(request, new Event('success'));
+      }
+      await wipe;
+    });
+  });
 });

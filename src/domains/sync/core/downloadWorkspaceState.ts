@@ -42,6 +42,13 @@ export interface DownloadWorkspaceStateOptions {
    * check). Default 'resolve'.
    */
   onTimeout?: 'resolve' | 'reject';
+  /**
+   * Reads the hydrated temp doc right before its state is encoded, so a
+   * caller that needs a value out of the download does not have to
+   * integrate the whole update into a second doc. Must not modify the doc
+   * or keep a reference to it.
+   */
+  inspect?: (doc: Y.Doc) => void;
 }
 
 export async function downloadWorkspaceState(
@@ -55,6 +62,7 @@ export async function downloadWorkspaceState(
     timeoutMs = 15000,
     onAttachError = 'reject',
     onTimeout = 'resolve',
+    inspect,
   } = options;
 
   const tempDoc = new Y.Doc();
@@ -67,7 +75,12 @@ export async function downloadWorkspaceState(
       const finish = (): void => {
         resolved = true;
         clearTimeout(timer);
-        resolve(Y.encodeStateAsUpdate(tempDoc));
+        try {
+          inspect?.(tempDoc);
+          resolve(Y.encodeStateAsUpdate(tempDoc));
+        } catch (error) {
+          reject(error);
+        }
       };
 
       const timer = setTimeout(() => {

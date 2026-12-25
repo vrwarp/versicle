@@ -93,12 +93,13 @@ describe('useEpubReader Sanitization', () => {
     const dirtyHtml = '<script>alert(1)</script><b>Safe</b>';
 
     // We expect sanitizeContent to be called
-    const result = hookFn(dirtyHtml);
+    const section = { output: dirtyHtml };
+    await hookFn(dirtyHtml, section);
 
     expect(sanitizeSpy).toHaveBeenCalledWith(dirtyHtml);
 
-    // And the return value should be sanitized
-    expect(result).toContain('<b>Safe</b>');
-    expect(result).not.toContain('<script>');
+    // And what epub.js renders should be sanitized
+    expect(section.output).toContain('<b>Safe</b>');
+    expect(section.output).not.toContain('<script>');
   });
 });

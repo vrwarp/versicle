@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { extractSentencesFromNode, extractSentencesFromNodeAsync, TTS_EXTRACTION_VERSION } from './sentence-extraction';
 import { TextSegmenter, DEFAULT_SENTENCE_STARTERS } from '@lib/tts/TextSegmenter';
 import type { CacheTtsPreparation } from '~types/cache';
@@ -798,5 +798,22 @@ describe('regression: heading lines set as block spans were read as one word', (
 
   it('keeps a floated drop cap and inline spans in their word', () => {
     expect(extract('<p><span style="display: block; float: left">T</span>he <span>r</span>oad.</p>')).toEqual(['The road.']);
+  });
+});
+
+describe('regression: every page link of an index paid for a backtracking sentence match', () => {
+  it('tests for an ended sentence only where the text has a sentence ending', () => {
+    const root = document.createElement('div');
+    root.innerHTML = Array.from({ length: 20 }, (_, i) =>
+      `<p>Harbors and lamps, description of, <a href="ch3.xhtml#x${i}">${i + 27}</a></p>`).join('');
+    const test = vi.spyOn(RegExp.prototype, 'test');
+    try {
+      const { sentences } = extractSentencesFromNode(root, () => 'cfi');
+      const backtracking = test.mock.contexts.filter((re) => (re as RegExp).source.includes('.*\\s\\S*'));
+      expect(backtracking).toHaveLength(0);
+      expect(sentences[0].text).toBe('Harbors and lamps, description of, 27');
+    } finally {
+      test.mockRestore();
+    }
   });
 });

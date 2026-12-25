@@ -11,6 +11,9 @@ import { bibleLexiconProvider, type SystemLexiconProvider } from './systemLexico
 import { lexiconApplier, processInitialisms, INITIALISMS_SYSTEM_RULE } from './LexiconApplier';
 import * as bibleLexicon from './bible-lexicon';
 import { loadBibleLexicon } from './bible-lexicon';
+import { LexiconService } from './LexiconService';
+import { useLexiconStore } from '@store/useLexiconStore';
+import { bookContent } from '@data/repos/bookContent';
 import type { LexiconRule } from '~types/user-data';
 
 /** Assembler over a mutable in-memory state with manual change events. */
@@ -552,5 +555,48 @@ describe('regression: straight and curly apostrophes match each other', () => {
 
     it('matches straight book text with a smart-punctuation apostrophe', () => {
         expect(apply('ma’am', "Yes, ma'am.")).toBe('Yes, X.');
+    });
+});
+
+describe('regression: replacing a lexicon on import wrote the store once per deleted rule', () => {
+    it('deletes the listed rules, and only those, in one store write', async () => {
+        const rule = (id: string): LexiconRule => ({ id, original: id, replacement: 'x', created: 0, order: 0 });
+        const ids = Array.from({ length: 50 }, (_, i) => `rule-${i}`);
+        useLexiconStore.setState({ rules: Object.fromEntries([...ids, 'kept'].map((id) => [id, rule(id)])) });
+        const service = LexiconService.getInstance();
+        const versionBefore = service.assembler.getVersion();
+
+        await service.deleteRules(ids);
+
+        expect(Object.keys(useLexiconStore.getState().rules)).toEqual(['kept']);
+        expect(service.assembler.getVersion()).toBe(versionBefore + 1);
+
+        // Nothing left to delete: the store is not written.
+        await service.deleteRules(ids);
+        await service.deleteRules([]);
+        expect(service.assembler.getVersion()).toBe(versionBefore + 1);
+        useLexiconStore.setState({ rules: {} });
+    });
+});
+
+describe('regression: a switched-off Bible lexicon still scanned the whole book for citations', () => {
+    it('reads no book content while the global flag already settles an automatic book', async () => {
+        const service = LexiconService.getInstance();
+        const getManifest = vi.spyOn(bookContent, 'getManifest').mockResolvedValue(undefined);
+        const listTtsPrep = vi.spyOn(bookContent, 'listTtsPrepForBook').mockResolvedValue([]);
+        try {
+            service.setGlobalBibleLexiconEnabled(false);
+            expect(await service.getEffectiveBiblePreference('book-off')).toBe('default');
+            expect(getManifest).not.toHaveBeenCalled();
+            expect(listTtsPrep).not.toHaveBeenCalled();
+
+            service.setGlobalBibleLexiconEnabled(true);
+            await service.getEffectiveBiblePreference('book-off');
+            expect(listTtsPrep).toHaveBeenCalledTimes(1);
+        } finally {
+            service.setGlobalBibleLexiconEnabled(true);
+            getManifest.mockRestore();
+            listTtsPrep.mockRestore();
+        }
     });
 });

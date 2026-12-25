@@ -5,9 +5,11 @@ import { vi } from 'vitest';
 import { captureToasts, resetStore } from '@test/harness';
 import { useToastStore } from '@store/useToastStore';
 
+const chipIconRenders = vi.hoisted(() => ({ count: 0 }));
+
 // Mock Lucide icons
 vi.mock('lucide-react', () => ({
-    X: () => <span data-testid="icon-x" />,
+    X: () => { chipIconRenders.count += 1; return <span data-testid="icon-x" />; },
     Plus: () => <span data-testid="icon-plus" />,
     RotateCcw: () => <span data-testid="icon-rotate-ccw" />,
     Download: () => <span data-testid="icon-download" />,
@@ -148,6 +150,18 @@ describe('TTSAbbreviationSettings', () => {
         });
 
         vi.unstubAllGlobals();
+    });
+
+    describe('regression: typing in an add field does not re-render the chips', () => {
+        it('keeps the rendered chips while the field changes', () => {
+            render(<TTSAbbreviationSettings />);
+            const before = chipIconRenders.count;
+
+            fireEvent.change(screen.getByRole('textbox', { name: 'New abbreviations' }), { target: { value: 'St' } });
+
+            expect(screen.getByRole('textbox', { name: 'New abbreviations' })).toHaveValue('St');
+            expect(chipIconRenders.count).toBe(before);
+        });
     });
 });
 

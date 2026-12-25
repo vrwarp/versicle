@@ -86,7 +86,8 @@ describe('AnalysisApplier', () => {
             });
             await h.settle();
 
-            expect(h.detectContentSkipMask).toHaveBeenCalledWith('book-1', 'section-1', ['reference']);
+            expect(h.detectContentSkipMask).toHaveBeenCalledWith(
+                'book-1', 'section-1', ['reference'], expect.objectContaining({ sentences: expect.any(Array) }));
             expect(applyMaskSpy).toHaveBeenCalled();
             expect(h.mapSentencesToAdaptations).toHaveBeenCalled();
             expect(applyAdaptSpy).toHaveBeenCalled();
@@ -235,6 +236,44 @@ describe('AnalysisApplier', () => {
             h.applier.adaptationsCallback('book-1', 0)(table);
             await h.settle();
             expect(h.queue.queue.every((i) => i.isSkipped)).toBe(true);
+        });
+    });
+
+    describe('regression: one prepared-content read per applied analysis', () => {
+        const analysis = {
+            status: 'success' as const,
+            generatedAt: 1,
+            tableAdaptations: [{ rootCfi: 'cfi1', text: 'Adapted' }],
+        };
+
+        function setup() {
+            const h = makeApplier();
+            h.ctx.genAISettings = GENAI_ON as never;
+            h.ctx.ttsContent['book-1/section-1'] = { sentences: [{ text: 'foo', cfi: 'cfi1', sourceIndices: [0] }] };
+            h.seedActiveSection();
+            return { ...h, reads: vi.spyOn(h.ctx.content, 'getTTSPreparation') };
+        }
+
+        it('shares one read between the mask and the table adaptations', async () => {
+            const h = setup();
+            h.pushAnalysis(analysis);
+            await h.settle();
+
+            expect(h.detectContentSkipMask).toHaveBeenCalledTimes(1);
+            expect(h.mapSentencesToAdaptations).toHaveBeenCalledTimes(1);
+            expect(h.reads).toHaveBeenCalledTimes(1);
+        });
+
+        it('reads nothing when the caller hands over the section content', async () => {
+            const h = setup();
+            h.ctx.analyses['book-1/section-1'] = analysis as SectionAnalysis;
+            const content = { sentences: [{ text: 'foo', cfi: 'cfi1' }], citationMarkers: [] };
+            h.applier.applyCachedAnalysis('book-1', 'section-1', content);
+            await h.settle();
+
+            expect(h.detectContentSkipMask).toHaveBeenCalledWith('book-1', 'section-1', ['reference'], content);
+            expect(h.mapSentencesToAdaptations).toHaveBeenCalledWith(content.sentences, expect.any(Map));
+            expect(h.reads).not.toHaveBeenCalled();
         });
     });
 });

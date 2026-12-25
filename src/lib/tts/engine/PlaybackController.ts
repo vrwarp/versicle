@@ -97,6 +97,8 @@ export class PlaybackController implements TtsEngine {
     private seq = 0;
     /** The queueId carried by the previously PUBLISHED snapshot (broadcast diet). */
     private lastPublishedQueueId: string | null = null;
+    /** The previously PUBLISHED snapshot (drops identical republishes). */
+    private lastPublished: PlaybackSnapshot | null = null;
     /** The queueId last handed to the session store (persistence dedupe). */
     private lastPersistedQueueId: string | null = null;
     /** The assembled lexicon handle: null → refetch on next sentence. */
@@ -107,6 +109,12 @@ export class PlaybackController implements TtsEngine {
     private statusAfterPreview: TTSStatus = 'stopped';
     /** Speed and voice of the latest sentence sent to the provider. */
     private spokenWith = '';
+    /**
+     * The lexicon output of the sentence handed to the last preload. That
+     * sentence is normally the next one played, so its rule pass is reused.
+     * Valid only for the same text under the same rules array.
+     */
+    private preparedText: { source: string; rules: CompiledLexicon['rules']; processed: string } | null = null;
     private speed: number = 1.0;
     private voiceId: string | null = null;
     /**
@@ -601,15 +609,24 @@ export class PlaybackController implements TtsEngine {
                     if (sectionIndex >= 0 && sectionIndex < this.playlist.length) {
                         const section = this.playlist[sectionIndex];
 
-                        this.analysis.applyCachedAnalysis(bookId, section.sectionId);
-
-                        void this.analysisDriver.triggerAnalysis(
-                            bookId,
-                            section.sectionId,
-                            undefined, // will fetch from DB ({sentences, citationMarkers} together)
-                            this.analysis.maskCallback(bookId, sectionIndex, section.sectionId),
-                            this.analysis.adaptationsCallback(bookId, sectionIndex)
-                        );
+                        // One detached read serves the cached re-application, the
+                        // mask detection and the table adaptations. With analysis
+                        // off, none of them reads anything.
+                        const genAI = this.ctx.genAI.getSettings();
+                        if (genAI.isEnabled && (genAI.isContentAnalysisEnabled || genAI.isTableAdaptationEnabled)) {
+                            const reading = this.analysis.readContent(bookId, section.sectionId);
+                            this.analysis.applyCachedAnalysis(bookId, section.sectionId, reading);
+                            void reading.then((content) => this.analysisDriver.triggerAnalysis(
+                                bookId,
+                                section.sectionId,
+                                content,
+                                this.analysis.maskCallback(bookId, sectionIndex, section.sectionId),
+                                this.analysis.adaptationsCallback(bookId, sectionIndex)
+                            ));
+                        } else {
+                            // Clears stale marks a cached analysis left on the queue.
+                            this.analysis.applyCachedAnalysis(bookId, section.sectionId);
+                        }
                     }
                 }
             } catch (e) {
@@ -1000,7 +1017,10 @@ export class PlaybackController implements TtsEngine {
                 if (changes === this.lexiconChanges) this.activeLexicon = compiled;
             }
 
-            const processedText = lexiconApplier.applyLexicon(item.text, rules);
+            const prepared = this.preparedText;
+            const processedText = prepared && prepared.source === item.text && prepared.rules === rules
+                ? prepared.processed
+                : lexiconApplier.applyLexicon(item.text, rules);
 
             // The stop or pause queued behind this task sets the status.
             if (this.pendingHalts > 0) return;
@@ -1024,6 +1044,7 @@ export class PlaybackController implements TtsEngine {
             const nextItem = this.stateManager.queue.find((candidate, i) => i > currentIndex && !candidate.isSkipped);
             if (nextItem) {
                 const nextProcessed = lexiconApplier.applyLexicon(nextItem.text, rules);
+                this.preparedText = { source: nextItem.text, rules, processed: nextProcessed };
                 this.providerManager.preload(nextProcessed, {
                     voiceId,
                     speed: this.speed
@@ -1179,6 +1200,9 @@ export class PlaybackController implements TtsEngine {
         if (this.speed === speed) return;
         this.speed = speed;
         return this.enqueue('setSpeed', async () => {
+            // Superseded while queued (a slider drag sends one command per
+            // step): the task of the newest value restarts the sentence once.
+            if (this.speed !== speed) return;
             if (this.isPreviewing) return; // applies to the next utterance
             // The sentence does not change, so nothing else tells the lock
             // screen: it would keep moving its scrubber at the old rate.
@@ -1297,6 +1321,7 @@ export class PlaybackController implements TtsEngine {
         if (this.voiceId === voiceId) return;
         this.voiceId = voiceId;
         return this.enqueue('setVoice', async () => {
+            if (this.voiceId !== voiceId) return; // superseded, as in setSpeed
             if (this.isPreviewing) return; // applies to the next utterance
             if (this.isAlreadySpoken()) return;
             if (this.status === 'playing' || this.status === 'loading') {
@@ -1395,7 +1420,10 @@ export class PlaybackController implements TtsEngine {
      * {@link PlaybackSnapshot} with a monotonic `seq`. The queue itself is
      * attached only when its content identity (`queueId`) changed since the
      * last publish (the broadcast diet); consumers keep their cached array
-     * otherwise.
+     * otherwise. A publish that repeats the previous one is dropped: the
+     * provider's `start` re-enters 'playing' for every auto-advanced sentence,
+     * and each publish costs a structured clone, a cross-thread round trip and
+     * a store write. Errors and download progress are events, never dropped.
      */
     private publishSnapshot(opts: {
         activeCfi?: string | null;
@@ -1404,6 +1432,22 @@ export class PlaybackController implements TtsEngine {
     } = {}) {
         const queueId = this.stateManager.queueId;
         const includeQueue = queueId !== this.lastPublishedQueueId;
+        const index = this.stateManager.currentIndex;
+        const sectionIndex = this.stateManager.currentSectionIndex;
+        const activeCfi = opts.activeCfi !== undefined
+            ? opts.activeCfi
+            : (this.stateManager.getCurrentItem()?.cfi || null);
+
+        const last = this.lastPublished;
+        if (last && !includeQueue
+            && !opts.error && !opts.download && !last.error && !last.download
+            && last.status === this.status
+            && last.index === index
+            && last.sectionIndex === sectionIndex
+            && last.activeCfi === activeCfi
+            && last.providerFellBack === this.providerFellBack) {
+            return;
+        }
         this.lastPublishedQueueId = queueId;
 
         const snapshot: PlaybackSnapshot = {
@@ -1411,15 +1455,14 @@ export class PlaybackController implements TtsEngine {
             status: this.status,
             queueId,
             ...(includeQueue ? { queue: this.stateManager.queue } : {}),
-            index: this.stateManager.currentIndex,
-            sectionIndex: this.stateManager.currentSectionIndex,
-            activeCfi: opts.activeCfi !== undefined
-                ? opts.activeCfi
-                : (this.stateManager.getCurrentItem()?.cfi || null),
+            index,
+            sectionIndex,
+            activeCfi,
             providerFellBack: this.providerFellBack,
             error: opts.error ?? null,
             download: opts.download ?? null,
         };
+        this.lastPublished = snapshot;
         this.listeners.forEach(l => l(snapshot));
     }
 
@@ -1516,13 +1559,18 @@ export class PlaybackController implements TtsEngine {
         let newQueue: TTSQueueItem[] | null = null;
         let content: SectionContent | null = null;
         try {
-            const ttsContent = await this.ctx.content.getTTSPreparation(bookId, section.sectionId);
+            // Independent reads (one IndexedDB, two host round-trips) overlap:
+            // the listener hears their total as the gap between chapters.
+            const [ttsContent, bookMetadata, biblePref] = await Promise.all([
+                this.ctx.content.getTTSPreparation(bookId, section.sectionId),
+                this.ctx.book.getMetadata(bookId),
+                this.ctx.lexicon.getBibleLexiconPreference(bookId),
+            ]);
             content = {
                 sentences: ttsContent?.sentences || [],
                 citationMarkers: ttsContent?.citationMarkers || [],
             };
 
-            const bookMetadata = await this.ctx.book.getMetadata(bookId);
             // Profiles and lexicon rules are keyed by the base language ('en', not 'en-US').
             const language = normalizeLanguageCode(bookMetadata?.language);
 
@@ -1532,7 +1580,6 @@ export class PlaybackController implements TtsEngine {
             );
 
             const settings = this.ctx.config.getSettings();
-            const biblePref = await this.ctx.lexicon.getBibleLexiconPreference(bookId);
             const includeBible = resolveBiblePreference(biblePref, settings.isBibleLexiconEnabled);
 
             const built = buildSectionQueue(content.sentences, {
@@ -1606,7 +1653,7 @@ export class PlaybackController implements TtsEngine {
                 if (this.currentBookId !== bookId) return false;
             }
 
-            this.analysis.applyCachedAnalysis(bookId, section.sectionId);
+            this.analysis.applyCachedAnalysis(bookId, section.sectionId, content ?? undefined);
             // ONE analysis trigger, carrying {sentences, citationMarkers} TOGETHER.
             void this.analysisDriver.triggerAnalysis(
                 bookId,

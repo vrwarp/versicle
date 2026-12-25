@@ -22,6 +22,7 @@ import {
 import type { SyncBackend, SyncConnection } from '../backend/SyncBackend';
 import type { SyncEvent } from '../events';
 import { WorkspaceService, type WorkspaceServiceDeps } from './WorkspaceService';
+import { stageWorkspaceState } from './stagedSwap';
 
 const SCHEMA_VERSION = 6;
 
@@ -413,6 +414,23 @@ describe('WorkspaceService.switch — the schema gate (quarantine layer 1)', () 
     expect(h.calls).not.toContain('setStaged:ws_target,7,ws_before');
     expect(h.activeWorkspaceId()).toBe('ws_before');
     await expect(readSnapshot({ dbName: YJS_STAGING_DB_NAME })).resolves.toBeNull();
+  });
+});
+
+describe('regression: the switch gate integrates the download once', () => {
+  it('reads the version off the download temp doc, with no second scratch doc', async () => {
+    const h = makeHarness();
+    const destroyed = vi.spyOn(Y.Doc.prototype, 'destroy');
+    // Staging has throwaway docs of its own: measure them on their own.
+    await stageWorkspaceState(buildUpdate(SCHEMA_VERSION));
+    const stagingDocs = destroyed.mock.calls.length;
+    destroyed.mockClear();
+
+    await h.service.switch(makeBackend(), 'ws_target');
+
+    // The download's temp doc, plus staging's.
+    expect(destroyed).toHaveBeenCalledTimes(stagingDocs + 1);
+    destroyed.mockRestore();
   });
 });
 

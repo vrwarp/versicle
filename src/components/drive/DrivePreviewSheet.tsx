@@ -57,8 +57,11 @@ interface LibraryMatch {
  * refuse a plain add.
  */
 function useLibraryMatch(filename?: string, title?: string): LibraryMatch | undefined {
-  const books = useBookStore((s) => s.books);
+  // The sheet stays mounted on the shelf: with nothing to match, it ignores
+  // library writes.
+  const books = useBookStore((s) => (filename || title ? s.books : null));
   return useMemo(() => {
+    if (!books) return undefined;
     const describe = (bookTitle?: string, bookAuthor?: string) =>
       bookAuthor ? `${bookTitle} — ${bookAuthor}` : bookTitle || 'Untitled';
 

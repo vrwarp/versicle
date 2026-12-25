@@ -14,7 +14,7 @@
  * The applier only writes the controller-owned QueueModel inside sequenced
  * tasks.
  */
-import type { SectionAnalysisDriver } from '../SectionAnalysisDriver';
+import type { SectionAnalysisDriver, SectionContent } from '../SectionAnalysisDriver';
 import type { QueueModel } from '../QueueModel';
 import type { TaskContext } from '../TaskSequencer';
 import type {
@@ -86,15 +86,40 @@ export class AnalysisApplier {
         this.applied = null;
     }
 
-    /** Re-run the handler against the cached snapshot when it has results for the section. */
-    applyCachedAnalysis(bookId: string, sectionId: string): void {
+    /**
+     * Re-run the handler against the cached snapshot when it has results for the
+     * section. `content` is the section's prepared content when the caller already
+     * read it, or the {@link readContent} still in flight.
+     */
+    applyCachedAnalysis(
+        bookId: string,
+        sectionId: string,
+        content?: SectionContent | Promise<SectionContent | undefined>,
+    ): void {
         const analysis = this.deps.ctx.contentAnalysis.getAnalysis(bookId, sectionId);
         if (hasResults(analysis)) {
-            this.handleContentAnalysisUpdate(this.deps.ctx.contentAnalysis.getSnapshot());
+            this.handleContentAnalysisUpdate(this.deps.ctx.contentAnalysis.getSnapshot(), content);
         }
     }
 
-    private handleContentAnalysisUpdate(state: { sections: Record<string, SectionAnalysis> }) {
+    /**
+     * One prepared-content read for both the mask and the adaptations. A failed
+     * read resolves to undefined: each consumer then falls back to its own read
+     * and keeps its own error handling.
+     */
+    async readContent(bookId: string, sectionId: string): Promise<SectionContent | undefined> {
+        try {
+            const row = await this.deps.ctx.content.getTTSPreparation(bookId, sectionId);
+            return row && { sentences: row.sentences || [], citationMarkers: row.citationMarkers || [] };
+        } catch {
+            return undefined;
+        }
+    }
+
+    private handleContentAnalysisUpdate(
+        state: { sections: Record<string, SectionAnalysis> },
+        knownContent?: SectionContent | Promise<SectionContent | undefined>,
+    ) {
         const bookId = this.deps.getBookId();
         if (!bookId) return;
 
@@ -115,7 +140,7 @@ export class AnalysisApplier {
             this.lastAppliedAnalysisSectionId = section.sectionId;
             this.lastAppliedAnalysisTimestamp = analysis.generatedAt;
 
-            void this.reapply(bookId, sectionIndex, section.sectionId, analysis, ++this.generation)
+            void this.reapply(bookId, sectionIndex, section.sectionId, analysis, ++this.generation, knownContent)
                 .catch((e) => logger.warn('Failed to apply content analysis', e));
         }
     }
@@ -131,18 +156,22 @@ export class AnalysisApplier {
         sectionId: string,
         analysis: SectionAnalysis,
         generation: number,
+        knownContent?: SectionContent | Promise<SectionContent | undefined>,
     ): Promise<void> {
         const genAISettings = this.deps.ctx.genAI.getSettings();
+        let content = await knownContent;
 
         // 1. Compute the Skip Mask (null = filtering is off: clear it)
-        const mask = genAISettings.isEnabled && genAISettings.isContentAnalysisEnabled && genAISettings.contentFilterSkipTypes.length > 0
-            ? await this.deps.driver.detectContentSkipMask(bookId, sectionId, genAISettings.contentFilterSkipTypes)
-            : null;
+        let mask: Set<number> | null = null;
+        if (genAISettings.isEnabled && genAISettings.isContentAnalysisEnabled && genAISettings.contentFilterSkipTypes.length > 0) {
+            content ??= await this.readContent(bookId, sectionId);
+            mask = await this.deps.driver.detectContentSkipMask(bookId, sectionId, genAISettings.contentFilterSkipTypes, content);
+        }
 
         // 2. Compute the Table Adaptations
         let adaptations: TableAdaptations = [];
         if (genAISettings.isEnabled && genAISettings.isTableAdaptationEnabled && analysis.tableAdaptations) {
-            const ttsContent = await this.deps.ctx.content.getTTSPreparation(bookId, sectionId);
+            const ttsContent = content ?? await this.deps.ctx.content.getTTSPreparation(bookId, sectionId);
             if (ttsContent) {
                 adaptations = this.deps.driver.tableProcessor.mapSentencesToAdaptations(
                     ttsContent.sentences,

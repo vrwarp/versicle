@@ -21,6 +21,26 @@ import type { DriveFile } from './types';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 
+/** Folders listed at once during a recursive scan (two requests each). */
+const LISTING_CONCURRENCY = 4;
+
+/** Run at most `max` of the submitted tasks at a time, in submission order. */
+function createLimiter(max: number): <T>(task: () => Promise<T>) => Promise<T> {
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  return async <T>(task: () => Promise<T>): Promise<T> => {
+    if (running < max) running += 1;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await task();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running -= 1;
+    }
+  };
+}
+
 /** Default truncated-exponential-backoff ceiling for server 429/403 rate limits. */
 const RATE_LIMIT_MAX_BACKOFF_MS = 32_000;
 /** Default number of backoff retries before a rate-limit response is returned as-is. */
@@ -61,6 +81,9 @@ interface DriveErrorBody {
 }
 
 export class DriveClient {
+  /** Counts token invalidations, so one rejected token is dropped once. */
+  private invalidations = 0;
+
   constructor(
     private readonly deps: {
       auth: GoogleAuthClient;
@@ -118,6 +141,7 @@ export class DriveClient {
 
     for (;;) {
       let token = await this.acquireToken(opts);
+      const seenInvalidations = this.invalidations;
       let response = await makeRequest(token);
 
       if (
@@ -127,7 +151,12 @@ export class DriveClient {
         // Token rejected server-side: drop the cache and re-acquire. Silent
         // callers get GoogleAuthRequiredError from getToken() here — the
         // typed reconnect signal (NEVER a popup, NEVER a forced disconnect).
-        this.deps.auth.invalidateToken('drive');
+        // A concurrent request rejected alongside this one may have dropped
+        // the token already; dropping again would discard its replacement.
+        if (seenInvalidations === this.invalidations) {
+          this.invalidations += 1;
+          this.deps.auth.invalidateToken('drive');
+        }
         token = await this.acquireToken(opts);
         response = await makeRequest(token);
       }
@@ -291,29 +320,45 @@ export class DriveClient {
     }
   }
 
-  /** Recursively list all files starting from a parent folder (cycle-guarded). */
+  /**
+   * Recursively list all files starting from a parent folder (cycle-guarded).
+   * Sibling folders are listed concurrently; results keep depth-first order.
+   */
   async listFilesRecursive(
     parentId: string,
     mimeType?: string,
     opts: DriveRequestOptions = {},
-    visited = new Set<string>(),
   ): Promise<DriveFile[]> {
-    if (visited.has(parentId)) {
-      console.warn(`Cycle detected in Drive folder structure: ${parentId}`);
-      return [];
-    }
-    visited.add(parentId);
+    const limit = createLimiter(LISTING_CONCURRENCY);
+    const visited = new Set<string>();
+    let failed = false;
 
-    const files = await this.listFiles(parentId, mimeType, opts);
-    const folders = await this.listFolders(parentId, opts);
+    const walk = async (folderId: string): Promise<DriveFile[]> => {
+      if (visited.has(folderId)) {
+        console.warn(`Cycle detected in Drive folder structure: ${folderId}`);
+        return [];
+      }
+      visited.add(folderId);
 
-    const subFiles: DriveFile[] = [];
-    for (const folder of folders) {
-      const children = await this.listFilesRecursive(folder.id, mimeType, opts, visited);
-      subFiles.push(...children);
-    }
+      const [files, folders] = await limit(async () => {
+        // A failed scan is discarded whole: queued folders send nothing.
+        if (failed) return [[], []] as [DriveFile[], DriveFile[]];
+        try {
+          return await Promise.all([
+            this.listFiles(folderId, mimeType, opts),
+            this.listFolders(folderId, opts),
+          ]);
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+      });
 
-    return [...files, ...subFiles];
+      const children = await Promise.all(folders.map((folder) => walk(folder.id)));
+      return [...files, ...children.flat()];
+    };
+
+    return walk(parentId);
   }
 
   /** Download a file by id as a Blob. */

@@ -119,11 +119,14 @@ export class WebSpeechProvider implements ITTSProvider {
           detach = () => this.synth.removeEventListener('voiceschanged', finish);
       } else {
           const original = this.synth.onvoiceschanged;
-          this.synth.onvoiceschanged = (e) => {
+          const wrapper = (e: Event) => {
               if (original) original.call(this.synth, e);
               finish();
           };
-          detach = () => { this.synth.onvoiceschanged = original; };
+          this.synth.onvoiceschanged = wrapper;
+          detach = () => {
+              if (this.synth.onvoiceschanged === wrapper) this.synth.onvoiceschanged = original;
+          };
       }
     });
   }
@@ -159,6 +162,8 @@ export class WebSpeechProvider implements ITTSProvider {
     this.cancel();
     const generation = this.generation;
 
+    // Late voices are still picked up; the device default speaks until then.
+    if (this.voices.length === 0) this.refreshVoices();
     if (this.voices.length === 0 && !this.voicesTimedOut) await this.init();
     if (generation !== this.generation) throw interruption();
 

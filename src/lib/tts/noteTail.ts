@@ -343,19 +343,25 @@ function pairReferences(
         if (same) same.push(head);
         else headsByLabel.set(head.label, [head]);
     }
-    const inTurn = pairInTurn(headsByLabel, references);
+    const linkedByLabel = new Map([...headsByLabel].map(([label, same]) => [label, same.filter(h => h.linked)]));
+    const inTurn = pairInTurn(linkedByLabel, references);
     const pairs: NotePair[] = [];
     const nextUse = new Map<string, number>();
     const nextLink = new Map<string, number>();
     const inOrder = [...references].sort((a, b) => a.group - b.group);
     for (let i = inOrder.length - 1; i >= 0; i--) {
         const reference = inOrder[i];
-        const below = (headsByLabel.get(reference.label) ?? []).filter(h => h.group > reference.group);
-        const onlyEntry = reference.linked && below.filter(h => h.linked).length === 1;
-        const until = (onlyEntry ? undefined : (reference.linked ? nextLink : nextUse).get(reference.label)) ?? Infinity;
-        const answers = reference.target === undefined ? below.filter(h => h.group <= until) : entryAt(below, reference.target);
-        const head = (reference.target === undefined ? inTurn.get(reference) : undefined)
-            ?? answers.filter(h => h.linked).pop() ?? answers.pop();
+        const same = headsByLabel.get(reference.label) ?? [];
+        const linked = linkedByLabel.get(reference.label) ?? [];
+        let head: NoteHead | undefined;
+        if (reference.target === undefined) {
+            const onlyEntry = reference.linked && linked.length - countUpTo(linked, reference.group) === 1;
+            const until = (onlyEntry ? undefined : (reference.linked ? nextLink : nextUse).get(reference.label)) ?? Infinity;
+            head = inTurn.get(reference)
+                ?? lastBetween(linked, reference.group, until) ?? lastBetween(same, reference.group, until);
+        } else {
+            head = entryAt(same, reference.group, reference.target);
+        }
         if (head) pairs.push({ reference, head });
         nextUse.set(reference.label, reference.group);
         if (reference.linked) nextLink.set(reference.label, reference.group);
@@ -372,7 +378,7 @@ function pairReferences(
  * first reference belongs to the first entry, and so on.
  */
 function pairInTurn(
-    headsByLabel: ReadonlyMap<string, ReadonlyArray<NoteHead>>,
+    linkedByLabel: ReadonlyMap<string, ReadonlyArray<NoteHead>>,
     references: ReadonlyArray<NoteReference>,
 ): Map<NoteReference, NoteHead> {
     const usesByLabel = new Map<string, NoteReference[]>();
@@ -384,7 +390,7 @@ function pairInTurn(
     }
     const paired = new Map<NoteReference, NoteHead>();
     for (const [label, uses] of usesByLabel) {
-        const heads = (headsByLabel.get(label) ?? []).filter(h => h.linked);
+        const heads = linkedByLabel.get(label) ?? [];
         if (uses.length < 2 || uses.length !== heads.length) continue;
         uses.sort((a, b) => a.group - b.group);
         if (uses[uses.length - 1].group < heads[0].group) uses.forEach((use, i) => paired.set(use, heads[i]));
@@ -392,10 +398,30 @@ function pairInTurn(
     return paired;
 }
 
-/** The entry at this group, or directly below it when the id stands on an empty line above the note. */
-function entryAt(heads: ReadonlyArray<NoteHead>, group: number): NoteHead[] {
-    const there = heads.filter(h => h.group === group);
-    return there.length > 0 ? there : heads.filter(h => h.group === group + 1);
+/** How many of these entries, in reading order, stand at `group` or above it. */
+function countUpTo(heads: ReadonlyArray<NoteHead>, group: number): number {
+    let low = 0;
+    let high = heads.length;
+    while (low < high) {
+        const mid = (low + high) >> 1;
+        if (heads[mid].group <= group) low = mid + 1;
+        else high = mid;
+    }
+    return low;
+}
+
+/** The last of these entries below `above`, down to and including `until`. A group opens with one entry at most. */
+function lastBetween(heads: ReadonlyArray<NoteHead>, above: number, until: number): NoteHead | undefined {
+    const last = heads[countUpTo(heads, until) - 1];
+    return last && last.group > above ? last : undefined;
+}
+
+/**
+ * The entry at this group, or directly below it when the id stands on an empty
+ * line above the note; only an entry below the group `above` counts.
+ */
+function entryAt(heads: ReadonlyArray<NoteHead>, above: number, group: number): NoteHead | undefined {
+    return lastBetween(heads, Math.max(above, group - 1), group) ?? lastBetween(heads, Math.max(above, group), group + 1);
 }
 
 /**
@@ -528,7 +554,8 @@ function afterInterruptions(
 /** The entry `step` places after (or, negative, before) `from` in the numbering, if it lies close by. */
 function neighbour(heads: ReadonlyArray<NoteHead>, from: NoteHead, step: 1 | -1): NoteHead | undefined {
     const wanted = String(Number(from.label) + step);
-    const i = heads.indexOf(from);
+    // A group opens with one entry at most, so `from` is the last one at its group.
+    const i = countUpTo(heads, from.group) - 1;
     for (let j = i + step; j >= 0 && j < heads.length; j += step) {
         if (Math.abs(heads[j].group - from.group) > MAX_HEAD_GAP) return undefined;
         if (heads[j].label === wanted) return heads[j];
@@ -667,6 +694,11 @@ function findHeadedTail(
     heads: ReadonlyArray<NoteHead>,
 ): NoteTail | null {
     let division: NoteTail | null = null;
+    // An entry runs to the next one whichever heading is tried, so whether it
+    // cites is the same for all of them: a book's notes chapter repeats the
+    // heading for every chapter.
+    const citingEntries = new Map<NoteHead, boolean>();
+    const sourcedEntries = new Map<NoteHead, boolean>();
     for (let i = groups.length - 2; i >= 0; i--) {
         if (!isNotesHeading(groups[i].fullText)) continue;
         // Above a division, only a heading that opens the section can widen it,
@@ -675,11 +707,16 @@ function findHeadedTail(
         const entries = heads.filter(h => h.group > i);
         // "Notes to Chapter 3" and "Notes for Leaders" look alike, and the
         // second kind of list points to passages and times of day.
-        const isCiting = NOTES_ON_RE.test(groups[i].fullText) ? namesSource : cites;
-        const citing = entries.filter((h, k) => groups.slice(h.group, entries[k + 1]?.group).some(g => isCiting(g.fullText)));
+        const [isCiting, known] = NOTES_ON_RE.test(groups[i].fullText)
+            ? [namesSource, sourcedEntries] as const : [cites, citingEntries] as const;
+        const citing = entries.filter((h, k) => {
+            const verdict = known.get(h) ?? groups.slice(h.group, entries[k + 1]?.group).some(g => isCiting(g.fullText));
+            known.set(h, verdict);
+            return verdict;
+        });
         if (citing.length < entries.length * MIN_HEADED_CITING) continue;
         // A label on a line of its own makes an entry of two groups.
-        const alone = entries.filter(h => BARE_LABEL_RE.test(groups[h.group].fullText)).length;
+        const alone = i <= 1 ? entries.filter(h => BARE_LABEL_RE.test(groups[h.group].fullText)).length : 0;
         if (i <= 1 && entries.length + alone >= groups.length * MIN_ENTRY_SHARE
             && closesSection(groups, heads, entries[0], entries[entries.length - 1])) {
             return { start: 0, evidence: 'heading', pairs: 0 };

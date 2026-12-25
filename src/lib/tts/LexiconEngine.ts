@@ -82,6 +82,11 @@ export class LexiconAssembler {
         this.invalidate();
     }
 
+    /** The global Bible flag last pushed by the app layer. */
+    isGlobalBibleEnabled(): boolean {
+        return this.globalBibleEnabled;
+    }
+
     /** Forget all memoized lexicons and notify invalidation listeners. */
     invalidate(): void {
         this.version++;

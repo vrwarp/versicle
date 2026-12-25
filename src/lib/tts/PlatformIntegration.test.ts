@@ -30,7 +30,8 @@ vi.mock('./MediaSessionManager', () => ({
 
 vi.mock('@capacitor/core', () => ({
     Capacitor: {
-        isNativePlatform: vi.fn(() => false)
+        isNativePlatform: vi.fn(() => false),
+        getPlatform: vi.fn(() => 'web')
     }
 }));
 

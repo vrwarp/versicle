@@ -156,6 +156,36 @@ describe('MediaSessionManager', () => {
       }));
     });
 
+    describe('regression: superseded artwork work is abandoned', () => {
+      it('processes and publishes only the latest of a burst of metadata updates', async () => {
+        const manager = new MediaSessionManager(callbacks);
+        const base = { artist: 'A', album: 'B', artwork: [{ src: 'test.jpg' }] };
+
+        await Promise.all([1, 2, 3, 4].map((n) => manager.setMetadata({ ...base, title: `Chapter ${n}` })));
+
+        expect(mockContext.drawImage).toHaveBeenCalledTimes(1);
+        expect(mediaSessionMock.metadata.init.title).toBe('Chapter 4');
+      });
+
+      it('does no canvas work for an image that loads after the timeout', async () => {
+        vi.useFakeTimers();
+        try {
+          global.Image = class {
+            onload: () => void = () => { };
+            set src(_value: string) { setTimeout(() => this.onload(), 3000); }
+          } as unknown as typeof Image;
+          const manager = new MediaSessionManager(callbacks);
+          const done = manager.setMetadata({ title: 'T', artist: 'A', album: 'B', artwork: [{ src: 'slow.jpg' }] });
+          await vi.advanceTimersByTimeAsync(4000);
+          await done;
+          expect(mockContext.drawImage).not.toHaveBeenCalled();
+          expect(mediaSessionMock.metadata.init.artwork[0].src).toBe('slow.jpg');
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+    });
+
     it('applies conic gradient when section index is provided', async () => {
       const manager = new MediaSessionManager(callbacks);
       const metadata = {

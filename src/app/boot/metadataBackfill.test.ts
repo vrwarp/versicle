@@ -9,6 +9,7 @@ import { readEpubIdentity, type EpubIdentity } from '@lib/epub/remoteEpub';
 import { bookContent } from '@data/repos/bookContent';
 import { bookRepository } from '@app/repositories/BookRepository';
 import { useBookStore } from '@store/useBookStore';
+import { useLibraryStore } from '@store/useLibraryStore';
 import { makeInventoryItem } from '@test/harness';
 import {
   METADATA_BACKFILL_FLAG,
@@ -264,7 +265,8 @@ describe('metadataBackfillTask — the live writes', () => {
     // Something else wrote the row after the pass listed it.
     vi.spyOn(bookContent, 'getManifest').mockImplementation(async (id) => ({ ...stored.find((r) => r.bookId === id)!, fileSize: 77 }));
     const put = vi.spyOn(bookContent, 'putManifests').mockResolvedValue();
-    vi.spyOn(bookRepository, 'getBookMetadata').mockResolvedValue(undefined);
+    vi.spyOn(bookRepository, 'getBookMetadata').mockImplementation(async (id) => ({ id }) as never);
+    const refreshed = vi.spyOn(useLibraryStore.getState(), 'setStaticMetadataMany').mockImplementation(() => {});
     useBookStore.setState({
       books: {
         b1: makeInventoryItem({ bookId: 'b1', title: 'The Tide', author: 'Marsh, Ada', customTitle: 'Mine' }),
@@ -282,6 +284,8 @@ describe('metadataBackfillTask — the live writes', () => {
     const { books } = useBookStore.getState();
     expect(books.b1).toMatchObject({ author: 'Ada Marsh and Bo Quill', customTitle: 'Mine' });
     expect(books.b2.author).toBe('Edited Elsewhere');
+    // One write for the batch: each one makes the library re-sort every book.
+    expect(refreshed.mock.calls.map(([entries]) => entries.map(([id]) => id))).toEqual([['b1', 'b2']]);
   });
 });
 
@@ -335,5 +339,28 @@ describe('metadataBackfillTask', () => {
     await vi.runAllTimersAsync();
     expect(list).not.toHaveBeenCalled();
     expect(localStorage.getItem(METADATA_BACKFILL_FLAG)).toBeNull();
+  });
+
+  describe('regression: an interrupted pass goes on where it stopped', () => {
+    it('does not open the books an earlier boot already examined', async () => {
+      vi.spyOn(bookContent, 'listManifests').mockResolvedValue([row('b1', 'T', 'A'), row('b2', 'T', 'A'), row('b3', 'T', 'A')]);
+      const first = ctx();
+      const opened: string[] = [];
+      vi.spyOn(bookContent, 'getBookFile').mockImplementation(async (id) => {
+        opened.push(id);
+        if (id === 'b2') first.cleanups.forEach((fn) => fn()); // the app closes here
+        return new Blob([id]);
+      });
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      metadataBackfillTask.run(first.ctx as never);
+      await vi.waitFor(() => expect(localStorage.getItem(`${METADATA_BACKFILL_FLAG}.after`)).toBe('b2'));
+      expect(localStorage.getItem(METADATA_BACKFILL_FLAG)).toBeNull();
+
+      metadataBackfillTask.run(ctx().ctx as never);
+      await vi.waitFor(() => expect(localStorage.getItem(METADATA_BACKFILL_FLAG)).toBe('1'));
+      expect(opened).toEqual(['b1', 'b2', 'b3']);
+      expect(localStorage.getItem(`${METADATA_BACKFILL_FLAG}.after`)).toBeNull();
+    });
   });
 });

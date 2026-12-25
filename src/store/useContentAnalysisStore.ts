@@ -230,14 +230,20 @@ export const useContentAnalysisStore = create<ContentAnalysisState>()(
                 set((state) => {
                     const prefix = `${bookId}/`;
                     const remaining: Record<string, SectionAnalysis> = {};
+                    let removed = false;
 
                     for (const [key, value] of Object.entries(state.sections)) {
-                        if (!key.startsWith(prefix)) {
+                        if (key.startsWith(prefix)) {
+                            removed = true;
+                        } else {
                             remaining[key] = value;
                         }
                     }
 
-                    return { sections: remaining };
+                    // Most deleted books were never analyzed: a fresh map
+                    // would make the CRDT diff and every subscriber walk the
+                    // whole library's sections to find nothing.
+                    return removed ? { sections: remaining } : state;
                 }),
 
             clearAll: () => set({ sections: {} })

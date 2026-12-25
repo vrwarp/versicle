@@ -28,7 +28,7 @@ export type SyncEvent =
   | { type: 'auth'; status: FirebaseAuthStatus; email: string | null }
   /** A committed save (both transports: the mock and y-cinder's `saved` event). */
   | { type: 'flushed'; at: number }
-  | { type: 'clean-sync'; phase: 'started' | 'applied' | 'failed' }
+  | { type: 'clean-sync'; phase: 'started' | 'applied' | 'failed' | 'cancelled' }
   | {
       type: 'switch';
       phase:

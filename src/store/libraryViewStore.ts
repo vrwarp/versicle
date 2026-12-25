@@ -70,6 +70,41 @@ function resolveProgress(
 
 // ── The reading-list join (shared by the projection and useBook) ──────────
 
+/** One way a book is titled and credited. */
+interface BookNames {
+  title?: string;
+  author?: string;
+}
+
+/**
+ * perf: the fuzzy join keys of a row, held per row OBJECT. Deriving a work key
+ * runs a dozen regexes and a Unicode normalization, and the join asks for the
+ * keys of every unmatched book and every unlinked entry; store rows are
+ * immutable, so a row's keys never go stale and leave with it.
+ */
+interface JoinKeys {
+  match?: string;
+  work?: string;
+}
+
+const joinKeyCache = new WeakMap<BookNames, JoinKeys>();
+
+function joinKeysOf(names: BookNames): JoinKeys {
+  let keys = joinKeyCache.get(names);
+  if (!keys) joinKeyCache.set(names, (keys = {}));
+  return keys;
+}
+
+function matchKeyOf(names: BookNames): string {
+  const { title = '', author = '' } = names;
+  return (joinKeysOf(names).match ??= generateMatchKey(title, author));
+}
+
+function workKeyOf(names: BookNames): string {
+  const { title = '', author = '' } = names;
+  return (joinKeysOf(names).work ??= generateWorkKey(title, author));
+}
+
 /**
  * perf: the reading-list join, indexed. Walking the whole entries map per
  * book and re-parsing every title/author on EVERY store notification would
@@ -103,17 +138,11 @@ function readingListIndex(entries: Record<string, ReadingListEntry>): ReadingLis
     if (!Object.prototype.hasOwnProperty.call(entries, filename)) continue;
     const entry = entries[filename];
     add(index.byBookId, entry.bookId, entry);
-    add(index.byTitleAuthor, generateMatchKey(entry.title, entry.author), entry);
-    if (!entry.bookId) add(index.byWork, generateWorkKey(entry.title, entry.author), entry);
+    add(index.byTitleAuthor, matchKeyOf(entry), entry);
+    if (!entry.bookId) add(index.byWork, workKeyOf(entry), entry);
   }
   joinIndex = index;
   return index;
-}
-
-/** One way a book is titled and credited. */
-interface BookNames {
-  title?: string;
-  author?: string;
 }
 
 /**
@@ -133,13 +162,13 @@ function findReadingListEntry(
   const linked = bookId ? index.byBookId.get(bookId) : undefined;
   if (linked) return linked;
   if (sourceFilename && entries[sourceFilename]) return entries[sourceFilename];
-  for (const { title = '', author = '' } of names) {
-    const match = index.byTitleAuthor.get(generateMatchKey(title, author));
+  for (const candidate of names) {
+    const match = index.byTitleAuthor.get(matchKeyOf(candidate));
     if (match) return match;
   }
   if (index.byWork.size === 0) return undefined;
-  for (const { title = '', author = '' } of names) {
-    const match = index.byWork.get(generateWorkKey(title, author));
+  for (const candidate of names) {
+    const match = index.byWork.get(workKeyOf(candidate));
     if (match) return match;
   }
   return undefined;
@@ -156,8 +185,15 @@ interface ResultCacheEntry {
   rawReadingListEntry: ReadingListEntry | undefined;
 }
 
+/** A base row with the two other inputs it was built from. */
+interface BaseCacheEntry {
+  base: BaseBook;
+  meta: BookMetadata | undefined;
+  isOffloaded: boolean;
+}
+
 const caches = {
-  baseBookCache: new WeakMap<UserInventoryItem, BaseBook>(),
+  baseBookCache: new WeakMap<UserInventoryItem, BaseCacheEntry>(),
   baseBooks: [] as BaseBook[],
   lastPhase1: {
     books: undefined as Record<string, UserInventoryItem> | undefined,
@@ -188,26 +224,23 @@ function recomputeLibraryView(): void {
     caches.lastPhase1.offloadedBookIds !== offloadedBookIds;
 
   if (phase1Changed) {
-    if (
-      caches.lastPhase1.staticMetadata !== staticMetadata ||
-      caches.lastPhase1.offloadedBookIds !== offloadedBookIds
-    ) {
-      caches.baseBookCache = new WeakMap();
-    }
-
     const result: BaseBook[] = [];
     for (const key in books) {
       if (!Object.prototype.hasOwnProperty.call(books, key)) continue;
       const book = books[key];
       if (!book) continue;
 
+      // perf: validated per book, not per map. An import, a hydration batch or
+      // an offload replaces the whole metadata map or id set while moving one
+      // book, and every other row (and the card it renders) keeps its identity.
+      const meta = staticMetadata[book.bookId];
+      const isOffloaded = offloadedBookIds.has(book.bookId);
       const cached = caches.baseBookCache.get(book);
-      if (cached) {
-        result.push(cached);
+      if (cached && cached.meta === meta && cached.isOffloaded === isOffloaded) {
+        result.push(cached.base);
         continue;
       }
 
-      const meta = staticMetadata[book.bookId];
       // perf (P-mem): the SW route is driven by `hasCover`, not by holding the
       // bytes. BookRepository omits `coverBlob` whenever the page is SW
       // controlled; the `instanceof Blob` arm covers metadata that carries no
@@ -229,10 +262,10 @@ function recomputeLibraryView(): void {
         fileSize: meta?.fileSize,
         totalChars: meta?.totalChars,
         syntheticToc: meta?.syntheticToc,
-        isOffloaded: offloadedBookIds.has(book.bookId),
+        isOffloaded,
       };
 
-      caches.baseBookCache.set(book, baseBook);
+      caches.baseBookCache.set(book, { base: baseBook, meta, isOffloaded });
       result.push(baseBook);
     }
 
@@ -249,14 +282,19 @@ function recomputeLibraryView(): void {
   if (!phase2Changed) return;
 
   const deviceId = getDeviceId();
+  // A join depends on the entries map and the row's own names alone, so an
+  // unmoved entries map (every progress-only write) keeps each row's entry.
+  const entriesUnchanged = caches.lastPhase2.entries === entries;
   const nextCache = new Map<string, ResultCacheEntry>();
-  let anyBookChanged = false;
 
   const result = caches.baseBooks.map((base) => {
     const rawBookProgress = progressMap[base.id];
-    const rawReadingListEntry = findReadingListEntry(entries, base.id, base.sourceFilename, [base, books[base.id] ?? base]);
-
     const prev = caches.resultCache.get(base.id);
+    const rawReadingListEntry =
+      entriesUnchanged && prev?.base === base
+        ? prev.rawReadingListEntry
+        : findReadingListEntry(entries, base.id, base.sourceFilename, [base, books[base.id] ?? base]);
+
     if (
       prev &&
       prev.base === base &&
@@ -267,7 +305,6 @@ function recomputeLibraryView(): void {
       return prev.result;
     }
 
-    anyBookChanged = true;
     const bookProgress = resolveProgress(rawBookProgress, deviceId);
     const book: LibraryBook = {
       ...base,
@@ -283,11 +320,11 @@ function recomputeLibraryView(): void {
   });
 
   caches.lastPhase2 = { baseBooks: caches.baseBooks, progress: progressMap, entries };
-  const lengthChanged = caches.resultCache.size !== nextCache.size;
   caches.resultCache = nextCache;
 
-  // Preserve the output array reference when nothing changed.
-  if (anyBookChanged || lengthChanged || phase1Changed) {
+  // Preserve the output array reference when no row and no position changed.
+  const current = useLibraryViewStore.getState().books;
+  if (result.length !== current.length || result.some((book, i) => book !== current[i])) {
     useLibraryViewStore.setState({ books: result });
   }
 }

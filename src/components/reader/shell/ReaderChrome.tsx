@@ -3,7 +3,7 @@
  * the WebKit flushSync navigation workaround (load-bearing — see the inline
  * comment).
  */
-import React from 'react';
+import { memo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { List, Settings, ArrowLeft, X, Search, Highlighter, Maximize, Minimize, Type, Headphones, Monitor } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
@@ -17,13 +17,24 @@ import { Sheet, SheetTrigger } from '../../ui/Sheet';
 import { UnifiedAudioPanel } from '../UnifiedAudioPanel';
 import { VisualSettings } from '../VisualSettings';
 
+/**
+ * Prop-less panels held as constant elements, so React skips them when the
+ * header re-renders (every page turn): they own their store subscriptions.
+ */
+const AUDIO_PANEL = <UnifiedAudioPanel />;
+const VISUAL_SETTINGS = <VisualSettings />;
+
 export interface ReaderChromeProps {
   /** Header title: section title → book title → 'Reading'. */
   title: string;
   onOpenSyncPanel: () => void;
 }
 
-export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, onOpenSyncPanel }) => {
+/**
+ * Memoized: the shell re-renders on every page turn and saved sentence, and the
+ * header changes only with its title or its own subscriptions.
+ */
+export const ReaderChrome = memo<ReaderChromeProps>(function ReaderChrome({ title, onOpenSyncPanel }) {
   const navigate = useNavigate();
   const { id: bookId } = useParams<{ id: string }>();
   const { activeSidebar, setSidebar } = useSidebarState();
@@ -135,7 +146,7 @@ export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, onOpenSyncPan
               <Headphones className="w-5 h-5" />
             </Button>
           </SheetTrigger>
-          <UnifiedAudioPanel />
+          {AUDIO_PANEL}
         </Sheet>
         <Button
           variant="ghost"
@@ -159,7 +170,7 @@ export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, onOpenSyncPan
               <Type className="w-5 h-5" />
             </Button>
           </PopoverTrigger>
-          <VisualSettings />
+          {VISUAL_SETTINGS}
         </Popover>
         <Button
           variant="ghost"
@@ -189,4 +200,4 @@ export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, onOpenSyncPan
       </div>
     </header>
   );
-};
+});

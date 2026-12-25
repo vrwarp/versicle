@@ -45,6 +45,10 @@ export class CapacitorTTSProvider implements ITTSProvider {
   private eventListeners: ((event: TTSEvent) => void)[] = [];
   private activeUtteranceId = 0;
   private listenerHandle: PluginListenerHandle | null = null;
+  /** The init() in flight, shared so overlapping callers add one native listener. */
+  private initInFlight: Promise<void> | null = null;
+  /** The list init() just read, handed once to the getVoices() that follows it. */
+  private voicesFromInit: TTSVoice[] | null = null;
 
   // State for Smart Handoff
   private nextText: string | null = null;
@@ -60,8 +64,16 @@ export class CapacitorTTSProvider implements ITTSProvider {
   /** Set by stop(), pause() or a failure, cleared by play(): nothing may be queued natively meanwhile. */
   private halted = false;
 
-  async init(): Promise<void> {
-    await this.getVoices();
+  init(): Promise<void> {
+    this.initInFlight ??= this.doInit().finally(() => { this.initInFlight = null; });
+    return this.initInFlight;
+  }
+
+  private async doInit(): Promise<void> {
+    const voices = await this.readNativeVoices();
+    this.voicesFromInit = voices.length > 0 ? voices : null;
+    // init() runs on every reader mount; one listener serves the provider's lifetime.
+    if (this.listenerHandle || this.disposed) return;
     try {
         const handle = await TextToSpeech.addListener('onRangeStart', (info) => {
              if (!this.lastText) return;
@@ -73,12 +85,11 @@ export class CapacitorTTSProvider implements ITTSProvider {
 
              this.emit({ type: 'boundary', charIndex });
         });
-
-        // Decided after the registration round trip: another init() or a dispose()
-        // may have run meanwhile, and exactly one listener (or none) may survive.
-        const surplus = this.disposed ? handle : this.listenerHandle;
-        if (!this.disposed) this.listenerHandle = handle;
-        await surplus?.remove();
+        if (this.disposed) {
+            await handle.remove();
+            return;
+        }
+        this.listenerHandle = handle;
     } catch (e) {
         console.warn('Failed to add listener for TTS', e);
     }
@@ -131,6 +142,13 @@ export class CapacitorTTSProvider implements ITTSProvider {
   }
 
   async getVoices(): Promise<TTSVoice[]> {
+    const fromInit = this.voicesFromInit;
+    this.voicesFromInit = null;
+    return fromInit ?? this.readNativeVoices();
+  }
+
+  /** Read the installed voices over the native bridge (hundreds of rows on a phone). */
+  private async readNativeVoices(): Promise<TTSVoice[]> {
     try {
       const { voices } = await TextToSpeech.getSupportedVoices();
       const mappedVoices: TTSVoice[] = (voices || []).map(v => ({

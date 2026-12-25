@@ -14,16 +14,24 @@ interface ContentAnalysisReportProps {
     engine?: ReaderEngine | null;
 }
 
-export const ContentAnalysisReport: React.FC<ContentAnalysisReportProps> = ({ isOpen, onClose, engine }) => {
+interface ReportBodyProps extends Pick<ContentAnalysisReportProps, 'onClose' | 'engine'> {
+    filterType: ContentType | 'all';
+    setFilterType: (type: ContentType | 'all') => void;
+    expandedSections: Set<string>;
+    setExpandedSections: (sections: Set<string>) => void;
+}
+
+/**
+ * Mounted only while the dialog shows, so a closed report neither follows the
+ * analysis store nor rebuilds its section list.
+ */
+const ReportBody: React.FC<ReportBodyProps> = ({ onClose, engine, filterType, setFilterType, expandedSections, setExpandedSections }) => {
     const sections = useContentAnalysisStore(state => state.sections);
     // Scoped selectors: a bare useReaderUIStore() call would re-render this
     // panel on every UI-store change (compass, immersive mode, section title
     // churn) while mounted.
     const currentBookId = useReaderUIStore(state => state.currentBookId);
     const toc = useReaderUIStore(state => state.toc);
-
-    const [filterType, setFilterType] = useState<ContentType | 'all'>('all');
-    const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set());
 
     const analysisData = useMemo(() => {
         if (!currentBookId) return [];
@@ -113,6 +121,94 @@ export const ContentAnalysisReport: React.FC<ContentAnalysisReportProps> = ({ is
     };
 
     return (
+        <div className="flex flex-col h-full gap-4 overflow-hidden">
+            {/* Header Stats & Filters */}
+            <div className="flex flex-col gap-2 shrink-0">
+                <div className="text-sm text-muted-foreground">
+                    Found <span className="font-bold text-foreground">{totalCount}</span> items in <span className="font-bold text-foreground">{filteredSections.length}</span> sections.
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                    <Button
+                        variant={filterType === 'all' ? "default" : "outline"}
+                        size="sm"
+                        onClick={() => setFilterType('all')}
+                    >
+                        All
+                    </Button>
+                    {(Object.keys(TYPE_COLORS) as ContentType[]).map(type => (
+                         <Button
+                            key={type}
+                            variant={filterType === type ? "default" : "outline"}
+                            size="sm"
+                            onClick={() => setFilterType(type)}
+                            className="capitalize"
+                            style={filterType === type ? { backgroundColor: TYPE_COLORS[type], color: '#000' } : { borderColor: TYPE_COLORS[type] }}
+                        >
+                            {type}
+                        </Button>
+                    ))}
+                </div>
+            </div>
+
+            {/* Content List */}
+            <div className="flex-1 overflow-y-auto border rounded-md bg-muted/20 p-2 space-y-2">
+                {filteredSections.length === 0 ? (
+                    <div className="flex items-center justify-center h-full text-muted-foreground">
+                        No content detected matching current filter.
+                    </div>
+                ) : (
+                    filteredSections.map(section => (
+                        <div key={section.sectionId} className="border rounded bg-card overflow-hidden">
+                            <button
+                                onClick={() => toggleSection(section.sectionId)}
+                                className="w-full flex items-center justify-between p-3 hover:bg-accent/50 transition-colors text-left"
+                                aria-expanded={expandedSections.has(section.sectionId)}
+                                aria-label={`Section ${section.displayTitle}`}
+                            >
+                                <div className="flex items-center gap-2 font-medium">
+                                    {expandedSections.has(section.sectionId) ? <ChevronDown className="w-4 h-4" aria-hidden="true" /> : <ChevronRight className="w-4 h-4" aria-hidden="true" />}
+                                    <span className="truncate">{section.displayTitle}</span>
+                                </div>
+                                <span className="text-xs bg-muted px-2 py-1 rounded-full text-muted-foreground shrink-0" aria-label="1 item in section">
+                                    1 item
+                                </span>
+                            </button>
+
+                            {expandedSections.has(section.sectionId) && section.referenceStartCfi && (
+                                <div className="border-t divide-y bg-background/50">
+                                    <button
+                                        onClick={() => handleJump(section.referenceStartCfi!)}
+                                        className="w-full flex items-center justify-between p-2 pl-8 hover:bg-accent transition-colors text-xs group"
+                                        aria-label={`Jump to reference start for ${section.displayTitle}`}
+                                    >
+                                        <div className="flex items-center gap-2">
+                                            <div
+                                                className="w-2 h-2 rounded-full shrink-0"
+                                                style={{ backgroundColor: TYPE_COLORS['reference'] }}
+                                            />
+                                            <span className="capitalize font-mono text-muted-foreground">reference start</span>
+                                        </div>
+                                        <span className="font-mono text-[10px] text-muted-foreground/50 truncate max-w-[200px] group-hover:text-foreground">
+                                            {section.referenceStartCfi}
+                                        </span>
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    ))
+                )}
+            </div>
+        </div>
+    );
+};
+
+export const ContentAnalysisReport: React.FC<ContentAnalysisReportProps> = ({ isOpen, onClose, engine }) => {
+    // Held here so both survive closing and reopening the dialog.
+    const [filterType, setFilterType] = useState<ContentType | 'all'>('all');
+    const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set());
+
+    return (
         <Dialog
             isOpen={isOpen}
             onClose={onClose}
@@ -121,85 +217,14 @@ export const ContentAnalysisReport: React.FC<ContentAnalysisReportProps> = ({ is
             contentClassName="flex-1 overflow-hidden flex flex-col mb-0"
             description="Overview of detected content types for the entire book."
         >
-            <div className="flex flex-col h-full gap-4 overflow-hidden">
-                {/* Header Stats & Filters */}
-                <div className="flex flex-col gap-2 shrink-0">
-                    <div className="text-sm text-muted-foreground">
-                        Found <span className="font-bold text-foreground">{totalCount}</span> items in <span className="font-bold text-foreground">{filteredSections.length}</span> sections.
-                    </div>
-
-                    <div className="flex flex-wrap gap-2">
-                        <Button
-                            variant={filterType === 'all' ? "default" : "outline"}
-                            size="sm"
-                            onClick={() => setFilterType('all')}
-                        >
-                            All
-                        </Button>
-                        {(Object.keys(TYPE_COLORS) as ContentType[]).map(type => (
-                             <Button
-                                key={type}
-                                variant={filterType === type ? "default" : "outline"}
-                                size="sm"
-                                onClick={() => setFilterType(type)}
-                                className="capitalize"
-                                style={filterType === type ? { backgroundColor: TYPE_COLORS[type], color: '#000' } : { borderColor: TYPE_COLORS[type] }}
-                            >
-                                {type}
-                            </Button>
-                        ))}
-                    </div>
-                </div>
-
-                {/* Content List */}
-                <div className="flex-1 overflow-y-auto border rounded-md bg-muted/20 p-2 space-y-2">
-                    {filteredSections.length === 0 ? (
-                        <div className="flex items-center justify-center h-full text-muted-foreground">
-                            No content detected matching current filter.
-                        </div>
-                    ) : (
-                        filteredSections.map(section => (
-                            <div key={section.sectionId} className="border rounded bg-card overflow-hidden">
-                                <button
-                                    onClick={() => toggleSection(section.sectionId)}
-                                    className="w-full flex items-center justify-between p-3 hover:bg-accent/50 transition-colors text-left"
-                                    aria-expanded={expandedSections.has(section.sectionId)}
-                                    aria-label={`Section ${section.displayTitle}`}
-                                >
-                                    <div className="flex items-center gap-2 font-medium">
-                                        {expandedSections.has(section.sectionId) ? <ChevronDown className="w-4 h-4" aria-hidden="true" /> : <ChevronRight className="w-4 h-4" aria-hidden="true" />}
-                                        <span className="truncate">{section.displayTitle}</span>
-                                    </div>
-                                    <span className="text-xs bg-muted px-2 py-1 rounded-full text-muted-foreground shrink-0" aria-label="1 item in section">
-                                        1 item
-                                    </span>
-                                </button>
-
-                                {expandedSections.has(section.sectionId) && section.referenceStartCfi && (
-                                    <div className="border-t divide-y bg-background/50">
-                                        <button
-                                            onClick={() => handleJump(section.referenceStartCfi!)}
-                                            className="w-full flex items-center justify-between p-2 pl-8 hover:bg-accent transition-colors text-xs group"
-                                            aria-label={`Jump to reference start for ${section.displayTitle}`}
-                                        >
-                                            <div className="flex items-center gap-2">
-                                                <div
-                                                    className="w-2 h-2 rounded-full shrink-0"
-                                                    style={{ backgroundColor: TYPE_COLORS['reference'] }}
-                                                />
-                                                <span className="capitalize font-mono text-muted-foreground">reference start</span>
-                                            </div>
-                                            <span className="font-mono text-[10px] text-muted-foreground/50 truncate max-w-[200px] group-hover:text-foreground">
-                                                {section.referenceStartCfi}
-                                            </span>
-                                        </button>
-                                    </div>
-                                )}
-                            </div>
-                        ))
-                    )}
-                </div>
-            </div>
+            <ReportBody
+                onClose={onClose}
+                engine={engine}
+                filterType={filterType}
+                setFilterType={setFilterType}
+                expandedSections={expandedSections}
+                setExpandedSections={setExpandedSections}
+            />
         </Dialog>
     );
 };

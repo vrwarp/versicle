@@ -3,7 +3,7 @@
  * synthetic-glyph fixture — 10 px per UTF-16 code unit, geometry pinned as
  * exact offset arithmetic.
  */
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import {
   HAN_RE,
   collectNodePinyinPositions,
@@ -168,6 +168,25 @@ describe('PinyinGeometryEngine (characterization heritage: P6 entry gate)', () =
 
       const nodes = findHanTextNodes(doc);
       expect(nodes.map((n) => n.textContent)).toEqual(['汉字']);
+    });
+  });
+
+  describe('regression: page-turn remeasures', () => {
+    it('re-read rects only: no per-character Han test until the text changes', () => {
+      const { doc, textNode } = makeFixtureDoc('a汉\u{20000}字');
+      const first = collectNodePinyinPositions(doc, textNode, IFRAME_OFFSET);
+      const hanTest = vi.spyOn(HAN_RE, 'test');
+      try {
+        const moved = collectNodePinyinPositions(doc, textNode, { top: 0, left: 0 });
+        expect(hanTest).not.toHaveBeenCalled();
+        expect(moved.map((p) => p.left)).toEqual(first.map((p) => p.left - IFRAME_OFFSET.left));
+
+        textNode.nodeValue = '你好';
+        const changed = collectNodePinyinPositions(doc, textNode, IFRAME_OFFSET);
+        expect(changed.map((p) => p.char)).toEqual(['你', '好']);
+      } finally {
+        hanTest.mockRestore();
+      }
     });
   });
 });
