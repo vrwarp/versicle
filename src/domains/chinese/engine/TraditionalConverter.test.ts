@@ -8,6 +8,7 @@ import {
   __setOpenCCForTests,
   applyDisplayScript,
   ensureOpenCC,
+  getPinyinSourceText,
   toTraditional,
   traditionalGuardRecorder,
 } from './TraditionalConverter';
@@ -114,6 +115,23 @@ describe('TraditionalConverter', () => {
 
       const [, quote] = makeNodes('zh', '這本書記錄了許多歷史資料與傳說故事', '这个问题');
       expect(applyDisplayScript(quote, true)).toBe('這個問題');
+    });
+  });
+
+  describe('regression: one rare character whose forms differ in code units', () => {
+    it('converts the rest of the node for display', async () => {
+      await ensureOpenCC();
+      // 𩾌 (astral) displays as 鱇 (BMP): only that glyph stays as it was.
+      const node = makeTextNode('他们说这条𩾌鱼很贵');
+      expect(applyDisplayScript(node, true)).toBe('他們說這條𩾌魚很貴');
+    });
+
+    it('simplifies the rest of the pinyin source', async () => {
+      await ensureOpenCC();
+      const node = makeTextNode('音樂廳裡有鮟鱇魚');
+      const source = getPinyinSourceText(node);
+      expect(source).toHaveLength(8);
+      expect(source.startsWith('音乐厅里有')).toBe(true);
     });
   });
 });

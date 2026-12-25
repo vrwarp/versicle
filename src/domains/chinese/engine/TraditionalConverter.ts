@@ -119,6 +119,22 @@ function isNativeTraditional(textNode: CachedTextNode, text: string): boolean {
   return textNode._nativeTraditional;
 }
 
+/**
+ * Keep every UTF-16 offset of `source` valid in `converted`. Some rare
+ * characters pair a BMP form with an astral one (鱇 ↔ 𩾌), one code unit
+ * against two; only those characters revert to the source glyph, so one of
+ * them does not cost its whole paragraph the conversion. When even the
+ * code-point counts differ there is no alignment to repair and the
+ * mismatched conversion is returned for the caller's length guard.
+ */
+function alignCodeUnits(source: string, converted: string): string {
+  if (converted === source) return source;
+  const from = Array.from(source);
+  const to = Array.from(converted);
+  if (from.length !== to.length) return converted;
+  return to.map((char, i) => (char.length === from[i].length ? char : from[i])).join('');
+}
+
 /** Test seam: reset the lazy module cache. */
 export function __resetOpenCCForTests(): void {
   converter = null;
@@ -150,16 +166,17 @@ interface CachedTextNode extends Text {
  *    to Simplified.
  *
  * tw→cn is 1:1 code-point aligned, as is the cn→tw display pass, so the
- * readings line up with the displayed characters. The length guard keeps that
- * invariant: a (vanishingly rare) length-changing conversion falls back to the
- * unconverted original rather than desyncing the reading array from the rects.
+ * readings line up with the displayed characters. {@link alignCodeUnits} keeps
+ * that invariant for characters whose forms differ in code units; a conversion
+ * it cannot align falls back to the unconverted original rather than desyncing
+ * the reading array from the rects.
  * Before {@link ensureOpenCC} resolves, returns the original unchanged.
  */
 export function getPinyinSourceText(textNode: Text): string {
   const cached = textNode as CachedTextNode;
   const original = cached._originalText ?? textNode.nodeValue ?? '';
   if (!simplifier) return original;
-  const simplified = simplifier(original);
+  const simplified = alignCodeUnits(original, simplifier(original));
   return simplified.length === original.length ? simplified : original;
 }
 
@@ -182,7 +199,7 @@ export function applyDisplayScript(textNode: Text, forceTraditional: boolean): s
 
   // 2. In-place string mutation (structure untouched)
   if (forceTraditional && !isNativeTraditional(cached, originalText)) {
-    const translated = toTraditional(originalText);
+    const translated = alignCodeUnits(originalText, toTraditional(originalText));
     // CH-7 guard: a length-changing conversion would desync every
     // code-unit offset computed against the displayed text. Skip + record.
     if (translated.length !== originalText.length) {
