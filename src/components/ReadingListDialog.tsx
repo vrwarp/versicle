@@ -19,6 +19,18 @@ interface ReadingListDialogProps {
     onOpenChange: (open: boolean) => void;
 }
 
+const HAN = /\p{Script=Han}/u;
+
+/**
+ * Orders two cells the way a reader expects. Only a Chinese locale orders Han
+ * text by reading; any other leaves it in code-point order, so two Chinese
+ * strings are compared as Chinese whatever the browser language.
+ */
+function compareText(a: string, b: string): number {
+    const needsChinese = HAN.test(a) && HAN.test(b) && !navigator.language.startsWith('zh');
+    return a.localeCompare(b, needsChinese ? 'zh' : undefined, { sensitivity: 'base', numeric: true });
+}
+
 /**
  * A single row in the reading list table.
  */
@@ -132,7 +144,7 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
             // Text sorts the way a reader expects: `<` on strings is code-unit
             // order, which put every lowercase or accented title after "Z".
             if (typeof aVal === 'string' && typeof bVal === 'string') {
-                const order = aVal.localeCompare(bVal, undefined, { sensitivity: 'base', numeric: true });
+                const order = compareText(aVal, bVal);
                 return sortDirection === 'asc' ? order : -order;
             }
 
