@@ -1110,7 +1110,7 @@ flowchart TD
 
 | File | Content |
 |---|---|
-| `android/variables.gradle` | SDK versions: `minSdkVersion=23`, `compileSdkVersion=35`, `targetSdkVersion=35` |
+| `android/variables.gradle` | SDK versions: `minSdkVersion=23`, `compileSdkVersion=36`, `targetSdkVersion=35` |
 | `android/app/build.gradle` | Application plugin, `namespace="com.vrwarp.versicle"`, `compileSdk=36`, `applicationId`, Robolectric test dep |
 | `android/build.gradle` | AGP 8.13.2, GMS plugin 4.4.0 |
 | `android/capacitor.settings.gradle` | Auto-generated plugin sub-project includes |

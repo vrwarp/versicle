@@ -87,10 +87,10 @@
     },
     {
       "name": "y-cinder (fork of PodRaven/y-fire)",
-      "version": "3.0.2606100319, git dependency pinned to e1e946408928119837c3a68b474da2def6bf0a69",
+      "version": "3.0.2606100319, git dependency pinned to e1ad26bb531d0ac6970a5c37267f039818d39064",
       "source": "https://github.com/vrwarp/y-cinder (upstream: https://github.com/podraven/y-fire)",
       "license": "MIT",
-      "provenance": "Personal fork consumed as a git dependency (git+https://github.com/vrwarp/y-cinder.git#e1e9464), upstreamed from the formerly-vendored copy: the fork surgery (saved/sync events, the compaction inline-content fix) plus the correctness/performance overhaul now live in the fork repo, which builds its dist on install via a `prepare` hook. Retains the upstream MIT LICENSE ('Pod Raven 2024') verbatim plus the fork-of readme header; full lineage and the fork modification log live in the fork repo's PROVENANCE.md.",
+      "provenance": "Personal fork consumed as a git dependency (git+https://github.com/vrwarp/y-cinder.git#e1ad26b), upstreamed from the formerly-vendored copy: the fork surgery (saved/sync events, the compaction inline-content fix) plus the correctness/performance overhaul now live in the fork repo, which builds its dist on install via a `prepare` hook. Retains the upstream MIT LICENSE ('Pod Raven 2024') verbatim plus the fork-of readme header; full lineage and the fork modification log live in the fork repo's PROVENANCE.md.",
       "path": "node_modules/y-cinder (git dependency; ships built dist/ produced by its prepare hook)",
       "distribution": [
         "web",
@@ -101,10 +101,10 @@
     },
     {
       "name": "y-idb (fork of yjs/y-indexeddb)",
-      "version": "9.1.0, git dependency pinned to 60379ae5e4af7efd8305969db4cb9db8dcc89efb",
+      "version": "9.1.0, git dependency pinned to cde20bc3fc70d2fc9deabeceed601abb14e0757a",
       "source": "https://github.com/vrwarp/y-idb (upstream: https://github.com/yjs/y-indexeddb)",
       "license": "MIT",
-      "provenance": "Personal fork consumed as a git dependency (git+https://github.com/vrwarp/y-idb.git#60379ae), upstreamed from the formerly-vendored copy: the snapshot/durability fork surgery lives in the fork repo, which builds its dist (incl. the tsc-emitted declarations) on install via a `prepare` hook. The app resolves the ES source via the package's `import` condition. Retains the upstream MIT LICENSE (Kevin Jahns / RWTH Aachen) verbatim; full lineage and the fork modification log live in the fork repo's PROVENANCE.md.",
+      "provenance": "Personal fork consumed as a git dependency (git+https://github.com/vrwarp/y-idb.git#cde20bc), upstreamed from the formerly-vendored copy: the snapshot/durability fork surgery lives in the fork repo, which builds its dist (incl. the tsc-emitted declarations) on install via a `prepare` hook. The app resolves the ES source via the package's `import` condition. Retains the upstream MIT LICENSE (Kevin Jahns / RWTH Aachen) verbatim; full lineage and the fork modification log live in the fork repo's PROVENANCE.md.",
       "path": "node_modules/y-idb (git dependency; ES source via the import condition, declarations built on install)",
       "distribution": [
         "web",
@@ -115,10 +115,10 @@
     },
     {
       "name": "zustand-middleware-yjs (fork of joebobmiles/zustand-middleware-yjs)",
-      "version": "1.3.1, git dependency pinned to 6a0cff9d9c5f890f6f0fa8f0aec389febe4e6779",
+      "version": "1.3.1, git dependency pinned to b03bdcf9a32cecd62929982c2975171cd014ddc1",
       "source": "https://github.com/vrwarp/zustand-middleware-yjs (upstream: https://github.com/joebobmiles/zustand-middleware-yjs)",
       "license": "MIT",
-      "provenance": "Personal fork consumed as a git dependency (git+https://github.com/vrwarp/zustand-middleware-yjs.git#6a0cff9), upstreamed from the formerly-vendored copy: the CRDT fork surgery lives in the fork repo, which builds its dist on install via a `prepare` hook. Retains the upstream MIT LICENSE (Joseph R Miles) verbatim; full lineage and the fork modification log live in the fork repo's PROVENANCE.md.",
+      "provenance": "Personal fork consumed as a git dependency (git+https://github.com/vrwarp/zustand-middleware-yjs.git#b03bdcf), upstreamed from the formerly-vendored copy: the CRDT fork surgery lives in the fork repo, which builds its dist on install via a `prepare` hook. Retains the upstream MIT LICENSE (Joseph R Miles) verbatim; full lineage and the fork modification log live in the fork repo's PROVENANCE.md.",
       "path": "node_modules/zustand-middleware-yjs (git dependency; ships built dist/ produced by its prepare hook)",
       "distribution": [
         "web",
