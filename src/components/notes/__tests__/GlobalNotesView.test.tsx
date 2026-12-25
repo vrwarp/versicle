@@ -253,4 +253,25 @@ describe('GlobalNotesView', () => {
             expect(mockNavigate).not.toHaveBeenCalled();
         });
     });
+
+    describe('regression: notes search matches Chinese across script, width and spacing', () => {
+        const ann = (id: string, text: string, note?: string) => ({ id, bookId: id, text, note, created: 1 });
+
+        it.each([
+            ['Simplified query, Traditional highlight', '红楼梦'],
+            ['spaced IME query', '紅樓　夢'],
+            ['fullwidth query, halfwidth note', '第１２回'],
+        ])('%s', (_label, query) => {
+            (useGroupedAnnotations as Mock).mockImplementation((q: string) => [
+                { bookId: 'hit', annotations: [ann('hit', '開卷《紅樓夢》', '第12回')], latestActivity: 1 },
+                { bookId: 'miss', annotations: [ann('miss', '西遊記')], latestActivity: 1 },
+            ].filter(g => g.annotations.some(a => a.text.includes(q) || a.note?.includes(q))));
+            renderComponent();
+
+            fireEvent.change(screen.getByTestId('notes-search-bar'), { target: { value: query } });
+
+            const blocks = screen.getAllByTestId('book-notes-block');
+            expect(blocks.map(b => b.getAttribute('data-book'))).toEqual(['hit']);
+        });
+    });
 });

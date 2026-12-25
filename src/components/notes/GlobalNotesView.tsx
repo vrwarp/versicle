@@ -2,7 +2,8 @@ import React, { useState, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { NotesSearchBar } from './NotesSearchBar';
 import { BookNotesBlock } from './BookNotesBlock';
-import { useGroupedAnnotations } from '@hooks/useGroupedAnnotations';
+import { useGroupedAnnotations, type BookAnnotationGroup } from '@hooks/useGroupedAnnotations';
+import { foldForSearch } from '../library/librarySearch';
 import { useDebounce } from '@hooks/useDebounce';
 import { BookOpen, Mic, Check, Trash2 } from 'lucide-react';
 import { useLibraryStore } from '@store/useLibraryStore';
@@ -23,10 +24,34 @@ function isContentMissing(bookId: string): boolean {
     return !staticMetadata[bookId] || offloadedBookIds.has(bookId);
 }
 
+/**
+ * Keeps the annotations whose text or note holds the folded query. Folding
+ * matters because a highlight made under forced Traditional display stores
+ * Traditional text while the reader may type Simplified (or the reverse), and
+ * IMEs and books disagree on fullwidth forms.
+ */
+function filterGroups(groups: BookAnnotationGroup[], foldedQuery: string): BookAnnotationGroup[] {
+    return groups
+        .map(group => {
+            const annotations = group.annotations.filter(ann =>
+                foldForSearch(ann.text).includes(foldedQuery) ||
+                (!!ann.note && foldForSearch(ann.note).includes(foldedQuery)));
+            return { ...group, annotations, latestActivity: annotations.at(-1)?.created ?? 0 };
+        })
+        .filter(group => group.annotations.length > 0)
+        .sort((a, b) => b.latestActivity - a.latestActivity);
+}
+
 export const GlobalNotesView: React.FC<GlobalNotesViewProps> = ({ onContentMissing }) => {
     const [rawQuery, setRawQuery] = useState('');
     const debouncedQuery = useDebounce(rawQuery, 300);
-    const groups = useGroupedAnnotations(debouncedQuery);
+    const foldedQuery = useMemo(() => foldForSearch(debouncedQuery), [debouncedQuery]);
+    // A query that folds to nothing (a lone 「) still searches literally.
+    const allGroups = useGroupedAnnotations(foldedQuery ? '' : debouncedQuery);
+    const groups = useMemo(
+        () => (foldedQuery ? filterGroups(allGroups, foldedQuery) : allGroups),
+        [allGroups, foldedQuery],
+    );
     const navigate = useNavigate();
 
     const pendingBookmarks = useAnnotationStore(useShallow(selectPendingAudioBookmarks));
