@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Capacitor } from '@capacitor/core';
 import { useUIStore } from '@store/useUIStore';
 import { CURRENT_SCHEMA_VERSION } from '@store/yjs-provider';
@@ -51,20 +52,41 @@ const STATUS_TEXT: Partial<Record<UpdateState, string>> = {
  * This prevents a stale client from overwriting migrated data.
  * The user must update the app to continue — and the button here does the
  * update itself, because this overlay sits above everything else that could.
+ *
+ * It is drawn next to the app rather than inside it so that everything else on
+ * the page can be made inert: covering the app stops the mouse, but Tab would
+ * still reach the library behind the lock and Enter would still act on it.
  */
 export const ObsoleteLockView: React.FC = () => {
     const obsoleteLock = useUIStore(state => state.obsoleteLock);
     const [updateState, setUpdateState] = useState<UpdateState>('idle');
     const titleId = React.useId();
     const descriptionId = React.useId();
+    const lockRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        const lock = lockRef.current;
+        if (!obsoleteLock || !lock) return;
+        const behind = Array.from(document.body.children).filter(
+            (element): element is HTMLElement =>
+                element instanceof HTMLElement && element !== lock && !element.inert,
+        );
+        for (const element of behind) element.inert = true;
+        lock.focus();
+        return () => {
+            for (const element of behind) element.inert = false;
+        };
+    }, [obsoleteLock]);
 
     if (!obsoleteLock) return null;
 
     const busy = updateState === 'checking' || updateState === 'downloading';
     const status = STATUS_TEXT[updateState];
 
-    return (
+    return createPortal(
         <div
+            ref={lockRef}
+            tabIndex={-1}
             role="alertdialog"
             aria-modal="true"
             aria-labelledby={titleId}
@@ -110,6 +132,7 @@ export const ObsoleteLockView: React.FC = () => {
                     </p>
                 )}
             </div>
-        </div>
+        </div>,
+        document.body,
     );
 };
