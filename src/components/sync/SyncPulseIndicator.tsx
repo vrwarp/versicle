@@ -1,8 +1,9 @@
 import React, { useMemo } from 'react';
 import { cn } from '@lib/utils';
 import { useSyncStore } from '@store/useSyncStore';
+import { useOnlineStatus } from '@hooks/useOnlineStatus';
 import type { FirestoreSyncStatus } from '~types/sync';
-import { formatTime } from '@kernel/locale/format';
+import { formatDateTime, formatTime } from '@kernel/locale/format';
 
 /**
  * Sync Pulse Indicator
@@ -15,13 +16,18 @@ interface SyncPulseIndicatorProps {
     showTooltip?: boolean;
 }
 
-const SyncIcon: React.FC<{ status: FirestoreSyncStatus }> = ({ status }) => {
+/** The time alone for a save made today; with the date for an older one. */
+const formatLastSync = (at: number): string =>
+    new Date(at).toDateString() === new Date().toDateString() ? formatTime(at) : formatDateTime(at);
+
+const SyncIcon: React.FC<{ status: FirestoreSyncStatus | 'offline' }> = ({ status }) => {
     // Determine color based on status
     const colorClass = useMemo(() => {
         switch (status) {
             case 'connected': return 'bg-success';
             case 'connecting': return 'bg-primary';
             case 'error': return 'bg-destructive';
+            case 'offline': return 'bg-warning';
             case 'disconnected': default: return 'bg-muted-foreground/30';
         }
     }, [status]);
@@ -48,16 +54,20 @@ export const SyncPulseIndicator: React.FC<SyncPulseIndicatorProps> = ({
     // firestoreStatus may be 'error' (see FirestoreSyncStatus)
     const { firestoreStatus, lastSyncTime } = useSyncStore();
 
-    // Map store status (with firestore prefix) to local concept
-    const status = firestoreStatus;
+    // The transport stays "connected" while the network is gone (it queues and
+    // retries), so being offline is read from the browser. A device that does
+    // not sync at all is simply not synced, online or not.
+    const isOnline = useOnlineStatus();
+    const status = !isOnline && firestoreStatus !== 'disconnected' ? 'offline' : firestoreStatus;
 
     // Use derived state for visual feedback
     const isError = status === 'error';
 
     const titleText = useMemo(() => {
         if (isError) return `Sync Error`; // Detailed error not in store currently
+        if (status === 'offline') return 'Offline. Changes will sync when you are back online.';
         if (status === 'connected') {
-            const timeStr = lastSyncTime ? formatTime(lastSyncTime) : 'Just now';
+            const timeStr = lastSyncTime ? formatLastSync(lastSyncTime) : 'Just now';
             return `Synced (Last: ${timeStr})`;
         }
         if (status === 'connecting') return 'Syncing...';
