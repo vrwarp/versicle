@@ -239,6 +239,12 @@ describe('ReadingListDialog', () => {
         });
     });
 
+    describe('regression: titles wrapped in 《》', () => {
+        it('files them under their first character, not the bracket', () => {
+            expect(ascendingHanTitles(['《白鹿原》', '三体', '活着'])).toEqual(['《白鹿原》', '活着', '三体']);
+        });
+    });
+
     describe('regression: volumes numbered in Chinese', () => {
         it('keeps 第一卷, 第二卷 … 第十二卷 in volume order', () => {
             const ordered = ['史记 第一卷', '史记 第二卷', '史记 第三卷', '史记 第十卷', '史记 第十二卷'];

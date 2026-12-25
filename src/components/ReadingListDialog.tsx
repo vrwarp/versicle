@@ -9,7 +9,7 @@ import { ArrowUpDown, Trash2, Edit2, Download, ArrowUp, ArrowDown, BookOpen, Wan
 import { EditReadingListEntryDialog } from './EditReadingListEntryDialog';
 import { exportFile } from '@lib/export';
 import { exportReadingListToCSV } from '@lib/csv';
-import { formatDate } from '@kernel/locale/format';
+import { compareTitles, formatDate } from '@kernel/locale/format';
 import { useGenAIStore } from '@store/useGenAIStore';
 import { getGenAIClient } from '@domains/google';
 import { SmartLinkDialog } from './SmartLinkDialog';
@@ -17,43 +17,6 @@ import { SmartLinkDialog } from './SmartLinkDialog';
 interface ReadingListDialogProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
-}
-
-const HAN = /\p{Script=Han}/u;
-
-const HAN_DIGITS = '一二三四五六七八九';
-/** A volume or chapter number written in Han: 第十二…, 卷三, （上）, 下册. */
-const HAN_VOLUME = /(?<=[第卷])[一二两三四五六七八九十]+|(?<=[（(])[上中下](?=[）)])|[上中下](?=[卷册冊])/gu;
-
-/** 二 → 2, 十二 → 12, 二十 → 20; 上/中/下 → 1/2/3. Collation alone reads 二, 三, 一. */
-function volumeValue(numeral: string): string {
-    const part = '上中下'.indexOf(numeral);
-    if (part >= 0) return String(part + 1);
-    let total = 0;
-    let digit = 0;
-    for (const char of numeral.replace('两', '二')) {
-        if (char === '十') {
-            total += (digit || 1) * 10;
-            digit = 0;
-        } else {
-            digit = HAN_DIGITS.indexOf(char) + 1;
-        }
-    }
-    return String(total + digit);
-}
-
-/**
- * Orders two cells the way a reader expects. Only a Chinese locale orders Han
- * text by reading; any other leaves it in code-point order, so two Chinese
- * strings are compared as Chinese whatever the browser language.
- */
-function compareText(a: string, b: string): number {
-    const needsChinese = HAN.test(a) && HAN.test(b) && !navigator.language.startsWith('zh');
-    return a.replace(HAN_VOLUME, volumeValue).localeCompare(
-        b.replace(HAN_VOLUME, volumeValue),
-        needsChinese ? 'zh' : undefined,
-        { sensitivity: 'base', numeric: true },
-    );
 }
 
 /**
@@ -169,7 +132,7 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
             // Text sorts the way a reader expects: `<` on strings is code-unit
             // order, which put every lowercase or accented title after "Z".
             if (typeof aVal === 'string' && typeof bVal === 'string') {
-                const order = compareText(aVal, bVal);
+                const order = compareTitles(aVal, bVal);
                 return sortDirection === 'asc' ? order : -order;
             }
 
