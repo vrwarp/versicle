@@ -30,7 +30,7 @@
 import type { BootTask } from '../bootstrap';
 import { ACTIVE_DEVICE_WINDOW_MS } from '@app/quota/embedSpendReconciler';
 import { NetRateLimitedError, retryAfterMsOf } from '~types/errors';
-import { EmbeddingIndexer } from '@domains/search';
+import { CURRENT_QUANT, EmbeddingIndexer, sectionHasEmbeddableText } from '@domains/search';
 import { getEmbeddingClient } from '@domains/google';
 import { getArtifactConsult } from '@app/google/artifactConsult';
 import { SearchEngine } from '@lib/search-engine';
@@ -89,6 +89,11 @@ export interface EmbeddingBackfillDeps {
   listBooks(): string[];
   /** True when the local binary is present (getOffloadedStatus === false). */
   hasLocalBinary(bookId: string): Promise<boolean>;
+  /**
+   * True when every embeddable section already has a current vector on this
+   * device, so there is nothing to download and nothing to embed.
+   */
+  isLocallyEmbedded(bookId: string): Promise<boolean>;
   /**
    * This device's effective background-lane quota limits — the base daily
    * request limit reduced by what other active devices have already spent today.
@@ -154,6 +159,12 @@ export async function runEmbeddingBackfill(
     // runs for books this lane would actually embed.
     if (!(await deps.hasLocalBinary(bookId))) continue;
 
+    // A finished book needs neither the network nor quota. Every boot and every
+    // retry pass walks the whole library again, and the shared cache holds the
+    // very blob this device published or already took: without this check each
+    // pass downloads and rewrites the vectors of every finished book.
+    if (await deps.isLocallyEmbedded(bookId)) continue;
+
     // Reuse a peer's embeddings before spending any quota — and do this BEFORE
     // the cross-device quota gate below. A book whose embeddings already exist in
     // the shared cloud cache is downloaded for free and skipped, so even a device
@@ -195,6 +206,30 @@ export async function runEmbeddingBackfill(
     }
   }
   return { outcome: hadError ? 'retry' : 'complete' };
+}
+
+/**
+ * Whether the stored vectors cover the book's current text under the live
+ * config: the same {href, sectionTextHash} + stamp match the indexer's
+ * resume-skip uses, over every section that can be embedded. Any doubt (no
+ * journal, a corpus without stamped hashes) answers false, which leaves the
+ * decision to the consult and the indexer. The journal is read first: it is
+ * small, and most unfinished books stop there.
+ */
+async function isLocallyEmbedded(bookId: string): Promise<boolean> {
+  const job = await embeddingsRepo.getJob(bookId);
+  if (!job || job.sections.length === 0) return false;
+  const corpus = await searchTextRepo.get(bookId);
+  if (!corpus) return false;
+  const journal = new Map(job.sections.map((s) => [s.href, s.sectionTextHash]));
+  const embeddable = corpus.sections.filter((s) => sectionHasEmbeddableText(s.text));
+  if (!embeddable.every((s) => !!s.sectionTextHash && journal.get(s.href) === s.sectionTextHash)) return false;
+
+  const row = await embeddingsRepo.get(bookId);
+  const { embeddingModel, embeddingDims } = useGenAIStore.getState();
+  if (!row || row.model !== embeddingModel || row.dims !== embeddingDims || row.quant !== CURRENT_QUANT) return false;
+  const stored = new Set(row.sections.map((s) => s.href));
+  return embeddable.every((s) => stored.has(s.href));
 }
 
 /**
@@ -254,6 +289,7 @@ export const embeddingBackfillTask: BootTask = {
           const status = await bookContent.getOffloadedStatus([bookId]);
           return status.get(bookId) === false;
         },
+        isLocallyEmbedded,
         // This device's effective background daily limit + its live spend so far,
         // read through the in-memory seam wireGoogle installed (so this task
         // never imports the quota governor). When the seam is absent (boot ran

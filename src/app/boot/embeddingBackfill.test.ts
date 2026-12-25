@@ -15,9 +15,20 @@
  *  (6) a per-book generic failure skips the book, continues, and signals
  *      'retry' so the failed book gets another pass.
  */
-import { describe, it, expect, vi } from 'vitest';
-import { runEmbeddingBackfill, type EmbeddingBackfillDeps } from './embeddingBackfill';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { embeddingBackfillTask, runEmbeddingBackfill, type EmbeddingBackfillDeps } from './embeddingBackfill';
 import { NetRateLimitedError } from '~types/errors';
+import { MockEmbeddingClient, setEmbeddingClient } from '@domains/google';
+import { CURRENT_QUANT } from '@domains/search';
+import { getArtifactConsult, setArtifactConsult } from '@app/google/artifactConsult';
+import { bookContent } from '@data/repos/bookContent';
+import { embeddingsRepo } from '@data/repos/embeddings';
+import { searchTextRepo } from '@data/repos/searchText';
+import { getDeviceId } from '@lib/device-id';
+import { useBookStore } from '@store/useBookStore';
+import { useDeviceStore } from '@store/useDeviceStore';
+import { useGenAIStore } from '@store/useGenAIStore';
+import { makeInventoryItem } from '@test/harness';
 import type { DeviceInfo, DeviceProfile } from '~types/device';
 import type { QuotaLimits } from '@kernel/quota';
 
@@ -68,6 +79,7 @@ function makeDeps(overrides: Partial<EmbeddingBackfillDeps> = {}) {
     now: () => NOW,
     listBooks: () => ['b1', 'b2'],
     hasLocalBinary: async (bookId) => local[bookId] ?? false,
+    isLocallyEmbedded: async () => false,
     getBgLimits: () => LIMITS,
     getBgUsedRpd: () => 0,
     enqueue: vi.fn(async (bookId, opts) => {
@@ -267,5 +279,70 @@ describe('runEmbeddingBackfill shared-AI-cache consult (Artifact Lane H-1)', () 
     await runEmbeddingBackfill(deps);
     // b1 was filtered out (no local binary) BEFORE the consult; only b2 is probed.
     expect(probed).toEqual(['b2']);
+  });
+});
+
+describe('regression: finished books are not downloaded again', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    useBookStore.setState({ books: {} });
+    useDeviceStore.setState({ devices: {} });
+    useGenAIStore.setState({ preEmbedLibrary: false });
+  });
+
+  /** One boot pass over `ids`, each embedded under `storedHash`; returns the ids it probed. */
+  async function probedIn(ids: string[], storedHash: (id: string) => string): Promise<string[]> {
+    const { embeddingModel: model, embeddingDims: dims } = useGenAIStore.getState();
+    for (const bookId of ids) {
+      const extractionVersion = 3;
+      await searchTextRepo.put({
+        bookId,
+        extractionVersion,
+        extractedAt: 1,
+        sections: [
+          { href: 'cover.xhtml', title: '', text: ' ', sectionTextHash: 'blank' },
+          { href: 'c1.xhtml', title: 'One', text: 'Some text.', sectionTextHash: 'live' },
+        ],
+      } as Parameters<typeof searchTextRepo.put>[0]);
+      await embeddingsRepo.put({
+        bookId, model, dims, quant: CURRENT_QUANT, extractionVersion,
+        sections: [{
+          href: 'c1.xhtml', sectionTextHash: storedHash(bookId), chunks: [],
+          vectors: new Int8Array(dims).buffer, scales: new Float32Array(1).buffer,
+        }],
+      });
+      await embeddingsRepo.putJob({
+        bookId, extractionVersion, updatedAt: 1,
+        sections: [{ href: 'c1.xhtml', embeddedThroughChunk: 1, sectionTextHash: storedHash(bookId) }],
+      });
+    }
+    setEmbeddingClient(new MockEmbeddingClient());
+    useBookStore.setState({ books: Object.fromEntries(ids.map((id) => [id, makeInventoryItem({ bookId: id })])) });
+    useDeviceStore.setState({ devices: { [getDeviceId()]: selfDevice(Date.now()) } });
+    useGenAIStore.setState({ preEmbedLibrary: true });
+    vi.spyOn(bookContent, 'getOffloadedStatus').mockImplementation(async (asked) => new Map((asked ?? []).map((id) => [id, false])));
+
+    const previous = getArtifactConsult();
+    const probed: string[] = [];
+    let last: () => void = () => {};
+    const walked = new Promise<void>((resolve) => (last = resolve));
+    setArtifactConsult({
+      probeArtifact: async (id) => {
+        probed.push(id);
+        if (id === ids[ids.length - 1]) last();
+        return true;
+      },
+      hydrateFromArtifact: async () => ({}) as never,
+    });
+    const cleanups: Array<() => void> = [];
+    void embeddingBackfillTask.run({ addCleanup: (fn: () => void) => cleanups.push(fn) } as never);
+    await walked;
+    cleanups.forEach((fn) => fn());
+    if (previous) setArtifactConsult(previous);
+    return probed;
+  }
+
+  it('skips a book whose stored vectors cover its text, and still consults for a stale one', async () => {
+    expect(await probedIn(['done', 'stale'], (id) => (id === 'done' ? 'live' : 'old'))).toEqual(['stale']);
   });
 });
