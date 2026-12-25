@@ -27,6 +27,10 @@ const h = vi.hoisted(() => {
     deletedBlobs: [] as string[],
     deletedDocs: [] as string[],
     failingBlobs: new Set<string>(),
+    /** Blobs whose delete fails for a real reason (not object-not-found). */
+    deniedBlobs: new Set<string>(),
+    inFlightBlobs: 0,
+    maxInFlightBlobs: 0,
     batchCommits: [] as number[],
     setDocCalls: [] as Array<{ path: string; data: Record<string, unknown> }>,
     storageBroken: false,
@@ -107,6 +111,11 @@ vi.mock('firebase/storage', () => ({
     };
   }),
   deleteObject: vi.fn(async (item: { fullPath: string }) => {
+    h.inFlightBlobs += 1;
+    h.maxInFlightBlobs = Math.max(h.maxInFlightBlobs, h.inFlightBlobs);
+    await Promise.resolve();
+    h.inFlightBlobs -= 1;
+    if (h.deniedBlobs.has(item.fullPath)) throw new Error('denied');
     if (h.failingBlobs.has(item.fullPath)) {
       const error = new Error('not found') as Error & { code: string };
       error.code = 'storage/object-not-found';
@@ -361,5 +370,48 @@ describe('FirestoreBackend.sweepArtifacts (Phase D cloud TTL/quota GC)', () => {
     // The HEAD doc was deleted; the gone blob is deleted-by-someone-else (0).
     expect(report).toEqual({ headsDeleted: 1, blobsDeleted: 0 });
     expect(h.deletedDocs).toEqual([`${root}/embedCache/stale`]);
+  });
+});
+
+describe('regression: blob deletes overlap instead of running one round trip at a time', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    h.docsByPath.clear();
+    h.storageTree.clear();
+    h.deletedBlobs.length = 0;
+    h.deletedDocs.length = 0;
+    h.failingBlobs.clear();
+    h.deniedBlobs.clear();
+    h.maxInFlightBlobs = 0;
+    h.storageBroken = false;
+  });
+
+  it('purgeWorkspace deletes blobs concurrently, within a bound', async () => {
+    const items = Array.from({ length: 40 }, (_, i) => `b${i}.bin`);
+    h.storageTree.set(root, { items, prefixes: [] });
+
+    const report = await new FirestoreBackend(UID).purgeWorkspace(WS);
+
+    expect(report.blobsDeleted).toBe(40);
+    expect(new Set(h.deletedBlobs).size).toBe(40);
+    expect(h.maxInFlightBlobs).toBe(8);
+  });
+
+  it('sweepArtifacts overlaps victims, and a failed delete stops the sweep and rejects', async () => {
+    const heads = Array.from({ length: 40 }, (_, i) => ({ key: `k${i}`, createdAt: 0, size: 1 }));
+    seedHeads(root, heads);
+    const backend = new FirestoreBackend(UID);
+    await expect(backend.sweepArtifacts(WS, { ttlMs: 1, now: 100 })).resolves.toEqual({
+      headsDeleted: 40,
+      blobsDeleted: 40,
+    });
+    expect(h.maxInFlightBlobs).toBe(8);
+
+    seedHeads(root, heads);
+    h.deletedDocs.length = 0;
+    h.deniedBlobs.add(`${root}/embeddings/k0.bin`);
+    await expect(backend.sweepArtifacts(WS, { ttlMs: 1, now: 100 })).rejects.toThrow('denied');
+    expect(h.deletedDocs.length).toBeLessThan(40);
   });
 });
