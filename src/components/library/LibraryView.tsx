@@ -284,7 +284,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
         `Restored "${restoredTitle}"`,
         'success',
         5000,
-        { label: 'common.open', onAction: () => navigate(`/read/${restoredId}`) },
+        { label: 'common.open', onAction: () => navigate(`/read/${restoredId}`), opensBookId: restoredId },
       );
       setRestoreMismatchFile(null);
       setIsContentMissingOpen(false);
@@ -362,7 +362,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
         `Imported "${label}"`,
         "success",
         5000,
-        bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`) } : undefined,
+        bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`), opensBookId: bookId } : undefined,
       );
     }).catch((err) => {
       if (err instanceof DuplicateBookError) {
@@ -392,7 +392,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
         `Replaced "${label}"`,
         "success",
         bookId ? 5000 : undefined,
-        bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`) } : undefined,
+        bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`), opensBookId: bookId } : undefined,
       );
     } catch (e) {
       showToast(`Replace failed: ${presentError(e)}`, "error");

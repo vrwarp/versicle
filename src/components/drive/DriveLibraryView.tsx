@@ -167,7 +167,7 @@ export const DriveLibraryView: React.FC<DriveLibraryViewProps> = ({ viewMode }) 
         options?.overwrite ? `Replaced "${label}"` : `Imported "${label}"`,
         'success',
         bookId ? 5000 : undefined,
-        bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`) } : undefined,
+        bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`), opensBookId: bookId } : undefined,
       );
     } finally {
       setImportingId(null);

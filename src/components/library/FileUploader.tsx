@@ -53,7 +53,7 @@ export const FileUploader: React.FC = () => {
             `Imported "${label}"`,
             'success',
             bookId ? 5000 : undefined,
-            bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`) } : undefined,
+            bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`), opensBookId: bookId } : undefined,
           );
         } catch (error) {
           if (error instanceof DuplicateBookError) {
@@ -329,7 +329,7 @@ export const FileUploader: React.FC = () => {
               `Replaced "${label}"`,
               "success",
               bookId ? 5000 : undefined,
-              bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`) } : undefined,
+              bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`), opensBookId: bookId } : undefined,
             );
           } catch (error) {
             showToast(`Replace failed: ${presentError(error)}`, 'error');

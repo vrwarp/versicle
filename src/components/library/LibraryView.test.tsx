@@ -406,7 +406,7 @@ describe('LibraryView', () => {
                 'Imported "test"',
                 'success',
                 5000,
-                { label: 'common.open', onAction: expect.any(Function) },
+                { label: 'common.open', onAction: expect.any(Function), opensBookId: expect.any(String) },
             );
         });
     });

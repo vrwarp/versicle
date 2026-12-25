@@ -217,7 +217,7 @@ describe('FileUploader', () => {
       'Replaced "test"',
       "success",
       5000,
-      { label: 'common.open', onAction: expect.any(Function) },
+      { label: 'common.open', onAction: expect.any(Function), opensBookId: expect.any(String) },
     );
   });
 
@@ -284,7 +284,7 @@ describe('FileUploader', () => {
           'Imported "The Pilgrim’s Progress"',
           'success',
           5000,
-          { label: 'common.open', onAction: expect.any(Function) },
+          { label: 'common.open', onAction: expect.any(Function), opensBookId: expect.any(String) },
         );
       });
     });

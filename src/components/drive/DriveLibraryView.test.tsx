@@ -324,7 +324,7 @@ describe('DriveLibraryView', () => {
           'Imported "Book 000"',
           'success',
           5000,
-          { label: 'common.open', onAction: expect.any(Function) },
+          { label: 'common.open', onAction: expect.any(Function), opensBookId: expect.any(String) },
         );
       });
     });
@@ -430,7 +430,7 @@ describe('DriveLibraryView', () => {
             'Replaced "Canonical Book"',
             'success',
             5000,
-            { label: 'common.open', onAction: expect.any(Function) },
+            { label: 'common.open', onAction: expect.any(Function), opensBookId: expect.any(String) },
           );
         });
       });

@@ -51,7 +51,7 @@ export const EmptyLibrary: React.FC<EmptyLibraryProps> = ({ onImport }) => {
         'Demo book loaded successfully',
         'success',
         bookId ? 5000 : undefined,
-        bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`) } : undefined,
+        bookId ? { label: 'common.open', onAction: () => navigate(`/read/${bookId}`), opensBookId: bookId } : undefined,
       );
     } catch (error) {
       logger.error('Error loading demo book:', error);
