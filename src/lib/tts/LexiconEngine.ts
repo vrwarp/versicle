@@ -20,6 +20,7 @@
  * plain objects.
  */
 import type { LexiconRule } from '~types/user-data';
+import { lexiconLanguageKey } from './LexiconApplier';
 import { effectiveBiblePreference, type BiblePreference } from './biblePreference';
 import type { SystemLexiconProvider } from './systemLexicon';
 import { bibleLexiconProvider } from './systemLexicon';
@@ -120,7 +121,9 @@ export class LexiconAssembler {
         const state = this.deps.getState();
         const allRules = Object.values(state.rules);
 
-        const byLanguage = (r: LexiconRule) => !r.language || !language || r.language === language;
+        const languageKey = language && lexiconLanguageKey(language);
+        const byLanguage = (r: LexiconRule) =>
+            !r.language || !languageKey || lexiconLanguageKey(r.language) === languageKey;
         const byOrder = (a: LexiconRule, b: LexiconRule) => (a.order ?? 0) - (b.order ?? 0);
 
         // 1. Global rules (sorted by order)

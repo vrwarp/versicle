@@ -18,6 +18,19 @@ interface CompiledLexiconRule {
     replacement: string;
 }
 
+/** Primary subtags that all name written Chinese (ISO 639-1/-2/-3, Mandarin, Cantonese). */
+const CHINESE_PRIMARY_SUBTAGS = new Set(['zh', 'zho', 'chi', 'cmn', 'yue']);
+
+/**
+ * The language a lexicon scope is compared by. Rules and books spell Chinese
+ * many ways (`zh`, `zh-CN`, `zh_TW`, `zho`) while the editor only offers `zh`,
+ * so every Chinese tag folds to it; other tags compare as written.
+ */
+export function lexiconLanguageKey(language: string): string {
+    const primary = language.trim().toLowerCase().split(/[-_]/)[0];
+    return CHINESE_PRIMARY_SUBTAGS.has(primary) ? 'zh' : language;
+}
+
 const INITIALISM_PHONETIC_MAP: Record<string, string> = {
     'A': 'Eigh',
     // Future additions mapped here only as specific failures are identified

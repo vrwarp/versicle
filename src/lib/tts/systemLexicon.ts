@@ -9,6 +9,7 @@
  * filter can be memoized here.
  */
 import type { LexiconRule } from '~types/user-data';
+import { lexiconLanguageKey } from './LexiconApplier';
 import { loadBibleLexicon } from './bible-lexicon';
 import { resolveBiblePreference, type BiblePreference } from './biblePreference';
 
@@ -49,10 +50,10 @@ export const bibleLexiconProvider: SystemLexiconProvider = {
     id: 'bible',
     appliesTo: (pref, globalEnabled) => resolveBiblePreference(pref, globalEnabled),
     load(language?: string) {
-        const key = language ? language.toLowerCase() : '';
+        const key = language ? lexiconLanguageKey(language).toLowerCase() : '';
         let promise = compiledByLanguage.get(key);
         if (!promise) {
-            promise = compileBibleRules(language);
+            promise = compileBibleRules(key);
             compiledByLanguage.set(key, promise);
         }
         return promise;

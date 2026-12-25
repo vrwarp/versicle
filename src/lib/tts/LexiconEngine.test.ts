@@ -478,3 +478,26 @@ describe('regression: LexiconService.test (applyLexicon semantics)', () => {
         expect(lexiconApplier.applyLexicon('I love C++.', rules)).toBe('I love C Plus Plus.');
     });
 });
+
+describe('regression: Chinese rule scopes match every Chinese language tag', () => {
+    const zhRule = (language: string): LexiconRule =>
+        ({ id: 'r', original: '重庆', replacement: '崇庆', language, created: 0 });
+
+    it.each([
+        ['zh', 'zh-CN'], ['zh', 'zh-TW'], ['zh', 'zh_HK'], ['zh', 'zho'], ['zh', 'chi'],
+        ['zh-CN', 'zh'], ['zh-TW', 'zh'],
+    ])('a %s rule applies to a %s book', async (ruleLanguage, bookLanguage) => {
+        const h = makeAssembler({ rules: [zhRule(ruleLanguage)], systemProviders: NO_SYSTEM });
+        expect((await h.assembler.getCompiled('b', bookLanguage)).rules.map(r => r.id)).toEqual(['r']);
+    });
+
+    it('does not leak into other languages', async () => {
+        const h = makeAssembler({ rules: [zhRule('zh-CN')], systemProviders: NO_SYSTEM });
+        expect((await h.assembler.getCompiled('b', 'en')).rules).toHaveLength(0);
+        expect((await h.assembler.getCompiled('b', 'ja')).rules).toHaveLength(0);
+    });
+
+    it('ships the Chinese Bible rules to a book tagged chi', async () => {
+        expect(await bibleLexiconProvider.load('chi')).toBe(await bibleLexiconProvider.load('zh'));
+    });
+});
