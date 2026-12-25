@@ -729,7 +729,7 @@ export class PlaybackController implements TtsEngine {
         // previously queued navigation/playback tasks go stale.
         this.taskSequencer.bumpEpoch('loadSection');
         this.seekCoalescer.cancel();
-        return this.enqueue('loadSection', async (ctx) => {
+        return this.enqueueMove('loadSection', async (ctx) => {
             if (this.playlistPromise) await this.playlistPromise;
             // Epoch checkpoint: setBookId bumps the epoch synchronously, so a load
             // enqueued for the old book cancels here (P17/P18 own this behavior).
@@ -774,16 +774,12 @@ export class PlaybackController implements TtsEngine {
     // loadSectionInternal. Like every relative move, they are meaningless once a
     // context switch replaced the queue they were asked for, hence the checkpoints.
     public async skipToNextSection(): Promise<boolean> {
-        const loaded = await this.enqueue('skipToNextSection', async (ctx) => {
-            ctx.checkpoint();
-            return this.advanceToNextChapter();
-        });
+        const loaded = await this.enqueueMove('skipToNextSection', () => this.advanceToNextChapter());
         return loaded ?? false;
     }
 
     public async skipToPreviousSection(): Promise<boolean> {
-        const loaded = await this.enqueue('skipToPreviousSection', async (ctx) => {
-            ctx.checkpoint();
+        const loaded = await this.enqueueMove('skipToPreviousSection', async () => {
             if (!this.currentBookId || this.playlist.length === 0) return false;
             const bookId = this.currentBookId;
             let prevSectionIndex = this.stateManager.currentSectionIndex - 1;
@@ -815,8 +811,7 @@ export class PlaybackController implements TtsEngine {
     jumpTo(index: number) {
         // An explicit pick supersedes a scrub that has not settled yet.
         this.seekCoalescer.cancel();
-        return this.enqueue('jumpTo', async (ctx) => {
-            ctx.checkpoint();
+        return this.enqueueMove('jumpTo', async () => {
             const from = this.stateManager.currentIndex;
             if (this.stateManager.jumpTo(index)) {
                 this.dragnet.noteLeap(from, index);
@@ -1071,6 +1066,24 @@ export class PlaybackController implements TtsEngine {
         if (this.startPending) this.providerManager.stop();
     }
 
+    /**
+     * Enqueue a command that leaves the current sentence. A start still waiting
+     * for its audio is no longer wanted and would hold the command back, so it
+     * ends now. Relative moves mean nothing once a context switch replaced the
+     * queue they were asked for, hence the checkpoint.
+     */
+    private enqueueMove<T>(label: string, move: (ctx: TaskContext) => Promise<T>): Promise<T | void> {
+        this.announceHalt();
+        return this.enqueue(label, async (ctx) => {
+            this.pendingHalts--; // before the checkpoint: a move that went stale is over too
+            ctx.checkpoint();
+            const result = await move(ctx);
+            // The move had nowhere to go and nothing replaced the start it ended.
+            if (this.startPending && this.pendingHalts === 0 && isAudiblePlayback(this.status)) await this.playInternal();
+            return result;
+        });
+    }
+
     pause() {
         this.dragnet.armPause();
         this.announceHalt();
@@ -1116,10 +1129,7 @@ export class PlaybackController implements TtsEngine {
     }
 
     next() {
-        this.announceHalt(); // whatever is still starting is no longer wanted
-        return this.enqueue('next', async (ctx) => {
-            this.pendingHalts--; // before the checkpoint: a skip that went stale is over too
-            ctx.checkpoint();
+        return this.enqueueMove('next', async () => {
             this.sessionRestored = true; // the listener chose the position (see jumpTo)
             flightRecorder.record('APS', 'next', { hasNext: this.stateManager.hasNext() });
             if (this.stateManager.hasNext()) {
@@ -1133,8 +1143,7 @@ export class PlaybackController implements TtsEngine {
     }
 
     prev() {
-        return this.enqueue('prev', async (ctx) => {
-            ctx.checkpoint();
+        return this.enqueueMove('prev', async () => {
             this.sessionRestored = true; // the listener chose the position (see jumpTo)
             flightRecorder.record('APS', 'prev', { hasPrev: this.stateManager.hasPrev() });
             if (this.stateManager.hasPrev()) {
@@ -1238,8 +1247,7 @@ export class PlaybackController implements TtsEngine {
     }
 
     seek(offset: number) {
-        return this.enqueue('seek', async (ctx) => {
-            ctx.checkpoint();
+        return this.enqueueMove('seek', async () => {
             this.sessionRestored = true; // the listener chose the position (see jumpTo)
             if (offset > 0) {
                 if (this.stateManager.hasNext()) {

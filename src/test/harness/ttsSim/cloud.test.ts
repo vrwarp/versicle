@@ -152,6 +152,27 @@ describe('impatient listeners on a slow server', () => {
         await session.close();
     });
 
+    it.each<[string, (rig: TtsRig) => Promise<void>, string]>([
+        ['taps a later sentence', (rig) => rig.jumpTo(2), 'Book A chapter 1 sentence 3.'],
+        ['opens the next chapter', (rig) => rig.nextChapter(), 'Book A chapter 2 sentence 1.'],
+        ['picks a chapter', (rig) => rig.loadChapter(2), 'Book A chapter 3 sentence 1.'],
+        ['winds forward', (rig) => rig.seek(10), 'Book A chapter 1 sentence 2.'],
+        ['goes back from the very start', (rig) => rig.prev(), 'Book A chapter 1 sentence 1.'],
+        ['taps a sentence that is not there', (rig) => rig.jumpTo(99), 'Book A chapter 1 sentence 1.'],
+    ])('obeys at once the listener who %s while the first sentence hangs', async (_, act, thenHears) => {
+        session = await CloudSession.open('openai');
+        const { rig, server } = session;
+        server.inject('hang');
+        await rig.open('A');
+        await rig.loadChapter(0);
+        await rig.advance(500);
+        await act(rig);
+        await rig.advance(1_000);
+        expect(rig.begun).toEqual([thenHears]);
+        expect(rig.errors).toEqual([]);
+        await session.close();
+    });
+
     it('leaves the book at once although its first sentence never arrives', async () => {
         session = await CloudSession.open();
         const { rig, server } = session;
