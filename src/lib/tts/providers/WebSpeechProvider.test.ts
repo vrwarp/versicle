@@ -412,6 +412,28 @@ describe('WebSpeechProvider', () => {
               await play;
           });
       });
+
+      describe('regression: a browser that lists no voices', () => {
+          it('waits for voices once, not before every sentence', async () => {
+              vi.useFakeTimers();
+              vi.spyOn(console, 'warn').mockImplementation(() => {});
+              mockSynth.getVoices.mockReturnValue([]);
+              try {
+                  const first = provider.play('one', OPTIONS);
+                  await vi.advanceTimersByTimeAsync(1000);
+                  fireStart(spoken[0]);
+                  await first;
+
+                  const second = provider.play('two', OPTIONS);
+                  await vi.advanceTimersByTimeAsync(0);
+                  expect(spoken).toHaveLength(2);
+                  fireStart(spoken[1]);
+                  await second;
+              } finally {
+                  vi.useRealTimers();
+              }
+          });
+      });
   });
 
   describe('playback controls', () => {

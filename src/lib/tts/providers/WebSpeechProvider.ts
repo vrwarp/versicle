@@ -27,6 +27,8 @@ export class WebSpeechProvider implements ITTSProvider {
   private voicesLoaded = false;
   /** The voice-list wait in progress, if any. */
   private voicesPending: Promise<void> | null = null;
+  /** The browser announced no voices in time; play() must not pay that wait again. */
+  private voicesTimedOut = false;
   private audioContext: AudioContext | null = null;
   private disposed = false;
   /** Bumped by every play/stop/dispose, so a play() waiting for voices can tell it lost. */
@@ -72,6 +74,7 @@ export class WebSpeechProvider implements ITTSProvider {
         resolve();
       };
       const timeoutId = setTimeout(() => {
+          this.voicesTimedOut = true;
           console.warn('WebSpeechProvider: Voice loading timed out or no voices available.');
           finish();
       }, 1000);
@@ -120,7 +123,7 @@ export class WebSpeechProvider implements ITTSProvider {
     this.cancel();
     const generation = this.generation;
 
-    if (this.voices.length === 0) await this.init();
+    if (this.voices.length === 0 && !this.voicesTimedOut) await this.init();
     if (generation !== this.generation) throw interruption();
 
     return new Promise((resolve, reject) => {
