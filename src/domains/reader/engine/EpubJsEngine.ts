@@ -20,7 +20,7 @@ import ePub, { type Book, type Contents, type Rendition, type Location } from 'e
 import { createLogger } from '@lib/logger';
 import { CfiComparator, tryParseCfiPoint, type ParsedCfiPoint } from '@kernel/cfi';
 import type { NavigationItem } from '~types/book';
-import { bookInternals, internals } from './epubjsInternals';
+import { bookInternals, internals, type BookInternals } from './epubjsInternals';
 import { PackageIndex } from '@lib/epub/structure/packageIndex';
 import { packageModelFromEpubJs } from '@lib/epub/structure/packageModel';
 import { splitFragment } from '@lib/epub/structure/paths';
@@ -126,6 +126,12 @@ export class EpubJsEngine implements ReaderEngine {
   private resolvedToc: { source: NavigationItem[]; toc: NavigationItem[] } | undefined;
   /** loadToc()'s arbitrated TOC, keyed by the navigation tree it started from. */
   private arbitratedToc: { source: NavigationItem[]; toc: NavigationItem[] } | undefined;
+  /** getNavLabel()'s first TOC entry per spine file, for the TOC it was built from. */
+  private navByFile: { toc: NavigationItem[]; items: Map<string, NavigationItem> } | undefined;
+  /** getNavLabel()'s fallback labels by spine index, for the navigation they were read from. */
+  private navByIndex: { navigation: object; labels: Map<number, string | undefined> } | undefined;
+  /** Parsed positions of the TOC anchors met by anchorAt(); null for one without a usable CFI. */
+  private readonly anchorPoints = new WeakMap<Element, ParsedCfiPoint | null>();
 
   constructor(private readonly deps: EpubJsEngineDeps) {
     this.highlights = new HighlightLayerManager(
@@ -399,18 +405,13 @@ export class EpubJsEngine implements ReaderEngine {
     }
     if (!contents) return null;
 
-    // Runs on every relocation: the position is parsed once, each anchor once.
+    // Runs on every relocation: the position is parsed once, each anchor once per render.
     const comparator = new CfiComparator();
     let best: { fragment: string; point: ParsedCfiPoint } | null = null;
     for (const fragment of fragments) {
       const el = contents.document.getElementById(fragment);
       if (!el) continue;
-      let point: ParsedCfiPoint | null = null;
-      try {
-        point = tryParseCfiPoint(contents.cfiFromNode(el));
-      } catch {
-        /* an unparsable CFI cannot win */
-      }
+      const point = this.anchorPoint(contents, el);
       if (!point) continue;
       // An ancestor CFI sorts before its descendants, so a heading whose
       // text starts the page counts as reached.
@@ -418,6 +419,23 @@ export class EpubJsEngine implements ReaderEngine {
       if (!best || comparator.compare(point, best.point) > 0) best = { fragment, point };
     }
     return best?.fragment ?? null;
+  }
+
+  /**
+   * Where an anchor stands. Kept per element: a book in one file has hundreds
+   * of anchors, and nothing the reader adds to a page moves them.
+   */
+  private anchorPoint(contents: Contents, el: Element): ParsedCfiPoint | null {
+    let point = this.anchorPoints.get(el);
+    if (point === undefined) {
+      try {
+        point = tryParseCfiPoint(contents.cfiFromNode(el));
+      } catch {
+        point = null; // an unparsable CFI cannot win
+      }
+      this.anchorPoints.set(el, point);
+    }
+    return point;
   }
 
   resolveSection(cfiOrHref: string): ResolvedSection | null {
@@ -455,7 +473,7 @@ export class EpubJsEngine implements ReaderEngine {
       // hrefs, which miss for a nav document outside the OPF's folder.
       const sectionFile = splitFragment(section.href)[0];
       const navItem =
-        flattenToc(this.getToc()).find((i) => !i.unresolved && splitFragment(i.href)[0] === sectionFile) ??
+        this.navItemByFile().get(sectionFile) ??
         book.navigation?.get(section.href);
       if (navItem?.label && navItem.label.trim() !== 'Chapter') {
         return navItem.label.trim();
@@ -467,26 +485,48 @@ export class EpubJsEngine implements ReaderEngine {
     // Try to find nav item by checking all nav items for matching spine index
     // This handles cases where href lookup fails or is mismatched
     if (spinePos >= 0 && book.navigation) {
-      let foundLabel: string | null = null;
-      // Upstream annotates forEach's callback as `(item) => {}` (an object
-      // return type), so a void callback is not assignable — one local cast.
-      const forEach = book.navigation.forEach.bind(book.navigation) as unknown as (
-        fn: (item: { href?: string; label?: string }) => void,
-      ) => void;
-      forEach((item) => {
-        // Check if nav item's href points to our spine item
-        const itemHref = item.href ? item.href.split('#')[0] : null;
-        const itemSection = itemHref ? book.spine.get(itemHref) : null;
-        if (itemSection && itemSection.index === spinePos) {
-          foundLabel = item.label ?? null;
-        }
-      });
-      if (foundLabel && typeof foundLabel === 'string' && (foundLabel as string).trim() !== 'Chapter') {
-        return (foundLabel as string).trim();
+      const foundLabel = this.navLabelsBySpineIndex(book).get(spinePos);
+      if (foundLabel && foundLabel.trim() !== 'Chapter') {
+        return foundLabel.trim();
       }
     }
 
     return spinePos >= 0 ? `Chapter ${spinePos + 1}` : null;
+  }
+
+  /** Asked once per session of the reading history, so the TOC is walked once per TOC instead. */
+  private navItemByFile(): ReadonlyMap<string, NavigationItem> {
+    const toc = this.getToc();
+    if (this.navByFile?.toc !== toc) {
+      const items = new Map<string, NavigationItem>();
+      for (const item of flattenToc(toc)) {
+        if (item.unresolved || !item.href) continue;
+        const file = splitFragment(item.href)[0];
+        if (!items.has(file)) items.set(file, item);
+      }
+      this.navByFile = { toc, items };
+    }
+    return this.navByFile.items;
+  }
+
+  /** Labels of the raw navigation by the spine index each href resolves to; the last entry of a section wins. */
+  private navLabelsBySpineIndex(book: BookInternals): ReadonlyMap<number, string | undefined> {
+    const { navigation } = book;
+    if (this.navByIndex?.navigation !== navigation) {
+      const labels = new Map<number, string | undefined>();
+      // Upstream annotates forEach's callback as `(item) => {}` (an object
+      // return type), so a void callback is not assignable — one local cast.
+      const forEach = navigation.forEach.bind(navigation) as unknown as (
+        fn: (item: { href?: string; label?: string }) => void,
+      ) => void;
+      forEach((item) => {
+        const itemHref = item.href ? item.href.split('#')[0] : null;
+        const itemSection = itemHref ? book.spine.get(itemHref) : null;
+        if (itemSection && itemSection.index !== undefined) labels.set(itemSection.index, item.label);
+      });
+      this.navByIndex = { navigation, labels };
+    }
+    return this.navByIndex.labels;
   }
 
   /**
