@@ -97,6 +97,23 @@ export const POLYPHONIC_ENTRIES: readonly PolyphonicEntry[] = [
   { char: '參', base: 'shēn', alternates: [{ reading: 'cēn', words: ['參差'] }] },
   { char: '差', base: 'chà', alternates: [{ reading: 'cī', words: ['參差'] }] },
 
+  // 一行 as a travelling party, and 应 "at the request of".
+  {
+    char: '行',
+    base: 'xíng',
+    alternates: [{
+      reading: 'xíng',
+      words: ['一行二人', '一行两人', '一行兩人', '一行三人', '一行四人', '一行五人', '一行六人', '一行七人', '一行八人'],
+    }],
+  },
+  {
+    char: '应',
+    base: 'yìng',
+    alternates: [{
+      reading: 'yīng',
+      words: ['应他的要求', '应她的要求', '应对方要求', '应读者要求', '应观众要求', '应客户要求'],
+    }],
+  },
   // 著 also writes Simplified 着; the verb senses pinyin-pro reads as zhù.
   {
     char: '著',

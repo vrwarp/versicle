@@ -400,3 +400,14 @@ describe('regression: 宿, 种, 中 and 降 triggers straddling two words', () =
     expect(reading(text, char)).toBe(expected);
   });
 });
+
+describe('regression: 一行 as a party and 应 at a request', () => {
+  it.each([
+    ['他们一行三人', '行', 'xíng'],
+    ['他們一行五人抵達', '行', 'xíng'],
+    ['应对方要求取消', '应', 'yīng'],
+    ['应对变化', '应', 'yìng'],
+  ])('%s reads %s as %s', (text, char, expected) => {
+    expect(reading(text, char)).toBe(expected);
+  });
+});
