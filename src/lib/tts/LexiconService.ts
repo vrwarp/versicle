@@ -118,7 +118,9 @@ export class LexiconService {
     async getEffectiveBiblePreference(bookId: string): Promise<BiblePreference> {
         await waitForYjsSync();
         const stored = useLexiconStore.getState().settings[bookId]?.bibleLexiconEnabled || 'default';
-        if (stored !== 'default') return stored;
+        // A disabled global flag settles an automatic book on its own; the scan
+        // behind citesScripture reads the whole book's text, so it is not asked.
+        if (stored !== 'default' || !this.assembler.isGlobalBibleEnabled()) return stored;
         return effectiveBiblePreference(stored, await this.citesScripture(bookId));
     }
 

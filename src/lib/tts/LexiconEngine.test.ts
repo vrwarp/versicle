@@ -12,6 +12,7 @@ import { lexiconApplier, processInitialisms, INITIALISMS_SYSTEM_RULE } from './L
 import { loadBibleLexicon } from './bible-lexicon';
 import { LexiconService } from './LexiconService';
 import { useLexiconStore } from '@store/useLexiconStore';
+import { bookContent } from '@data/repos/bookContent';
 import type { LexiconRule } from '~types/user-data';
 
 /** Assembler over a mutable in-memory state with manual change events. */
@@ -494,5 +495,27 @@ describe('regression: replacing a lexicon on import wrote the store once per del
         expect(Object.keys(useLexiconStore.getState().rules)).toEqual(['kept']);
         expect(service.assembler.getVersion()).toBe(versionBefore + 1);
         useLexiconStore.setState({ rules: {} });
+    });
+});
+
+describe('regression: a switched-off Bible lexicon still scanned the whole book for citations', () => {
+    it('reads no book content while the global flag already settles an automatic book', async () => {
+        const service = LexiconService.getInstance();
+        const getManifest = vi.spyOn(bookContent, 'getManifest').mockResolvedValue(undefined);
+        const listTtsPrep = vi.spyOn(bookContent, 'listTtsPrepForBook').mockResolvedValue([]);
+        try {
+            service.setGlobalBibleLexiconEnabled(false);
+            expect(await service.getEffectiveBiblePreference('book-off')).toBe('default');
+            expect(getManifest).not.toHaveBeenCalled();
+            expect(listTtsPrep).not.toHaveBeenCalled();
+
+            service.setGlobalBibleLexiconEnabled(true);
+            await service.getEffectiveBiblePreference('book-off');
+            expect(listTtsPrep).toHaveBeenCalledTimes(1);
+        } finally {
+            service.setGlobalBibleLexiconEnabled(true);
+            getManifest.mockRestore();
+            listTtsPrep.mockRestore();
+        }
     });
 });
