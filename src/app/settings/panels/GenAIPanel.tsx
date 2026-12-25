@@ -159,11 +159,16 @@ const GenAIPanel: React.FC = () => {
 
     const filename = `genai_logs_${new Date().toISOString()}.txt`;
 
-    await exportGzipped({
-      filename,
-      data: content,
-      mimeType: 'text/plain'
-    });
+    try {
+      await exportGzipped({
+        filename,
+        data: content,
+        mimeType: 'text/plain'
+      });
+    } catch (e) {
+      logger.error("Failed to export the GenAI logs", e);
+      showToast("Failed to export logs.", "error");
+    }
   };
 
   return (
