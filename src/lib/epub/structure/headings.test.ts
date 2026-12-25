@@ -737,3 +737,25 @@ describe('regression: Chinese names of front and back matter', () => {
     expect(headingOf(`<h1>結論 之前</h1>${PROSE}`).title).toBe('結論 之前');
   });
 });
+
+describe('regression: chapters numbered with a Chinese numeral alone', () => {
+  it.each([
+    ['一', '一'],
+    ['十二', '十二'],
+    ['（三）', '三'],
+    ['二、', '二'],
+  ])('%j is a number', (text, number) => {
+    expect(parseOrdinal(text)).toMatchObject({ text: number, rest: '' });
+  });
+
+  it.each(['百', '千', '一生', '三十而立', '一百萬'])('%j is a word', (text) => {
+    expect(parseOrdinal(text)).toBeNull();
+  });
+
+  it('joins the number to its title the Chinese way and takes it apart again', () => {
+    expect(headingOf(`<h2>一</h2><h2>雨夜</h2>${PROSE}`)).toMatchObject({ title: '一、雨夜', ordinal: '一', name: '雨夜' });
+    expect(splitTitle('一、雨夜')).toMatchObject({ ordinal: { text: '一' }, name: '雨夜' });
+    expect(headingOfTitle('十二、雨夜')).toMatchObject({ ordinal: '十二', name: '雨夜' });
+    expect(sameOrdinal(parseOrdinal('十二')!, parseOrdinal('第12章')!)).toBe(true);
+  });
+});

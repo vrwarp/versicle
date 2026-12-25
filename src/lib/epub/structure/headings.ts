@@ -81,6 +81,10 @@ const CJK_ORDINAL = new RegExp(
   'u',
 );
 const BARE_NUMBER = new RegExp(`^(?:\\d{1,3}|${NUMBER_WORD})$`, 'i');
+/** "一", "十二", "一百零二": a chapter that is only numbered. 百 and 千 alone are words. */
+const BARE_CJK = /^(?=.*[〇○零一二三四五六七八九十廿卅])[〇○零一二三四五六七八九十百廿卅]{1,6}$/u;
+/** "一、雨夜", the way `joinOrdinal` writes such a number. */
+const BARE_CJK_TITLE = /^([〇○零一二三四五六七八九十百廿卅]{1,6})[、．.:：]\s*(\S.*)$/su;
 /** Longest text that can be nothing but a number, ornaments included. */
 const MAX_BARE_LENGTH = 60;
 /** A numeral with no keyword must be upper case and below 200: "Mix" and "MD" are words. */
@@ -113,8 +117,8 @@ export function parseOrdinal(value: string): Ordinal | null {
   const cjk = CJK_ORDINAL.exec(text);
   if (cjk) return { text: cjk[0], keyword: '第', rest: text.slice(cjk[0].length).replace(TRAILING_SEPARATOR, '').trim() };
   if (text.length > MAX_BARE_LENGTH) return null;
-  const bare = text.replace(/[\s.:)\]\-–—*~·•|]+$/, '');
-  return BARE_NUMBER.test(bare) || BARE_ROMAN.test(bare) ? { text: bare, keyword: '', rest: '' } : null;
+  const bare = text.replace(/[\s.:)\]\-–—*~·•|、．：）】］〕]+$/, '');
+  return BARE_NUMBER.test(bare) || BARE_CJK.test(bare) || BARE_ROMAN.test(bare) ? { text: bare, keyword: '', rest: '' } : null;
 }
 
 const WORD_VALUES = new Map<string, number>([
@@ -165,6 +169,7 @@ function numeralOf(ordinal: Ordinal): string {
 function ordinalNumber(ordinal: Ordinal): number | string {
   const token = numeralOf(ordinal);
   if (/^\d+$/.test(token)) return Number(token);
+  if (BARE_CJK.test(token)) return cjkNumber(token);
   if (ordinal.keyword === '第') return /[上中下]/u.test(token) ? token : cjkNumber(token);
   const words = token.toLowerCase().split(/[\s-]+/).filter((w) => w !== 'and' && w !== 'a');
   if (words.length > 0 && words.every((w) => WORD_VALUES.has(w))) {
@@ -223,6 +228,7 @@ export function joinOrdinal(ordinal: string, name: string): string {
   const number = presentOrdinal(ordinal.trim(), name);
   if (!name) return number;
   if (CJK_ORDINAL.test(number)) return `${number} ${name}`;
+  if (BARE_CJK.test(number)) return `${number}、${name}`;
   // "楔子 風起": a Latin colon has no place between two Chinese words.
   if (/^\p{Script=Han}+$/u.test(number)) return `${number} ${name}`;
   return /^(?:\d+|[MDCLXVI]+)$/.test(number) ? `${number}. ${name}` : `${number}: ${name}`;
@@ -231,7 +237,7 @@ export function joinOrdinal(ordinal: string, name: string): string {
 /** Undo `joinOrdinal`: the number of a finished title (null when it has none) and the name after it. */
 export function splitTitle(title: string): { ordinal: Ordinal | null; name: string } {
   const text = title.trim();
-  const numbered = /^(\d{1,3}|[CLXVI]+)[.:)]\s+(\S.*)$/s.exec(text) ?? NUMBER_WORD_TITLE.exec(text);
+  const numbered = /^(\d{1,3}|[CLXVI]+)[.:)]\s+(\S.*)$/s.exec(text) ?? NUMBER_WORD_TITLE.exec(text) ?? BARE_CJK_TITLE.exec(text);
   const ordinal = numbered ? parseOrdinal(numbered[1]) : parseOrdinal(text);
   if (!ordinal) return { ordinal: null, name: text };
   return { ordinal, name: numbered ? numbered[2] : ordinal.rest };
