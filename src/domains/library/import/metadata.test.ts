@@ -224,3 +224,11 @@ describe('getSanitizedBookMetadata sanitization reporting', () => {
     expect(result?.wasModified).toBe(true);
   });
 });
+
+describe('regression: truncation through a rare Han character', () => {
+  it('drops the character instead of storing half of its surrogate pair', () => {
+    // 𠮷 (U+20BB7) is two UTF-16 units; the limit falls between them.
+    expect(sanitizeString('书'.repeat(9) + '𠮷野家', 10)).toBe('书'.repeat(9));
+    expect(sanitizeString('书'.repeat(8) + '𠮷野家', 10)).toBe('书'.repeat(8) + '𠮷');
+  });
+});
