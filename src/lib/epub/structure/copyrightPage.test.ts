@@ -494,3 +494,47 @@ describe('resolveLanguage', () => {
     expect(await resolve('en', { 'a.xhtml': japanese })).toBe('ja');
   });
 });
+
+describe('regression: the Chinese imprint page names the book and its author', () => {
+  const REST = ['中国版本图书馆CIP数据核字（2012）第123456号', '责任编辑：王小明', '出版发行：作家出版社', '开本：880×1230 1/32', '字数：120千', 'ISBN 978-7-0000-0000-0', '定价：28.00元', '版权所有 侵权必究'];
+
+  it.each([
+    ['活着 / 余华著. —北京：作家出版社，2012.8', '活着', '余华'],
+    ['老人与海 / （美）海明威（Hemingway, E.）著；吴劳译. — 上海：上海译文出版社，2011', '老人与海', '海明威'],
+    ['百年孤独/(哥伦)加西亚·马尔克斯著;范晔译.--海口:南海出版公司,2011.6', '百年孤独', '加西亚·马尔克斯'],
+    ['了不起的盖茨比 = The Great Gatsby / （美）F.S.菲茨杰拉德著 ; 某某译. —北京：某出版社', '了不起的盖茨比', 'F.S.菲茨杰拉德'],
+    ['人类简史 : 从动物到上帝 / （以）赫拉利著 ; 林俊宏译. —北京：中信出版社', '人类简史：从动物到上帝', '赫拉利'],
+    ['两地书 ／ 鲁迅，许广平著． — 北京：人民文学出版社', '两地书', '鲁迅、许广平'],
+  ])('its catalog entry: %s', async (entry, title, author) => {
+    expect(await fromPage('图书在版编目（CIP）数据', entry, ...REST)).toEqual({ title, author });
+  });
+
+  it('a catalog entry wrapped over two lines, in Traditional characters, or on the line of its heading', async () => {
+    expect(await fromPage('图书在版编目(CIP)数据', '红楼梦 / （清）曹雪芹著；', '（清）高鹗续. —北京：人民文学出版社', ...REST)).toEqual({ title: '红楼梦', author: '曹雪芹' });
+    expect(await fromPage('圖書在版編目（CIP）資料', '傾城之戀 / 張愛玲著. -- 初版. -- 臺北市：皇冠, 2010')).toEqual({ title: '傾城之戀', author: '張愛玲' });
+    expect(await fromPage('图书在版编目（CIP）数据 活着 / 余华著. —北京：作家出版社')).toEqual({ title: '活着', author: '余华' });
+  });
+
+  it.each([
+    [['书　名：活着', '作　者：余　华']],
+    [['书名 《活着》', '作者 余华 著']],
+    [['【书名】活着', '【作者】余华']],
+  ])('its labelled fields: %j', async (lines) => {
+    expect(await fromPage('版权信息', ...lines, '译者：某某', ...REST)).toEqual({ title: '活着', author: '余华' });
+  });
+
+  it('the forms used in Taiwan', async () => {
+    const page = ['書　　名／傾城之戀', '作　　者／張愛玲', '譯　　者／某某某', '出 版 者／皇冠文化出版有限公司', '初版一刷／2010年8月', '國際書碼／978-957-0000-00-0', '定　　價／250元'];
+    expect(await fromPage(...page)).toEqual({ title: '傾城之戀', author: '張愛玲' });
+  });
+
+  it('credits no translator, organization or editor of the publisher as the author', async () => {
+    expect((await fromPage('书名：圣经故事', '译者：范晔', ...REST)).author).toBeUndefined();
+    expect((await fromPage('书名：新华字典', '编者：商务印书馆编辑部', ...REST)).author).toBeUndefined();
+    expect((await fromPage('书名：唐诗选', '主编：王力', ...REST)).author).toBe('王力');
+  });
+
+  it('while a chapter that mentions a price or an author is no imprint', async () => {
+    expect(await fromPage('作者：余华', '这本书定价很高。')).toEqual({ title: undefined, author: undefined });
+  });
+});

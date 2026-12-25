@@ -13,6 +13,8 @@
  *    title page's `by Author` / `Edited by …` / `Editors` list;
  *  - the copyright notice: `Copyright © 1984, 2008 by Author` (rejected
  *    when the holder is evidently an organization, e.g. a publisher);
+ *  - the Chinese imprint page: its CIP entry (`活着 / 余华著. —北京：…`) and
+ *    its labelled fields (`书　名：`, `作者／`);
  *  - for the title only, the page's first line when the notice follows it.
  * A bare line under the title names nobody by itself: it may as well be a
  * place, an imprint, a format or a subtitle.
@@ -84,13 +86,13 @@ function pageLines(doc: Document): string[] {
 
 /** Cheap pre-check on raw markup before parsing a document. */
 function mayBeCopyrightPage(text: string): boolean {
-  return /copyright|©|&copy;|&#169;|&#xa9;/i.test(text);
+  return /copyright|©|&copy;|&#169;|&#xa9;/i.test(text) || isChineseImprint(text);
 }
 
 // ── Names on a page ─────────────────────────────────────────────────────────
 
 const CJK_NAME = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}·・、\s]{2,24}$/u;
-const CJK_ORGANIZATION = /出版|公司|集團|集团|書局|书局|編輯|编辑|社$/u;
+const CJK_ORGANIZATION = /出版|公司|集團|集团|書局|书局|書店|书店|編輯|编辑|委员会|委員會|文化|傳媒|传媒|图书|圖書|工作室|[编編][写寫]?[组組]|社$/u;
 
 /** `CARL F. H. DOE` → `Carl F. H. Doe`; mixed case is left alone. */
 function recase(name: string): string {
@@ -196,6 +198,85 @@ function parseCipBlock(block: readonly string[]): Cataloged & { title?: string }
   };
 }
 
+// ── Chinese imprint page (版权页) ────────────────────────────────────────────
+
+const CIP_HEADING = /[图圖][书書]在版[编編]目\s*(?:[(（]\s*C\s?I\s?P\s*[)）])?\s*(?:[数數][据據]|[资資]料)?/iu;
+
+/** The catalog heading, or two of the fields only an imprint has. */
+function isChineseImprint(text: string): boolean {
+  if (CIP_HEADING.test(text)) return true;
+  const fields = [/[书書][号號]|ISBN|[国國][际際][书書][码碼]/iu, /定\s*[价價]/u, /[版印]\s*次|初版|[开開]\s*本|字\s*[数數]/u, /[责責]任[编編][辑輯]|[发發]\s*行/u];
+  return fields.filter((field) => field.test(text)).length >= 2;
+}
+
+/** `书　名：…`, `【作者】…`, `作者／…`, `作　　者　…`: labels are letter-spaced to one width, and may have a space for a colon. */
+const imprintField = (label: string): RegExp =>
+  new RegExp(`^[【\\[〔■●◎◆]?\\s?(?:${label})\\s?(?:[】\\]〕]\\s?[:：]?|[:：/／|｜丨︱]|[—─–-]{1,2}|\\s)\\s?(\\S.*)$`, 'u');
+const TITLE_FIELD = imprintField('[书書]\\s?名');
+const AUTHOR_FIELD = imprintField('作\\s?者|著\\s?者|著\\s?作\\s?人|[编編]\\s?著|原\\s?著|著');
+const EDITOR_FIELD = imprintField('主\\s?[编編]|[编編]\\s?者');
+
+/** What someone did for the book, behind the name: `余华著`, `范晔 译`. */
+const CHINESE_ROLE = /\s?(?:等\s?)?(原著|[编編]著|著[编編]?|撰|主[编編]|[选選]?[编編]|[编編]?[译譯](?:注|註|著)?|校[注註]?|[绘繪]|插?[图圖]|[续續]|注|註|作序|序|[审審]校|整理)$/u;
+/** The country or dynasty in front of a name: `（美）`, `[清]`. */
+const ORIGIN = /^\s?[(（[［〔【][^()（）[\]［］〔〕【】]{1,8}[)）\]］〕】]\s?/u;
+const FOREIGN_NAME_GLOSS = /\s?[(（][^()（）\p{Script=Han}]+[)）]/gu;
+/** A name in Chinese, which may keep a foreigner's initials: `F.S.菲茨杰拉德`. */
+const CHINESE_NAME = /^(?:\p{Lu}[.．]\s?){0,3}[\p{Script=Han}·•・‧．\s]{1,30}$/u;
+
+/** The authors and editors in `（美）海明威著；吴劳译`. Somebody without a role has done what the next one with a role did, or `role`. */
+function readChinesePeople(text: string, role: 'authors' | 'editors' = 'authors'): Cataloged {
+  const found = { authors: [] as string[], editors: [] as string[] };
+  for (const group of trimEnd(text.replace(FOREIGN_NAME_GLOSS, ''), ' .．。,，;；').split(/\s?[;；]\s?/)) {
+    let kind: string | undefined;
+    const authors: string[] = [];
+    const editors: string[] = [];
+    for (const part of group.split(/\s?[,，、/／]\s?/).reverse()) {
+      const does = CHINESE_ROLE.exec(part);
+      if (does) kind = does[1];
+      const name = part.slice(0, does?.index).replace(ORIGIN, '').trim();
+      if (!CHINESE_NAME.test(name) || CJK_ORGANIZATION.test(name)) continue;
+      const isAuthor = kind ? /著|撰/.test(kind) && !/[译譯]/.test(kind) : role === 'authors';
+      const isEditor = kind ? /^(?:主|[选選])?[编編]$/u.test(kind) : role === 'editors';
+      const words = name.split(' ');
+      // Two people, or a name of two characters set wide: `余　华`.
+      const people = words.length > 1 && words.every((w) => /^\p{Script=Han}{2,3}$/u.test(w)) ? words : [/^[\p{Script=Han}\s]+$/u.test(name) ? words.join('') : name];
+      const own = people.filter((person) => [...person].length > 1);
+      if (isAuthor) authors.unshift(...own);
+      else if (isEditor) editors.unshift(...own);
+    }
+    found.authors.push(...authors);
+    found.editors.push(...editors);
+  }
+  return { ...(found.authors.length > 0 && { authors: found.authors }), ...(found.editors.length > 0 && { editors: found.editors }) };
+}
+
+/** `活着 / 余华著. —北京：作家出版社，2012.8` */
+function parseChineseCip(lines: readonly string[]): Cataloged & { title?: string } {
+  const at = lines.findIndex((l) => CIP_HEADING.test(l));
+  if (at < 0) return {};
+  // The statement wraps on narrow pages; the place of publication ends it.
+  const block = [lines[at].replace(CIP_HEADING, '\n').split('\n')[1], ...lines.slice(at + 1, at + 6)]
+    .filter((l) => l && !/^(?:中国|中國)?版本|^ISBN|核字/iu.test(l.trim())).join(' ');
+  const [, name, responsibility] = /^\s*([^/／]{1,120}?)\s?[/／]\s?([^—–]{1,200}?)\.?\s?(?:[—–]|--|\.\s?-|ISBN|$)/iu.exec(block) ?? [];
+  if (!name || !/\p{Script=Han}/u.test(name)) return {};
+  // Behind `=` stands the title in another language.
+  const title = trimEnd(name.split(/\s?[=＝]/)[0].replace(/\s?[:：]\s?/g, '：'), ' .。');
+  return { title: title || undefined, ...readChinesePeople(responsibility) };
+}
+
+/** What a Chinese imprint page says, by its catalog entry or its labelled fields. */
+function readChineseImprint(lines: readonly string[]): Cataloged & { title?: string } {
+  if (!isChineseImprint(lines.join('\n'))) return {};
+  const field = (label: RegExp) => lines.map((l) => label.exec(l)?.[1]).find(Boolean);
+  const cip = parseChineseCip(lines);
+  const author = field(AUTHOR_FIELD);
+  const editor = field(EDITOR_FIELD);
+  const people = { ...(editor && readChinesePeople(editor, 'editors')), ...(author && readChinesePeople(author)) };
+  const title = field(TITLE_FIELD)?.replace(/^《([^《》]+)》$/u, '$1');
+  return { ...people, ...cip, title: title ?? cip.title };
+}
+
 // ── Copyright notice ────────────────────────────────────────────────────────
 
 const NOTICE = /(?:copyright|©|\(c\))/i;
@@ -268,7 +349,8 @@ function readCopyrightLines(page: readonly string[], bookTitle?: string): Copyri
   const isNotice = (l: string) => NOTICE.test(l) && !/^copyright(?:\s+page)?$/i.test(l);
   const ofBook = lines.findIndex((l) => isNotice(l) && !coversOtherWork(l.split(NOTICE)[0], bookTitle));
   const noticeAt = ofBook >= 0 ? ofBook : lines.findIndex(isNotice);
-  if (noticeAt < 0) return {};
+  const imprint = readChineseImprint(lines);
+  if (noticeAt < 0) return imprint;
 
   const cipAt = lines.findIndex((l) => /cataloging[\s-]*in[\s-]*publication/i.test(l));
   const cip = cipAt >= 0 ? parseCipBlock(lines.slice(cipAt + 1, cipAt + 8)) : {};
@@ -281,7 +363,7 @@ function readCopyrightLines(page: readonly string[], bookTitle?: string): Copyri
   } else if (lines.findIndex(isNotice) === 1 && lines[0].length <= 200 && !NOTICE.test(lines[0]) && !PAGE_HEADING.test(lines[0])) {
     title = lines[0];
   }
-  return { ...cip, title, ...noticeHolders(lines[noticeAt], lines[noticeAt + 1], bookTitle) };
+  return { ...cip, ...imprint, title: imprint.title ?? title, ...noticeHolders(lines[noticeAt], lines[noticeAt + 1], bookTitle) };
 }
 
 // ── Cover alt text and title page ───────────────────────────────────────────
@@ -444,7 +526,7 @@ async function readFrontMatter(source: BookTextSource, title: string | undefined
       found.statement ??= claims.statement;
       found.notice ??= claims.notice;
       // The title page may be on the same page, above the notice.
-      titlePage = lines.slice(0, Math.max(0, lines.findIndex((l) => NOTICE.test(l))));
+      titlePage = lines.slice(0, Math.max(0, lines.findIndex((l) => NOTICE.test(l) || CIP_HEADING.test(l))));
     }
     const claims = parseTitlePage(titlePage, title ?? found.title);
     found.credited ??= claims?.credited;
