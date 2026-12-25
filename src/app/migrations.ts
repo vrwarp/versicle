@@ -90,10 +90,14 @@ export { readDocSchemaVersion };
  * follows data: fresh docs are NOT stamped — the first persisted write
  * carries the store's declared `__schemaVersion` and the chain runs on a
  * later boot. Stamping an empty doc would mark cloud data that merges in
- * later as already-migrated. An empty Y update encodes to 2 bytes;
- * tombstones count as content.
+ * later as already-migrated. Tombstones count as content, and so do updates
+ * waiting for the ones they build on.
+ *
+ * Read off the struct store: encoding the document to look at its length
+ * would serialize a whole library on the main thread.
  */
-const isDocEmpty = (doc: Y.Doc): boolean => Y.encodeStateAsUpdate(doc).byteLength <= 2;
+const isDocEmpty = ({ store }: Y.Doc): boolean =>
+  store.clients.size === 0 && store.pendingStructs === null && store.pendingDs === null;
 
 // ─── JSON → Y conversion (v4+ plain-string encoding) ────────────────────────
 
