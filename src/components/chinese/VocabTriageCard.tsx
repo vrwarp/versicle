@@ -11,7 +11,7 @@
  * vocabulary + readerUI stores, which domains-no-store forbids inside
  * domains/.
  */
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useVocabularyStore } from '@store/useVocabularyStore';
 import {
@@ -19,7 +19,7 @@ import {
   type DictionaryStatus,
 } from '@domains/chinese/dictionary/DictionaryService';
 import type { CompoundHit } from '@domains/chinese/dictionary/compoundLookup';
-import { canonicalizeChar } from '@domains/chinese/vocabulary/canonicalize';
+import { canonicalizeChar, canonicalKnownChars } from '@domains/chinese/vocabulary/canonicalize';
 import { HAN_RE } from '@domains/chinese';
 import { chineseLang, readingInCompound } from './tileReading';
 import { GraduationCap, X, Check } from 'lucide-react';
@@ -145,6 +145,7 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
   // Scoped selectors: re-render only when these slices change, not on
   // every vocabulary store change.
   const knownCharacters = useVocabularyStore(state => state.knownCharacters);
+  const known = useMemo(() => canonicalKnownChars(knownCharacters), [knownCharacters]);
   const toggleKnownCharacter = useVocabularyStore(state => state.toggleKnownCharacter);
   const [tiles, setTiles] = useState<Map<number, TileData>>(new Map());
   const [dictStatus, setDictStatus] = useState<DictionaryStatus>('empty');
@@ -259,7 +260,7 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
           // isKnown compares the CANONICAL (simplified) form (CH-6 read
           // path, CRDT v7) — the tile shows known-state regardless of the
           // display script; the store action canonicalizes the write.
-          const isKnown = !!knownCharacters[canonicalizeChar(char)];
+          const isKnown = known.has(canonicalizeChar(char));
           const tile = tiles.get(index);
 
           return (

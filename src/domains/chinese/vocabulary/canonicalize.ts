@@ -37,6 +37,16 @@ export function canonicalizeChar(char: string): string {
 }
 
 /**
+ * The canonical characters behind a stored vocabulary. An entry keeps the key
+ * it was written with, and a later edition of the table may key that character
+ * differently (裏 became 里), so stored keys are canonicalized on the way out
+ * instead of being looked up directly.
+ */
+export function canonicalKnownChars(knownCharacters: Readonly<Record<string, number>>): ReadonlySet<string> {
+  return new Set(Object.keys(knownCharacters).filter((key) => knownCharacters[key]).map(canonicalizeChar));
+}
+
+/**
  * Deterministic merge of two timestamps for the same canonical key
  * (the v7 LWW-safe rule: earliest knowledge wins — `min` of the numeric
  * values; a lone numeric value wins over a malformed one).
