@@ -790,3 +790,29 @@ describe('regression: Chinese text that is no title', () => {
     expect(shortenTitle(`${'山'.repeat(60)}：${'水'.repeat(60)}`)).toBe('山'.repeat(60));
   });
 });
+
+describe('regression: Chinese numbers in running text and unusual places', () => {
+  it.each(['第一章里我们讲过这个故事。', '第二部电影上映后，他就出名了。'])('takes %j for text', (text) => {
+    expect(headingOf(`<p>${text}</p>${PROSE}`)).toMatchObject({ kind: 'opening' });
+  });
+
+  it('keeps both lines of a classical chapter title', () => {
+    expect(headingOf(`<h1>第一回</h1><h2>甄士隱夢幻識通靈</h2><h2>賈雨村風塵懷閨秀</h2>${PROSE}`).title).toBe(
+      '第一回 甄士隱夢幻識通靈 賈雨村風塵懷閨秀',
+    );
+    expect(headingOf(`<h1>第一回</h1><h2>雨夜</h2><h2>歸途</h2>${PROSE}`).title).toBe('第一回 雨夜');
+  });
+
+  it('reads digits before a Chinese title', () => {
+    expect(headingOf(`<h2>１</h2><h2>雨夜</h2>${PROSE}`)).toMatchObject({ title: '1. 雨夜', ordinal: '1', name: '雨夜' });
+    expect(headingOfTitle('1、雨夜')).toMatchObject({ title: '1、雨夜', ordinal: '1', name: '雨夜' });
+    expect(headingOfTitle('１２．雨夜')).toMatchObject({ ordinal: '12', name: '雨夜' });
+    expect(headingOfTitle('3.5億人').ordinal).toBeUndefined();
+  });
+
+  it('joins a numbered appendix or side story to its title', () => {
+    expect(headingOf(`<h2>附錄一</h2><h2>年表</h2>${PROSE}`)).toMatchObject({ title: '附錄一 年表', name: '年表' });
+    expect(headingOf(`<h2>番外2</h2><h2>雪夜</h2>${PROSE}`).title).toBe('番外2 雪夜');
+    expect(mayCountSame(parseOrdinal('第一章')!, parseOrdinal('附錄一')!)).toBe(false);
+  });
+});

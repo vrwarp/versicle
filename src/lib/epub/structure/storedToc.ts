@@ -189,7 +189,7 @@ const BACK_MATTER =
  * numbered, else before the run of indexes, notes and the like at the end.
  */
 function lastChapterIndex(rows: readonly Section[]): number {
-  const numbered = rows.flatMap((row, i) => (row.ordinal && !isPart(row) && row.ordinal.keyword !== 'appendix' ? [i] : []));
+  const numbered = rows.flatMap((row, i) => (row.ordinal && !isPart(row) && !/^(?:appendix|附[錄录]|番外)$/u.test(row.ordinal.keyword) ? [i] : []));
   if (numbered.length > 2) return numbered[numbered.length - 1];
   let last = rows.length - 1;
   while (last >= 0 && (rows[last].kind !== 'titled' || BACK_MATTER.test(rows[last].item.label))) last--;

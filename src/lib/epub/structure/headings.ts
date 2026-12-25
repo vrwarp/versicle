@@ -80,11 +80,15 @@ const CJK_ORDINAL = new RegExp(
     `|卷\\s*(?:之\\s*)?${CJK_NUMERAL}+(?!\\p{L})|卷\\s*[上中下](?!\\p{L})|[上中下]\\s*[篇卷部编編册冊](?!\\p{L}))`,
   'u',
 );
+/** "附錄一", "附录A", "番外 2": numbered apart from the chapters. */
+const CJK_EXTRA_ORDINAL = new RegExp(`^(附[錄录]|番外)\\s*(?:${CJK_NUMERAL}+|[A-Z])(?![\\p{L}\\d])`, 'u');
 const BARE_NUMBER = new RegExp(`^(?:\\d{1,3}|${NUMBER_WORD})$`, 'i');
 /** "一", "十二", "一百零二": a chapter that is only numbered. 百 and 千 alone are words. */
 const BARE_CJK = /^(?=.*[〇○零一二三四五六七八九十廿卅])[〇○零一二三四五六七八九十百廿卅]{1,6}$/u;
 /** "一、雨夜", the way `joinOrdinal` writes such a number. */
 const BARE_CJK_TITLE = /^([〇○零一二三四五六七八九十百廿卅]{1,6})[、．.:：]\s*(\S.*)$/su;
+/** "1、雨夜", "１．雨夜": digits before a Chinese title need no space after them. "3．5" is a decimal. */
+const CJK_DIGIT_TITLE = /^([\d０-９]{1,3})[、．.：:]\s*(\p{Script=Han}.*)$/su;
 /** Longest text that can be nothing but a number, ornaments included. */
 const MAX_BARE_LENGTH = 60;
 /** A numeral with no keyword must be upper case and below 200: "Mix" and "MD" are words. */
@@ -116,8 +120,10 @@ export function parseOrdinal(value: string): Ordinal | null {
   }
   const cjk = CJK_ORDINAL.exec(text);
   if (cjk) return { text: cjk[0], keyword: '第', rest: text.slice(cjk[0].length).replace(TRAILING_SEPARATOR, '').trim() };
+  const extra = CJK_EXTRA_ORDINAL.exec(text);
+  if (extra) return { text: extra[0], keyword: extra[1], rest: text.slice(extra[0].length).replace(TRAILING_SEPARATOR, '').trim() };
   if (text.length > MAX_BARE_LENGTH) return null;
-  const bare = text.replace(/[\s.:)\]\-–—*~·•|、．：）】］〕]+$/, '');
+  const bare = text.normalize('NFKC').replace(/[\s.:)\]\-–—*~·•|、．：）】］〕]+$/, '');
   return BARE_NUMBER.test(bare) || BARE_CJK.test(bare) || BARE_ROMAN.test(bare) ? { text: bare, keyword: '', rest: '' } : null;
 }
 
@@ -230,14 +236,14 @@ export function joinOrdinal(ordinal: string, name: string): string {
   if (CJK_ORDINAL.test(number)) return `${number} ${name}`;
   if (BARE_CJK.test(number)) return `${number}、${name}`;
   // "楔子 風起": a Latin colon has no place between two Chinese words.
-  if (/^\p{Script=Han}+$/u.test(number)) return `${number} ${name}`;
+  if (/^\p{Script=Han}+$/u.test(number) || CJK_EXTRA_ORDINAL.test(number)) return `${number} ${name}`;
   return /^(?:\d+|[MDCLXVI]+)$/.test(number) ? `${number}. ${name}` : `${number}: ${name}`;
 }
 
 /** Undo `joinOrdinal`: the number of a finished title (null when it has none) and the name after it. */
 export function splitTitle(title: string): { ordinal: Ordinal | null; name: string } {
   const text = title.trim();
-  const numbered = /^(\d{1,3}|[CLXVI]+)[.:)]\s+(\S.*)$/s.exec(text) ?? NUMBER_WORD_TITLE.exec(text) ?? BARE_CJK_TITLE.exec(text);
+  const numbered = /^(\d{1,3}|[CLXVI]+)[.:)]\s+(\S.*)$/s.exec(text) ?? CJK_DIGIT_TITLE.exec(text) ?? NUMBER_WORD_TITLE.exec(text) ?? BARE_CJK_TITLE.exec(text);
   const ordinal = numbered ? parseOrdinal(numbered[1]) : parseOrdinal(text);
   if (!ordinal) return { ordinal: null, name: text };
   return { ordinal, name: numbered ? numbered[2] : ordinal.rest };
@@ -433,13 +439,19 @@ function isLabel(text: string): boolean {
 }
 
 function isLabelled(block: TextBlock): boolean {
+  // "第一章里我們講過這個故事。": without spaces the text runs on right behind what looks like a number.
+  if (block.level === 0 && isCjkSentence(flat(block.text))) return false;
   return isLabel(flat(block.text)) || isLabel(flat(block.text.split('\n')[0]));
+}
+
+/** Chinese titles do not end in a full stop or a comma. A number may: "第一章：". */
+function isCjkSentence(text: string): boolean {
+  return /\p{Script=Han}.*[。，；、：][」』”’]?$/u.test(text) && !/^[^。，；、：]{1,8}[。、：]$/u.test(text);
 }
 
 /** "Nobody answered the door." Old books end headings in a full stop too, but short ones or in capitals: "THE MILL." */
 function isSentence(text: string): boolean {
-  // Chinese titles do not end in a full stop or a comma.
-  return (/[.,;…]$/.test(text) && /\s\p{Ll}{4}/u.test(text)) || /\p{Script=Han}.*[。，；、：][」』”’]?$/u.test(text);
+  return (/[.,;…]$/.test(text) && /\s\p{Ll}{4}/u.test(text)) || (isCjkSentence(text) && !isLabel(text));
 }
 
 /** Anything but an ornament ("* * *"). */
@@ -618,10 +630,16 @@ function readHeading(texts: readonly TextBlock[], start: number, base: number): 
 /** A title that breaks off here goes on in the next line. Prepositions are not among them: "Moving On" is complete. */
 const OPEN_END = /(?:[:&,]|\s(?:and|the)|^to)$/iu;
 
+/** The two lines of a classical chapter title have the same number of characters: 甄士隱夢幻識通靈 / 賈雨村風塵懷閨秀. */
+function isCoupletHalf(first: string, second: string): boolean {
+  return /^\p{Script=Han}{5,}$/u.test(first) && /^\p{Script=Han}{5,}$/u.test(second) && first.length === second.length && !isLabel(second);
+}
+
 /** Add the rest of a title set as several elements ("Fire," / "Flood &" / "Famine"). */
 function extendTitle(title: string, texts: readonly TextBlock[], at: number, base: number): string {
   let name = title;
   for (const next of texts.slice(at + 1, at + 3)) {
+    if (isCoupletHalf(name, flat(next.text)) && next.level > 0 && next.level === texts[at].level) return `${name} ${flat(next.text)}`;
     if (!OPEN_END.test(name) || !isHeading(next, base) || parseOrdinal(next.text)) break;
     if (name.length + next.length > MAX_HEADING_LENGTH) break;
     name = `${name} ${flat(next.text)}`;
