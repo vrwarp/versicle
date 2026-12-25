@@ -116,10 +116,15 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
 
     // Surface worker load/runtime errors — otherwise a module-init failure inside the worker
     // would leave every Comlink call hanging forever (no response, no rejection).
-    let workerError: string | null = null;
+    // During boot such an error is final, so the guarded calls below reject on it at once.
+    let failBoot: (error: Error) => void = () => {};
+    const bootFailure = new Promise<never>((_, reject) => { failBoot = reject; });
+    bootFailure.catch(() => {}); // Also reported by whichever guarded call is racing it.
     worker.addEventListener('error', (e: ErrorEvent) => {
-        workerError = `${e.message}${e.filename ? ` (${e.filename}:${e.lineno})` : ''}`;
-        logger.error('TTS worker error', workerError);
+        // A script that could not be fetched fires a plain Event with no message.
+        const detail = `${e.message || 'worker script failed to load'}${e.filename ? ` (${e.filename}:${e.lineno})` : ''}`;
+        logger.error('TTS worker error', detail);
+        failBoot(new Error(`TTS worker failed: ${detail}`));
     });
 
     // The host side of the AppError transfer handler: errors the host's GenAI
@@ -132,12 +137,12 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timeout = new Promise<never>((_, reject) => {
             timer = setTimeout(
-                () => reject(new Error(`TTS worker ${label} timed out${workerError ? `: ${workerError}` : ''}`)),
+                () => reject(new Error(`TTS worker ${label} timed out`)),
                 WORKER_GUARD_TIMEOUT_MS,
             );
         });
         try {
-            return await Promise.race([op, timeout]);
+            return await Promise.race([op, timeout, bootFailure]);
         } finally {
             // Don't leave a dangling timer per guarded call once the op has settled.
             clearTimeout(timer);
@@ -238,7 +243,19 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
         applyHostCommand,
     };
 
-    await withWorkerGuard('connect', engine.connect(Comlink.proxy(host)));
+    let sliceUnsubs: Array<() => void> = [];
+    const dispose = () => {
+        try { sliceUnsubs.forEach((unsub) => unsub()); } catch (e) { logger.warn('dispose error', e); }
+        worker.terminate();
+    };
+
+    try {
+        await withWorkerGuard('connect', engine.connect(Comlink.proxy(host)));
+    } catch (e) {
+        // Nobody else holds this worker yet, so a failed boot has to stop it here.
+        dispose();
+        throw e;
+    }
 
     // --- State replication, driven entirely by the declarative spec (replicationSpec.ts). ---
     // Boot snapshots are awaited before this function resolves, so by the time the handle
@@ -250,14 +267,19 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
     // landed between the two would reach the worker through neither.
     const bootSnapshots = slices.flatMap((slice) => slice.snapshot())
         .map((update) => engine.applyStateUpdate(update));
-    const sliceUnsubs = slices.map((slice) =>
+    sliceUnsubs = slices.map((slice) =>
         slice.subscribe((update) => { void engine.applyStateUpdate(update); }));
-    await Promise.all(bootSnapshots);
 
     // Readiness gate: refuse to hand out the engine unless every boot slice actually landed.
     const bootKinds = slices.filter((s) => s.replication === 'boot').map((s) => s.kind);
-    if (!(await engine.hasReplicated(bootKinds))) {
-        throw new Error(`TTS worker boot replication incomplete (expected: ${bootKinds.join(', ')})`);
+    try {
+        await withWorkerGuard('boot replication', Promise.all(bootSnapshots));
+        if (!(await withWorkerGuard('readiness check', engine.hasReplicated(bootKinds)))) {
+            throw new Error(`TTS worker boot replication incomplete (expected: ${bootKinds.join(', ')})`);
+        }
+    } catch (e) {
+        dispose();
+        throw e;
     }
 
     const setBook = async (bookId: string | null) => {
@@ -275,11 +297,6 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
     const subscribe = async (listener: SnapshotListener): Promise<() => void> => {
         const remoteUnsub = await engine.subscribe(Comlink.proxy(listener));
         return () => { void remoteUnsub(); };
-    };
-
-    const dispose = () => {
-        try { sliceUnsubs.forEach((unsub) => unsub()); } catch (e) { logger.warn('dispose error', e); }
-        worker.terminate();
     };
 
     return { engine, subscribe, setBook, dispose };

@@ -136,4 +136,15 @@ describe('createWorkerEngineClient', () => {
             }
         });
     });
+
+    describe('regression: a worker that cannot start fails the boot at once', () => {
+        it('rejects with the worker error and terminates the worker', async () => {
+            workerStarts = false;
+            const boot = createWorkerEngineClient();
+            workers[0].dispatchEvent(new ErrorEvent('error', { message: 'bad module' }));
+
+            await expect(boot).rejects.toThrow('bad module');
+            expect(workers[0].terminate).toHaveBeenCalled();
+        }, 2000);
+    });
 });
