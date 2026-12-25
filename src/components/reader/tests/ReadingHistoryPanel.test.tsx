@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
+import type { Book, Rendition } from 'epubjs';
 import { ReadingHistoryPanel } from '../ReadingHistoryPanel';
 import { EpubJsEngine } from '@domains/reader/engine/EpubJsEngine';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
@@ -212,6 +213,56 @@ describe('ReadingHistoryPanel', () => {
       fireEvent.keyDown(item, { key: 'a' });
       expect(onNavigate).toHaveBeenCalledTimes(2);
       expect(onNavigate).toHaveBeenCalledWith('epubcfi(/6/14!/4/2/1:0)', 'epubcfi(/6/14!/4/2/1:0)');
+    });
+  });
+
+  describe('regression: an entry goes back to where the reader left off', () => {
+    it('follows the last stretch of a session read over several pages', () => {
+      // Pages that end between two paragraphs do not join up into one range.
+      const pages = ['epubcfi(/6/14!/4,/2/1:0,/8/1:10)', 'epubcfi(/6/14!/4,/10/1:0,/16/1:12)'];
+      vi.mocked(useBookProgress).mockReturnValue({
+        bookId: 'book1',
+        percentage: 0.5,
+        lastRead: 1,
+        completedRanges: pages,
+        readingSessions: [
+          { cfiRange: pages[0], cfiRanges: pages, startTime: 1, endTime: 2, type: 'page', label: 'Chapter One' },
+        ],
+      });
+
+      const onNavigate = vi.fn();
+      render(<ReadingHistoryPanel bookId="book1" engine={mockEngine} onNavigate={onNavigate} />);
+
+      fireEvent.click(screen.getByText('Chapter One'));
+      expect(onNavigate).toHaveBeenCalledWith(pages[1], 'epubcfi(/6/14!/4/16/1:12)');
+    });
+  });
+
+  describe('regression: positions while the book is still being indexed', () => {
+    it('shows no percentage until the index lands, then the real one', async () => {
+      let indexed!: () => void;
+      const engine = new EpubJsEngine({
+        book: { ...mockBook, locations: { ...mockBook.locations, total: 0 } } as unknown as Book,
+        rendition: { on: vi.fn(), off: vi.fn() } as unknown as Rendition,
+        container: document.createElement('div'),
+        locationsReady: new Promise<void>((resolve) => { indexed = resolve; }),
+      });
+      vi.mocked(useBookProgress).mockReturnValue({
+        bookId: 'book1',
+        percentage: 0.5,
+        lastRead: 1,
+        completedRanges: [],
+        readingSessions: [
+          { cfiRange: 'epubcfi(/6/14!/4/2,/1:0,/3:50)', startTime: Date.now(), endTime: Date.now(), type: 'page', label: 'Chapter One' },
+        ],
+      });
+
+      render(<ReadingHistoryPanel bookId="book1" engine={engine} onNavigate={vi.fn()} />);
+      expect(screen.getByTestId('history-sublabel')).not.toHaveTextContent('%');
+      expect(screen.getByText('Showing 1 read segment.')).toBeInTheDocument();
+
+      await act(async () => indexed());
+      expect(screen.getByTestId('history-sublabel')).toHaveTextContent('50%');
     });
   });
 

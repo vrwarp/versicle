@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useBookProgress } from '@store/useReadingStateStore';
 import { parseCfiRange } from '@kernel/cfi';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
@@ -15,11 +15,8 @@ interface Props {
 }
 
 interface HistoryItem {
-    range: string;
     label: string;
-    percentage: number;
     subLabel: string;
-    timestamp: number;
     targetCfi: string;
     endCfi: string;
     type: ReadingEventType;
@@ -36,128 +33,94 @@ function dominantType(types: ReadingEventType[]): ReadingEventType {
     return 'page';
 }
 
+/** What a session adds to its place in the book. Ranges alone (old data) have neither. */
+type RecordedPlace = Pick<ReadingSession, 'cfiRange'> & Partial<ReadingSession>;
+
+/**
+ * Where an entry goes back to. A session keeps one range per stretch of text,
+ * in book order, and every page that ends between two paragraphs starts a new
+ * stretch, so the last one is where the reader left off. (`cfiRange` is only
+ * the first: following it went back to the first page of the visit.)
+ */
+function lastStretch(place: RecordedPlace): string {
+    return place.cfiRanges?.[place.cfiRanges.length - 1] ?? place.cfiRange;
+}
+
 export const ReadingHistoryPanel: React.FC<Props> = ({ bookId, engine, onNavigate }) => {
     // Reactive progress from Yjs store
     const progress = useBookProgress(bookId);
     const readingSessions = useMemo(() => progress?.readingSessions || [], [progress]);
     const completedRanges = useMemo(() => progress?.completedRanges || [], [progress]);
 
+    // A new book is indexed in the background after it opens. Until that is
+    // done no position has a percentage: the entries show none (not "0%"),
+    // and get it when the index lands.
+    const subscribeToIndex = useCallback(
+        (onChange: () => void) =>
+            engine?.subscribe((event) => {
+                if (event.type === 'locationsReady') onChange();
+            }) ?? (() => {}),
+        [engine],
+    );
+    const isIndexed = useSyncExternalStore(subscribeToIndex, () => (engine?.locations.length() ?? 0) > 0);
+
     const items = useMemo(() => {
-        const processSession = (session: ReadingSession): HistoryItem => {
-            const cfi = session.cfiRange;
-            let label = session.label || 'Reading Segment';
-            let percentage = 0;
-            const targetCfi = cfi;
-
+        const toItem = (place: RecordedPlace): HistoryItem => {
+            const cfi = lastStretch(place);
             const parsed = parseCfiRange(cfi);
-            const endCfi = parsed?.fullEnd ?? cfi;
+            const percentage =
+                engine && isIndexed && parsed ? engine.locations.percentageFromCfi(parsed.fullStart) : null;
 
+            // Always prefer the resolved label, to ensure consistency for merging;
+            // the session's own is the fallback if that fails or there is no engine.
+            let label = place.label?.trim() || 'Reading Segment';
             if (engine) {
-                if (parsed && engine.locations.length() > 0) {
-                    percentage = engine.locations.percentageFromCfi(parsed.fullStart);
-                }
-
-                // Always prefer resolved label if available to ensure consistency for merging
-                // Use session.label as fallback if resolution fails or engine not available
                 const resolved = engine.getNavLabel(cfi);
                 if (resolved) {
                     label = resolved;
-                } else if (session.label && session.label.trim() !== 'Chapter' && session.label.trim() !== '') {
-                    label = session.label.trim();
-                } else {
-                    label = `Segment at ${(percentage * 100).toFixed(1)}%`;
+                } else if (!place.label?.trim() || label === 'Chapter') {
+                    label = percentage === null ? 'Reading Segment' : `Segment at ${(percentage * 100).toFixed(1)}%`;
                 }
             }
 
-            let subLabel = `${(percentage * 100).toFixed(0)}%`;
-            if (session.startTime) {
-                const date = new Date(session.startTime);
-                if (!isNaN(date.getTime())) {
-                    subLabel = `${formatDate(date)} ${formatTime(date)} • ${subLabel}`;
-                }
+            const details: string[] = [];
+            if (place.startTime) {
+                const date = new Date(place.startTime);
+                if (!isNaN(date.getTime())) details.push(`${formatDate(date)} ${formatTime(date)}`);
             }
+            if (percentage !== null) details.push(`${(percentage * 100).toFixed(0)}%`);
 
             return {
-                range: cfi,
                 label,
-                percentage,
-                subLabel,
-                timestamp: session.startTime,
-                targetCfi,
-                endCfi,
-                type: session.type,
+                subLabel: details.join(' • '),
+                targetCfi: cfi,
+                endCfi: parsed?.fullEnd ?? cfi,
+                type: place.type ?? 'page',
                 sessionCount: 1
             };
         };
 
-        // Legacy fallback: if no sessions recorded yet, use completedRanges
-        const processLegacyRange = (range: string): HistoryItem => {
-            let label = 'Reading Segment';
-            let percentage = 0;
-            const targetCfi = range;
+        // Legacy fallback: ranges only (no session metadata); grouped by label below
+        const places: RecordedPlace[] =
+            readingSessions.length > 0 ? readingSessions : completedRanges.map((cfiRange) => ({ cfiRange }));
 
-            const parsed = parseCfiRange(range);
-            const endCfi = parsed?.fullEnd ?? range;
-
-            if (engine) {
-                if (parsed && engine.locations.length() > 0) {
-                    percentage = engine.locations.percentageFromCfi(parsed.fullStart);
-                }
-
-                const resolved = engine.getNavLabel(range);
-                if (resolved) {
-                    label = resolved;
-                } else {
-                    label = `Segment at ${(percentage * 100).toFixed(1)}%`;
-                }
-            }
-
-            const subLabel = `${(percentage * 100).toFixed(0)}%`;
-
-            return {
-                range,
-                label,
-                percentage,
-                subLabel,
-                timestamp: 0,
-                targetCfi,
-                endCfi,
-                type: 'page',
-                sessionCount: 1
-            };
-        };
-
-        // Build raw items
-        let rawItems: HistoryItem[];
-
-        if (readingSessions.length > 0) {
-            rawItems = readingSessions.map(processSession);
-        } else if (completedRanges.length > 0) {
-            // Legacy fallback: ranges only (no session metadata); grouped by label below
-            rawItems = completedRanges.map(processLegacyRange);
-        } else {
-            return [];
-        }
-
-        // Group consecutive sessions by section (same label = same section)
+        // Group consecutive sessions by section (same label = same section), newest first
         const grouped: HistoryItem[] = [];
-        for (let i = rawItems.length - 1; i >= 0; i--) {
-            const item = rawItems[i];
+        for (let i = places.length - 1; i >= 0; i--) {
+            const item = toItem(places[i]);
             const last = grouped.length > 0 ? grouped[grouped.length - 1] : null;
 
             if (last && last.label === item.label) {
-                // Merge: keep the most recent timestamp (last is newer since we iterate in reverse)
+                // Merge: the entry keeps the time and the place of its newest session
                 last.sessionCount += 1;
                 last.type = dominantType([last.type, item.type]);
-                // Extend the target to the earliest range in the group
-                last.range = item.range;
             } else {
-                grouped.push({ ...item });
+                grouped.push(item);
             }
         }
 
         return grouped;
-    }, [readingSessions, completedRanges, engine]);
+    }, [readingSessions, completedRanges, engine, isIndexed]);
 
 
     if (items.length === 0) {
@@ -169,7 +132,7 @@ export const ReadingHistoryPanel: React.FC<Props> = ({ bookId, engine, onNavigat
             <div className="p-4 border-b border-border">
                 <h2 className="text-lg font-bold text-foreground">Reading History</h2>
                 <p className="text-xs text-muted-foreground mt-1">
-                    Showing {items.length} read segments.
+                    Showing {items.length} read {items.length === 1 ? 'segment' : 'segments'}.
                 </p>
             </div>
             <ul className="divide-y divide-border" data-testid="history-list">
