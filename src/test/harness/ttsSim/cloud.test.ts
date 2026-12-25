@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLOUD_NAMES, CloudSession, type CloudFault } from './cloudServer';
-import { makeSimBook } from './index';
+import { makeSimBook, type TtsRig } from './index';
 
 let session: CloudSession;
 
