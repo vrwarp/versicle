@@ -903,6 +903,30 @@ describe('SyncOrchestrator — the clean-sync fork', () => {
     expect(h.logs.info).toContain('[SyncOrchestrator] Clean sync complete. Connecting main provider...');
   });
 
+  it('regression: gates the download without integrating it into a second scratch doc', async () => {
+    const remote = new Y.Doc();
+    remote.getMap('meta').set('schemaVersion', SCHEMA_VERSION);
+    const update = Y.encodeStateAsUpdate(remote);
+    let n = 0;
+    const h = build({
+      deps: cleanDeps,
+      backend: {
+        probeHasData: async () => true,
+        connect: (doc) => {
+          if (n++ === 0) Y.applyUpdate(doc, update);
+          return syncedConnection();
+        },
+      },
+    });
+    const destroyedDocs = vi.spyOn(Y.Doc.prototype, 'destroy');
+
+    await h.orchestrator.connect('uid-1');
+    await vi.waitFor(() => expect(h.orchestrator.getStatus()).toBe('connected'));
+
+    // The download's own temp doc is the only throwaway doc.
+    expect(destroyedDocs).toHaveBeenCalledTimes(1);
+  });
+
   it('applies cloud data at EXACTLY the supported version', async () => {
     const remote = new Y.Doc();
     remote.getMap('meta').set('schemaVersion', SCHEMA_VERSION);

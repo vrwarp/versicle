@@ -27,7 +27,7 @@ import { WorkspaceDeletedError } from '~types/errors';
 import type { PurgeReport, SyncBackend } from '../backend/SyncBackend';
 import { downloadWorkspaceState } from './downloadWorkspaceState';
 import { uploadMissingState, type UploadMissingStateResult } from './uploadMissingState';
-import { readDocSchemaVersion, readUpdateSchemaVersion } from './quarantine';
+import { readDocSchemaVersion } from './quarantine';
 import { AuthSession, type AuthChangeCallback } from './AuthSession';
 import { ProviderConnection } from './ProviderConnection';
 import { WorkspaceService, type RestoreFork } from '../workspaces/WorkspaceService';
@@ -461,17 +461,20 @@ export class SyncOrchestrator {
 
       // Clean-sync behavior: a connect failure or timeout resolves with
       // whatever synced (treated as "remote empty").
+      let incomingVersion = 1;
       const downloaded = await downloadWorkspaceState(backend, workspaceId, {
         maxWaitTimeMs: maxWaitTime,
         maxUpdatesThreshold: this.config.maxUpdatesThreshold,
         timeoutMs: 15000,
         onAttachError: 'resolve',
+        // Quarantine layer 1 — synchronous pre-apply check (§D5.1): the
+        // version is read off the temp doc the update is encoded from,
+        // BEFORE any byte touches the live doc.
+        inspect: (doc) => {
+          incomingVersion = readDocSchemaVersion(doc);
+        },
       });
 
-      // Quarantine layer 1 — synchronous pre-apply check (§D5.1):
-      // prove the downloaded state's version on a scratch doc BEFORE
-      // any byte touches the live doc.
-      const incomingVersion = readUpdateSchemaVersion(downloaded);
       if (incomingVersion > this.deps.currentSchemaVersion) {
         logger.warn(
           `Clean-sync quarantine: cloud data is schema v${incomingVersion} > supported v${this.deps.currentSchemaVersion}. Nothing was applied.`
