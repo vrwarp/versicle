@@ -13,7 +13,7 @@ import { Dialog as UiDialog } from '../ui/Dialog';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useBookStore } from '@store/useBookStore';
 import { LEXICON_SAMPLE_CSV } from '@lib/tts/lexiconSample';
-import { LexiconCSV } from '@lib/tts/CsvUtils';
+import { LexiconCSV, decodeCsvBytes } from '@lib/tts/CsvUtils';
 import { lexiconLanguageKey } from '@lib/tts/LexiconApplier';
 import { exportFile } from '@lib/export';
 import { useConfirm } from '../ui/ConfirmDialog';
@@ -304,7 +304,8 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
 
         const reader = new FileReader();
         reader.onload = async (evt) => {
-            const text = evt.target?.result as string;
+            const data = evt.target?.result as ArrayBuffer | null | undefined;
+            const text = data && decodeCsvBytes(data);
             if (text) {
                 const newRules = LexiconCSV.parse(text);
 
@@ -345,7 +346,7 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
             // Reset input
             if (fileInputRef.current) fileInputRef.current.value = '';
         };
-        reader.readAsText(file);
+        reader.readAsArrayBuffer(file);
     };
 
     return (

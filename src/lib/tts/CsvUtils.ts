@@ -1,5 +1,44 @@
 import type { LexiconRule } from '~types/user-data';
 import Papa from 'papaparse';
+import { lexiconLanguageKey } from './LexiconApplier';
+
+/** A two-byte Han character as Big5 can write it but GB2312 cannot: ASCII-range trail byte. */
+function looksLikeBig5(bytes: Uint8Array): boolean {
+    let asciiTrails = 0;
+    for (let i = 0; i < bytes.length; i++) {
+        if (bytes[i] < 0x80) continue;
+        const lead = bytes[i];
+        const trail = bytes[++i];
+        // Big5 leads start at A1; a lower one is a GBK extension character.
+        if (lead < 0xa1 || lead > 0xf9) return false;
+        if (trail >= 0x40 && trail <= 0x7e) asciiTrails++;
+    }
+    return asciiTrails > 0;
+}
+
+/**
+ * Decodes an imported CSV file. Excel on Chinese Windows saves plain "CSV" in
+ * the system code page (GBK, or Big5 in Taiwan and Hong Kong), so bytes that
+ * are not valid UTF-8 are tried as those before settling for lossy UTF-8.
+ */
+export function decodeCsvBytes(data: ArrayBuffer): string {
+    const bytes = new Uint8Array(data);
+    const candidates = looksLikeBig5(bytes) ? ['utf-8', 'big5', 'gb18030'] : ['utf-8', 'gb18030'];
+    for (const encoding of candidates) {
+        try {
+            return new TextDecoder(encoding, { fatal: true }).decode(bytes);
+        } catch {
+            // Not this encoding (or not one the platform ships): try the next.
+        }
+    }
+    return new TextDecoder().decode(bytes);
+}
+
+/** Papa only guesses ASCII delimiters; a header typed with a Chinese IME uses `，`. */
+function csvDelimiter(text: string): string | undefined {
+    const header = text.split(/\r?\n/, 1)[0];
+    return header.includes('，') && !/[,;\t|]/.test(header) ? '，' : undefined;
+}
 
 /**
  * Utilities for parsing and generating CSV data for the Pronunciation Lexicon.
@@ -20,7 +59,8 @@ export const LexiconCSV = {
    *          Properties `id`, `created`, and `bookId` are excluded as they are generated/managed by the system.
    */
   parse(text: string): Omit<LexiconRule, 'id' | 'created' | 'bookId'>[] {
-    const result = Papa.parse<string[]>(text.trim(), { skipEmptyLines: true });
+    const source = text.trim();
+    const result = Papa.parse<string[]>(source, { skipEmptyLines: true, delimiter: csvDelimiter(source) });
     const rawRows = result.data;
 
     if (rawRows.length < 2) return []; // Header only or empty
@@ -45,7 +85,9 @@ export const LexiconCSV = {
              // Optional 5th column: ISO 639-1 language scope. Empty/missing
              // means the rule applies to all languages (undefined), keeping
              // the legacy 4-column format backward-compatible.
-             const language = row[4]?.trim() || undefined;
+             // Chinese tags (zh-CN, zho) fold to the `zh` the editor offers.
+             const languageTag = row[4]?.trim();
+             const language = languageTag ? lexiconLanguageKey(languageTag) : undefined;
 
              parsedRules.push({
                  original: row[0],

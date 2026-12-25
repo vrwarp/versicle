@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { LexiconCSV, SimpleListCSV } from './CsvUtils';
+import { LexiconCSV, SimpleListCSV, decodeCsvBytes } from './CsvUtils';
 import type { LexiconRule } from '~types/user-data';
 
 describe('LexiconCSV', () => {
@@ -249,4 +249,32 @@ item2`;
             expect(csv).toBe('Header\na\nb');
         });
     });
+});
+
+describe('regression: CSV files made by Chinese software', () => {
+  const bytes = (...parts: Array<string | number[]>): ArrayBuffer =>
+    new Uint8Array(parts.flatMap(p => (typeof p === 'string' ? [...new TextEncoder().encode(p)] : p))).buffer;
+
+  it('folds regional Chinese language values to zh and keeps other tags', () => {
+    const csv = 'original,replacement,isRegex,applyBeforeGlobal,language\n重庆,崇庆,,,zh-CN\n臺北,台北,,,zho\na,b,,,en-US';
+    expect(LexiconCSV.parse(csv).map(r => r.language)).toEqual(['zh', 'zh', 'en-US']);
+  });
+
+  it('reads a file delimited with fullwidth commas', () => {
+    expect(LexiconCSV.parse('原文，读音\n重庆，崇庆\n长,短，x').map(r => [r.original, r.replacement]))
+      .toEqual([['重庆', '崇庆'], ['长,短', 'x']]);
+  });
+
+  it('keeps a fullwidth comma inside an ordinary CSV field', () => {
+    expect(LexiconCSV.parse('original,replacement\n你好，世界,x')[0].original).toBe('你好，世界');
+  });
+
+  it('decodes GBK, Big5 and UTF-8', () => {
+    // 重庆 / 國 in GBK
+    expect(decodeCsvBytes(bytes('a,b\n', [0xd6, 0xd8, 0xc7, 0xec], ',x'))).toBe('a,b\n重庆,x');
+    expect(decodeCsvBytes(bytes([0x87, 0xf8], ',x'))).toBe('國,x');
+    // 中文 in Big5 (A4A4 A4E5) plus 一 (A440), whose trail byte is ASCII
+    expect(decodeCsvBytes(bytes([0xa4, 0x40, 0xa4, 0xa4, 0xa4, 0xe5], ',x'))).toBe('一中文,x');
+    expect(decodeCsvBytes(bytes('重庆,café'))).toBe('重庆,café');
+  });
 });

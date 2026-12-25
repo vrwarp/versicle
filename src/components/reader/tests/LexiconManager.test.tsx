@@ -96,6 +96,20 @@ describe('LexiconManager', () => {
     });
   });
 
+  describe('regression: importing a CSV saved by Excel on Chinese Windows', () => {
+    it('reads GBK bytes as Chinese', async () => {
+      useLexiconStore.setState({ rules: {} });
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      // "original,replacement\n重庆,x" with 重庆 in GBK
+      const gbk = new Uint8Array([...new TextEncoder().encode('original,replacement\n'), 0xd6, 0xd8, 0xc7, 0xec, 0x2c, 0x78]);
+      fireEvent.change(screen.getByTestId('lexicon-import-input'), {
+        target: { files: [new File([gbk], 'rules.csv', { type: 'text/csv' })] },
+      });
+      await waitFor(() => expect(vi.mocked(LexiconService.getInstance().saveRule))
+        .toHaveBeenCalledWith(expect.objectContaining({ original: '重庆', replacement: 'x' })));
+    });
+  });
+
   describe('regression: a book tagged with a regional Chinese language', () => {
     beforeEach(() => {
       useReaderUIStore.setState({ currentBookId: 'zh-book' });
