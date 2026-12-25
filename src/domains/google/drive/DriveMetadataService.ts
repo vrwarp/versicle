@@ -99,10 +99,22 @@ interface GetPreviewOptions {
 
 const PRIORITY_ORDER: DrivePreviewPriority[] = ['interactive', 'viewport', 'trickle'];
 
+interface QueuedTask {
+  priority: DrivePreviewPriority;
+  start: () => void;
+}
+
+/** A scheduled task: its result, plus a way to move it up while it waits. */
+interface ScheduledTask<T> {
+  result: Promise<T>;
+  /** Raise the task's priority. No effect once it runs, or for a lower one. */
+  promote(priority: DrivePreviewPriority): void;
+}
+
 /** A concurrency-capped, priority-ordered task runner. */
 class PriorityScheduler {
   private running = 0;
-  private readonly queues: Record<DrivePreviewPriority, Array<() => void>> = {
+  private readonly queues: Record<DrivePreviewPriority, QueuedTask[]> = {
     interactive: [],
     viewport: [],
     trickle: [],
@@ -110,31 +122,46 @@ class PriorityScheduler {
 
   constructor(private readonly concurrency: number) {}
 
-  run<T>(priority: DrivePreviewPriority, task: () => Promise<T>): Promise<T> {
-    return new Promise<T>((resolve, reject) => {
-      const start = () => {
-        this.running += 1;
-        task()
-          .then(resolve, reject)
-          .finally(() => {
-            this.running -= 1;
-            this.pump();
-          });
+  run<T>(priority: DrivePreviewPriority, task: () => Promise<T>): ScheduledTask<T> {
+    let queued: QueuedTask | undefined;
+    const result = new Promise<T>((resolve, reject) => {
+      queued = {
+        priority,
+        start: () => {
+          this.running += 1;
+          task()
+            .then(resolve, reject)
+            .finally(() => {
+              this.running -= 1;
+              this.pump();
+            });
+        },
       };
-      this.queues[priority].push(start);
+      this.queues[priority].push(queued);
       this.pump();
     });
+    return {
+      result,
+      promote: (next) => {
+        if (!queued || PRIORITY_ORDER.indexOf(next) >= PRIORITY_ORDER.indexOf(queued.priority)) return;
+        const position = this.queues[queued.priority].indexOf(queued);
+        if (position < 0) return; // Already running (or done).
+        this.queues[queued.priority].splice(position, 1);
+        queued.priority = next;
+        this.queues[next].push(queued);
+      },
+    };
   }
 
   private pump(): void {
     while (this.running < this.concurrency) {
       const next = this.dequeue();
       if (!next) break;
-      next();
+      next.start();
     }
   }
 
-  private dequeue(): (() => void) | undefined {
+  private dequeue(): QueuedTask | undefined {
     for (const p of PRIORITY_ORDER) {
       const q = this.queues[p];
       if (q.length > 0) return q.shift();
@@ -143,10 +170,27 @@ class PriorityScheduler {
   }
 }
 
+/**
+ * One ranged fetch, shared by every caller that asked for the same file while
+ * it was pending. It has its OWN abort signal: a caller that leaves only drops
+ * its claim, and the network work stops when the last one has gone. (Running
+ * the fetch on the first caller's signal let a shelf tile scrolling away fail
+ * the preview sheet that had joined it.)
+ */
+interface Flight {
+  outcome: Promise<DrivePreviewOutcome>;
+  promote(priority: DrivePreviewPriority): void;
+  controller: AbortController;
+  claims: number;
+  md5Checksum?: string;
+  /** Whether this fetch may open sign-in UI (the starting caller's choice). */
+  interactive: boolean;
+}
+
 export class DriveMetadataService {
   private readonly log: NonNullable<DriveMetadataServicePorts['log']>;
   private readonly scheduler: PriorityScheduler;
-  private readonly inflight = new Map<string, Promise<DrivePreviewOutcome>>();
+  private readonly inflight = new Map<string, Flight>();
 
   constructor(private readonly ports: DriveMetadataServicePorts) {
     this.log = ports.log ?? noopLog;
@@ -157,6 +201,10 @@ export class DriveMetadataService {
    * Resolve a preview for a Drive file: fresh cache hit → returned instantly;
    * otherwise a scheduled ranged fetch (deduped per fileId). A cached row whose
    * md5 no longer matches the live index is treated as stale and re-fetched.
+   *
+   * Aborting `signal` withdraws only this caller; a fetch it shares with others
+   * carries on for them. Joining a queued fetch raises it to this caller's
+   * priority, so a tap on a tile still preempts the background queue.
    */
   async getPreview(fileId: string, opts: GetPreviewOptions = {}): Promise<DrivePreviewOutcome> {
     const entry = this.ports.index.getEntry(fileId);
@@ -168,14 +216,67 @@ export class DriveMetadataService {
       return { status: 'ok', preview: this.toPreview(fileId, entry.md5Checksum, cached) };
     }
 
-    const existing = this.inflight.get(fileId);
-    if (existing) return existing;
+    const pending = this.inflight.get(fileId);
+    if (!pending || pending.md5Checksum !== entry.md5Checksum) {
+      return this.claim(this.startFlight(fileId, entry, opts), opts.signal);
+    }
+    pending.promote(opts.priority ?? 'viewport');
+    const outcome = await this.claim(pending, opts.signal);
+    // A silent fetch was refused for want of a token; this caller is a user
+    // gesture that is allowed to ask for one, so ask instead of giving up.
+    if (outcome.status === 'auth' && opts.interactive && !pending.interactive && !opts.signal?.aborted) {
+      return this.getPreview(fileId, opts);
+    }
+    return outcome;
+  }
 
-    const promise = this.fetchAndCache(fileId, entry, opts).finally(() => {
-      this.inflight.delete(fileId);
+  /** Schedule the ranged fetch for a file and register it for later callers to join. */
+  private startFlight(fileId: string, entry: DriveIndexEntry, opts: GetPreviewOptions): Flight {
+    const controller = new AbortController();
+    const { result, promote } = this.fetchAndCache(fileId, entry, {
+      ...opts,
+      signal: controller.signal,
     });
-    this.inflight.set(fileId, promise);
-    return promise;
+    const flight: Flight = {
+      outcome: result.finally(() => this.retireFlight(fileId, flight)),
+      promote,
+      controller,
+      claims: 0,
+      md5Checksum: entry.md5Checksum,
+      interactive: opts.interactive ?? false,
+    };
+    this.inflight.set(fileId, flight);
+    return flight;
+  }
+
+  private retireFlight(fileId: string, flight: Flight): void {
+    if (this.inflight.get(fileId) === flight) this.inflight.delete(fileId);
+  }
+
+  /** Wait for a flight on behalf of one caller, until that caller's signal aborts. */
+  private claim(flight: Flight, signal?: AbortSignal): Promise<DrivePreviewOutcome> {
+    flight.claims += 1;
+    return new Promise((resolve, reject) => {
+      const leave = () => {
+        flight.claims -= 1;
+        if (flight.claims === 0) {
+          // Nobody is waiting any more: stop the download, and retire the
+          // flight NOW so the next caller starts a fresh one instead of
+          // joining a fetch that can only fail.
+          for (const [fileId, current] of this.inflight) {
+            if (current === flight) this.inflight.delete(fileId);
+          }
+          flight.controller.abort();
+        }
+        resolve({ status: 'error' });
+      };
+      if (signal?.aborted) {
+        leave();
+        return;
+      }
+      signal?.addEventListener('abort', leave, { once: true });
+      flight.outcome.then(resolve, reject).finally(() => signal?.removeEventListener('abort', leave));
+    });
   }
 
   /** Cache-only read (no network). Used by ambient surfaces that must not fetch. */
@@ -208,13 +309,15 @@ export class DriveMetadataService {
     };
   }
 
-  private async fetchAndCache(
+  private fetchAndCache(
     fileId: string,
     entry: DriveIndexEntry,
     opts: GetPreviewOptions,
-  ): Promise<DrivePreviewOutcome> {
+  ): ScheduledTask<DrivePreviewOutcome> {
     const priority = opts.priority ?? 'viewport';
-    return this.scheduler.run(priority, async () => {
+    return this.scheduler.run(priority, async (): Promise<DrivePreviewOutcome> => {
+      // Every caller left while this waited its turn: don't touch the network.
+      if (opts.signal?.aborted) return { status: 'error' };
       const reqOpts: DriveRequestOptions = { interactive: opts.interactive, signal: opts.signal };
       const port: RangeReader = {
         size: entry.size,
@@ -251,7 +354,7 @@ export class DriveMetadataService {
           .catch((err) => this.log.warn(`Preview cache write failed for ${fileId}:`, err));
         return { status: 'ok', preview };
       } catch (error) {
-        return this.classifyError(fileId, entry, error);
+        return this.classifyError(fileId, entry, error, opts.signal);
       }
     });
   }
@@ -305,6 +408,7 @@ export class DriveMetadataService {
     fileId: string,
     entry: DriveIndexEntry,
     error: unknown,
+    signal?: AbortSignal,
   ): Promise<DrivePreviewOutcome> {
     if (error instanceof UnextractableEpubError) {
       // Negative cache: don't retry a broken file until its md5 changes.
@@ -329,6 +433,7 @@ export class DriveMetadataService {
       this.ports.index.onFileGone?.(fileId);
       return { status: 'gone' };
     }
+    if (signal?.aborted) return { status: 'error' }; // Cancelled, not a failure to report.
     this.log.warn(`Preview fetch failed for ${fileId}:`, error);
     return { status: 'error' };
   }
