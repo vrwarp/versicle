@@ -118,4 +118,14 @@ describe('AnnotationList', () => {
       expect(update).toHaveBeenCalledWith('1', { note: '好' });
     });
   });
+
+  it('regression: the accessible excerpt does not split a rare Han character', () => {
+    useAnnotationStore.setState({
+      annotations: {
+        '1': { id: '1', bookId: 'b1', cfiRange: 'cfi1', text: '字'.repeat(49) + '𠮷野家的牛肉飯', type: 'highlight', color: 'yellow', created: 0 },
+      },
+    });
+    render(<AnnotationList onNavigate={vi.fn()} />);
+    expect(screen.getByLabelText(`Navigate to annotation: ${'字'.repeat(49)}𠮷...`)).toBeInTheDocument();
+  });
 });

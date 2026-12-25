@@ -14,6 +14,12 @@ interface Props {
   bookId?: string;
 }
 
+/** First 50 characters, cut between code points: rare Han are surrogate pairs. */
+const excerpt = (text: string): string => {
+  const chars = Array.from(text);
+  return chars.length > 50 ? `${chars.slice(0, 50).join('')}...` : text;
+};
+
 /**
  * Component to display a list of annotations (highlights and notes).
  * Allows editing notes and deleting annotations.
@@ -112,7 +118,7 @@ export const AnnotationList: React.FC<Props> = ({ onNavigate, bookId }) => {
                     onClick={() => onNavigate(annotation.cfiRange)}
                     role="button"
                     tabIndex={0}
-                    aria-label={`Navigate to annotation: ${annotation.text.substring(0, 50)}${annotation.text.length > 50 ? '...' : ''}`}
+                    aria-label={`Navigate to annotation: ${excerpt(annotation.text)}`}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         if (e.target !== e.currentTarget) return;
