@@ -21,6 +21,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
 import { getLibrary } from '../library/createLibrary';
 import { createLogger } from '@lib/logger';
+import { useToastStore } from '@store/useToastStore';
 
 const logger = createLogger('ReaderRoute');
 
@@ -54,6 +55,16 @@ export function ReaderRoute({ fallback, children }: ReaderRouteProps) {
       cancelled = true;
     };
   }, [id, ensuredId]);
+
+  // An "Imported … Open" toast has nothing left to offer once its book is open,
+  // and on a phone it covers the contents list. The import may also report
+  // itself just after the reader opened the book, hence the subscription.
+  useEffect(() => {
+    if (!id) return;
+    const clear = () => useToastStore.getState().dismissOpenBookOffers(id);
+    clear();
+    return useToastStore.subscribe(clear);
+  }, [id]);
 
   if (id && ensuredId !== id) return <>{fallback}</>;
   return <>{children}</>;

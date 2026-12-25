@@ -389,6 +389,105 @@ describe('SearchPanel', () => {
         });
     });
 
+    describe('regression: the panel is ready to type in and remembers the last search', () => {
+        it('focuses the input on open', () => {
+            renderPanel();
+            expect(screen.getByTestId('search-input')).toHaveFocus();
+        });
+
+        it('shows the query, results and opened match again after closing and reopening', async () => {
+            const { props, unmount } = renderPanel();
+            await awaitIndexed(props.session);
+            await runSearch('first', 'enter');
+            fireEvent.click(await screen.findByTestId('search-result-1'));
+            unmount();
+
+            render(<SearchPanel {...props} />);
+            expect(screen.getByTestId('search-input')).toHaveValue('first');
+            expect(screen.getByTestId('search-result-0')).not.toHaveAttribute('aria-current');
+            expect(screen.getByTestId('search-result-1')).toHaveAttribute('aria-current', 'true');
+        });
+    });
+
+    describe('regression: clearing the box clears the results', () => {
+        it('empties the list and returns focus to the input', async () => {
+            const { props } = renderPanel();
+            await awaitIndexed(props.session);
+            await runSearch('first', 'enter');
+            await screen.findByTestId('search-result-0');
+
+            fireEvent.click(screen.getByLabelText('Clear search'));
+            expect(screen.queryByTestId('search-result-0')).not.toBeInTheDocument();
+            expect(screen.getByTestId('search-input')).toHaveValue('');
+            expect(screen.getByTestId('search-input')).toHaveFocus();
+        });
+    });
+
+    describe('regression: result status', () => {
+        it('announces the result count, not the whole list', async () => {
+            const { props } = renderPanel();
+            await awaitIndexed(props.session);
+            await runSearch('second', 'enter');
+            await screen.findByTestId('search-result-0');
+            expect(screen.getByRole('status')).toHaveTextContent('1 result for “second”');
+            expect(screen.getByTestId('search-result-0').closest('[aria-live]')).toBeNull();
+        });
+
+        it('names the query that found nothing', async () => {
+            const { props } = renderPanel();
+            await awaitIndexed(props.session);
+            await runSearch('missingword');
+            expect(await screen.findByText(/Nothing matches “missingword”/)).toBeInTheDocument();
+        });
+
+        it('a failed search says so instead of showing an idle or empty panel', async () => {
+            const { props } = renderPanel();
+            await awaitIndexed(props.session);
+            props.session.search = vi.fn().mockRejectedValue(new Error('worker died'));
+            await runSearch('second');
+            expect(await screen.findByText('Search failed. Try again.')).toBeInTheDocument();
+            expect(screen.queryByText('No results found')).not.toBeInTheDocument();
+        });
+
+        it('does not claim "no results" while the book is still being indexed', async () => {
+            let resolveRow: (row: CacheSearchTextRow) => void = () => {};
+            const session = makeSession({ getRow: () => new Promise((resolve) => { resolveRow = resolve; }) });
+            renderPanel({ session });
+            await screen.findByText('Indexing book...');
+            await runSearch('second', 'enter');
+            expect(await screen.findByText('Results will appear when indexing finishes.')).toBeInTheDocument();
+            expect(screen.queryByText('No results found')).not.toBeInTheDocument();
+            await act(async () => { resolveRow(corpusRow); });
+            expect(await screen.findByTestId('search-result-0')).toBeInTheDocument();
+        });
+    });
+
+    describe('regression: a failed index is reported and can be retried', () => {
+        it('offers Try again, and searching works afterwards', async () => {
+            let fail = true;
+            const session = makeSession({
+                getRow: async () => {
+                    if (fail) throw new Error('read failed');
+                    return corpusRow;
+                },
+            });
+            renderPanel({ session });
+            expect(await screen.findByRole('alert')).toHaveTextContent('This book could not be prepared for search.');
+
+            // Searching retries once and keeps the reason on screen when that fails too.
+            await runSearch('second', 'enter');
+            expect(await screen.findByRole('alert')).toBeInTheDocument();
+            expect(screen.queryByText('No results found')).not.toBeInTheDocument();
+
+            fail = false;
+            fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+            await awaitIndexed(session);
+            await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+            await runSearch('second', 'enter');
+            expect(await screen.findByTestId('search-result-0')).toBeInTheDocument();
+        });
+    });
+
     describe('regression: typing does not re-render the result list', () => {
         it('leaves the rows alone while the query changes, and navigates with the latest handler', async () => {
             let reads = 0;

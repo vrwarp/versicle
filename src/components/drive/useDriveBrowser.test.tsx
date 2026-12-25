@@ -143,4 +143,20 @@ describe('regression: useDriveBrowser navigation (ex-DriveLogic.test.ts)', () =>
         expect(result.current.breadcrumbs).toHaveLength(2);
         await waitFor(() => expect(result.current.isLoading).toBe(false));
     });
+
+    it('regression: drops the previous folder\'s rows as soon as another folder opens', async () => {
+        listFolders.mockResolvedValueOnce([
+            { id: '1', name: 'Folder 1', mimeType: 'application/vnd.google-apps.folder' },
+        ]);
+        listFolders.mockReturnValue(new Promise(() => {}));
+
+        const { result } = renderHook(() => useDriveBrowser());
+        await waitFor(() => expect(result.current.items).toHaveLength(1));
+
+        act(() => {
+            result.current.openFolder('1', 'Folder 1');
+        });
+        expect(result.current.items).toEqual([]);
+        expect(result.current.isLoading).toBe(true);
+    });
 });

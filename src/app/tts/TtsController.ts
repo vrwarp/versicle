@@ -482,12 +482,12 @@ export class TtsController {
 
     downloadVoice = async (voiceId: string): Promise<void> => {
         try {
-            useTTSPlaybackStore.setState({ isDownloading: true, downloadingVoiceId: voiceId, downloadStatus: 'Starting...' });
+            useTTSPlaybackStore.setState({ isDownloading: true, downloadingVoiceId: voiceId, downloadStatus: 'Starting...', downloadProgress: 0 });
             await this.engine.downloadVoice(voiceId);
             useTTSPlaybackStore.setState({ isDownloading: false, downloadStatus: 'Ready', downloadProgress: 100 });
         } catch (e) {
             logger.warn('Voice download failed', e);
-            useTTSPlaybackStore.setState({ isDownloading: false, downloadStatus: 'Failed', lastError: e instanceof Error ? e.message : 'Download failed' });
+            useTTSPlaybackStore.setState({ isDownloading: false, downloadStatus: 'Failed', lastError: 'The voice could not be downloaded. Check your connection and try again.' });
         }
     };
 

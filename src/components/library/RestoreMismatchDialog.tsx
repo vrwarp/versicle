@@ -13,6 +13,12 @@ interface RestoreMismatchDialogProps {
 }
 
 /**
+ * Focuses the safe action as it mounts. The dialog would otherwise focus the
+ * first button in the footer, "Proceed Anyway", and Enter would accept it.
+ */
+const focusOnMount = (button: HTMLButtonElement | null) => button?.focus();
+
+/**
  * Second-chance warning shown when the file chosen to restore an offloaded
  * book does NOT match its stored content hash. Instead of failing outright,
  * we let the user proceed — the intended path when they've deliberately
@@ -44,6 +50,7 @@ export const RestoreMismatchDialog: React.FC<RestoreMismatchDialogProps> = ({
             onClose={() => {
                 if (!isProceeding) onCancel();
             }}
+            hideCloseButton={isProceeding}
             title="Content Doesn't Match"
             description={`The file you picked doesn't match the original content of "${bookTitle}".`}
             footer={
@@ -67,6 +74,7 @@ export const RestoreMismatchDialog: React.FC<RestoreMismatchDialogProps> = ({
                     </Button>
                     <Button
                         variant="default"
+                        ref={focusOnMount}
                         onClick={(e) => { e.stopPropagation(); onCancel(); }}
                         disabled={isProceeding}
                         data-testid="restore-mismatch-cancel"
@@ -79,7 +87,7 @@ export const RestoreMismatchDialog: React.FC<RestoreMismatchDialogProps> = ({
             <div className="p-4 bg-amber-500/10 border border-amber-500/20 rounded-lg flex items-start gap-3">
                 <AlertTriangle className="h-5 w-5 text-amber-500 mt-0.5 shrink-0" />
                 <div className="space-y-1 text-sm">
-                    <p className="font-medium text-amber-600">This isn't the same file</p>
+                    <p className="font-medium text-foreground">This isn't the same file</p>
                     <p className="text-xs text-muted-foreground">
                         This is expected if you've updated the EPUB. Proceeding loads the
                         new file and rebuilds this book's content from it. Your reading

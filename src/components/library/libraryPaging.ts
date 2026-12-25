@@ -38,7 +38,19 @@ export function rememberLibraryPager(pager: LibraryPager): void {
   lastPager = pager;
 }
 
-/** Test seam: forget the remembered depth between cases. */
+let lastQuery = '';
+
+/** The search the shelf was left with, so a return from the reader keeps it. */
+export function recallLibraryQuery(): string {
+  return lastQuery;
+}
+
+export function rememberLibraryQuery(query: string): void {
+  lastQuery = query;
+}
+
+/** Test seam: forget the remembered depth and search between cases. */
 export function resetLibraryPagingForTests(): void {
   lastPager = null;
+  lastQuery = '';
 }

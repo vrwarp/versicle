@@ -28,14 +28,43 @@ export const AnnotationCard: React.FC<AnnotationCardProps> = React.memo(({ annot
     const [editNoteText, setEditNoteText] = useState(annotation.note || '');
     const [isCopied, setIsCopied] = useState(false);
     const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const editButtonRef = useRef<HTMLButtonElement>(null);
+    const cardRef = useRef<HTMLDivElement>(null);
+    const restoreFocusRef = useRef(false);
+
+    // Closing the editor removes the focused field; hand focus back to the
+    // button that opened it.
+    useEffect(() => {
+        if (!isEditing && restoreFocusRef.current) {
+            restoreFocusRef.current = false;
+            editButtonRef.current?.focus();
+        }
+    }, [isEditing]);
+
+    const closeEditor = () => {
+        restoreFocusRef.current = true;
+        setIsEditing(false);
+    };
 
     // Don't let the "Copied" reset fire after the card unmounts.
     useEffect(() => () => clearTimeout(copiedTimerRef.current), []);
 
     const handleDelete = async (e: React.MouseEvent) => {
         e.stopPropagation();
-        if (await confirmDelete({ titleKey: 'reader.annotation.delete.title', bodyKey: 'reader.annotation.delete.body', danger: true })) {
+        const { text, note } = annotation;
+        if (await confirmDelete({
+            titleKey: 'reader.annotation.delete.title',
+            bodyKey: note ? 'reader.annotation.delete.withNoteBody' : 'reader.annotation.delete.excerptBody',
+            params: { excerpt: text.length > 80 ? `${text.slice(0, 80).trimEnd()}…` : text },
+            danger: true,
+        })) {
+            // Removing the card drops keyboard focus; move on to a neighbour.
+            const card = cardRef.current;
+            const neighbour = (card?.nextElementSibling ?? card?.previousElementSibling)
+                ?.querySelector<HTMLElement>('[role="button"]');
             remove(annotation.id);
+            // Wait for the confirm dialog to release its focus trap.
+            setTimeout(() => neighbour?.focus(), 0);
         }
     };
 
@@ -61,69 +90,82 @@ export const AnnotationCard: React.FC<AnnotationCardProps> = React.memo(({ annot
 
     const handleSaveEdit = (e?: React.MouseEvent) => {
         e?.stopPropagation();
-        update(annotation.id, { note: editNoteText });
-        setIsEditing(false);
+        update(annotation.id, { note: editNoteText.trim() });
+        closeEditor();
     };
 
     const handleCancelEdit = (e: React.MouseEvent) => {
         e.stopPropagation();
-        setIsEditing(false);
+        closeEditor();
     };
 
     return (
         <div
+            ref={cardRef}
+            role="presentation"
             className="p-4 hover:bg-accent/50 cursor-pointer group transition-colors flex justify-between items-start gap-4 border-b border-border last:border-0"
-            onClick={() => onNavigate(annotation.cfiRange)}
-            role="button"
-            tabIndex={0}
+            // A stray click while editing must not leave the view and drop the draft.
+            onClick={() => { if (!isEditing) onNavigate(annotation.cfiRange); }}
             data-testid={`annotation-card-${annotation.id}`}
-            onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                    if (e.target !== e.currentTarget) return;
-                    e.preventDefault();
-                    onNavigate(annotation.cfiRange);
-                }
-            }}
         >
-            <div className="flex-1 min-w-0">
+            {/* The keyboard target is the text alone, so the action buttons are
+                never nested inside another button. Its click bubbles to the card. */}
+            <div
+                className="flex-1 min-w-0 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                {...(isEditing ? {} : {
+                    role: 'button',
+                    tabIndex: 0,
+                    onKeyDown: (e: React.KeyboardEvent) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onNavigate(annotation.cfiRange);
+                        }
+                    },
+                })}
+            >
                 {isEditing ? (
-                    <div className="mb-2" onClick={(e) => e.stopPropagation()}>
+                    <div role="presentation" className="mb-2" onClick={(e) => e.stopPropagation()}>
                         <label htmlFor={`edit-note-${annotation.id}`} className="sr-only">Edit note</label>
-                        <input
+                        <textarea
                             id={`edit-note-${annotation.id}`}
-                            type="text"
+                            rows={3}
+                            enterKeyHint="done"
                             value={editNoteText}
                             onChange={(e) => setEditNoteText(e.target.value)}
-                            className="w-full text-sm p-2 border rounded bg-background text-foreground border-input mb-2"
+                            className="w-full text-base sm:text-sm p-2 border rounded bg-background text-foreground border-input mb-2"
                             autoFocus
                             placeholder="Add a note..."
                             aria-label="Edit note"
                             onKeyDown={(e) => {
-                                if (e.key === 'Enter') handleSaveEdit();
+                                // Shift+Enter keeps its newline; Enter that ends IME composition is not a save.
+                                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                                    e.preventDefault();
+                                    handleSaveEdit();
+                                }
                                 if (e.key === 'Escape') {
                                     e.stopPropagation();
-                                    setIsEditing(false);
+                                    closeEditor();
                                 }
                             }}
                         />
                         <div className="flex gap-2">
-                            <Button onClick={handleSaveEdit} size="sm" className="h-7 text-xs px-3 py-1.5 font-medium">Save</Button>
-                            <Button onClick={handleCancelEdit} variant="secondary" size="sm" className="h-7 text-xs px-3 py-1.5 font-medium">Cancel</Button>
+                            <Button onClick={handleSaveEdit} size="sm" className="h-7 [@media(pointer:coarse)]:h-11 text-xs px-3 py-1.5 font-medium">Save</Button>
+                            <Button onClick={handleCancelEdit} variant="secondary" size="sm" className="h-7 [@media(pointer:coarse)]:h-11 text-xs px-3 py-1.5 font-medium">Cancel</Button>
                         </div>
                     </div>
                 ) : (
                     <>
                         <p
                             lang={contentLang}
-                            className="text-sm text-muted-foreground italic line-clamp-4 border-l-4 pl-3"
+                            className="text-sm text-muted-foreground italic line-clamp-4 break-words border-l-4 pl-3"
                             style={{ borderColor: annotation.color === 'yellow' ? '#facc15' : annotation.color === 'green' ? '#4ade80' : annotation.color === 'blue' ? '#60a5fa' : annotation.color === 'red' ? '#f87171' : annotation.color }}
                         >
                             {annotation.text}
                         </p>
                         {annotation.note && (
                             <div className="mt-2 text-sm text-foreground flex items-start gap-1.5">
-                                <StickyNote className="w-4 h-4 mt-0.5 shrink-0 text-muted-foreground" />
-                                <span>{annotation.note}</span>
+                                <StickyNote aria-hidden="true" className="w-4 h-4 mt-0.5 shrink-0 text-muted-foreground" />
+                                <span className="min-w-0 whitespace-pre-wrap break-words">{annotation.note}</span>
                             </div>
                         )}
                         <p className="text-xs text-muted-foreground mt-2">
@@ -138,17 +180,20 @@ export const AnnotationCard: React.FC<AnnotationCardProps> = React.memo(({ annot
                     variant="ghost"
                     size="icon"
                     onClick={handleCopy}
-                    className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                    className="h-7 w-7 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 text-muted-foreground hover:text-foreground"
                     title={isCopied ? "Copied" : "Copy as Markdown"}
                     aria-label={isCopied ? "Copied" : "Copy as Markdown"}
                 >
                     {isCopied ? <Check className="w-4 h-4 text-green-500" /> : <Copy className="w-4 h-4" />}
                 </Button>
                 <Button
+                    ref={editButtonRef}
                     variant="ghost"
                     size="icon"
                     onClick={handleEditClick}
-                    className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                    // Pressing it again would reset the draft in progress.
+                    disabled={isEditing}
+                    className="h-7 w-7 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 text-muted-foreground hover:text-foreground"
                     title="Edit Note"
                     aria-label="Edit Note"
                 >
@@ -158,7 +203,7 @@ export const AnnotationCard: React.FC<AnnotationCardProps> = React.memo(({ annot
                     variant="ghost"
                     size="icon"
                     onClick={handleDelete}
-                    className="h-7 w-7 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    className="h-7 w-7 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 text-destructive hover:bg-destructive/10 hover:text-destructive"
                     title="Delete"
                     aria-label="Delete Annotation"
                 >

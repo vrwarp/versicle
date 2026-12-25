@@ -16,8 +16,8 @@ export const DeviceManager = () => {
     const showToast = useToastStore(state => state.showToast);
     const confirm = useConfirm();
 
-    const handleClone = async (profile: DeviceProfile) => {
-        if (!(await confirm({ titleKey: 'devices.applySettings.title', bodyKey: 'devices.applySettings.body', confirmKey: 'common.continue' }))) return;
+    const handleClone = async (profile: DeviceProfile, name: string) => {
+        if (!(await confirm({ titleKey: 'devices.applySettings.title', bodyKey: 'devices.applySettings.body', params: { name }, confirmKey: 'common.continue' }))) return;
 
         // Apply Theme
         usePreferencesStore.setState({
@@ -32,33 +32,53 @@ export const DeviceManager = () => {
         settings.setRate(profile.ttsRate);
 
         // Try to find matching voice in the loaded runtime list
+        let isVoiceMissing = false;
         if (profile.ttsVoiceURI) {
             const voices = useTTSPlaybackStore.getState().voices;
             const matchingVoice = voices.find(v => v.id === profile.ttsVoiceURI || v.name === profile.ttsVoiceURI);
             if (matchingVoice) {
                 settings.setVoiceId(matchingVoice.id);
             } else {
-                showToast(`Voice "${profile.ttsVoiceURI}" not found on this device.`, 'error');
+                isVoiceMissing = true;
             }
         }
 
-        showToast("Settings cloned successfully!", 'success');
+        showToast(
+            isVoiceMissing
+                ? `Now using settings from "${name}", except its voice, which is not available on this device.`
+                : `Now using settings from "${name}".`,
+            isVoiceMissing ? 'info' : 'success',
+        );
     };
 
     const handleDelete = async (id: string) => {
-        if (await confirm({ titleKey: 'devices.remove.title', bodyKey: 'devices.remove.body', danger: true })) {
+        const name = devices[id]?.name ?? '';
+        if (await confirm({
+            titleKey: 'devices.remove.title',
+            bodyKey: 'devices.remove.body',
+            params: { name },
+            confirmKey: 'devices.remove.confirm',
+            danger: true,
+        })) {
             deleteDevice(id);
+            showToast(`Removed "${name}".`, 'success');
         }
     };
 
     return (
         <div className="space-y-6">
             <div>
-                <h3 className="text-lg font-medium mb-2">Sync Mesh</h3>
+                <h3 className="text-lg font-medium mb-2">Your devices</h3>
                 <p className="text-sm text-muted-foreground mb-4">
-                    Manage all devices connected to your account. Active devices share reading progress and library updates.
+                    Devices on the same workspace share reading progress and library updates.
                 </p>
             </div>
+
+            {!deviceList.some((device) => device.id !== currentDeviceId) && (
+                <p className="text-sm text-muted-foreground">
+                    No other devices yet. Turn on sync here and on another device, under Sync &amp; Cloud, and it will appear in this list.
+                </p>
+            )}
 
             <DeviceList
                 devices={deviceList}

@@ -119,4 +119,19 @@ describe('Dialog', () => {
     expect(wrapper).toHaveClass('test-class-name');
     expect(wrapper).toHaveClass('mb-6'); // Default class
   });
+
+  describe('regression: empty gap between the question and its buttons', () => {
+    it('renders no content wrapper when there are no children', () => {
+      render(
+        <Dialog
+          isOpen={true}
+          onClose={() => {}}
+          title="Test Title"
+          description="Test Description"
+          footer={<button>Action</button>}
+        />
+      );
+      expect(screen.getByRole('dialog').querySelector('.mb-6')).toBeNull();
+    });
+  });
 });

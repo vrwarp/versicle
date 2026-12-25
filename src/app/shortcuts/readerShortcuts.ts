@@ -38,7 +38,7 @@ export function useReaderPageTurnShortcuts({ handlePrev, handleNext, direction =
     key: 'ArrowLeft',
     scope: 'reader',
     preventDefault: true,
-    descriptionKey: 'shortcuts.reader.prevPage',
+    descriptionKey: isRtl ? 'shortcuts.reader.nextPage' : 'shortcuts.reader.prevPage',
     handler: () => (isRtl ? handleNext() : handlePrev()),
   });
   useShortcut({
@@ -46,7 +46,7 @@ export function useReaderPageTurnShortcuts({ handlePrev, handleNext, direction =
     key: 'ArrowRight',
     scope: 'reader',
     preventDefault: true,
-    descriptionKey: 'shortcuts.reader.nextPage',
+    descriptionKey: isRtl ? 'shortcuts.reader.prevPage' : 'shortcuts.reader.nextPage',
     handler: () => (isRtl ? handlePrev() : handleNext()),
   });
 }

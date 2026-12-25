@@ -11,7 +11,7 @@ describe('ThemeSelector', () => {
       />
     );
 
-    expect(screen.getByText('White')).toBeInTheDocument();
+    expect(screen.getByText('Light')).toBeInTheDocument();
     expect(screen.getByText('Sepia')).toBeInTheDocument();
     expect(screen.getByText('Dark')).toBeInTheDocument();
   });
@@ -24,7 +24,7 @@ describe('ThemeSelector', () => {
       />
     );
 
-    const lightBtn = screen.getByText('White');
+    const lightBtn = screen.getByText('Light');
     expect(lightBtn).toHaveClass('ring-2');
 
     rerender(
@@ -48,5 +48,14 @@ describe('ThemeSelector', () => {
 
     fireEvent.click(screen.getByText('Sepia'));
     expect(handleChange).toHaveBeenCalledWith('sepia');
+  });
+
+  describe('regression: hovering a theme button made its label unreadable', () => {
+    it('keeps each label in its own swatch colour on hover', () => {
+      render(<ThemeSelector currentTheme="light" onThemeChange={() => {}} />);
+      expect(screen.getByText('Dark')).toHaveClass('hover:text-white');
+      expect(screen.getByText('Dark')).not.toHaveClass('hover:text-accent-foreground');
+      expect(screen.getByText('Light')).toHaveClass('hover:text-black');
+    });
   });
 });

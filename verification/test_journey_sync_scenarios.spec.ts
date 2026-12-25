@@ -290,7 +290,7 @@ test("seamless handoff", async ({ browser, baseURL }) => {
   await expect(cardB).toBeVisible({ timeout: 10000 });
 
   // Check for offload overlay
-  await expect(cardB.locator(".bg-black\\/20")).toBeVisible();
+  await expect(cardB.getByTestId('offloaded-overlay')).toBeVisible();
 
   // Click card to trigger Content Missing dialog. The settings/migration Radix
   // Dialog backdrop can linger for one animation frame after the workspace-switch

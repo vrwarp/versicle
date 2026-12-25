@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { DiagnosticsTab } from './DiagnosticsTab';
+import { ConfirmHost } from '../ui/ConfirmDialog';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
 import { isWebAudioKeepaliveEnabled, setWebAudioKeepaliveEnabled } from '@lib/tts/keepaliveFlags';
 
@@ -94,13 +95,15 @@ describe('DiagnosticsTab (worker data via the engine handle)', () => {
     });
 
     it('shares and deletes snapshots through the facade', async () => {
-        render(<DiagnosticsTab />);
+        render(<><DiagnosticsTab /><ConfirmHost /></>);
         await waitFor(() => expect(screen.getByText('ANOMALY')).toBeTruthy());
 
         fireEvent.click(screen.getByRole('button', { name: /Share or Export JSON/i }));
         await waitFor(() => expect(commands.shareDiagnosticSnapshot).toHaveBeenCalledWith('snap-1'));
 
         fireEvent.click(screen.getByRole('button', { name: /Delete Snapshot/i }));
+        expect(commands.deleteDiagnosticSnapshot).not.toHaveBeenCalled();
+        fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
         await waitFor(() => expect(commands.deleteDiagnosticSnapshot).toHaveBeenCalledWith('snap-1'));
     });
 
@@ -129,6 +132,24 @@ describe('DiagnosticsTab (worker data via the engine handle)', () => {
             await waitFor(() => {
                 expect(screen.getByRole('button', { name: /Capture Snapshot/i })).not.toBeDisabled();
             });
+            errorSpy.mockRestore();
+        });
+    });
+
+    describe('regression: loading and failure are not shown as an empty list', () => {
+        it('says it is loading before the first read returns', () => {
+            commands.listDiagnosticSnapshots.mockReturnValue(new Promise(() => {}));
+            render(<DiagnosticsTab />);
+            expect(screen.getByRole('status')).toHaveTextContent('Loading recordings');
+            expect(screen.queryByText('No recordings found')).toBeNull();
+        });
+
+        it('shows an error when the read fails', async () => {
+            const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            commands.listDiagnosticSnapshots.mockRejectedValue(new Error('engine gone'));
+            render(<DiagnosticsTab />);
+            expect(await screen.findByRole('alert')).toHaveTextContent('Could not load diagnostics');
+            expect(screen.queryByText('No recordings found')).toBeNull();
             errorSpy.mockRestore();
         });
     });

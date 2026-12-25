@@ -5,6 +5,7 @@ import { AnnotationCard } from './AnnotationCard';
 import { Download, BookOpen, Link } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { exportNotesToMarkdown } from '@lib/export-notes';
+import { isExportCancelled } from '@lib/export';
 import { useToastStore } from '@store/useToastStore';
 import { BookCover } from '../library/BookCover';
 import { ReassignBookDialog } from './ReassignBookDialog';
@@ -23,6 +24,7 @@ const BookNotesBlockView: React.FC<BookNotesBlockProps> = ({ group, onNavigate, 
     // annotation-store change.
     const update = useAnnotationStore(state => state.update);
     const [isReassignDialogOpen, setIsReassignDialogOpen] = React.useState(false);
+    const [isExporting, setIsExporting] = React.useState(false);
 
     // Fallback metadata if the book was deleted from inventory
     const title = book?.title || 'Unknown Book';
@@ -36,9 +38,14 @@ const BookNotesBlockView: React.FC<BookNotesBlockProps> = ({ group, onNavigate, 
 
     const handleExport = (e: React.MouseEvent) => {
         e.stopPropagation();
-        exportNotesToMarkdown(title, group.annotations).catch(() => {
-            useToastStore.getState().showToast('Could not export notes', 'error');
-        });
+        setIsExporting(true);
+        exportNotesToMarkdown(title, group.annotations)
+            .catch((error) => {
+                // Closing the share sheet is a choice, not a failure.
+                if (isExportCancelled(error)) return;
+                useToastStore.getState().showToast('notes.export.failed', 'error');
+            })
+            .finally(() => setIsExporting(false));
     };
 
     const handleCoverClick = (e: React.MouseEvent | React.KeyboardEvent) => {
@@ -46,31 +53,38 @@ const BookNotesBlockView: React.FC<BookNotesBlockProps> = ({ group, onNavigate, 
         onOpenBook(group.bookId);
     }
 
-    const handleReassign = (newBookId: string) => {
-        group.annotations.forEach(ann => {
+    const handleReassign = (newBookId: string, newTitle: string) => {
+        // The group only holds what the current search matches; move everything
+        // filed under this book so none is left behind.
+        useAnnotationStore.getState().getByBook(group.bookId).forEach(ann => {
             update(ann.id, { bookId: newBookId });
         });
+        useToastStore.getState().showToast({ key: 'notes.reassign.done', params: { title: newTitle } }, 'success');
     };
 
     return (
         <div className="bg-card text-card-foreground rounded-xl border shadow-sm overflow-hidden mb-6 flex flex-col" data-testid="book-notes-block">
             {/* Header */}
             <div
-                className="bg-muted/30 px-4 py-3 border-b flex items-center justify-between gap-4 cursor-pointer hover:bg-muted/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                role="presentation"
+                className="bg-muted/30 px-4 py-3 border-b flex items-center justify-between gap-4 cursor-pointer hover:bg-muted/50 transition-colors"
                 onClick={handleCoverClick}
-                onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                        if (e.target !== e.currentTarget) return;
-                        e.preventDefault();
-                        handleCoverClick(e);
-                    }
-                }}
-                role="button"
-                tabIndex={0}
-                aria-label={`Open book: ${title}`}
             >
-                <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-14 shrink-0 shadow-sm rounded overflow-hidden relative border border-border/50 bg-muted flex items-center justify-center">
+                {/* The keyboard target excludes the action buttons, so no button
+                    nests inside another. Its click bubbles to the header. */}
+                <div
+                    className="flex flex-1 items-center gap-3 min-w-0 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Open book: ${title}`}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleCoverClick(e);
+                        }
+                    }}
+                >
+                    <div aria-hidden="true" className="w-10 h-14 shrink-0 shadow-sm rounded overflow-hidden relative border border-border/50 bg-muted flex items-center justify-center">
                         {book ? <BookCover book={book} onDelete={() => { }} onOffload={() => { }} onRestore={() => { }} showActions={false} /> : <BookOpen className="w-6 h-6 text-muted-foreground/30" />}
                         <div className="absolute inset-0 bg-black/10 flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity">
                             <BookOpen className="text-white w-4 h-4" />
@@ -78,7 +92,7 @@ const BookNotesBlockView: React.FC<BookNotesBlockProps> = ({ group, onNavigate, 
                     </div>
                     {/* lang: book-sourced text carries the CONTENT language (i18n ADR §3) */}
                     <div className="min-w-0" lang={book?.language}>
-                        <h3 className="font-bold text-base truncate" title={title}>{title}</h3>
+                        <h3 className="font-bold text-base line-clamp-2 break-words" title={title}>{title}</h3>
                         <p className="text-sm text-muted-foreground truncate" title={author}>{author}</p>
                     </div>
                 </div>
@@ -88,7 +102,7 @@ const BookNotesBlockView: React.FC<BookNotesBlockProps> = ({ group, onNavigate, 
                             variant="secondary"
                             size="sm"
                             onClick={(e) => { e.stopPropagation(); setIsReassignDialogOpen(true); }}
-                            className="gap-2 h-8"
+                            className="gap-2 h-8 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:min-w-11"
                             title="Reassign to known book"
                         >
                             <Link className="w-3.5 h-3.5" />
@@ -99,7 +113,9 @@ const BookNotesBlockView: React.FC<BookNotesBlockProps> = ({ group, onNavigate, 
                         variant="secondary"
                         size="sm"
                         onClick={handleExport}
-                        className="gap-2 h-8"
+                        disabled={isExporting}
+                        aria-busy={isExporting}
+                        className="gap-2 h-8 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:min-w-11"
                         title="Export as Markdown"
                     >
                         <Download className="w-3.5 h-3.5" />

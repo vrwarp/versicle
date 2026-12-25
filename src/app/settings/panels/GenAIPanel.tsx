@@ -114,7 +114,7 @@ const GenAIPanel: React.FC = () => {
   };
 
   const handleResetAllPoolLimits = async () => {
-    if (await confirm({ titleKey: 'genai.resetAll.title', bodyKey: 'genai.resetAll.body', danger: true })) {
+    if (await confirm({ titleKey: 'genai.resetAll.title', bodyKey: 'genai.resetAll.body', confirmKey: 'genai.resetAll.confirm', danger: true })) {
       try {
         resetAllQuotaLimits();
         showToast("All rate limit pools have been reset to defaults.", "success");
@@ -128,7 +128,7 @@ const GenAIPanel: React.FC = () => {
   const meters = useQuotaMeters();
 
   const handleClearContentAnalysis = async () => {
-    if (await confirm({ titleKey: 'genai.clearCache.title', bodyKey: 'genai.clearCache.body', danger: true })) {
+    if (await confirm({ titleKey: 'genai.clearCache.title', bodyKey: 'genai.clearCache.body', confirmKey: 'genai.clearCache.confirm', danger: true })) {
       try {
         contentAnalysisRepository.clearAll();
         showToast("Content Analysis cache cleared.", "success");
@@ -136,6 +136,13 @@ const GenAIPanel: React.FC = () => {
         logger.error("Failed to clear content analysis cache", e);
         showToast("Failed to clear cache.", "error");
       }
+    }
+  };
+
+  const handleClearLogs = async () => {
+    if (await confirm({ titleKey: 'genai.clearLogs.title', bodyKey: 'genai.clearLogs.body', confirmKey: 'genai.clearLogs.confirm', danger: true })) {
+      clearLogs();
+      showToast({ key: 'genai.clearLogs.done' }, 'success');
     }
   };
 
@@ -159,11 +166,17 @@ const GenAIPanel: React.FC = () => {
 
     const filename = `genai_logs_${new Date().toISOString()}.txt`;
 
-    await exportGzipped({
-      filename,
-      data: content,
-      mimeType: 'text/plain'
-    });
+    try {
+      await exportGzipped({
+        filename,
+        data: content,
+        mimeType: 'text/plain'
+      });
+      showToast({ key: 'genai.exportLogs.done' }, 'success');
+    } catch (e) {
+      logger.error('Failed to export AI logs', e);
+      showToast({ key: 'genai.exportLogs.failed' }, 'error');
+    }
   };
 
   return (
@@ -188,7 +201,7 @@ const GenAIPanel: React.FC = () => {
       logs={logs}
       maxLogs={maxLogs}
       onMaxLogsChange={setMaxLogs}
-      onClearLogs={clearLogs}
+      onClearLogs={handleClearLogs}
       onDownloadLogs={handleDownloadLogs}
       quotaLimitsMap={quotaLimitsMap}
       getQuotaSnapshot={getQuotaSnapshot}

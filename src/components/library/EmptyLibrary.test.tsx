@@ -87,7 +87,7 @@ describe('EmptyLibrary', () => {
             'Demo book loaded successfully',
             'success',
             5000,
-            { label: 'common.open', onAction: expect.any(Function) },
+            { label: 'common.open', onAction: expect.any(Function), opensBookId: expect.any(String) },
           );
       });
   });
@@ -106,6 +106,23 @@ describe('EmptyLibrary', () => {
       expect(mockShowToast).toHaveBeenCalledWith(expect.stringContaining('Failed to load'), 'error');
     });
     consoleSpy.mockRestore();
+  });
+
+  describe('regression: demo book failure says what to do', () => {
+    it('suggests checking the connection when the download fails', async () => {
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.mocked(global.fetch).mockRejectedValue(new TypeError('Failed to fetch'));
+      render(<EmptyLibrary onImport={vi.fn()} />, { wrapper: MemoryRouter });
+      fireEvent.click(screen.getByText(/Load Demo Book/));
+
+      await waitFor(() => {
+        expect(mockShowToast).toHaveBeenCalledWith(
+          'Failed to load the demo book. Check your connection and try again.',
+          'error',
+        );
+      });
+      consoleSpy.mockRestore();
+    });
   });
 
   describe('regression: single CTA spinner during import vs demo load', () => {

@@ -37,15 +37,15 @@ const DriveSourceButton: React.FC<{ onClick: () => void }> = ({ onClick }) => {
     return (
         <Button
             variant="outline"
-            className="h-32 flex flex-col items-center justify-center gap-4 hover:bg-accent hover:text-accent-foreground"
+            className="h-auto min-h-32 whitespace-normal px-2 flex flex-col items-center justify-center gap-4 hover:bg-accent hover:text-accent-foreground"
             onClick={onClick}
         >
             <div className="relative p-3 rounded-full bg-primary/10 text-primary">
-                <Cloud className="h-8 w-8" />
+                <Cloud className="h-8 w-8" aria-hidden="true" />
                 {newCount > 0 && (
                     <span
                         className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-primary text-primary-foreground text-xs font-semibold flex items-center justify-center"
-                        aria-label={`${newCount} new on Drive`}
+                        aria-hidden="true"
                     >
                         {newCount > 99 ? '99+' : newCount}
                     </span>
@@ -55,9 +55,9 @@ const DriveSourceButton: React.FC<{ onClick: () => void }> = ({ onClick }) => {
                 <span className="font-semibold text-lg">Google Drive</span>
                 <span className="text-xs text-muted-foreground text-center">
                     {newCount > 0
-                        ? `${newCount} new`
+                        ? `${newCount} new on Drive`
                         : linkedFolderId
-                            ? `Last scan ${lastScanTime ? formatRelativeTime(lastScanTime) : 'never'}`
+                            ? (lastScanTime ? `Last scan ${formatRelativeTime(lastScanTime)}` : 'Not scanned yet')
                             : 'Cloud storage'}
                 </span>
             </div>
@@ -83,14 +83,14 @@ export const ImportSourceDialog: React.FC<ImportSourceDialogProps> = ({
                 <div className="grid grid-cols-2 gap-4 py-4">
                     <Button
                         variant="outline"
-                        className="h-32 flex flex-col items-center justify-center gap-4 hover:bg-accent hover:text-accent-foreground"
+                        className="h-auto min-h-32 whitespace-normal px-2 flex flex-col items-center justify-center gap-4 hover:bg-accent hover:text-accent-foreground"
                         onClick={() => {
                             onImportFromDevice();
                             onOpenChange(false);
                         }}
                     >
                         <div className="p-3 rounded-full bg-primary/10 text-primary">
-                            <HardDrive className="h-8 w-8" />
+                            <HardDrive className="h-8 w-8" aria-hidden="true" />
                         </div>
                         <div className="flex flex-col items-center gap-1">
                             <span className="font-semibold text-lg">My Device</span>

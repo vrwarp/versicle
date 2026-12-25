@@ -28,7 +28,16 @@ const GeneralPanel: React.FC = () => {
       onThemeChange={setTheme}
       isImporting={isImporting}
       onBatchImport={(files) => {
-        void importFiles(Array.from(files)).then(() => {
+        if (files.length === 0) {
+          useToastStore.getState().showToast('import.batch.noBooks', 'error');
+          return;
+        }
+        void importFiles(files).then(({ imported, skipped, failed }) => {
+          if (imported + skipped.length + failed.length === 0) {
+            // An archive with no EPUB in it: "0 imported" alone does not say why.
+            useToastStore.getState().showToast('import.batch.noBooks', 'error');
+            return;
+          }
           // On `/`, LibraryView mounts ImportProgressUI's persistent summary banner.
           // If the user navigated elsewhere while the batch ran, notify via toast.
           if (window.location.pathname !== '/') {

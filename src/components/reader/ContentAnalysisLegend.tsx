@@ -193,14 +193,14 @@ export const ContentAnalysisLegend: React.FC<ContentAnalysisLegendProps> = ({ en
         if (!mergedContent) return;
         navigator.clipboard.writeText(mergedContent).then(() => {
             showToast('Content copied to clipboard', 'success');
-        });
+        }).catch(() => showToast('reader.debug.copyFailed', 'error'));
     };
 
     const copyCfi = () => {
         if (!cfiInput) return;
         navigator.clipboard.writeText(cfiInput).then(() => {
             showToast('CFI copied to clipboard', 'success');
-        });
+        }).catch(() => showToast('reader.debug.copyFailed', 'error'));
     };
 
     const jumpToTable = (cfi: string) => {
@@ -243,7 +243,7 @@ export const ContentAnalysisLegend: React.FC<ContentAnalysisLegendProps> = ({ en
             window.location.reload();
         } catch (e) {
             console.error("Reprocessing failed", e);
-            showToast("Reprocessing failed", 'error');
+            showToast("Reprocessing failed. Try again.", 'error');
             setIsReprocessing(false);
         }
     };
@@ -264,7 +264,7 @@ export const ContentAnalysisLegend: React.FC<ContentAnalysisLegendProps> = ({ en
                 </button>
                 <button
                     onClick={() => setDebugModeEnabled(false)}
-                    className="hover:bg-muted rounded p-0.5"
+                    className="flex items-center justify-center hover:bg-muted rounded p-0.5 [@media(hover:none)]:h-11 [@media(hover:none)]:w-11"
                     aria-label="Close debug legend"
                 >
                     <X className="h-4 w-4" />
@@ -301,14 +301,18 @@ export const ContentAnalysisLegend: React.FC<ContentAnalysisLegendProps> = ({ en
                     {/* CFI Debugger */}
                     <div className="space-y-2">
                         <div className="flex flex-col gap-1">
-                            <label className="text-[10px] uppercase text-muted-foreground font-bold">Current CFI</label>
+                            <label htmlFor="debug-cfi" className="text-[10px] uppercase text-muted-foreground font-bold">Current CFI</label>
                             <div className="flex gap-1">
                                 <input
+                                    id="debug-cfi"
+                                    autoCapitalize="none"
+                                    autoComplete="off"
+                                    spellCheck={false}
                                     type="text"
                                     value={cfiInput}
                                     onChange={handleCfiChange}
                                     placeholder="epubcfi(...)"
-                                    className="flex-1 bg-muted p-1 rounded border border-input text-[10px] font-mono"
+                                    className="flex-1 min-w-0 bg-muted p-1 rounded border border-input text-[10px] font-mono"
                                 />
                                 <button onClick={copyCfi} className="p-1 hover:bg-accent rounded" title="Copy CFI" aria-label="Copy CFI">
                                     <Copy className="h-3 w-3" aria-hidden="true" />
@@ -317,9 +321,10 @@ export const ContentAnalysisLegend: React.FC<ContentAnalysisLegendProps> = ({ en
                         </div>
 
                         <div className="flex flex-col gap-1">
-                            <label className="text-[10px] uppercase text-muted-foreground font-bold">Selected Text</label>
+                            <label htmlFor="debug-selection" className="text-[10px] uppercase text-muted-foreground font-bold">Selected Text</label>
                             <div className="relative">
                                 <textarea
+                                    id="debug-selection"
                                     readOnly
                                     value={mergedContent}
                                     className="w-full h-20 bg-muted p-1 rounded border border-input text-[10px] resize-none"

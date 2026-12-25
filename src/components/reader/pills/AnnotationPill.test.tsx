@@ -3,7 +3,7 @@
  * AnnotationPill suite — the annotation toolbar's actions plus the
  * note-recall regression block.
  */
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import { AnnotationPill } from './AnnotationPill';
 import { useReaderUIStore } from '@store/useReaderUIStore';
@@ -142,6 +142,118 @@ describe('AnnotationPill', () => {
             rerender(<AnnotationPill />);
 
             expect(screen.getByPlaceholderText('Add a note...')).toHaveValue('Note B');
+        });
+    });
+
+    describe('regression: typed notes survive and the editor works from the keyboard', () => {
+        const selectPassage = (cfiRange: string) =>
+            mockStore({ compass: annotationMode({ selection: { x: 0, y: 0, cfiRange, text: 'quote' } }) });
+        const openEditor = () => {
+            fireEvent.click(screen.getByTestId('popover-add-note-button'));
+            return screen.getByRole('textbox', { name: 'Note' });
+        };
+
+        it('offers the unsaved text again after the pill was closed, and forgets it on Cancel', () => {
+            selectPassage('cfi-draft');
+            const first = render(<AnnotationPill />);
+            fireEvent.change(openEditor(), { target: { value: 'half a thought' } });
+            first.unmount();
+
+            render(<AnnotationPill />);
+            expect(openEditor()).toHaveValue('half a thought');
+            fireEvent.click(screen.getByText('Cancel'));
+            expect(screen.getByTestId('popover-add-note-button')).toHaveFocus();
+            expect(openEditor()).toHaveValue('');
+        });
+
+        it('does not offer the draft for another passage', () => {
+            selectPassage('cfi-a');
+            const first = render(<AnnotationPill />);
+            fireEvent.change(openEditor(), { target: { value: 'about A' } });
+            first.unmount();
+
+            selectPassage('cfi-b');
+            render(<AnnotationPill />);
+            expect(openEditor()).toHaveValue('');
+        });
+
+        it('does not offer the draft at the same position in another book', () => {
+            selectPassage('cfi-same');
+            const first = render(<AnnotationPill />);
+            fireEvent.change(openEditor(), { target: { value: 'about book one' } });
+            first.unmount();
+
+            mockStore({
+                currentBookId: 'book-2',
+                compass: annotationMode({ selection: { x: 0, y: 0, cfiRange: 'cfi-same', text: 'quote' } }),
+            });
+            render(<AnnotationPill />);
+            expect(openEditor()).toHaveValue('');
+        });
+
+        it('cannot save a blank new note; Ctrl+Enter saves a real one', () => {
+            selectPassage('cfi-save');
+            const onAction = vi.fn();
+            render(<AnnotationPill onAction={onAction} />);
+            const editor = openEditor();
+            expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+            fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true });
+            expect(onAction).not.toHaveBeenCalled();
+
+            fireEvent.change(editor, { target: { value: 'done' } });
+            fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true });
+            expect(onAction).toHaveBeenCalledWith('note', 'done');
+        });
+
+        it('Escape closes the editor first, then the toolbar', () => {
+            selectPassage('cfi-esc');
+            const onAction = vi.fn();
+            render(<AnnotationPill onAction={onAction} />);
+            fireEvent.keyDown(openEditor(), { key: 'Escape' });
+            expect(onAction).not.toHaveBeenCalled();
+            fireEvent.keyDown(screen.getByTestId('popover-add-note-button'), { key: 'Escape' });
+            expect(onAction).toHaveBeenCalledWith('dismiss');
+        });
+    });
+
+    describe('regression: the toolbar reports the real state', () => {
+        it('marks the current colour of a tapped highlight', () => {
+            mockStore({ compass: annotationMode({ annotation: { id: 'h-1', cfiRange: 'c', text: 't', color: 'green', type: 'highlight' } }) });
+            render(<AnnotationPill />);
+            expect(screen.getByRole('button', { name: 'Highlight green' })).toHaveAttribute('aria-pressed', 'true');
+            expect(screen.getByRole('button', { name: 'Highlight yellow' })).toHaveAttribute('aria-pressed', 'false');
+        });
+
+        it('shows "Copied" only when the copy worked', async () => {
+            const dispatchCompass = vi.fn();
+            mockStore({ dispatchCompass });
+            const { rerender } = render(<AnnotationPill onAction={() => Promise.resolve(false)} />);
+            await act(async () => { fireEvent.click(screen.getByTestId('popover-copy-button')); });
+            expect(screen.getByTestId('popover-copy-button')).toHaveAttribute('aria-label', 'Copy text');
+
+            rerender(<AnnotationPill onAction={() => Promise.resolve(true)} />);
+            await act(async () => { fireEvent.click(screen.getByTestId('popover-copy-button')); });
+            expect(screen.getByTestId('popover-copy-button')).toHaveAttribute('aria-label', 'Copied');
+        });
+
+        it('opening the note editor right after a copy is not closed by the copy timer', async () => {
+            vi.useFakeTimers();
+            try {
+                const dispatchCompass = vi.fn();
+                mockStore({ dispatchCompass });
+                render(<AnnotationPill onAction={() => Promise.resolve(true)} />);
+                await act(async () => { fireEvent.click(screen.getByTestId('popover-copy-button')); });
+                fireEvent.click(screen.getByTestId('popover-add-note-button'));
+                act(() => { vi.advanceTimersByTime(3000); });
+                expect(dispatchCompass).not.toHaveBeenCalled();
+
+                fireEvent.click(screen.getByText('Cancel'));
+                await act(async () => { fireEvent.click(screen.getByTestId('popover-copy-button')); });
+                act(() => { vi.advanceTimersByTime(1000); });
+                expect(dispatchCompass).toHaveBeenCalledWith({ type: 'ACTION_COMMITTED' });
+            } finally {
+                vi.useRealTimers();
+            }
         });
     });
 });

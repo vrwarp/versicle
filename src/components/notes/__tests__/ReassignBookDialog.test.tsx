@@ -11,11 +11,13 @@ const { rowRenders, books } = vi.hoisted(() => ({
 vi.mock('@store/libraryViewStore', () => ({ useAllBooks: () => books }));
 
 vi.mock('../../ui/Button', () => ({
-    Button: ({ children, onClick, disabled, className }: React.ButtonHTMLAttributes<HTMLButtonElement>) => {
+    Button: ({ children, onClick, disabled, className, 'aria-pressed': pressed }: React.ButtonHTMLAttributes<HTMLButtonElement>) => {
         if (className?.includes('flex-col')) rowRenders();
-        return <button onClick={onClick} disabled={disabled}>{children}</button>;
+        return <button onClick={onClick} disabled={disabled} aria-pressed={pressed}>{children}</button>;
     },
 }));
+
+vi.mock('@hooks/useDebounce', () => ({ useDebounce: (value: string) => value }));
 
 describe('ReassignBookDialog', () => {
     it('lists books by title', () => {
@@ -34,6 +36,18 @@ describe('ReassignBookDialog', () => {
 
             expect(rowRenders).toHaveBeenCalledTimes(1);
             expect(screen.getByRole('button', { name: 'Reassign' })).toBeEnabled();
+        });
+    });
+
+    describe('regression: selection hidden by search', () => {
+        it('cannot confirm a book the search has filtered out', () => {
+            render(<ReassignBookDialog isOpen onClose={vi.fn()} onConfirm={vi.fn()} />);
+            const book = screen.getByRole('button', { name: 'Beta' });
+            fireEvent.click(book);
+            expect(book).toHaveAttribute('aria-pressed', 'true');
+
+            fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } });
+            expect(screen.getByRole('button', { name: 'Reassign' })).toBeDisabled();
         });
     });
 });

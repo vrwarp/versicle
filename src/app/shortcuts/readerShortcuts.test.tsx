@@ -259,6 +259,36 @@ describe('reader keyboard matrix (Phase 8 §E acceptance)', () => {
       expect(sheet.textContent).toContain('Show keyboard shortcuts');
     });
 
+    describe('regression: the sheet describes the keys as they behave', () => {
+      const RtlHarness: React.FC = () => {
+        useReaderPageTurnShortcuts({ handlePrev, handleNext, direction: 'rtl' });
+        return <KeyboardShortcutHost />;
+      };
+      const rowFor = (sheet: HTMLElement, text: string) =>
+        Array.from(sheet.querySelectorAll('li')).find((li) => li.textContent?.includes(text));
+
+      it('lists the left arrow as the next page in a right-to-left book', async () => {
+        const { findByTestId } = render(<RtlHarness />);
+        fireEvent.keyDown(window, { key: '?' });
+        const sheet = await findByTestId('shortcut-help-sheet');
+        expect(rowFor(sheet, 'Next page')?.textContent).toContain('Left arrow');
+      });
+
+      it('outside a book, says where the other shortcuts are', async () => {
+        const { findByTestId } = render(<KeyboardShortcutHost />);
+        fireEvent.keyDown(window, { key: '?' });
+        expect((await findByTestId('shortcut-help-sheet')).textContent).toContain('Open a book');
+      });
+
+      it('closes on a second ?', async () => {
+        const { findByTestId, queryByTestId } = render(<Harness />);
+        fireEvent.keyDown(window, { key: '?' });
+        await findByTestId('shortcut-help-sheet');
+        fireEvent.keyDown(window, { key: '?' });
+        expect(queryByTestId('shortcut-help-sheet')).toBeNull();
+      });
+    });
+
     it('typing ? in an input does not open the sheet (input guard applies)', () => {
       setStatus('stopped');
       const { queryByTestId } = render(<Harness />);

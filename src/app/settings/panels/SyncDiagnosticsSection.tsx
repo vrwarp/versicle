@@ -130,20 +130,20 @@ export const SyncDiagnosticsSection: React.FC = () => {
       )}
       {repair.kind === 'error' && (
         <p className="text-xs text-destructive" role="alert" data-testid="sync-diagnostics-repair-result">
-          Repair failed: {repair.message}
+          Repair failed: {repair.message.replace(/\.$/, '')}. Check your connection and sync settings, then try again.
         </p>
       )}
       <p className="text-xs text-muted-foreground font-mono" data-testid="sync-diagnostics-build">
         {buildLabel()}
       </p>
       {state.kind === 'done' && (
-        <p className="text-xs text-primary" role="status">
+        <p className="text-xs text-primary break-all" role="status">
           Exported {state.filename} ({formatBytes(state.bytes)}).
         </p>
       )}
       {state.kind === 'error' && (
         <p className="text-xs text-destructive" role="alert">
-          Export failed: {state.message}
+          Export failed: {state.message.replace(/\.$/, '')}. Check your connection, then try again.
         </p>
       )}
     </div>

@@ -54,6 +54,24 @@ export const ReaderSidebars: React.FC<ReaderSidebarsProps> = ({
     engine,
   );
 
+  const isPanelOpen =
+    activeSidebar === 'toc' || activeSidebar === 'annotations' || activeSidebar === 'search';
+
+  // Escape closes the panel that has focus, and goes no further: the global
+  // Escape shortcut would stop read-aloud instead.
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    const target = e.target as HTMLElement;
+    // Dialogs opened from a panel bubble through React but live elsewhere.
+    if (!e.currentTarget.contains(target)) return;
+    // In a text field Escape first clears the search or cancels the edit.
+    if (target instanceof HTMLTextAreaElement) return;
+    if (target instanceof HTMLInputElement && (target.type === 'text' || (target.type === 'search' && target.value))) return;
+    e.stopPropagation();
+    setSidebar('none');
+    document.querySelector<HTMLElement>(`[data-testid="reader-${activeSidebar}-button"]`)?.focus();
+  };
+
   const handleTocNavigate = useCallback((href: string) => {
     // Dragnet invalidation lives INSIDE the TTS engine: the
     // DragnetGesture unit disarms on the engine's own section-index
@@ -82,10 +100,23 @@ export const ReaderSidebars: React.FC<ReaderSidebarsProps> = ({
   }, [onSearchNavigate]);
   const handleSearchNavigate = useCallback((result: DetailedSearchResult) => {
     onSearchNavigateRef.current(result);
-  }, []);
+    // On a phone the panel would cover the match it just jumped to.
+    if (window.innerWidth < 768) setSidebar('none');
+  }, [setSidebar]);
 
   return (
-    <>
+    <div className="contents" onKeyDown={handleKeyDown}>
+      {/* On a phone the panel covers most of the page: a tap beside it closes
+          it. The header's close button is the keyboard equivalent. */}
+      {isPanelOpen && (
+        <div
+          data-testid="reader-sidebar-backdrop"
+          aria-hidden="true"
+          className="md:hidden absolute inset-0 z-30 bg-black/20"
+          onClick={() => setSidebar('none')}
+        />
+      )}
+
       {/* TOC Sidebar (includes History) */}
       {activeSidebar === 'toc' && (
         <TocSidebar
@@ -108,7 +139,7 @@ export const ReaderSidebars: React.FC<ReaderSidebarsProps> = ({
 
       {/* Annotation List Overlay */}
       {activeSidebar === 'annotations' && (
-        <div data-testid="reader-annotations-sidebar" className="w-64 shrink-0 bg-surface border-r border-border overflow-y-auto z-50 absolute inset-y-0 left-0 flex flex-col">
+        <div role="region" aria-label="Annotations" data-testid="reader-annotations-sidebar" className="w-64 shrink-0 bg-surface border-r border-border overflow-y-auto z-50 absolute inset-y-0 left-0 flex flex-col">
           <div className="p-4 border-b border-border">
             <h2 className="text-lg font-bold text-foreground">Annotations</h2>
           </div>
@@ -128,6 +159,6 @@ export const ReaderSidebars: React.FC<ReaderSidebarsProps> = ({
           onNavigate={handleSearchNavigate}
         />
       )}
-    </>
+    </div>
   );
 };

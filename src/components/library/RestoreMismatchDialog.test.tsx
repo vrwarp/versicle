@@ -44,6 +44,13 @@ describe('RestoreMismatchDialog', () => {
     expect(screen.getByTestId('restore-mismatch-proceed')).toHaveTextContent('⚠️ Proceed Anyway');
   });
 
+  describe('regression: Enter on open does not accept the mismatched file', () => {
+    it('starts with focus on Cancel', () => {
+      render(<RestoreMismatchDialog {...defaultProps} />);
+      expect(screen.getByTestId('restore-mismatch-cancel')).toHaveFocus();
+    });
+  });
+
   it('calls onCancel from the Cancel button', () => {
     const onCancel = vi.fn();
     render(<RestoreMismatchDialog {...defaultProps} onCancel={onCancel} />);

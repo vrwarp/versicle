@@ -241,11 +241,13 @@ test('Firestore Book Sync and Restore', async ({ browser }) => {
   const bookCardAlice = pageB.locator("[data-testid^='book-card-']").filter({ hasText: "Alice's Adventures in Wonderland" }).first();
   await expect(bookCardAlice).toBeVisible();
 
-  const offloadIndicator = bookCardAlice.locator('.bg-black\\/20');
+  const offloadIndicator = bookCardAlice.getByTestId('offloaded-overlay');
   await expect(offloadIndicator).toBeVisible({ timeout: 5000 });
 
   console.log('========== DEVICE B: Restore Book File ==========');
-  await bookCardAlice.dispatchEvent("click");
+  // By selector, not role: the settings dialog can still be open here after a
+  // reload, and it hides the library from role lookups.
+  await bookCardAlice.locator("[data-testid='book-title'] button").dispatchEvent("click");
 
   const restoreFilePath = path.resolve(__dirname, 'alice.epub');
   // The ContentMissingDialog mounts the hidden restore input lazily; wait for it to
@@ -277,7 +279,7 @@ test('Firestore Book Sync and Restore', async ({ browser }) => {
     await expect(pageB.getByTestId('library-view')).toBeVisible({ timeout: 15000 });
   }
   await expect(pageB.locator("div[data-state='open'].bg-black\\/50")).toHaveCount(0, { timeout: 10000 });
-  await bookCardAlice.dispatchEvent("click");
+  await bookCardAlice.locator("[data-testid='book-title'] button").dispatchEvent("click");
   await expect(pageB.getByTestId('reader-iframe-container')).toBeVisible({ timeout: 10000 });
 
   await pageB.close();
@@ -392,7 +394,7 @@ test('Offload Status Hydration', async ({ browser }) => {
   const bookCardB = pageB.locator("[data-testid^='book-card-']").first();
   await expect(bookCardB).toBeVisible({ timeout: 10000 });
 
-  const offloadIndicator = pageB.locator('.bg-black\\/20');
+  const offloadIndicator = pageB.getByTestId('offloaded-overlay');
   await expect(offloadIndicator).toBeVisible({ timeout: 5000 });
 
   await pageB.close();
