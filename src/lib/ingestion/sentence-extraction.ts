@@ -550,7 +550,7 @@ const NOT_KEPT_IN_CHINESE_RE = /[^，：；！？（）～…⋯¹²³⁰⁴-⁹
 /** "（Smith，2020）": a reference in Latin script, which the sanitizer recognises by its ASCII brackets. */
 const LATIN_IN_FULLWIDTH_PARENS_RE = /（([A-Za-z][A-Za-z\s,]*\d{4})）/g;
 
-/** A title of two to four ideographs set wide with spaces: "目　录", "后　　记". */
+/** A title of two to four ideographs set wide with spaces: "目\u3000录", "后\u3000\u3000记". */
 const SPACED_TITLE_RE = /^\s*\p{Script=Han}(?:\s+\p{Script=Han}){1,3}\s*$/u;
 
 /**
@@ -574,8 +574,6 @@ function normalizeSentence(raw: string, isPre: boolean): string {
     let text = raw.replace(INVISIBLE_RE, '');
     if (SPACED_TITLE_RE.test(text)) return text.replace(/\s+/g, '').normalize('NFKD');
     if (!isPre) text = text.replace(CJK_LINE_BREAK_RE, '$1').replace(/[\n\r]/g, ' ');
-    // The sanitizer finds the end of a web address by ASCII punctuation.
-    if (/https?:|www\./i.test(text)) return text.normalize('NFKD');
     return text
         .replace(LATIN_IN_FULLWIDTH_PARENS_RE, '($1)')
         .replace(NOT_KEPT_IN_CHINESE_RE, (run) => run.normalize('NFKD'));

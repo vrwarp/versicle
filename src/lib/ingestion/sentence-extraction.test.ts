@@ -750,6 +750,10 @@ describe('regression: fullwidth punctuation in Chinese sentences', () => {
     expect(chineseTexts('<p>面積約10²平方米；很大！</p>', 'zh-TW')).toEqual(['面積約10²平方米；很大！']);
   });
 
+  it('stays in a sentence with a web address', () => {
+    expect(chineseTexts('<p>请访问https://www.example.com/a/b，谢谢！</p>')).toEqual(['请访问example.com，谢谢！']);
+  });
+
   it('still makes letters, digits and spaces plain, and removes citations', () => {
     expect(chineseTexts('<p>\u3000\u3000第１章\u3000ＡＢＣ</p>')).toEqual(['第1章 ABC']);
     expect(chineseTexts('<p>研究表明（Smith, 2020）如此［3］。</p>')).toEqual(['研究表明如此。']);
