@@ -851,6 +851,21 @@ describe('cfi-utils', () => {
            consoleSpy.mockRestore();
       });
   
+      describe('regression: a hard-wrapped Chinese paragraph snaps to the sentence, not the line', () => {
+          it.each([
+              ['after a character', '他来了。今天天气很好我们\n一起去公园散步。', 15, 4],
+              ['after a comma', '他来了。今天天气很好，\r\n一起去公园散步。', 15, 4],
+              ['a sentence that ends its line', '今天天气很好。\n我们去公园散步。', 11, 8],
+          ])('%s', async (_label, textContent, startOffset, expected) => {
+              const textNode = { nodeType: 3, textContent };
+              mockBook.getRange.mockResolvedValue({ startContainer: textNode, startOffset });
+
+              await snapCfiToSentence(mockBook, 'epubcfi(/6/2!/4/2:10)', 'zh');
+
+              expect(mockSetStart).toHaveBeenCalledWith(textNode, expected);
+          });
+      });
+
       describe('regression: non-BCP-47 Chinese book languages still snap', () => {
           it.each(['zh_TW', ' zh_Hant_HK ', '繁體中文'])('snaps a mid-sentence start for %j', async (language) => {
               const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});

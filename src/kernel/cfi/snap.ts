@@ -32,6 +32,16 @@ function looksLikeBook(source: Book | CfiRangeResolver): source is Book {
 }
 
 /**
+ * A source file that hard-wraps its Chinese puts line feeds mid-sentence, and
+ * the segmenter ends a sentence at every line feed. HTML renders them as
+ * plain white space, so read them as such after a Han character or a
+ * mid-sentence mark. Length-preserving: segment offsets index the DOM text.
+ */
+function joinWrappedHanLines(text: string): string {
+    return text.replace(/(?<=[\p{scx=Han}，；：…—“（])[\r\n]+/gu, run => ' '.repeat(run.length));
+}
+
+/**
  * Snaps a CFI to the nearest sentence boundary.
  *
  * @param source - The epub.js Book instance OR any {@link CfiRangeResolver}
@@ -80,7 +90,7 @@ export async function snapCfiToSentence(
         const locale = (language || bookLanguage(source) || 'en').trim().replace(/_/g, '-');
         const segmenter = getCachedSegmenter(locale) ?? getCachedSegmenter('und');
         if (segmenter) {
-            const segments = segmenter.segment(text);
+            const segments = segmenter.segment(joinWrappedHanLines(text));
             let bestStart = 0;
             for (const segment of segments) {
                 if (segment.index <= startOffset) {
