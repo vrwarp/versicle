@@ -939,7 +939,7 @@ export class PlaybackController implements TtsEngine {
             const voiceId = this.voiceId || '';
 
             if (!this.activeLexicon) {
-                const bookLang = initialBookId ? this.ctx.book.getBookLanguage(initialBookId) : 'en';
+                const bookLang = normalizeLanguageCode(initialBookId ? this.ctx.book.getBookLanguage(initialBookId) : 'en');
                 this.activeLexicon = await this.ctx.lexicon.getCompiled(initialBookId || undefined, bookLang);
                 if (this.currentBookId !== initialBookId) return;
             }
@@ -1436,7 +1436,8 @@ export class PlaybackController implements TtsEngine {
             };
 
             const bookMetadata = await this.ctx.book.getMetadata(bookId);
-            const language = bookMetadata?.language || 'en';
+            // Profiles and lexicon rules are keyed by the base language ('en', not 'en-US').
+            const language = normalizeLanguageCode(bookMetadata?.language);
 
             const title = await resolveSectionTitle(
                 { contentAnalysis: this.ctx.contentAnalysis, content: this.ctx.content },

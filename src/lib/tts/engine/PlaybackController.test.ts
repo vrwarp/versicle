@@ -870,6 +870,23 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: a book tagged with a regional language uses the rules of its base language', () => {
+        it('asks for the en lexicon and applies the en profile when the book says en-US', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = [{ sectionId: 'sec1', title: 'One', characterCount: 20 }];
+            ctx.ttsContent['book1/sec1'] = { sentences: [{ text: 'Short one.', cfi: 'a' }, { text: 'Short two.', cfi: 'b' }] };
+            ctx.bookMetadata['book1'] = { language: 'en-US' } as never;
+            vi.spyOn(ctx.book, 'getBookLanguage').mockReturnValue('en-US');
+            const defaults = vi.spyOn(ctx.config, 'getDefaultMinSentenceLength');
+            const compiled = vi.spyOn(ctx.lexicon, 'getCompiled');
+            const { svc } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.loadSection(0);
+            expect(compiled).toHaveBeenCalledWith('book1', 'en');
+            expect(defaults).not.toHaveBeenCalled();
+        });
+    });
+
     describe('regression: AudioPlayerService_LanguageSync', () => {
         it('proactively syncs TTS language and clears the lexicon cache on setBookId', async () => {
             const ctx = new FakeEngineContext();
