@@ -253,3 +253,20 @@ describe('regression: rows a plain book would have had', () => {
     expect(outline(toc)).toEqual([['Part One', ['Rain', 'All About the Coast']], 'About the Author']);
   });
 });
+
+describe('regression: back matter of a Chinese book', () => {
+  it('keeps the afterword and the appendix out of the last part', () => {
+    const toc = buildStoredToc(
+      [],
+      spine(
+        ['p1.xhtml', '第一部 春', 30],
+        ['a.xhtml', '雨夜', 9000],
+        ['p2.xhtml', '第二部 秋', 30],
+        ['b.xhtml', '歸途', 9000],
+        ['c.xhtml', '後記', 3000],
+        ['d.xhtml', '附錄一 年表', 3000],
+      ),
+    );
+    expect(outline(toc)).toEqual([['第一部 春', ['雨夜']], ['第二部 秋', ['歸途']], '後記', '附錄一 年表']);
+  });
+});

@@ -708,3 +708,32 @@ describe('regression: Chinese chapter numbers', () => {
     expect(headingOf(`<h1>上篇</h1><h2>雨夜</h2>${PROSE}`).title).toBe('上篇 雨夜');
   });
 });
+
+describe('regression: Chinese names of front and back matter', () => {
+  it.each(['楔子', '序章', '終章', '终章', '自序', '代序', '推薦序', '推荐序', '导读', '導讀', '跋', '结语', '番外', '鸣谢', '作者簡介', '參考文獻', '目次'])(
+    '%s names a page',
+    (name) => {
+      expect(headingOf(`<p>${name}</p><p>${'夜色漸漸深了，街上沒有人說話。'.repeat(20)}</p>`)).toMatchObject({ kind: 'matter', title: name });
+    },
+  );
+
+  it.each([
+    ['前　言', '前言'],
+    ['目　　錄', '目錄'],
+    ['後 記', '後記'],
+  ])('closes up the spaced-out %j', (printed, name) => {
+    expect(headingOf(`<h2>${printed}</h2>${PROSE}`)).toMatchObject({ kind: 'matter', title: name });
+  });
+
+  it('joins the title below without a Latin colon', () => {
+    expect(headingOf(`<h2>楔子</h2><h3>風起</h3>${PROSE}`)).toMatchObject({ kind: 'matter', title: '楔子 風起' });
+    expect(headingOf(`<h2>附錄：</h2><h3>年表</h3>${PROSE}`)).toMatchObject({ kind: 'matter', title: '附錄 年表' });
+    expect(headingOfTitle('楔子 風起').kind).toBe('matter');
+  });
+
+  it('leaves titles that only begin with such a word alone', () => {
+    expect(isSectionWord('序列之謎')).toBe(false);
+    expect(isSectionWord('版權戰爭')).toBe(false);
+    expect(headingOf(`<h1>結論 之前</h1>${PROSE}`).title).toBe('結論 之前');
+  });
+});

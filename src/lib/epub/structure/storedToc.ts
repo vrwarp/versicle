@@ -41,7 +41,7 @@ const MIN_UNTITLED_CHARS = 300;
 /** A title page has little more on it than the names. */
 const TITLE_PAGE_CHARS = 300;
 /** Pages that come before the first chapter and any part. */
-const FRONT_MATTER = /^(?:copyright\b.*|(?:table of )?contents|版[權权].*|目[錄录])$/i;
+const FRONT_MATTER = /^(?:copyright\b.*|(?:table of )?contents|版[權权].*|目\s*[錄录次])$/i;
 /** Pages a book has once. */
 const FRONT_PAGES: ReadonlySet<string> = new Set(['Cover', 'Title Page', 'Half Title', 'Copyright', 'Dedication']);
 
@@ -134,7 +134,7 @@ function partRank(section: Section): number {
 /** Rows among which the copyright page and the contents are looked for. */
 const FRONT_ROWS = 15;
 const BACK_MATTER =
-  /\b(?:index(?:es)?|indices|notes|bibliography|glossary|credits|permissions|acknowledge?ments?|appendi(?:x|ces)|epilogue|afterword|postscript|conclusion|works cited|further reading|about the (?:authors?|publishers?|translators?)|books by|also by)\b/i;
+  /\b(?:index(?:es)?|indices|notes|bibliography|glossary|credits|permissions|acknowledge?ments?|appendi(?:x|ces)|epilogue|afterword|postscript|conclusion|works cited|further reading|about the (?:authors?|publishers?|translators?)|books by|also by)\b|^(?:(?:[譯译作編编]者)?[後后][記记]|跋|尾[聲声]|[終终]章|[結结][語语論论]|番外|附[錄录]|[註注][釋释]|[譯译]者[註注]|[參参]考|索引|致[謝谢]|[謝谢鳴鸣][辭辞謝谢]|作者[簡简]介|[關关][於于]作者)/iu;
 
 /**
  * Where the last part ends: after the last numbered chapter when chapters are

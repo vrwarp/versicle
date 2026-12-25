@@ -223,6 +223,8 @@ export function joinOrdinal(ordinal: string, name: string): string {
   const number = presentOrdinal(ordinal.trim(), name);
   if (!name) return number;
   if (CJK_ORDINAL.test(number)) return `${number} ${name}`;
+  // "楔子 風起": a Latin colon has no place between two Chinese words.
+  if (/^\p{Script=Han}+$/u.test(number)) return `${number} ${name}`;
   return /^(?:\d+|[MDCLXVI]+)$/.test(number) ? `${number}. ${name}` : `${number}: ${name}`;
 }
 
@@ -282,13 +284,22 @@ const FRONT_FILES = 12;
 
 /** A page name that stands on its own and takes a title after it ("Introduction" / "Why Trees Lean"). */
 const SECTION_WORD =
-  /^(?:cover(?: page)?|half[- ]title(?: page)?|title page|copyright(?: page| notice| information)?|dedication(?: page)?|epigraph|(?:table of )?contents|foreword|preface|prelude|prologue|introduction|interlude|epilogue|afterword|postscript|conclusion|coda|acknowledge?ments?|appendix|appendices|glossary|bibliography|notes?|endnotes|index|maps?|about the authors?|(?:also|(?:[\p{L}.]+ ){0,3}books) by .{3,50}|praise for .{3,80}|封面|扉[頁页]|書名頁|书名页|版[權权].{0,4}|目[錄录]|[獻献][詞词給给]?|序言?|前言|[導导]言|引言|致[謝谢]|謝辭|後記|后记|尾[聲声]|附[錄录])$/iu;
+  /^(?:cover(?: page)?|half[- ]title(?: page)?|title page|copyright(?: page| notice| information)?|dedication(?: page)?|epigraph|(?:table of )?contents|foreword|preface|prelude|prologue|introduction|interlude|epilogue|afterword|postscript|conclusion|coda|acknowledge?ments?|appendix|appendices|glossary|bibliography|notes?|endnotes|index|maps?|about the authors?|(?:also|(?:[\p{L}.]+ ){0,3}books) by .{3,50}|praise for .{3,80}|封[面底]|扉[頁页]|書名頁|书名页|版[權权](?:[頁页]|[聲声]明|信息|[資资][訊讯料]|所有)?|目[錄录次]|[獻献][詞词給给辭辞]?|[題题][詞词獻献]|(?:[總总自代原新前後后再小]|推[薦荐]|[譯译作編编]者|中文版|再版|新版)?序[言文]?|序[章幕曲]|前言|[導导][言讀读論论]|引[言子]|緒[論言]|绪[论言]|楔子|致[謝谢]|[謝谢鳴鸣][辭辞謝谢]|[後后跋][記记]|(?:[譯译作編编]者)?[後后][記记]|跋[文語语]?|尾[聲声]|[終终][章幕]|[結结][語语論论]|餘論|余论|番外篇?|附[錄录]|[註注][釋释]|[譯译]者[註注]|[參参]考(?:文[獻献]|[書书]目)|索引|作者[簡简]介|[關关][於于]作者)$/iu;
+
+/** Chinese pages space out a short name to fill the line: "目　錄", "前 言". */
+function closeUp(text: string): string {
+  return text.length <= MAX_SPACED_NAME ? text.replace(/(\p{Script=Han})\s+(?=\p{Script=Han})/gu, '$1') : text;
+}
+const MAX_SPACED_NAME = 12;
 
 /** The section words that are commonly followed by a title of their own. */
-const TITLED_SECTION = /^(?:preface|prelude|prologue|introduction|interlude|excursus|epilogue|afterword|postscript|conclusion|coda|appendix|[導导]言|引言|[導导][論论]|結語|结语|附[錄录])[.:]?$/iu;
+const TITLED_SECTION = /^(?:preface|prelude|prologue|introduction|interlude|excursus|epilogue|afterword|postscript|conclusion|coda|appendix|[導导][言論论]|引[言子]|緒論|绪论|楔子|序[章幕曲]|尾[聲声]|[終终][章幕]|番外篇?|[結结][語语論论]|附[錄录])[.:：]?$/iu;
+
+/** "番外 雪夜", "楔子　風起": a space is all that stands between the name of the page and its title. */
+const TITLED_CJK_SECTION = /^(?:[導导][言論论]|引[言子]|緒論|绪论|楔子|序[章幕曲]|尾[聲声]|[終终][章幕]|番外篇?|[結结][語语論论]|附[錄录])\s/u;
 
 export function isSectionWord(text: string): boolean {
-  return SECTION_WORD.test(text.replace(/\s+/g, ' ').trim().replace(/[.:]$/, ''));
+  return SECTION_WORD.test(closeUp(text.replace(/\s+/g, ' ').trim().replace(/[.:：]$/, '')));
 }
 
 /** "1. Overview", "1.1 Overview", "II. Overview", "A. Overview", "(a) Overview", "§ 1": the first section of a chapter. Not "A. B. Example". */
@@ -584,9 +595,9 @@ function readHeading(texts: readonly TextBlock[], start: number, base: number): 
   const [lead, ...rest] = broken && !broken.rest ? [whole] : texts[start].text.split('\n').map(flat).filter(Boolean);
   const ordinal = parseOrdinal(lead);
   const isNumber = !!ordinal && !ordinal.rest;
-  if (!isNumber && !TITLED_SECTION.test(lead)) return printed(extendTitle([lead, ...rest].join(' '), texts, start, base));
+  if (!isNumber && !TITLED_SECTION.test(closeUp(lead))) return printed(extendTitle([lead, ...rest].join(' '), texts, start, base));
 
-  const label = isNumber ? ordinal.text : lead.replace(/[.:]$/, '');
+  const label = isNumber ? ordinal.text : closeUp(lead).replace(/[.:：]$/, '');
   const next = texts[start + 1];
   let name = rest.filter(hasWord).join(' ');
   if (!name && next && isName(next, texts.slice(start + 2), base)) name = extendTitle(flat(next.text), texts, start + 1, base);
@@ -667,12 +678,13 @@ function trimSeparators(text: string): string {
 function printed(text: string): ChapterHeading {
   const line = trimSeparators(text);
   if (isSectionWord(line)) {
-    const name = (line[0].toUpperCase() + line.slice(1)).replace(/[.:]$/, '');
+    const page = closeUp(line);
+    const name = (page[0].toUpperCase() + page.slice(1)).replace(/[.:：]$/, '');
     return { kind: 'matter', title: name, name };
   }
   const { ordinal, name } = splitTitle(line);
   if (ordinal && !name) return assemble(ordinal.text, '');
-  const isTitledSection = TITLED_SECTION.test(line.split(/[:–—]/)[0].trim());
+  const isTitledSection = TITLED_SECTION.test(closeUp(line.split(/[:–—：]/)[0].trim())) || TITLED_CJK_SECTION.test(line);
   return { kind: isTitledSection ? 'matter' : 'heading', title: shortenTitle(line), ...(ordinal ? { ordinal: ordinal.text } : {}), name };
 }
 
