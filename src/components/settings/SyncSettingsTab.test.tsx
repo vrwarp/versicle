@@ -2,6 +2,8 @@ import React from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { SyncSettingsTab, type SyncSettingsTabProps } from './SyncSettingsTab';
+import { useToastStore } from '@store/useToastStore';
+import { useDriveStore } from '@store/useDriveStore';
 
 // Mock UI components
 vi.mock('../ui/Select', () => ({
@@ -235,5 +237,24 @@ describe('SyncSettingsTab', () => {
         const iosInput = screen.getByLabelText('iOS Client ID');
         fireEvent.change(iosInput, { target: { value: 'new-ios-id' } });
         expect(mockSetGoogleIosClientId).toHaveBeenCalledWith('new-ios-id');
+    });
+
+    describe('regression: toasts and Drive scan state do not re-render the tab', () => {
+        it('ignores store fields the tab does not render', () => {
+            let commits = 0;
+            render(
+                <React.Profiler id="sync-tab" onRender={() => { commits++; }}>
+                    <SyncSettingsTab {...defaultProps} />
+                </React.Profiler>
+            );
+            commits = 0;
+            act(() => {
+                useToastStore.getState().showToast('hello', 'info');
+            });
+            act(() => {
+                useDriveStore.getState().setScanning(true);
+            });
+            expect(commits).toBe(0);
+        });
     });
 });
