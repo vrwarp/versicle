@@ -30,4 +30,6 @@
 // prepared again.
 // v5: an exponent is spoken as a power ("10 to the 77") instead of as digits
 // joined to its base ("1077"), and a raised number after a year is a note.
-export const TTS_EXTRACTION_VERSION = 5;
+// v6: Chinese text keeps its fullwidth punctuation, is joined across source line
+// breaks, and loses note marks such as ① and 〔1〕 and lines of marks alone.
+export const TTS_EXTRACTION_VERSION = 6;
