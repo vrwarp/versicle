@@ -21,6 +21,7 @@ import { bookRepository } from '@app/repositories/BookRepository';
 import { useBookStore } from '@store/useBookStore';
 import { useLibraryStore } from '@store/useLibraryStore';
 import { createLogger } from '@lib/logger';
+import { readBackfillProgress, writeBackfillProgress } from './backfillProgress';
 
 const logger = createLogger('CoverBackfill');
 
@@ -45,6 +46,10 @@ export interface CoverBackfillDeps {
   extractCover(file: Blob): Promise<ExtractedCover>;
   saveCover(row: StaticManifestRow, cover: ExtractedCover & { coverBlob: Blob }): Promise<void>;
   shouldContinue(): boolean;
+  /** The last book an interrupted pass finished with; the pass goes on after it. */
+  resumeAfter?: string;
+  /** Called, in book-id order, with each book this pass is finished with. */
+  onExamined?(bookId: string): void;
   /** Breathing room between books (idle callback in the app). */
   pause?(): Promise<void>;
 }
@@ -66,7 +71,9 @@ function hasStoredCover(row: StaticManifestRow): boolean {
 
 export async function runCoverBackfill(deps: CoverBackfillDeps): Promise<CoverBackfillResult> {
   const result: CoverBackfillResult = { scanned: 0, found: 0, failed: 0 };
-  const missing = (await deps.listManifests()).filter((row) => !hasStoredCover(row));
+  const missing = (await deps.listManifests()).filter(
+    (row) => !hasStoredCover(row) && (deps.resumeAfter === undefined || row.bookId > deps.resumeAfter),
+  );
   for (const row of missing) {
     if (!deps.shouldContinue()) break;
     let file: Blob | ArrayBuffer | undefined;
@@ -90,6 +97,7 @@ export async function runCoverBackfill(deps: CoverBackfillDeps): Promise<CoverBa
       result.failed++;
       logger.warn(`Cover backfill failed for ${row.bookId}:`, error);
     }
+    deps.onExamined?.(row.bookId);
     await deps.pause?.();
   }
   return result;
@@ -172,11 +180,16 @@ export const coverBackfillTask: BootTask = {
     let cancelled = false;
     const start = () => {
       if (cancelled) return;
-      runCoverBackfill(liveDeps(() => !cancelled))
+      runCoverBackfill({
+        ...liveDeps(() => !cancelled),
+        resumeAfter: readBackfillProgress(COVER_BACKFILL_FLAG),
+        onExamined: (bookId) => writeBackfillProgress(COVER_BACKFILL_FLAG, bookId),
+      })
         .then((result) => {
           // A cancelled pass (teardown mid-run) stays unflagged and resumes next boot.
           if (cancelled) return;
           writeFlag();
+          writeBackfillProgress(COVER_BACKFILL_FLAG, null);
           if (result.found > 0) logger.info(`Recovered ${result.found} cover(s) of ${result.scanned} scanned`);
         })
         .catch((error) => logger.warn('Cover backfill failed; will retry next boot:', error));

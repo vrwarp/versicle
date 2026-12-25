@@ -24,6 +24,7 @@ import { useLibraryStore } from '@store/useLibraryStore';
 import type { EpubIdentity } from '@lib/epub/remoteEpub';
 import { sanitizeAuthor, sanitizeTitle } from '@domains/library/import/metadata';
 import { createLogger } from '@lib/logger';
+import { readBackfillProgress, writeBackfillProgress } from './backfillProgress';
 
 const logger = createLogger('MetadataBackfill');
 
@@ -37,14 +38,21 @@ export interface RecoveredMetadata {
   author?: string;
 }
 
+/** What the pass compares against; the rest of the manifest (its cover) is not kept. */
+type StoredMetadata = Pick<StaticManifestRow, 'bookId' | 'title' | 'author'>;
+
 export interface MetadataBackfillDeps {
-  listManifests(): Promise<StaticManifestRow[]>;
+  listManifests(): Promise<StoredMetadata[]>;
   /** The book's EPUB bytes, or undefined when offloaded/missing. */
   getBookFile(bookId: string): Promise<Blob | ArrayBuffer | undefined>;
   readIdentity(file: Blob): Promise<EpubIdentity>;
   /** Write `recovered` over `row`'s values, wherever those are still in place. */
-  saveMetadata(row: StaticManifestRow, recovered: RecoveredMetadata): Promise<void>;
+  saveMetadata(row: StoredMetadata, recovered: RecoveredMetadata): Promise<void>;
   shouldContinue(): boolean;
+  /** The last book an interrupted pass finished with; the pass goes on after it. */
+  resumeAfter?: string;
+  /** Called, in book-id order, with each book this pass is finished with. */
+  onExamined?(bookId: string): void;
   /** Breathing room between books (idle callback in the app). */
   pause?(): Promise<void>;
 }
@@ -71,6 +79,7 @@ export async function runMetadataBackfill(deps: MetadataBackfillDeps): Promise<M
   const result: MetadataBackfillResult = { scanned: 0, fixed: 0, failed: 0 };
   for (const row of await deps.listManifests()) {
     if (!deps.shouldContinue()) break;
+    if (deps.resumeAfter !== undefined && row.bookId <= deps.resumeAfter) continue;
     let file: Blob | ArrayBuffer | undefined;
     try {
       file = await deps.getBookFile(row.bookId);
@@ -99,6 +108,7 @@ export async function runMetadataBackfill(deps: MetadataBackfillDeps): Promise<M
       result.failed++;
       logger.warn(`Metadata backfill failed for ${row.bookId}:`, error);
     }
+    deps.onExamined?.(row.bookId);
     await deps.pause?.();
   }
   return result;
@@ -135,7 +145,10 @@ function stillStale(current: RecoveredMetadata, row: RecoveredMetadata, recovere
 /** The real seams: repos, the package reader, the stores. */
 function liveDeps(shouldContinue: () => boolean): MetadataBackfillDeps {
   return {
-    listManifests: () => bookContent.listManifests(),
+    // The covers are dropped here: a library's worth of them must not stay in
+    // memory for as long as the pass runs.
+    listManifests: async () =>
+      (await bookContent.listManifests()).map(({ bookId, title, author }) => ({ bookId, title, author })),
     getBookFile: (bookId) => bookContent.getBookFile(bookId),
     readIdentity,
     saveMetadata: async (row, recovered) => {
@@ -182,11 +195,16 @@ export const metadataBackfillTask: BootTask = {
     let cancelled = false;
     const start = () => {
       if (cancelled) return;
-      runMetadataBackfill(liveDeps(() => !cancelled))
+      runMetadataBackfill({
+        ...liveDeps(() => !cancelled),
+        resumeAfter: readBackfillProgress(METADATA_BACKFILL_FLAG),
+        onExamined: (bookId) => writeBackfillProgress(METADATA_BACKFILL_FLAG, bookId),
+      })
         .then((result) => {
           // A cancelled pass (teardown mid-run) stays unflagged and resumes next boot.
           if (cancelled) return;
           writeFlag();
+          writeBackfillProgress(METADATA_BACKFILL_FLAG, null);
           if (result.fixed > 0) logger.info(`Updated title/author of ${result.fixed} of ${result.scanned} book(s)`);
         })
         .catch((error) => logger.warn('Metadata backfill failed; will retry next boot:', error));

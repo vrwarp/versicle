@@ -336,4 +336,27 @@ describe('metadataBackfillTask', () => {
     expect(list).not.toHaveBeenCalled();
     expect(localStorage.getItem(METADATA_BACKFILL_FLAG)).toBeNull();
   });
+
+  describe('regression: an interrupted pass goes on where it stopped', () => {
+    it('does not open the books an earlier boot already examined', async () => {
+      vi.spyOn(bookContent, 'listManifests').mockResolvedValue([row('b1', 'T', 'A'), row('b2', 'T', 'A'), row('b3', 'T', 'A')]);
+      const first = ctx();
+      const opened: string[] = [];
+      vi.spyOn(bookContent, 'getBookFile').mockImplementation(async (id) => {
+        opened.push(id);
+        if (id === 'b2') first.cleanups.forEach((fn) => fn()); // the app closes here
+        return new Blob([id]);
+      });
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      metadataBackfillTask.run(first.ctx as never);
+      await vi.waitFor(() => expect(localStorage.getItem(`${METADATA_BACKFILL_FLAG}.after`)).toBe('b2'));
+      expect(localStorage.getItem(METADATA_BACKFILL_FLAG)).toBeNull();
+
+      metadataBackfillTask.run(ctx().ctx as never);
+      await vi.waitFor(() => expect(localStorage.getItem(METADATA_BACKFILL_FLAG)).toBe('1'));
+      expect(opened).toEqual(['b1', 'b2', 'b3']);
+      expect(localStorage.getItem(`${METADATA_BACKFILL_FLAG}.after`)).toBeNull();
+    });
+  });
 });
