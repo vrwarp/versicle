@@ -41,6 +41,10 @@ export const ToastHost: React.FC = () => {
   return (
     <div
       data-testid="toast-host"
+      // A toast floats above dialogs but is outside their DOM, so Radix reads a
+      // press on it as "outside" and closes the dialog. Stop the native event
+      // here, before it reaches the dialog's document listener.
+      onPointerDown={(e) => e.stopPropagation()}
       className={cn(
         'fixed left-1/2 -translate-x-1/2 z-[100] flex flex-col items-center gap-2 pointer-events-none transition-[bottom] duration-200',
         pillVisible
