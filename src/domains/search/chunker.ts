@@ -83,7 +83,9 @@ export function segmentSentences(text: string, locale: string): Sentence[] {
   const segmenter = getCachedSegmenter(locale);
   if (!segmenter) {
     const sentences: Sentence[] = [];
-    const re = /([^.!?。！？\n]+[.!?。！？\n]*)/g;
+    // A closing quote or bracket belongs to the sentence it ends (他说：“好。”).
+    // Only after a CJK stop: after a Latin one the mark may open the next.
+    const re = /([^.!?。！？\n]+(?:[.!?。！？]*[。！？][”’」』）】》]+\n*|[.!?。！？\n]*))/g;
     let match;
     while ((match = re.exec(text)) !== null) {
       const matchText = match[0];

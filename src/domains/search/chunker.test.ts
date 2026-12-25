@@ -3,11 +3,11 @@
  * sentence-boundary snapping (no mid-sentence cuts), char-offset round-trip,
  * and the single-sentence / empty-text edge cases.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 // Reach the chunker via the published domain surface (the barrel), the same
 // way an in-domain consumer would.
 import { chunkSection, sectionHasEmbeddableText } from './index';
-import { LEGACY_CHARS_PER_TOKEN } from './chunker';
+import { LEGACY_CHARS_PER_TOKEN, segmentSentences } from './chunker';
 
 /**
  * Build N sentences of `wordsPer` words each (deterministic plain text). The
@@ -195,6 +195,23 @@ describe('regression: Chinese text without sentence punctuation', () => {
       const { chunks } = chunkSection({ href: 'h', title: 't', text }, { targetTokens });
       expect(chunks.length).toBeGreaterThan(2);
       for (const chunk of chunks) expect(chunk.text).not.toMatch(/^[\udc00-\udfff]|[\ud800-\udbff]$/);
+    }
+  });
+});
+
+describe('regression: Chinese closing quotes without Intl.Segmenter', () => {
+  it('stay with the sentence they close', () => {
+    vi.stubGlobal('Intl', { ...Intl, Segmenter: undefined });
+    try {
+      for (const [text, expected] of [
+        ['他说：“你好。”我走了。', ['他说：“你好。”', '我走了。']],
+        ['他說：「快走！」\n她笑了。', ['他說：「快走！」', '她笑了。']],
+        ['One. Two? Three', ['One.', 'Two?', 'Three']],
+      ] as const) {
+        expect(segmentSentences(text, 'zh').map((s) => text.slice(s.start, s.end))).toEqual(expected);
+      }
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });
