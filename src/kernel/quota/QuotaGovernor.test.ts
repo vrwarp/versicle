@@ -11,7 +11,8 @@
  * GG-8 fresh-limits invariant (mutating the provider between calls takes
  * effect on the very next acquire).
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { msUntilNextPtDay, ptDayString } from './ptDay';
 import { NetRateLimitedError } from '~types/errors';
 import {
   QuotaGovernor,
@@ -422,5 +423,19 @@ describe('QuotaGovernor', () => {
       expect(snap.fg.limits).toEqual({ rpm: 7, tpm: 70, rpd: 700 });
       expect(snap.bg).toMatchObject({ rpm: 0, tpm: 0 });
     });
+  });
+});
+
+describe('regression: day keys reuse one Intl formatter', () => {
+  it('constructs no formatter per day-key computation', () => {
+    ptDayString(0);
+    const spy = vi.spyOn(Intl, 'DateTimeFormat');
+    try {
+      expect(ptDayString(Date.UTC(2026, 5, 13, 19))).toBe('2026-06-13');
+      msUntilNextPtDay(Date.UTC(2026, 5, 13, 19));
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
