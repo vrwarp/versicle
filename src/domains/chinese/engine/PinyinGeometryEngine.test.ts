@@ -10,6 +10,8 @@ import {
   ensurePinyin,
   findHanTextNodes,
   getPinyin,
+  collectHanTextNodes,
+  readingContextOf,
 } from './PinyinGeometryEngine';
 
 /** Synthetic glyph advance: 10px per UTF-16 CODE UNIT (range offsets are code units). */
@@ -240,5 +242,15 @@ describe('PinyinGeometryEngine (characterization heritage: P6 entry gate)', () =
     it('still splits at a space the author typed', () => {
       expect(getPinyin('银 行')[2]).toBe(getPinyin('行')[0]);
     });
+  });
+});
+
+describe('regression: an invisible node between the halves of a word', () => {
+  it('reads on across a span holding only a zero-width space', () => {
+    const doc = document.implementation.createHTMLDocument('fixture');
+    doc.body.innerHTML = '<p><span>银</span><span>\u200b</span><span>行</span></p>';
+    const [first, second] = collectHanTextNodes(doc);
+    expect(readingContextOf(second, (node) => node.nodeValue ?? '').before).toBe('银');
+    expect(readingContextOf(first, (node) => node.nodeValue ?? '').after).toBe('行');
   });
 });

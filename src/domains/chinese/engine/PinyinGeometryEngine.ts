@@ -60,6 +60,7 @@ export function getPinyin(text: string): string[] {
 }
 
 const IGNORABLE_RE = /\p{Default_Ignorable_Code_Point}/u;
+const INVISIBLE_ONLY_RE = /^\p{Default_Ignorable_Code_Point}+$/u;
 const SOURCE_SPACE_RE = /[ \t\r\n]/;
 
 /**
@@ -206,7 +207,8 @@ export function collectHanTextNodes(doc: Document): HanTextNode[] {
       if (child.nodeType === Node.TEXT_NODE || child.nodeType === Node.CDATA_SECTION_NODE) {
         if (!child.nodeValue) continue;
         if (!HAN_RE.test(child.nodeValue)) {
-          if (onLine) open = null;
+          // A node of nothing but invisible characters does not end the line.
+          if (onLine && !INVISIBLE_ONLY_RE.test(child.nodeValue)) open = null;
           continue;
         }
         const entry: HanTextNode = { node: child as Text, annotate, previous: null, next: null };
