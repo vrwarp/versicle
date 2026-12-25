@@ -134,7 +134,10 @@ export class TtsController {
 
         // Engine readiness: the worker handle resolves once the worker has booted
         // and subscribed. UI gates on this.
-        void this.engine.whenReady().then(() => useTTSPlaybackStore.setState({ engineReady: true }));
+        void this.engine.whenReady().then(
+            () => useTTSPlaybackStore.setState({ engineReady: true }),
+            (e) => logger.error('TTS engine did not become ready', e),
+        );
 
         // Engine → store mirror (the single PlaybackSnapshot channel), writing
         // into the EPHEMERAL playback store. The handle delivers
@@ -374,8 +377,20 @@ export class TtsController {
      *
      * Safe to call while audio is playing: the provider swap is skipped when the
      * requested provider is already the applied one (see {@link appliedProviderId}).
+     *
+     * Never rejects: most callers do not await it, so a failure (a rejected API
+     * key, no network) is reported through `lastError` instead.
      */
     loadVoices = async (): Promise<void> => {
+        try {
+            await this.applyProviderAndLoadVoices();
+        } catch (e) {
+            logger.warn('Loading voices failed', e);
+            useTTSPlaybackStore.setState({ lastError: e instanceof Error ? e.message : 'Loading voices failed' });
+        }
+    };
+
+    private async applyProviderAndLoadVoices(): Promise<void> {
         // Ensure provider is set on player (in case of fresh load). The id is plain
         // data on both engine paths; the main-thread backend constructs the live
         // provider (with API keys + active language) via the shared factory.
@@ -396,8 +411,15 @@ export class TtsController {
                 throw e;
             }
         }
-        await this.engine.init();
-        const voices = await this.engine.getVoices();
+        let voices: TTSVoice[];
+        try {
+            await this.engine.init();
+            voices = await this.engine.getVoices();
+        } catch (e) {
+            // The provider this load was for is gone; its failure is not news.
+            if (swap !== this.providerSwaps) return;
+            throw e;
+        }
         if (swap !== this.providerSwaps) return;
         useTTSPlaybackStore.setState({ voices });
 
@@ -423,7 +445,7 @@ export class TtsController {
         if (languageVoice) {
             settings.setVoiceId(languageVoice.id, activeLang);
         }
-    };
+    }
 
     downloadVoice = async (voiceId: string): Promise<void> => {
         try {

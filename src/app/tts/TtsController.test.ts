@@ -651,6 +651,33 @@ describe('TtsController', () => {
         });
     });
 
+    describe('regression: failures of un-awaited engine calls', () => {
+        it('loadVoices settles and reports the reason when the voice list cannot be fetched', async () => {
+            const { engine, raw } = makeFakeEngine();
+            raw.getVoices.mockRejectedValueOnce(new Error('Google TTS List Voices Error: Forbidden'));
+
+            await expect(new TtsController(engine).loadVoices()).resolves.toBeUndefined();
+
+            expect(playback().lastError).toBe('Google TTS List Voices Error: Forbidden');
+        });
+
+        it('an engine that fails to boot is not an unhandled rejection', async () => {
+            const { engine, raw } = makeFakeEngine();
+            raw.whenReady.mockRejectedValueOnce(new Error('worker failed to load'));
+            const unhandled = vi.fn();
+            process.on('unhandledRejection', unhandled);
+            try {
+                new TtsController(engine).initialize();
+                await new Promise((r) => setTimeout(r, 10));
+            } finally {
+                process.off('unhandledRejection', unhandled);
+            }
+
+            expect(unhandled).not.toHaveBeenCalled();
+            expect(playback().engineReady).toBe(false);
+        });
+    });
+
     describe('playback + navigation commands route to the engine', () => {
         it('forwards the simple commands', async () => {
             const { engine, raw } = makeFakeEngine();
