@@ -9,6 +9,8 @@
  * brackets, inconsistent punctuation, and generic author strings.
  */
 
+import { canonicalizeChar } from "@domains/chinese/vocabulary/canonicalize";
+
 /** No title or author line is longer; a corrupt one must not hold up the patterns below, which look ahead from every bracket. */
 const MAX_METADATA_LENGTH = 1_000;
 
@@ -61,13 +63,17 @@ const HAN_PART = /([上中下])(?:[册冊卷]|部(?!分))|[([]\s*([上中下])\s
  * 6. Collapse whitespace and trim
  * 7. Strip trailing contributor role suffixes (e.g. "gen. ed.", "trans.")
  * 8. Nullify generic "unknown author" strings
- * 9. Close up the spaces around Chinese characters, which separate nothing
+ * 9. Fold Traditional characters to Simplified
+ * 10. Close up the spaces around Chinese characters, which separate nothing
  */
 export function normalizeMetadata(text: string): string {
     return closeUpHan(normalizeSpaced(text));
 }
 
 const closeUpHan = (text: string): string => text.replace(/(\p{Script=Han}) | (?=\p{Script=Han})/gu, "$1");
+
+/** Simplified, character by character: a Traditional copy of a book is the same work (三體, 三体). */
+const toSimplified = (text: string): string => text.replace(/\p{Script=Han}/gu, canonicalizeChar);
 
 /** {@link normalizeMetadata} before its last step: the spaces still show where punctuation stood. */
 function normalizeSpaced(text: string): string {
@@ -106,7 +112,8 @@ function normalizeSpaced(text: string): string {
         return "";
     }
 
-    return normalized;
+    // 9. One script for both copies of a Chinese book
+    return isChinese ? toSimplified(normalized) : normalized;
 }
 
 /** `作者：`, and the word for what somebody did behind the name: with a space, or 著 written onto a name of two characters or more. */
@@ -202,7 +209,7 @@ const NAME_SUFFIX = /^(?:jr|sr|ii|iii|iv|md|phd|dr)$/;
  * the same everywhere.
  */
 export function primaryAuthorKey(author: string): string {
-    const chinese = HAN.test(author) ? firstHanAuthor(author.slice(0, MAX_AUTHOR_LENGTH)) : "";
+    const chinese = HAN.test(author) ? toSimplified(firstHanAuthor(author.slice(0, MAX_AUTHOR_LENGTH))) : "";
     // Written without spaces, and with a dot or a space between the parts of a foreign name.
     // `Liu Cixin 刘慈欣` spells the name twice, in either word order: its words are compared as Latin ones are.
     const isBilingual = /\p{Script=Latin}{2}/u.test(chinese);

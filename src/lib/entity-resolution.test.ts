@@ -657,3 +657,12 @@ describe('regression: an author written in both Chinese and Latin letters', () =
         expect(primaryAuthorKey('J.K.罗琳')).toBe(primaryAuthorKey('J·K·罗琳'));
     });
 });
+
+describe('regression: Traditional and Simplified copies of one book', () => {
+  it('share their keys', () => {
+    expect(generateMatchKey('三體', '劉慈欣')).toBe(generateMatchKey('三体', '刘慈欣'));
+    expect(generateWorkKey('紅樓夢（上冊）', '曹雪芹、高鶚')).toBe(generateWorkKey('红楼梦（上册）', '曹雪芹'));
+    expect(primaryAuthorKey('劉慈欣 著')).toBe(primaryAuthorKey('刘慈欣'));
+    expect(generateMatchKey('三體II', '劉慈欣')).not.toBe(generateMatchKey('三体', '刘慈欣'));
+  });
+});
