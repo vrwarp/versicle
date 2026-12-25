@@ -170,7 +170,10 @@ test.describe('Data management and General settings', () => {
     await openDataTab(page);
     await page.getByRole('button', { name: 'Clear All Data' }).click();
     await acceptConfirm(page);
-    await expect(page.getByTestId('toast').filter({ hasText: 'open in another tab' })).toBeVisible({ timeout: 30000 });
+    const blocked = page.getByTestId('toast').filter({ hasText: 'open in another tab' });
+    await expect(blocked).toBeVisible({ timeout: 30000 });
+    // It lies over the button on a phone.
+    await blocked.getByRole('button', { name: 'Dismiss notification' }).click();
 
     // With the other tab gone, trying again finishes the job.
     await other.close();

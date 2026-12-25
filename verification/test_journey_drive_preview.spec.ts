@@ -1,7 +1,7 @@
 import { deflateSync } from 'node:zlib';
 import type { Page, Route } from '@playwright/test';
 import JSZip from 'jszip';
-import { test, expect, resetApp, captureScreenshot, waitForReaderReady } from './utils';
+import { test, expect, resetApp, captureScreenshot, waitForPersistedWrites, waitForReaderReady } from './utils';
 
 /**
  * Journey: looking at a Google Drive book BEFORE importing it.
@@ -402,6 +402,7 @@ test.describe('Drive preview sheet', () => {
     await expect(replaceDialog).toHaveCount(0);
 
     // One book, holding the new bytes.
+    await waitForPersistedWrites(page);
     await page.goto('/');
     await expect(page.locator('[data-testid^="book-card-"]')).toHaveCount(1);
     await page.locator('[data-testid^="book-card-"]').first().click();
@@ -465,6 +466,7 @@ test.describe('Drive preview sheet', () => {
     await expect(sheet(page)).toContainText('plain.epub');
     await page.getByTestId('drive-preview-import').click();
     await expect(page.getByText('Imported "Plain Sailing"').first()).toBeVisible({ timeout: 30000 });
+    await waitForPersistedWrites(page);
     await page.goto('/');
     await expect(page.locator('[data-testid^="book-card-"]', { hasText: 'Plain Sailing' })).toBeVisible();
   });

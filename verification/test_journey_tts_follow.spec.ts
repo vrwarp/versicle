@@ -264,8 +264,10 @@ test.describe('Audio follow', () => {
     await results.first().click();
     await expect.poll(() => currentSectionHref(page)).not.toBe(spokenHref);
     const found = await currentSectionHref(page);
-    await page.getByTestId('reader-back-button').click(); // closes the search
-    await expect(page.getByTestId('reader-search-sidebar')).toBeHidden();
+    // On a phone the search closes by itself when a result is picked.
+    const search = page.getByTestId('reader-search-sidebar');
+    if (await search.isVisible()) await page.getByTestId('reader-back-button').click();
+    await expect(search).toBeHidden();
 
     await speakNextSentence(page);
     await speakNextSentence(page);

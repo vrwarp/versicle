@@ -308,9 +308,11 @@ test('The vocab card works from the keyboard without losing the focused tile', a
 async function measureAlignment(page: Page): Promise<{ glyphs: number[]; worst: number }> {
   return page.evaluate(() => {
     const container = document.querySelector('[data-testid="reader-iframe-container"]')!;
-    const iframe = container.querySelector('iframe')!;
+    const iframe = container.querySelector('iframe');
+    const doc = iframe?.contentDocument;
+    // The page is taken down and rendered again when the window changes size.
+    if (!iframe || !doc?.body) return { glyphs: [], worst: Number.MAX_SAFE_INTEGER };
     const frameBox = iframe.getBoundingClientRect();
-    const doc = iframe.contentDocument!;
     const glyphs: { x: number; top: number }[] = [];
     const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {

@@ -329,7 +329,9 @@ export async function navigateToChapter(page: Page, chapterId: string = 'toc-ite
   await page.waitForSelector('[data-testid^="toc-item-"]', { state: 'visible', timeout: 8000 }).catch(() => {});
   // Scroll target chapter into view before clicking (needed when TOC item is off-screen)
   await page.getByTestId(chapterId).scrollIntoViewIfNeeded().catch(() => {});
-  await page.getByTestId(chapterId).click({ force: true });
+  // A real click, not a forced one: that landed on whatever covered the entry
+  // (a passing toast on a phone) and left the panel open.
+  await page.getByTestId(chapterId).click();
 
   await expect(page.getByTestId('reader-toc-sidebar')).not.toBeVisible();
 
