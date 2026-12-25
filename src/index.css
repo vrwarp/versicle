@@ -100,7 +100,7 @@
   --border: #e2e8f0;
   /* Slate 200 */
 
-  --destructive: #dc2626;
+  --destructive: #c81e1e;
   /* Red 600 */
   --destructive-foreground: #ffffff;
 
@@ -114,7 +114,7 @@
 
   --muted: #f1f5f9;
   /* Slate 100 */
-  --muted-foreground: #64748b;
+  --muted-foreground: #5b6b82;
   /* Slate 500 */
 
   /* Added for shadcn/ui components */

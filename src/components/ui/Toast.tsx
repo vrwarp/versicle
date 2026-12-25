@@ -36,7 +36,11 @@ export const Toast: React.FC<ToastProps> = ({
   action,
   onClose,
 }) => {
-  const [isPaused, setIsPaused] = useState(false);
+  // Tracked apart: the pointer leaving must not resume a toast that still holds
+  // keyboard focus, and vice versa.
+  const [isHovered, setIsHovered] = useState(false);
+  const [hasFocus, setHasFocus] = useState(false);
+  const isPaused = isHovered || hasFocus;
 
   // Hosts pass a fresh inline `onClose` on every render; keep the latest in a
   // ref so a re-render (e.g. another toast arriving) does not restart this
@@ -56,7 +60,7 @@ export const Toast: React.FC<ToastProps> = ({
   const getStyles = () => {
     switch (type) {
       case 'success':
-        return 'bg-green-600 text-white border-green-700';
+        return 'bg-green-700 text-white border-green-800';
       case 'error':
         return 'bg-destructive text-destructive-foreground border-border';
       case 'info':
@@ -81,13 +85,13 @@ export const Toast: React.FC<ToastProps> = ({
         "px-4 py-3 rounded-lg shadow-lg text-sm font-medium border animate-in fade-in slide-in-from-bottom-5 flex items-center gap-3 w-[calc(100vw-2rem)] sm:w-auto sm:min-w-[300px] max-w-md pointer-events-auto",
         getStyles()
       )}
-      onMouseEnter={() => setIsPaused(true)}
-      onMouseLeave={() => setIsPaused(false)}
-      onFocus={() => setIsPaused(true)}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      onFocus={() => setHasFocus(true)}
       onBlur={(e) => {
         // Resume only when focus leaves the toast entirely (focus-within).
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-          setIsPaused(false);
+          setHasFocus(false);
         }
       }}
     >

@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
-import { Laptop, Smartphone, Globe, Edit2, Trash2, Copy, Check, X } from 'lucide-react';
+import { Edit2, Trash2, Copy, Check, X } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
+import { DeviceIcon } from './DeviceIcon';
 import type { DeviceInfo, DeviceProfile } from '~types/device';
 import { cn } from '@lib/utils';
 import { formatRelativeTime } from '@kernel/locale/format';
@@ -57,18 +58,18 @@ const DeviceItem = ({ device, isCurrent, onRename, onDelete, onClone }: DeviceIt
         return () => clearInterval(timer);
     }, []);
 
+    // Start from the CURRENT name: it may have changed since this row mounted
+    // (a rename synced from elsewhere), and a cancelled draft must not return.
+    const startEditing = () => {
+        setEditName(device.name);
+        setIsEditing(true);
+    };
+
     const handleSave = () => {
         if (editName.trim()) {
             onRename(device.id, editName.trim());
         }
         setIsEditing(false);
-    };
-
-    const getIcon = () => {
-        const lower = device.name.toLowerCase() + (device.platform || '').toLowerCase();
-        if (lower.includes('mobile') || lower.includes('phone') || lower.includes('android') || lower.includes('ios')) return <Smartphone className="h-5 w-5" />;
-        if (lower.includes('mac') || lower.includes('windows') || lower.includes('desktop')) return <Laptop className="h-5 w-5" />;
-        return <Globe className="h-5 w-5" />;
     };
 
     const getStatusColor = (lastActive: number) => {
@@ -80,7 +81,9 @@ const DeviceItem = ({ device, isCurrent, onRename, onDelete, onClone }: DeviceIt
 
     // ONE locale-aware formatter renders the whole range (no mixing "5m ago"
     // with a system-locale date).
-    const formatLastActive = (lastActive: number) => formatRelativeTime(lastActive, now);
+    // "Last seen" is never in the future: another device's clock may run ahead,
+    // and this row's `now` can lag a heartbeat by up to a minute.
+    const formatLastActive = (lastActive: number) => formatRelativeTime(Math.min(lastActive, now), now);
 
     return (
         <div className={cn(
@@ -89,7 +92,7 @@ const DeviceItem = ({ device, isCurrent, onRename, onDelete, onClone }: DeviceIt
         )}>
             <div className="flex items-center gap-3 overflow-hidden">
                 <div className="p-2 bg-muted rounded-full shrink-0">
-                    {getIcon()}
+                    <DeviceIcon platform={device.platform || ''} className="h-5 w-5" />
                 </div>
                 <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
@@ -113,12 +116,12 @@ const DeviceItem = ({ device, isCurrent, onRename, onDelete, onClone }: DeviceIt
                         ) : (
                             <h4 className="font-medium truncate flex items-center gap-2">
                                 {device.name}
-                                {isCurrent && <span className="text-xs bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">This Device</span>}
+                                {isCurrent && <span className="text-xs bg-primary/10 text-foreground px-1.5 py-0.5 rounded-full">This Device</span>}
                                 <Button
                                     variant="ghost"
                                     size="icon"
                                     className="h-6 w-6 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 transition-opacity"
-                                    onClick={() => setIsEditing(true)}
+                                    onClick={startEditing}
                                     aria-label="Rename device"
                                 >
                                     <Edit2 className="h-3 w-3 text-muted-foreground" />
