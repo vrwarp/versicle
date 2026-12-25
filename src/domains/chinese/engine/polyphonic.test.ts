@@ -343,3 +343,18 @@ describe('regression: words split by a neighbouring polyphonic phrase', () => {
     expect(reading(text, char)).toBe(expected);
   });
 });
+
+describe('regression: particle rules firing on a neighbouring noun', () => {
+  it.each([
+    ['看看地上的血', '地', 'dì'],
+    ['想想地下的事', '地', 'dì'],
+    ['悄悄地上了楼', '地', 'de'],
+    ['有些只会抱怨', '只', 'zhǐ'],
+    ['他拿著書走了', '著', 'zhe'],
+    ['她指著名字問', '著', 'zhe'],
+    ['他們看著火光', '著', 'zhe'],
+    ['他看著名的畫', '著', 'zhù'],
+  ])('%s reads %s as %s', (text, char, expected) => {
+    expect(reading(text, char)).toBe(expected);
+  });
+});

@@ -1776,6 +1776,8 @@ const wordSet = (words: string): ReadonlySet<string> => new Set(words.split(' ')
 
 /** Doubled nouns and measures after which 地 is the noun "ground" or starts one (人人/地位). */
 const DOUBLED_NOUNS = charSet('爸妈媽爷爺奶哥姐弟妹叔伯姑舅婶嬸公婆太娃宝寶人家处處天种種块塊片亩畝村乡鄉户戶国國城县縣省星扫掃拖');
+/** Doubled verbs that take the noun 地 and what is on or under it (看看/地上). */
+const LOOKING_VERBS = charSet('看瞧望摸指拍踩敲擦瞅想挖找');
 /** Two-character words that take adverbial 地. */
 const ADVERB_STEMS = wordSet(
   '高兴 高興 飞快 飛快 认真 認真 突然 忽然 迅速 仔细 仔細 小心 安静 安靜 平静 平靜 冷静 冷靜 温柔 溫柔 愉快 快乐 快樂 ' +
@@ -1805,10 +1807,12 @@ const MODAL_VERBS = charSet('去走做把找想说說赶趕给給让讓跟等看
 /** Verbs before the Traditional durative 著 (Simplified 着). */
 const DURATIVE_VERBS = charSet('說聽看走沿接隨拿帶笑哭坐站躺抱想等跟望對朝向順含有活穿戴握指唱叫拉推騎開閉盯提扶背牽舉跪守圍靠藏');
 /** What follows 著 when it starts its own word instead (看/著名, 有/著作). */
-const DURATIVE_BLOCKERS = charSet('名作述稱書急火');
+const DURATIVE_BLOCKERS = charSet('名作述稱急火');
+/** Second characters that keep a blocker with what follows (指著/名字, 看著/火光). */
+const DURATIVE_OBJECT_TAILS = wordSet('名字 名單 名冊 作業 火把 火光 火焰 火車 火爐');
 
 /** What stands before 只 when it is the measure word zhī (两只, 100只, 船只). */
-const MEASURE_LEFT = /[\p{N}一二两三四五六七八九十百千万亿几这那哪每各某半整数多些只船舰单双俩零另大小干]/u;
+const MEASURE_LEFT = /[\p{N}一二两三四五六七八九十百千万亿几这那哪每各某半整数多只船舰单双俩零另大小干]/u;
 /** 只身, 只言片语, 只字不提: zhī without a numeral. */
 const SINGLE_TAILS = charSet('身言字只');
 
@@ -1826,6 +1830,7 @@ function particleReading(cps: string[], i: number): string | null {
     case '地': {
       const doubled = prev !== '' && prev === cps[i - 2] && /\p{Script=Han}/u.test(prev) && !DOUBLED_NOUNS.has(prev);
       if (!doubled && !ADVERB_STEMS.has(stem)) return null;
+      if (doubled && LOOKING_VERBS.has(prev) && (next === '上' || next === '下')) return null;
       if (GROUND_NOUN_TAILS.has(next) && !GROUND_TAIL_VERBS.has(next + (cps[i + 2] ?? ''))) return null;
       return 'de';
     }
@@ -1837,7 +1842,11 @@ function particleReading(cps: string[], i: number): string | null {
     case '只':
       return MEASURE_LEFT.test(prev) || SINGLE_TAILS.has(next) ? null : 'zhǐ';
     case '著':
-      return DURATIVE_VERBS.has(prev) && !DURATIVE_BLOCKERS.has(next) ? 'zhe' : null;
+      return DURATIVE_VERBS.has(prev) &&
+        (!DURATIVE_BLOCKERS.has(next) || DURATIVE_OBJECT_TAILS.has(next + (cps[i + 2] ?? ''))) &&
+        next + (cps[i + 2] ?? '') !== '書立'
+        ? 'zhe'
+        : null;
     default:
       return null;
   }
