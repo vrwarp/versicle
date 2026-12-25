@@ -277,6 +277,13 @@ describe('SearchEngine', () => {
             expect(hit('icecream 冰', 'ice cream')).toEqual([]);
         });
 
+        it('matches radicals and compatibility ideographs that look the same', () => {
+            // U+2F08 for 人 and U+2F2D for 山, as PDF conversions emit them.
+            expect(hit('\u2f08\u2f2d\u2f08海', '人山人海')).toEqual(['\u2f08\u2f2d\u2f08海']);
+            expect(hit('音\uf914', '音樂')).toEqual(['音\uf914']);
+            expect(hit('音樂', '音\uf914')).toEqual(['音樂']);
+        });
+
         it('matches the name separator, dashes and ellipsis in any code point', () => {
             expect(hit('列夫‧托尔斯泰、列夫・托尔斯泰、列夫•托尔斯泰', '列夫·托尔斯泰')).toHaveLength(3);
             expect(hit('他说──算了⋯⋯', '——算了……')).toEqual(['──算了⋯⋯']);

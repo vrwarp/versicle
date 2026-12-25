@@ -59,6 +59,30 @@ function otherWidth(char: string): string {
     return '';
 }
 
+const LOOKALIKE = /[\u2e80-\u2fd5\uf900-\ufaff\u{2f800}-\u{2fa1f}]/u;
+
+let compatibilityForms: Map<string, string> | null = null;
+
+/**
+ * Code points that render as `char` but are encoded apart from it: Kangxi and
+ * CJK radicals (converted PDFs are full of them) and compatibility ideographs.
+ */
+function lookalikesOf(char: string): string {
+    if (!compatibilityForms) {
+        compatibilityForms = new Map();
+        const blocks = [[0x2e80, 0x2fd5], [0xf900, 0xfaff], [0x2f800, 0x2fa1f]];
+        for (const [first, last] of blocks) {
+            for (let code = first; code <= last; code++) {
+                const form = String.fromCodePoint(code);
+                const unified = form.normalize('NFKC');
+                if (unified === form) continue;
+                compatibilityForms.set(unified, (compatibilityForms.get(unified) ?? '') + form);
+            }
+        }
+    }
+    return compatibilityForms.get(char) ?? '';
+}
+
 /**
  * Scripts written without spaces, and their punctuation. Whitespace beside one
  * is typography, not a word boundary: a wrapped source line, justified
@@ -180,6 +204,11 @@ export class SearchEngine {
         for (const form of otherWidth(char)) forms.add(form);
         if (Object.prototype.hasOwnProperty.call(variants, char)) {
             for (const form of variants[char]) forms.add(form);
+        }
+        // Every form so far may itself be stored as one of its lookalikes.
+        if (UNSPACED.test(char)) {
+            if (LOOKALIKE.test(char)) forms.add(char.normalize('NFKC'));
+            for (const form of Array.from(forms)) for (const other of lookalikesOf(form)) forms.add(other);
         }
         const escaped = Array.from(forms, (form) => form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
         return escaped.length === 1 ? escaped[0] : `[${escaped.join('')}]`;

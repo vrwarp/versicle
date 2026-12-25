@@ -877,6 +877,11 @@ describe('regression: a query finds the other Chinese script', () => {
     expect(await find('頭髮發白', '髮')).toEqual(['髮']);
   });
 
+  it('finds the other script from a radical code point copied out of a book', async () => {
+    expect(await find('一輛車', '\u2f9e')).toEqual(['車']); // U+2F9E is 車
+    expect(await find('一辆车', '\u2f9e')).toEqual(['车']);
+  });
+
   it('keeps offsets after a surrogate-pair character', async () => {
     expect(await find('𠮷野家開門', '开门')).toEqual(['開門']);
   });

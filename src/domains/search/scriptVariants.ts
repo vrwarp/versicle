@@ -56,7 +56,8 @@ export function scriptVariantsOf(query: string): Record<string, string> | undefi
   let variants: Record<string, string> | undefined;
   for (const char of query) {
     if (char < '\u2e80') continue;
-    const forms = variantIndex().get(char);
+    // A radical or compatibility code point has the variants of its character.
+    const forms = variantIndex().get(char.normalize('NFKC'));
     if (forms) (variants ??= {})[char] = Array.from(forms).join('');
   }
   return variants;
