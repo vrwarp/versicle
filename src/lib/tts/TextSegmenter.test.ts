@@ -979,3 +979,23 @@ describe('regression: TextSegmenter.regression', () => {
         });
     });
 });
+
+describe('regression: Chinese sentence breaks', () => {
+    const split = (text: string, locale = 'zh') => {
+        const segments = new TextSegmenter(locale).segment(text);
+        // Offsets address the raw text without gaps: CFIs are built from them.
+        expect(segments.map(s => text.slice(s.index, s.index + s.length)).join('')).toBe(text);
+        return segments.map(s => text.slice(s.index, s.index + s.length));
+    };
+
+    it.each([
+        ['“你好！”他说。“走吧。”', ['“你好！”', '他说。', '“走吧。”']],
+        ['「你好！」他說。「走吧。」', ['「你好！」', '他說。', '「走吧。」']],
+        ['他说完了！『「真的？」他问。』', ['他说完了！', '『「真的？」', '他问。』']],
+        ['他走了。（完）', ['他走了。', '（完）']],
+        ['天黑了。《红楼梦》还没读完。', ['天黑了。', '《红楼梦》还没读完。']],
+    ])('keeps an opening mark with the sentence it opens: %s', (text, expected) => {
+        expect(split(text)).toEqual(expected);
+        expect(split(text, 'en')).toEqual(expected);
+    });
+});

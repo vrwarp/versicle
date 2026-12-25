@@ -82,6 +82,11 @@ export const RE_SENTENCE_FALLBACK = /([^.!?。！？]+[.!?。！？]+)/g;
 // Used to identify abbreviations that should not trigger a sentence break unless followed by a starter.
 export const RE_SINGLE_LETTER_OR_ROMAN_NUMERAL = /\b(?:[a-zA-Z]|I{1,3}|IV|V|VI{1,3}|IX|i{1,3}|iv|v|vi{1,3}|ix)\.\s*$/;
 
+/** Quotes and brackets that only ever open, as printed in Chinese books. */
+const CJK_OPENING_MARKS = '“‘「『〝﹁﹃（【《〈〔〖［';
+
+const RE_HAN = /\p{Script=Han}/u;
+
 /**
  * Robust text segmentation utility using Intl.Segmenter with fallback and post-processing.
  * Handles edge cases like abbreviations (e.g., "Mr.", "i.e.") to prevent incorrect sentence splitting.
@@ -126,11 +131,14 @@ export class TextSegmenter {
         if (!text) return [];
 
         if (this.segmenter) {
-            return Array.from(this.segmenter.segment(text)).map(s => ({
-                text: s.segment.normalize('NFKD'),
-                index: s.index,
-                length: s.segment.length
-            }));
+            const starts = Array.from(this.segmenter.segment(text), s => s.index);
+            for (let i = 1; i < starts.length; i++) {
+                starts[i] = TextSegmenter.beforeOpeningMarks(text, starts[i - 1], starts[i]);
+            }
+            return starts.map((index, i) => {
+                const raw = text.slice(index, starts[i + 1]);
+                return { text: raw.normalize('NFKD'), index, length: raw.length };
+            });
         }
 
         return this.fallbackSegment(text);
@@ -162,6 +170,21 @@ export class TextSegmenter {
             code === 0x2019 || code === 0x201d || code === 0xbb ||
             code === 0x300d || code === 0x300f || code === 0x3011 || code === 0x300b || code === 0xff09
         );
+    }
+
+    /**
+     * Moves a sentence break back over the opening quotes/brackets in front of it.
+     * Chinese prints no space between a sentence and the quotation that follows,
+     * and Unicode sentence breaking lets any quote or bracket close a sentence:
+     * `他说。“走吧。”` breaks after `“`, leaving the next sentence without its
+     * opening quote. Applies only to sentences with Han text; `start` is where
+     * the preceding sentence begins and `end` is the break.
+     */
+    private static beforeOpeningMarks(text: string, start: number, end: number): number {
+        let i = end;
+        while (i > start + 1 && CJK_OPENING_MARKS.includes(text[i - 1])) i--;
+        if (i === end) return end;
+        return RE_HAN.test(text.slice(start, i)) ? i : end;
     }
 
     /** Words that cannot end a phrase (left side) or that continue one (right side). */
