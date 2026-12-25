@@ -92,23 +92,52 @@ export function getNodeReadings(textNode: Text, pinyinSourceText?: string): stri
 }
 
 /**
- * Collect the Han text nodes of a section document (the walker half of the
- * pass): text nodes containing at least one Han code point, skipping nodes
- * inside ruby annotations (`<rt>`/`<ruby>` may already carry readings).
+ * Subtrees whose text is code or a control's value, never prose: rewriting
+ * a Han font name inside a `<style>` (font-family: "宋体") to the display
+ * script would detach the rule from the font it names.
  */
+const NON_PROSE_ELEMENTS = new Set(['script', 'style', 'noscript', 'template', 'textarea']);
+
+/** A Han text node of a section, and whether the overlay annotates it. */
+interface HanTextNode {
+  node: Text;
+  /**
+   * False inside `<ruby>`, at any depth: the publisher already set readings
+   * there, so the text takes the display script but no second annotation.
+   */
+  annotate: boolean;
+}
+
+/**
+ * Collect the Han text nodes of a section document (the walker half of the
+ * pass), in document order. An SVG spine item has no `<body>`; its root
+ * element is walked instead.
+ */
+export function collectHanTextNodes(doc: Document): HanTextNode[] {
+  const root: Element | null = doc.body ?? doc.documentElement;
+  const found: HanTextNode[] = [];
+  const visit = (parent: Element, annotate: boolean): void => {
+    for (let child = parent.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType === Node.TEXT_NODE || child.nodeType === Node.CDATA_SECTION_NODE) {
+        if (HAN_RE.test(child.nodeValue ?? '')) found.push({ node: child as Text, annotate });
+      } else if (child.nodeType === Node.ELEMENT_NODE) {
+        const element = child as Element;
+        // localName, not tagName: XHTML (XML-parsed) section documents report
+        // tagName in source case ('rt'), HTML-parsed ones upper-case it.
+        if (NON_PROSE_ELEMENTS.has(element.localName)) continue;
+        visit(element, annotate && element.localName !== 'ruby');
+      }
+    }
+  };
+  if (root) visit(root, true);
+  return found;
+}
+
+/** The Han text nodes the overlay annotates (no `<ruby>` content). */
 export function findHanTextNodes(doc: Document): Text[] {
-  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-  const textNodes: Text[] = [];
-  let node: Text | null;
-  while ((node = walker.nextNode() as Text)) {
-    if (!node.textContent || !HAN_RE.test(node.textContent)) continue;
-    const parent = node.parentElement;
-    // localName, not tagName: XHTML (XML-parsed) section documents report
-    // tagName in source case ('rt'), HTML-parsed ones upper-case it.
-    if (!parent || parent.localName === 'rt' || parent.localName === 'ruby') continue;
-    textNodes.push(node);
-  }
-  return textNodes;
+  return collectHanTextNodes(doc)
+    .filter((entry) => entry.annotate)
+    .map((entry) => entry.node);
 }
 
 /**

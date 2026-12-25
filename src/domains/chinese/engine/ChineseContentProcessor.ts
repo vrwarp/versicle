@@ -44,8 +44,8 @@ import type { ContentView, ReaderEngine } from '@domains/reader/engine/ReaderEng
 import type { PinyinPosition } from '@domains/chinese/types';
 import { measureSince } from '@lib/perf';
 import {
+  collectHanTextNodes,
   ensurePinyin,
-  findHanTextNodes,
   getNodeReadings,
   measureNodePinyinPositions,
 } from './PinyinGeometryEngine';
@@ -291,13 +291,13 @@ export class ChineseContentProcessor {
     // pass over a full chapter is real work too.
     const annotate: Array<{ node: Text; readings: string[] }> = [];
     let sliceStart = performance.now();
-    for (const textNode of findHanTextNodes(doc)) {
+    for (const { node: textNode, annotate: annotated } of collectHanTextNodes(doc)) {
       // Cache the native (Simplified) source BEFORE applyDisplayScript mutates
       // the node to Traditional, then read pinyin from it — the readings line
       // up 1:1 with the displayed glyphs (cn→tw is code-point-preserving).
       const pinyinSource = getPinyinSourceText(textNode);
       const displayed = applyDisplayScript(textNode, prefs.forceTraditionalChinese);
-      if (prefs.showPinyin && displayed) {
+      if (prefs.showPinyin && annotated && displayed) {
         annotate.push({ node: textNode, readings: getNodeReadings(textNode, pinyinSource) });
       }
       if (performance.now() - sliceStart > MEASURE_SLICE_BUDGET_MS) {

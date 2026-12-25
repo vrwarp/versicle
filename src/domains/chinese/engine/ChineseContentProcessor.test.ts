@@ -391,4 +391,25 @@ describe('ChineseContentProcessor (CH-2 matrix)', () => {
     expect(engine.listenerCount).toBe(0);
     expect(onPositions).not.toHaveBeenCalled();
   });
+
+  describe('regression: Traditional display over ruby and embedded styles', () => {
+    it('converts ruby base text without annotating it, and keeps font names', async () => {
+      const engine = new StubEngine();
+      const view = makeView('ch1.xhtml', '书');
+      const block = view.document.createElement('div');
+      block.innerHTML =
+        '<style>p { font-family: "华文宋体"; }</style><ruby>汉<rt>hàn</rt></ruby>';
+      view.document.body.appendChild(block);
+      engine.views = [view];
+      prefs = { forceTraditionalChinese: true, showPinyin: true };
+      const processor = new ChineseContentProcessor(engine.asEngine(), hooks());
+      processor.start();
+      await settle();
+
+      expect(block.querySelector('ruby')!.textContent).toBe('漢hàn');
+      expect(block.querySelector('style')!.textContent).toContain('华文宋体');
+      expect(positions.map((p) => p.char)).toEqual(['書']);
+      processor.dispose();
+    });
+  });
 });

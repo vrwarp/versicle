@@ -170,4 +170,35 @@ describe('PinyinGeometryEngine (characterization heritage: P6 entry gate)', () =
       expect(nodes.map((n) => n.textContent)).toEqual(['汉字']);
     });
   });
+
+  describe('regression: which text nodes are prose to annotate', () => {
+    const bodyDoc = (html: string): Document => {
+      const doc = document.implementation.createHTMLDocument('fixture');
+      doc.body.innerHTML = html;
+      return doc;
+    };
+
+    it('skips ruby content nested below the ruby element', () => {
+      const doc = bodyDoc(
+        '<p><ruby><rb>漢</rb><rt>ㄏㄢˋ</rt></ruby><ruby><span>字</span><rt><span>注</span></rt></ruby>好</p>',
+      );
+      expect(findHanTextNodes(doc).map((n) => n.nodeValue)).toEqual(['好']);
+    });
+
+    it('leaves style, script and textarea text alone', () => {
+      const doc = bodyDoc(
+        '<style>p { font-family: "宋体"; }</style><script type="text/x">"书"</script>' +
+          '<textarea>书</textarea><p>书</p>',
+      );
+      expect(findHanTextNodes(doc).map((n) => n.parentElement?.localName)).toEqual(['p']);
+    });
+
+    it('walks an SVG section, which has no body', () => {
+      const doc = new DOMParser().parseFromString(
+        '<svg xmlns="http://www.w3.org/2000/svg"><text>封面</text></svg>',
+        'image/svg+xml',
+      );
+      expect(findHanTextNodes(doc).map((n) => n.nodeValue)).toEqual(['封面']);
+    });
+  });
 });
