@@ -156,7 +156,7 @@ export class PlatformIntegration implements MediaPlatform {
         // On web it is the cosmetic navigator.mediaSession.playbackState enum (no
         // timeline/foreground gate); scrubber motion is driven by setPositionState, not
         // this line. 'none' is reserved for a genuine stop.
-        this.mediaSessionManager.setPlaybackState(mediaState);
+        void this.forwardPlaybackState(mediaState);
 
         if (status === 'playing' || status === 'loading' || status === 'completed') {
             this.backgroundAudio.play(this.backgroundAudioMode);
@@ -203,8 +203,26 @@ export class PlatformIntegration implements MediaPlatform {
         }
 
         logger.info('updateMetadata: forwarding', { title: metadata.title, section: metadata.sectionIndex, progress: metadata.progress });
-        this.mediaSessionManager.setMetadata(metadata);
         this.lastMetadata = metadata;
+        void this.forwardMetadata(metadata);
+    }
+
+    private async forwardMetadata(metadata: MediaSessionMetadata) {
+        try {
+            await this.mediaSessionManager.setMetadata(metadata);
+        } catch (e) {
+            logger.warn('Failed to set media session metadata:', e);
+            // Forget the rejected update so the deadband lets an identical one retry.
+            if (this.lastMetadata === metadata) this.lastMetadata = null;
+        }
+    }
+
+    private async forwardPlaybackState(state: 'playing' | 'paused' | 'none') {
+        try {
+            await this.mediaSessionManager.setPlaybackState(state);
+        } catch (e) {
+            logger.warn('Failed to set media session playback state:', e);
+        }
     }
 
     /**

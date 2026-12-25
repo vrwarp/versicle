@@ -165,6 +165,27 @@ describe('PlatformIntegration', () => {
         });
     });
 
+    describe('regression: the media session rejecting an update', () => {
+        it('retries the same metadata instead of swallowing it in the deadband', async () => {
+            const { setMetadata } = internals(platform).mediaSessionManager;
+            setMetadata.mockRejectedValueOnce(new Error('bridge failure'));
+            const metadata = { title: 'T', artist: 'A', album: 'B' };
+
+            platform.updateMetadata(metadata);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            platform.updateMetadata(metadata);
+
+            expect(setMetadata).toHaveBeenCalledTimes(2);
+        });
+
+        it('does not leak an unhandled rejection from a playback state update', async () => {
+            internals(platform).mediaSessionManager.setPlaybackState.mockRejectedValueOnce(new Error('bridge failure'));
+
+            platform.updatePlaybackState('playing');
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+    });
+
     describe('OS action routing -> PlatformEvents', () => {
         it('regression: native absolute seekto forwards seekTime to onSeekTo (NOT onSeek)', () => {
             // The "dragging the slider does nothing" bug: the OS notification scrubber emits an
