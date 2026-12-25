@@ -87,6 +87,24 @@ describe('tolerateBadFiles', () => {
     await expect(book.request('/gone.ncx')).rejects.toThrow('File not found');
   });
 
+  it('regression: reading every page does not go through the whole spine for each', async () => {
+    let looked = 0;
+    const urls = Array.from({ length: 40 }, (_, i) => `/p${i}.xhtml`);
+    const spineItems = urls.map((url) => ({
+      get url() {
+        looked += 1;
+        return url;
+      },
+    }));
+    const { archive, spine } = tolerateBadFiles({ archive: openBook(Object.fromEntries(urls.map((url) => [url, page('')]))), spine: { spineItems } });
+    for (const url of urls) expect(((await archive.request(url)) as Document).body.textContent).toBe('The harbor lamp.');
+    expect(looked).toBe(urls.length);
+
+    // A section the spine gains later counts as a page, so its absence is a blank one.
+    spine.spineItems.push({ url: '/late.xhtml' });
+    expect(((await archive.request('/late.xhtml')) as Document).body.textContent).toBe('');
+  });
+
   it('regression: a missing or damaged page is blank instead of blocking the book', async () => {
     for (const url of ['/a.xhtml', '/a.html', '/a.xml']) {
       const gone = (await openBook({}, [url]).request(url)) as Document;

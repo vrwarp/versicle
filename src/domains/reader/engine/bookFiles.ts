@@ -143,7 +143,17 @@ export function tolerateBadFiles<T>(book: T): T {
   const { getText, getBlob, handleResponse, request } = archive ?? {};
   if (!archive || !getText || !getBlob || !handleResponse || !request) return book;
 
-  const isPage = (url: string) => !!(book as BookLike).spine?.spineItems?.some((item) => item.url === url);
+  // Every file asks, and an import reads every page of the spine; the set is
+  // built again while the spine is still filling up.
+  let pages: { items: readonly unknown[]; count: number; urls: Set<string | undefined> } | undefined;
+  const isPage = (url: string): boolean => {
+    const items = (book as BookLike).spine?.spineItems;
+    if (!items) return false;
+    if (pages?.items !== items || pages.count !== items.length) {
+      pages = { items, count: items.length, urls: new Set(items.map((item) => item.url)) };
+    }
+    return pages.urls.has(url);
+  };
   const blank = new Map<string, 'lost' | 'scrambled'>();
   blankPages.set(book as object, blank);
 
