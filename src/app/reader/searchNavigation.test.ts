@@ -83,6 +83,25 @@ describe('createSearchNavigator', () => {
     expect(engine.annotationLog).toHaveLength(0);
   });
 
+  describe('regression: a superseded search jump stops instead of rendering again', () => {
+    it('leaves the reader on the result picked last', async () => {
+      const navigator = createSearchNavigator(() => engine);
+      const display = vi.spyOn(engine, 'display');
+      let release = () => {};
+      display.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+
+      const first = navigator.navigate(result);
+      await navigator.navigate({ ...result, href: 'chapter1.xhtml', charOffset: 0, matchLength: 5 });
+      const displays = display.mock.calls.length;
+      release();
+      await first;
+
+      expect(display).toHaveBeenCalledTimes(displays);
+      expect(engine.currentLocation()?.sectionHref).toBe('chapter1.xhtml');
+      expect(engine.annotationLog.map((a) => a.cfiRange)).toEqual(['epubcfi(/6/2!/4/2/1:0)']);
+    });
+  });
+
   it('is a no-op without an engine (reader still booting)', async () => {
     const navigator = createSearchNavigator(() => null);
     await expect(navigator.navigate(result)).resolves.toBeUndefined();
