@@ -107,6 +107,43 @@ export function segmentSentences(text: string, locale: string): Sentence[] {
   return sentences;
 }
 
+/** Clause and closing punctuation an oversized CJK sentence may be cut after. */
+const CJK_CLAUSE_END = /[，、；：。！？…」』”’）》\s]/;
+
+/** `index`, moved off the middle of a surrogate pair onto the pair's start. */
+function snapToCodePoint(text: string, index: number): number {
+  const code = text.charCodeAt(index);
+  const before = text.charCodeAt(index - 1);
+  return code >= 0xdc00 && code <= 0xdfff && before >= 0xd800 && before <= 0xdbff ? index - 1 : index;
+}
+
+/**
+ * Cut every CJK sentence longer than `maxChars` into pieces of at most that
+ * size, after a clause mark in the second half of the piece when there is one.
+ * Unpunctuated classical text, verse and tables segment as ONE sentence
+ * covering the section; a single window over it exceeds the embedding model's
+ * input, which is truncated, so everything past the first pages would be
+ * unfindable. Sentences without CJK pass through whole.
+ */
+function splitOversizedCjk(text: string, sentences: Sentence[], maxChars: number): Sentence[] {
+  return sentences.flatMap((sentence) => {
+    if (sentence.end - sentence.start <= maxChars) return [sentence];
+    if (charsPerTokenOf(text.slice(sentence.start, sentence.end)) > CHARS_PER_TOKEN / 2) return [sentence];
+    const pieces: Sentence[] = [];
+    let start = sentence.start;
+    while (sentence.end - start > maxChars) {
+      const limit = start + maxChars;
+      let cut = limit;
+      while (cut > start + maxChars / 2 && !CJK_CLAUSE_END.test(text[cut - 1])) cut -= 1;
+      if (cut <= start + maxChars / 2) cut = Math.max(start + 2, snapToCodePoint(text, limit));
+      pieces.push({ start, end: cut });
+      start = cut;
+    }
+    pieces.push({ start, end: sentence.end });
+    return pieces;
+  });
+}
+
 /**
  * Whether a section's text can yield at least one embedding chunk. This is the
  * SAME empty/whitespace guard {@link chunkSection} applies before it produces
@@ -143,7 +180,11 @@ export function chunkSection(
   const targetChars = Math.max(1, Math.floor(targetTokens * charsPerToken));
   const overlapChars = Math.max(0, Math.floor(targetChars * overlapPct));
 
-  const sentences = segmentSentences(text, locale);
+  const segmented = segmentSentences(text, locale);
+  // A fixed rate asks for the boundaries of an existing row, which was cut
+  // before oversized sentences were split.
+  const sentences =
+    options.charsPerToken === undefined ? splitOversizedCjk(text, segmented, targetChars) : segmented;
   if (sentences.length === 0) return { chunks: [] };
 
   const chunks: SectionChunk[] = [];
@@ -201,7 +242,7 @@ export function chunkSection(
     // share ~overlapChars, then still advance `i` past this sentence (no
     // re-chunking of the oversized sentence, guaranteed forward progress).
     if (next > j && overlapChars > 0) {
-      const ov = Math.max(windowStart + 1, overlapStart);
+      const ov = snapToCodePoint(text, Math.max(windowStart + 1, overlapStart));
       if (ov > windowStart && ov < sentences[next].start) {
         charStartOverride = ov;
       }

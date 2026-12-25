@@ -167,3 +167,34 @@ describe('regression: Chinese window size', () => {
     expect(chunks[0].charEnd).toBeLessThanOrEqual(1280);
   });
 });
+
+describe('regression: Chinese text without sentence punctuation', () => {
+  it('splits an unpunctuated classical section into overlapping windows', () => {
+    const text = '子曰學而時習之不亦說乎有朋自遠方來不亦樂乎'.repeat(200);
+    const { chunks } = chunkSection({ href: 'h', title: 't', text });
+    expect(chunks.length).toBeGreaterThan(5);
+    expect(chunks[0].charStart).toBe(0);
+    expect(chunks[chunks.length - 1].charEnd).toBe(text.length);
+    for (let i = 0; i < chunks.length; i++) {
+      expect(chunks[i].tokenCount).toBeLessThanOrEqual(2 * 320);
+      if (i > 0) expect(chunks[i].charStart).toBeLessThan(chunks[i - 1].charEnd);
+    }
+  });
+
+  it('cuts after a comma when the oversized sentence has clauses', () => {
+    const text = '春江潮水连海平，海上明月共潮生，'.repeat(100);
+    const { chunks } = chunkSection({ href: 'h', title: 't', text });
+    expect(chunks.length).toBeGreaterThan(2);
+    for (const chunk of chunks) expect(text[chunk.charEnd - 1]).toBe('，');
+  });
+
+  it('never cuts a rare character (surrogate pair) in half', () => {
+    // The odd first unit puts a naive cut inside a pair for even windows.
+    const text = `一${'\u{20000}'.repeat(900)}`;
+    for (const targetTokens of [60, 61, 62, 63]) {
+      const { chunks } = chunkSection({ href: 'h', title: 't', text }, { targetTokens });
+      expect(chunks.length).toBeGreaterThan(2);
+      for (const chunk of chunks) expect(chunk.text).not.toMatch(/^[\udc00-\udfff]|[\ud800-\udbff]$/);
+    }
+  });
+});
