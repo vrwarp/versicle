@@ -465,4 +465,38 @@ describe('CapacitorTTSProvider', () => {
       expect(TextToSpeech.speak).not.toHaveBeenCalled();
     });
   });
+
+  describe('regression: a queued sentence that fails or goes stale is not adopted', () => {
+    const settle = () => new Promise(r => setTimeout(r, 0));
+    let finishFirst: () => void;
+
+    beforeEach(async () => {
+      vi.mocked(TextToSpeech.stop).mockReset().mockResolvedValue(undefined);
+      vi.mocked(TextToSpeech.getSupportedVoices).mockResolvedValue({
+        voices: ['a', 'b'].map(id => ({
+          voiceURI: id, name: id, lang: 'en-US', default: false, localService: true,
+        })),
+      });
+      vi.mocked(TextToSpeech.speak).mockReset().mockReturnValue(new Promise(() => {}))
+        .mockImplementationOnce(() => new Promise<void>(resolve => { finishFirst = resolve; }));
+      await provider.init();
+      await provider.play('First.', { voiceId: 'a', speed: 1 });
+    });
+
+    it('speaks the sentence afresh when queueing it was refused', async () => {
+      const events: string[] = [];
+      provider.on(e => events.push(e.type));
+      vi.mocked(TextToSpeech.speak).mockRejectedValueOnce(new Error('Failed to read text.'));
+      await provider.preload('Second.', { voiceId: 'a', speed: 1 });
+
+      finishFirst();
+      await settle();
+      await provider.play('Second.', { voiceId: 'a', speed: 1 });
+      await settle();
+
+      expect(TextToSpeech.speak).toHaveBeenLastCalledWith(
+        expect.objectContaining({ text: 'Second.', queueStrategy: 0 }));
+      expect(events).toEqual(['end', 'start']);
+    });
+  });
 });

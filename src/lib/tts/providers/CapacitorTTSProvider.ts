@@ -209,13 +209,22 @@ export class CapacitorTTSProvider implements ITTSProvider {
       const { lang, voice: voiceIndex } = this.speechTarget(options.voiceId);
 
       // Fire and forget native call, but store the promise
-      this.nextUtterancePromise = TextToSpeech.speak({
+      const queued = TextToSpeech.speak({
           text,
           lang,
           ...(voiceIndex === undefined ? {} : { voice: voiceIndex }),
           rate: options.speed,
           category: 'playback',
           queueStrategy: 1 // Add (Queue)
+      });
+      this.nextUtterancePromise = queued;
+
+      // A preload is only a hint: if it fails before play() adopts it, forget it so
+      // play() speaks the sentence itself instead of adopting a failure.
+      queued.catch(() => {
+          if (this.nextUtterancePromise !== queued) return;
+          this.nextText = null;
+          this.nextUtterancePromise = null;
       });
 
       // We do NOT await it here.
