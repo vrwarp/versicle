@@ -175,3 +175,10 @@ describe('regression: a finish date re-saved by Chinese Excel', () => {
         expect(entry.finishedAt).toBe(new Date(2024, 2, 5).getTime());
     });
 });
+
+describe('regression: a Latin title by different Chinese authors', () => {
+    it('keeps two entries', () => {
+        const [a, b] = parseReadingListCSV('Title,Author\nPython,张伟\nPython,王芳');
+        expect(a.filename).not.toBe(b.filename);
+    });
+});
