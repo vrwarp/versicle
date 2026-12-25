@@ -429,14 +429,6 @@ export function applyReaderTheme(
 
   themes.select(spec.currentTheme);
 
-  // Set the theme font family. The font SIZE is deliberately not pushed
-  // through `themes.fontSize()`: that writes an inline `font-size` on <body>,
-  // which (a) overrides the book's own body size — a size the base
-  // measurement included — and (b) multiplies with the root scale below, so
-  // a 120% preference rendered body-inherited text at 144% and rem-rewritten
-  // text at 120%. The root scale in the forced styles is the only lever.
-  themes.font(normalizeFontFamily(spec.fontFamily));
-
   const { finalFSScalePct, finalLH } = computeFontScale(spec);
 
   themes.default({
@@ -476,6 +468,19 @@ export function applyReaderTheme(
   };
 
   applyStyles();
+
+  // Set the theme font family. The font SIZE is deliberately not pushed
+  // through `themes.fontSize()`: that writes an inline `font-size` on <body>,
+  // which (a) overrides the book's own body size — a size the base
+  // measurement included — and (b) multiplies with the root scale below, so
+  // a 120% preference rendered body-inherited text at 144% and rem-rewritten
+  // text at 120%. The root scale in the forced styles is the only lever.
+  //
+  // Last, because epub.js reads a computed style back after writing the
+  // override: every rule written after it would cost the section a second
+  // full style recalculation.
+  themes.font(normalizeFontFamily(spec.fontFamily));
+
   return applyStyles;
 }
 

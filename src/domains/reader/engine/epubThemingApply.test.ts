@@ -695,23 +695,23 @@ describe('injectContentExtras — per-section normalization', () => {
   });
 });
 
-describe('regression: each settings tweak left another copy of the theme rules in the section', () => {
-  /** The REAL epub.js themes over one real section. */
-  const makeThemed = () => {
-    const { document: doc } = makeContents();
-    const contents = [Object.assign(Object.create(EpubContents.prototype), { document: doc, window: doc.defaultView, content: doc.body })];
-    const rendition = {
-      getContents: () => contents,
-      hooks: { content: { register: () => {} } },
-      flow: () => {},
-      themes: undefined as unknown,
-    };
-    rendition.themes = new EpubThemes(rendition);
-    const sheet = (name: string) =>
-      Array.from((doc.getElementById(`epubjs-inserted-css-${name}`) as HTMLStyleElement).sheet!.cssRules).map((r) => r.cssText);
-    return { rendition: rendition as unknown as Rendition, sheet };
+/** The REAL epub.js themes over one real section. */
+const makeThemed = () => {
+  const { document: doc } = makeContents();
+  const contents = [Object.assign(Object.create(EpubContents.prototype), { document: doc, window: doc.defaultView, content: doc.body })];
+  const rendition = {
+    getContents: () => contents,
+    hooks: { content: { register: () => {} } },
+    flow: () => {},
+    themes: undefined as unknown,
   };
+  rendition.themes = new EpubThemes(rendition);
+  const sheet = (name: string) =>
+    Array.from((doc.getElementById(`epubjs-inserted-css-${name}`) as HTMLStyleElement).sheet!.cssRules).map((r) => r.cssText);
+  return { rendition: rendition as unknown as Rendition, sheet, doc };
+};
 
+describe('regression: each settings tweak left another copy of the theme rules in the section', () => {
   it('keeps one set of rules, with the last values, however often the size changes', () => {
     const { rendition, sheet } = makeThemed();
     registerBaseThemes(rendition);
@@ -736,6 +736,35 @@ describe('regression: each settings tweak left another copy of the theme rules i
 
     expect(sheet('custom')).toHaveLength(once);
     expect(sheet('custom')[0]).toMatch(/#222222|rgb\(34, 34, 34\)/);
+  });
+});
+
+describe('regression: a settings tweak restyled the section twice', () => {
+  it('writes every rule before epub.js reads a computed style back', () => {
+    const { rendition, doc } = makeThemed();
+    registerBaseThemes(rendition);
+    applyReaderTheme(rendition, spec(), { flowModeChanged: false });
+
+    const log: string[] = [];
+    const view = doc.defaultView!;
+    const compute = view.getComputedStyle.bind(view);
+    vi.spyOn(view, 'getComputedStyle').mockImplementation((...args) => {
+      log.push('read');
+      return compute(...args);
+    });
+    for (const style of doc.querySelectorAll('style')) {
+      const insert = style.sheet!.insertRule.bind(style.sheet);
+      style.sheet!.insertRule = (...args) => {
+        log.push('write');
+        return insert(...args);
+      };
+    }
+
+    applyReaderTheme(rendition, spec({ fontSize: 140, fontFamily: 'Arial' }), { flowModeChanged: false });
+
+    expect(log).toContain('write');
+    expect(log.indexOf('read')).toBe(log.length - 1);
+    expect(doc.body.style.fontFamily).toBe('Arial');
   });
 });
 
