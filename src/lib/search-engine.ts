@@ -98,7 +98,7 @@ function lookalikesOf(char: string): string {
 /**
  * Scripts written without spaces, and their punctuation. Whitespace beside one
  * is typography, not a word boundary: a wrapped source line, justified
- * headings (`第　一　章`), or the thin gap set between Chinese and Latin.
+ * headings (第 一 章), or the thin gap set between Chinese and Latin.
  */
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff00-\uffef]/u;
 
@@ -110,6 +110,18 @@ const INVISIBLE = '\\u00ad\\u200b-\\u200d\\u2060\\ufe00-\\ufe0f\\u{e0100}-\\u{e0
  * an ideographic space, which starts an indented new paragraph.
  */
 const UNTYPED_GAP = `(?:[^\\S\\n]|[${INVISIBLE}])*(?:\\n(?:[^\\S\\n\\u3000]|[${INVISIBLE}])*(?!\\u3000))?`;
+
+/**
+ * A reading printed over the character before it. The corpus is the section's
+ * `textContent`, which runs `<rt>` text in with the base text (床chuáng前qián),
+ * so a word in an annotated book is split by it. Only Bopomofo, tone-marked
+ * pinyin and the common neutral-tone syllables count: other Latin letters
+ * between two characters are text. Every repeat is bounded.
+ */
+const TONED = '\u0101\u00e1\u01ce\u00e0\u0113\u00e9\u011b\u00e8\u012b\u00ed\u01d0\u00ec\u014d\u00f3\u01d2\u00f2\u016b\u00fa\u01d4\u00f9\u01d6\u01d8\u01da\u01dc';
+const PINYIN = `(?:[a-z\u00fc]{0,3}[${TONED}][a-z]{0,3}|de|le|zi|me|men|ma|ne|ba|a|zhe|tou|li)`;
+const READING = `[(（]?(?:${PINYIN}(?: ?${PINYIN}){0,3}|[\u02ca\u02c7\u02cb\u02d9\u3105-\u312f]{1,5})[)）]?`;
+const HAN = /\p{Script=Han}/u;
 
 /**
  * In-memory full-text scan over a book's plain text (one entry per spine
@@ -189,6 +201,7 @@ export class SearchEngine {
      *    halfwidth matches fullwidth ({@link EQUIVALENT_FORMS});
      *  - next to a Chinese character a space is optional on either side
      *    ({@link UNSPACED}): one the reader typed, or one the book contains;
+     *  - the reading printed over a character ({@link READING}) is skipped;
      *  - a character with `variants` matches any of those forms.
      * None can backtrack: a character class is one character, and a run of
      * whitespace is always followed by a non-space literal or the end of the
@@ -200,7 +213,8 @@ export class SearchEngine {
             .map((char, i) => {
                 const next = chars[i + 1] ?? '';
                 if (char === ' ') return UNSPACED.test(chars[i - 1] + next) ? `[\\s${INVISIBLE}]*` : '\\s+';
-                const gap = next && next !== ' ' && UNSPACED.test(char + next) ? UNTYPED_GAP : '';
+                let gap = next && next !== ' ' && UNSPACED.test(char + next) ? UNTYPED_GAP : '';
+                if (gap && HAN.test(char)) gap += `(?:${READING}${UNTYPED_GAP})?`;
                 return SearchEngine.charPattern(char, variants) + gap;
             })
             .join('');

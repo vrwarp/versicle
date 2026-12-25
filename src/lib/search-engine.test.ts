@@ -292,6 +292,21 @@ describe('SearchEngine', () => {
             expect(r.excerpt.substr(r.matchStartInExcerpt!, r.matchLengthInExcerpt)).toBe('目标');
         });
 
+        it('finds a word in a book annotated with ruby readings', () => {
+            const text = (html: string) => {
+                const el = document.createElement('div');
+                el.innerHTML = html;
+                return el.textContent;
+            };
+            const pinyin = text('<ruby>床<rt>chuáng</rt></ruby><ruby>前<rt>qián</rt></ruby><ruby>明<rt>míng</rt></ruby>');
+            expect(hit(pinyin, '床前明')).toEqual(['床chuáng前qián明']);
+            expect(hit(text('<ruby>我<rp>(</rp><rt>wǒ</rt><rp>)</rp>的<rt>de</rt>书<rt>shū</rt></ruby>'), '我的书')).toHaveLength(1);
+            expect(hit(text('<ruby>明月<rt>míng yuè</rt></ruby>光'), '明月光')).toHaveLength(1);
+            expect(hit(text('<ruby>學<rt>ㄒㄩㄝˊ</rt></ruby><ruby>生<rt>ㄕㄥ</rt></ruby>'), '學生')).toHaveLength(1);
+            // Ordinary Latin text between two characters is not a reading.
+            expect(hit('他说hello她', '说她')).toEqual([]);
+        });
+
         it('matches the name separator, dashes and ellipsis in any code point', () => {
             expect(hit('列夫‧托尔斯泰、列夫・托尔斯泰、列夫•托尔斯泰', '列夫·托尔斯泰')).toHaveLength(3);
             expect(hit('他说──算了⋯⋯', '——算了……')).toEqual(['──算了⋯⋯']);
