@@ -95,6 +95,8 @@ const StringListManager: React.FC<StringListManagerProps> = ({
         setError(null);
         const file = event.target.files?.[0];
         if (!file) return;
+        // Cleared up front so that every outcome lets the same file be picked again.
+        event.target.value = '';
 
         const reader = new FileReader();
         reader.onload = async (e) => {
@@ -123,9 +125,6 @@ const StringListManager: React.FC<StringListManagerProps> = ({
                     })) {
                         onItemsChange(validLines);
                     }
-                    if (fileInputRef.current) {
-                        fileInputRef.current.value = '';
-                    }
                     return;
                 }
             }
@@ -136,11 +135,6 @@ const StringListManager: React.FC<StringListManagerProps> = ({
                 params: { count: lines.length },
             })) {
                 onItemsChange(lines);
-            }
-
-            // Reset input
-            if (fileInputRef.current) {
-                fileInputRef.current.value = '';
             }
         };
         reader.readAsText(file);

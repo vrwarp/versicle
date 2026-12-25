@@ -188,3 +188,19 @@ describe('regression: CSV import where every row is invalid', () => {
         expect(mockSetCustomAbbreviations).not.toHaveBeenCalled();
     });
 });
+
+describe('regression: re-importing the same CSV file', () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    it('clears the file input even when the file yields nothing', () => {
+        render(<TTSAbbreviationSettings />);
+        const input = screen.getByTestId('csv-upload-abbreviations');
+        const setValue = vi.fn();
+        // A file input only fires `change` again for the same file once cleared.
+        Object.defineProperty(input, 'value', { get: () => '', set: setValue, configurable: true });
+
+        fireEvent.change(input, { target: { files: [new File([''], 'test.csv')] } });
+
+        expect(setValue).toHaveBeenCalledWith('');
+    });
+});
