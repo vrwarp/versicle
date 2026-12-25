@@ -165,6 +165,28 @@ function badgeFor(
   };
 }
 
+/**
+ * `groups` with the highlights set on one hit. Groups that do not hold the hit
+ * keep their identity (a book can own several), so the memoized rows of the
+ * view skip them.
+ */
+function withHighlights(
+  groups: GroupedBookMatches[],
+  bookId: string,
+  href: string,
+  charOffset: number,
+  sentenceHighlights: DetailedSearchResult['sentenceHighlights'],
+): GroupedBookMatches[] {
+  const isHit = (match: DetailedSearchResult) => match.href === href && match.charOffset === charOffset;
+  return groups.map((group) => {
+    if (group.bookId !== bookId || !group.matches.some(isHit)) return group;
+    return {
+      ...group,
+      matches: group.matches.map((match) => (isHit(match) ? { ...match, sentenceHighlights } : match)),
+    };
+  });
+}
+
 export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
   const books = useAllBooks();
   const recentQueries = useSearchHistoryStore((state) => state.recentQueries);
@@ -529,22 +551,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
               });
 
               if (isCurrent()) {
-                setResults((prevGrouped) => {
-                  return prevGrouped.map((group) => {
-                    if (group.bookId !== hit.bookId) return group;
-
-                    const updatedMatches = group.matches.map((match) => {
-                      if (match.href === hit.href && match.charOffset === hit.charOffset) {
-                        return {
-                          ...match,
-                          sentenceHighlights,
-                        };
-                      }
-                      return match;
-                    });
-                    return { ...group, matches: updatedMatches };
-                  });
-                });
+                setResults((prev) => withHighlights(prev, hit.bookId, hit.href, hit.charOffset, sentenceHighlights));
               }
             }
           }
@@ -616,22 +623,7 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
           };
         });
 
-        setResults((prevGrouped) => {
-          return prevGrouped.map((group) => {
-            if (group.bookId !== bookId) return group;
-
-            const updatedMatches = group.matches.map((match) => {
-              if (match.href === href && match.charOffset === charOffset) {
-                return {
-                  ...match,
-                  sentenceHighlights,
-                };
-              }
-              return match;
-            });
-            return { ...group, matches: updatedMatches };
-          });
-        });
+        setResults((prev) => withHighlights(prev, bookId, href, charOffset, sentenceHighlights));
       }
     } catch (err) {
       console.error('Failed to trigger highlights dynamically:', err);
