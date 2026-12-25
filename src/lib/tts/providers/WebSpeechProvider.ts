@@ -1,6 +1,9 @@
 import type { ITTSProvider, TTSOptions, TTSEvent, TTSVoice, Unsubscribe } from './types';
 import { playEarconOscillators } from '../earcons';
 
+/** How long an utterance may take to start; network voices can need a few seconds. */
+const START_TIMEOUT_MS = 10_000;
+
 /** The typed rejection for a play() that was stopped or superseded before it started. */
 function interruption(): DOMException {
   return new DOMException('Speech interrupted before it started', 'AbortError');
@@ -122,7 +125,19 @@ export class WebSpeechProvider implements ITTSProvider {
 
     return new Promise((resolve, reject) => {
         const utterance = new SpeechSynthesisUtterance(text);
-        const speech: ActiveSpeech = { utterance, interrupt: () => reject(interruption()) };
+        // Some engines drop an utterance without any event. The engine runs playback
+        // commands one at a time, so an unsettled play() would block them all.
+        const startTimer = setTimeout(() => {
+            reject(new Error('Speech synthesis did not start in time'));
+            this.cancel();
+        }, START_TIMEOUT_MS);
+        const speech: ActiveSpeech = {
+            utterance,
+            interrupt: () => {
+                clearTimeout(startTimer);
+                reject(interruption());
+            },
+        };
         this.active = speech;
         const isStale = () => this.active !== speech;
         const voice = this.voices.find(v => v.name === options.voiceId);
@@ -132,20 +147,28 @@ export class WebSpeechProvider implements ITTSProvider {
         utterance.rate = options.speed;
 
         let started = false;
-        utterance.onstart = () => {
-            if (isStale()) return;
+        const markStarted = () => {
             started = true;
+            clearTimeout(startTimer);
             this.emit({ type: 'start' });
             resolve();
         };
+        utterance.onstart = () => {
+            if (isStale()) return;
+            markStarted();
+        };
         utterance.onend = () => {
             if (isStale()) return;
+            // Text with nothing to pronounce can end without ever starting; report
+            // it as an instantly finished sentence so playback moves on.
+            if (!started) markStarted();
             this.active = null;
             this.emit({ type: 'end' });
         };
         utterance.onerror = (e) => {
             if (isStale()) return;
             this.active = null;
+            clearTimeout(startTimer);
             const errorMsg = `SpeechSynthesisError: ${e.error}`;
             if (!started) {
                 // Single-shot contract: a failure to START surfaces through the

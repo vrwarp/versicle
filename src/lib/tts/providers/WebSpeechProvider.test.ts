@@ -330,6 +330,50 @@ describe('WebSpeechProvider', () => {
               expect(await outcome(provider.play('one', OPTIONS))).toBe('resolved');
           });
       });
+
+      describe('regression: an utterance that never fires start', () => {
+          it('counts as an instantly finished sentence when it ends', async () => {
+              await provider.init();
+              const play = provider.play('***', OPTIONS);
+              fireEnd(spoken[0]);
+              expect(await outcome(play)).toBe('resolved');
+              expect(events).toEqual(['start', 'end']);
+          });
+
+          it('fails, and is cancelled, when the engine stays silent', async () => {
+              await provider.init();
+              vi.useFakeTimers();
+              try {
+                  let settled: unknown = 'pending';
+                  provider.play('one', OPTIONS).catch((e: unknown) => { settled = e; });
+                  mockSynth.cancel.mockClear();
+                  await vi.advanceTimersByTimeAsync(60_000);
+
+                  expect(settled).toBeInstanceOf(Error);
+                  expect(isPlaybackInterruption(settled)).toBe(false);
+                  expect(mockSynth.cancel).toHaveBeenCalledTimes(1);
+                  fireStart(spoken[0]);
+                  expect(events).toEqual([]);
+              } finally {
+                  vi.useRealTimers();
+              }
+          });
+
+          it('does not time out a sentence that started and is still being read', async () => {
+              await provider.init();
+              vi.useFakeTimers();
+              try {
+                  const play = provider.play('a long sentence', OPTIONS);
+                  fireStart(spoken[0]);
+                  await play;
+                  mockSynth.cancel.mockClear();
+                  await vi.advanceTimersByTimeAsync(60_000);
+                  expect(mockSynth.cancel).not.toHaveBeenCalled();
+              } finally {
+                  vi.useRealTimers();
+              }
+          });
+      });
   });
 
   describe('playback controls', () => {
