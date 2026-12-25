@@ -43,8 +43,12 @@ vi.mock('./EmptyLibrary', () => ({
 
 // Mock the lazy notes view: this suite renders the notes CONTEXT of the shell
 // (regression block below) and only cares about what the shell itself builds.
+const { notesRendered } = vi.hoisted(() => ({ notesRendered: vi.fn() }));
 vi.mock('../notes/GlobalNotesView', () => ({
-    GlobalNotesView: () => <div data-testid="global-notes-view">Notes</div>
+    GlobalNotesView: ({ onContentMissing }: { onContentMissing: (bookId: string) => void }) => {
+        notesRendered();
+        return <button type="button" data-testid="global-notes-view" onClick={() => onContentMissing('late')}>Notes</button>;
+    }
 }));
 
 // Mock ReprocessingInterstitial
@@ -947,5 +951,31 @@ describe('regression: a metadata write leaves the other cards with the props the
         expect(propsOf('b').book.title).toBe('Static b');
         expect(propsOf('a')).toEqual(before);
         for (const key of Object.keys(before)) expect(propsOf('a')[key]).toBe(before[key]);
+    });
+});
+
+describe('regression: a library delta does not re-render the notes context', () => {
+    it('renders the notes once, and still restores a book that arrived later', async () => {
+        useBookStore.setState({ books: {} });
+        useLibraryStore.setState({ staticMetadata: {}, offloadedBookIds: new Set<string>(), isLoading: false, error: null });
+        render(
+            <MemoryRouter>
+                <LibraryView context="notes" />
+            </MemoryRouter>,
+        );
+        const notes = await screen.findByTestId('global-notes-view');
+        notesRendered.mockClear();
+
+        await act(async () =>
+            useBookStore.setState({
+                books: {
+                    late: { bookId: 'late', title: 'Late', author: 'A', addedAt: 1, lastInteraction: 1, tags: [], status: 'unread' as const },
+                },
+            }),
+        );
+        expect(notesRendered).not.toHaveBeenCalled();
+
+        fireEvent.click(notes);
+        expect(await screen.findByText('Content Missing')).toBeInTheDocument();
     });
 });

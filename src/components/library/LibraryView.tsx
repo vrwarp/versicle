@@ -192,6 +192,32 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
     setIsContentMissingOpen(true);
   }, []);
 
+  const booksRef = useRef(books);
+  useEffect(() => {
+    booksRef.current = books;
+  }, [books]);
+  const handleNotesContentMissing = useCallback((bookId: string) => {
+    const book = booksRef.current.find((b) => b.id === bookId);
+    if (book) handleRestore(book);
+  }, [handleRestore]);
+
+  // The other contexts take nothing from the library rows. Their elements are
+  // held so that a library delta (one progress write per spoken sentence while
+  // read-aloud runs in the background) re-renders this shell, not every note
+  // or Drive card.
+  const contextView = useMemo(() => {
+    switch (context) {
+      case 'notes':
+        return <GlobalNotesViewLazy onContentMissing={handleNotesContentMissing} />;
+      case 'search':
+        return <GlobalSemanticSearchViewLazy />;
+      case 'drive':
+        return <DriveLibraryViewLazy viewMode={viewMode} />;
+      default:
+        return null;
+    }
+  }, [context, viewMode, handleNotesContentMissing]);
+
   const handledLocationStateRef = useRef<unknown>(null);
 
   // Check for reprocessing or missing-file restore request from navigation state
@@ -827,10 +853,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
             </div>
           }
         >
-          <GlobalNotesViewLazy onContentMissing={(bookId) => {
-            const book = books.find(b => b.id === bookId);
-            if (book) handleRestore(book);
-          }} />
+          {contextView}
         </Suspense>
       ) : context === 'search' ? (
         <Suspense
@@ -840,7 +863,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
             </div>
           }
         >
-          <GlobalSemanticSearchViewLazy />
+          {contextView}
         </Suspense>
       ) : context === 'drive' ? (
         <Suspense
@@ -850,7 +873,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
             </div>
           }
         >
-          <DriveLibraryViewLazy viewMode={viewMode} />
+          {contextView}
         </Suspense>
       ) : (
         <section className="flex-1 w-full">
