@@ -835,3 +835,11 @@ describe('regression: formal Chinese numerals', () => {
     expect(sameOrdinal(parseOrdinal('第贰章')!, parseOrdinal('第2章')!)).toBe(true);
   });
 });
+
+describe('regression: a Chinese chapter in halves, its name on the next line', () => {
+  it.each(['第一章（上）', '第一章 (下)'])('keeps the name under %s', (number) => {
+    const found = headingOf(`<h2>${number}</h2><h2>雨夜</h2>${PROSE}`);
+    expect(found.title).toBe(`${number} 雨夜`);
+    expect(found.name).toBe('雨夜');
+  });
+});

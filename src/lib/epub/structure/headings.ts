@@ -626,10 +626,12 @@ function readHeading(texts: readonly TextBlock[], start: number, base: number): 
   const broken = parseOrdinal(whole);
   const [lead, ...rest] = broken && !broken.rest ? [whole] : texts[start].text.split('\n').map(flat).filter(Boolean);
   const ordinal = parseOrdinal(lead);
-  const isNumber = !!ordinal && !ordinal.rest;
+  // "第一章（上）" is still only a number: the name of the chapter comes below it.
+  const isHalf = !!ordinal && /^[(（]\s?[上中下]\s?[)）]$/u.test(ordinal.rest);
+  const isNumber = !!ordinal && (!ordinal.rest || isHalf);
   if (!isNumber && !TITLED_SECTION.test(closeUp(lead))) return printed(extendTitle([lead, ...rest].join(' '), texts, start, base));
 
-  const label = isNumber ? ordinal.text : closeUp(lead).replace(/[.:：]$/, '');
+  const label = isNumber ? (isHalf ? lead : ordinal.text) : closeUp(lead).replace(/[.:：]$/, '');
   const next = texts[start + 1];
   let name = rest.filter(hasWord).join(' ');
   if (!name && next && isName(next, texts.slice(start + 2), base)) name = extendTitle(flat(next.text), texts, start + 1, base);
