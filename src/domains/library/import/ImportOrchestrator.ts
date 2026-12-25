@@ -94,8 +94,8 @@ export interface ImportOrchestratorDeps {
   /** Pure-function seams (default real; injected by tests). */
   extract?: typeof realExtractBook;
   /**
-   * Zip enumeration: the archive is read once (reporting read progress) and
-   * its entries are inflated on demand, one at a time. This is the ONE zip
+   * Zip enumeration: the archive is listed (reporting read progress) and its
+   * entries are read and inflated on demand, one at a time. This is the ONE zip
    * seam — there is no eager variant to inject, so a test that stubs it
    * drives exactly the code production runs.
    */
@@ -695,9 +695,10 @@ export class ImportOrchestrator {
       const name = file.name.toLowerCase();
       if (name.endsWith('.zip')) {
         try {
-          // Enumeration reads the archive (and reports that read, weighted by
-          // this file's share of the batch's bytes); the entries themselves
-          // are inflated later, one at a time, under importProgress.
+          // Enumeration reads the archive's directory, or an unusual archive
+          // whole (and reports that read, weighted by this file's share of
+          // the batch's bytes); the entries themselves are inflated later,
+          // one at a time, under importProgress.
           const entries = await this.listZipEpubs(file, (percent) => {
             const done = startBytes + (percent / 100) * file.size;
             projection.uploadProgress(percentOf(done), `Processing ${file.name}...`);
