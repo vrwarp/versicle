@@ -233,6 +233,72 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: stop and pause cancel a start that is still synthesising', () => {
+        /** A backend whose next play() hangs like a slow cloud synthesis until stop() aborts it. */
+        async function startSlowPlayback(abortError: Error = new DOMException('TTS playback stopped', 'AbortError')) {
+            const eng = makeEngine();
+            await eng.svc.setQueue([{ text: 'One', cfi: '1' }, { text: 'Two', cfi: '2' }]);
+            let abort: (() => void) | null = null;
+            const play = vi.spyOn(eng.backend, 'play').mockImplementationOnce(() =>
+                new Promise<void>((_, reject) => { abort = () => reject(abortError); }));
+            const realStop = eng.backend.stop.bind(eng.backend);
+            vi.spyOn(eng.backend, 'stop').mockImplementation(() => { realStop(); abort?.(); });
+            const errors: string[] = [];
+            eng.svc.subscribe((s) => { if (s.error) errors.push(s.error.message); });
+            void eng.svc.play();
+            await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(1));
+            return { ...eng, errors, play };
+        }
+
+        it('stop() takes effect without waiting for the network', async () => {
+            const { svc, errors } = await startSlowPlayback();
+            void svc.stop();
+            await vi.waitFor(() => expect(svc.snapshot().status).toBe('stopped'));
+            expect(errors).toEqual([]);
+        });
+
+        it('pause() takes effect, and play() then starts the same sentence', async () => {
+            const { svc, backend, errors } = await startSlowPlayback();
+            void svc.pause();
+            await vi.waitFor(() => expect(svc.snapshot().status).toBe('paused'));
+            await svc.play();
+            expect(backend.played.map((p) => p.text)).toEqual(['One']);
+            expect(errors).toEqual([]);
+        });
+
+        it('reports no error when the cancelled start rejects with a plain failure', async () => {
+            const { svc, errors } = await startSlowPlayback(new Error('SpeechSynthesisError: canceled'));
+            void svc.stop();
+            await vi.waitFor(() => expect(svc.snapshot().status).toBe('stopped'));
+            expect(errors).toEqual([]);
+        });
+
+        it('does not start a sentence whose lexicon was still loading when stop() was called', async () => {
+            const { svc, ctx, backend } = makeEngine();
+            await svc.setQueue([{ text: 'One', cfi: '1' }]);
+            let release: () => void = () => {};
+            const original = ctx.lexicon.getCompiled.bind(ctx.lexicon);
+            const compiled = vi.spyOn(ctx.lexicon, 'getCompiled').mockImplementationOnce(async (...args) => {
+                await new Promise<void>((resolve) => { release = resolve; });
+                return original(...args);
+            });
+            void svc.play();
+            await vi.waitFor(() => expect(compiled).toHaveBeenCalled());
+            const stopped = svc.stop();
+            release();
+            await stopped;
+            expect(backend.played).toEqual([]);
+        });
+
+        it('leaves loading when the start is interrupted from outside the engine', async () => {
+            const { svc, backend } = makeEngine();
+            await svc.setQueue([{ text: 'One', cfi: '1' }]);
+            vi.spyOn(backend, 'play').mockRejectedValueOnce(new DOMException('interrupted', 'AbortError'));
+            await svc.play();
+            expect(svc.snapshot().status).toBe('paused');
+        });
+    });
+
     describe('regression: the end of superseded audio does not skip a sentence', () => {
         const THREE = [{ text: 'One', cfi: '1' }, { text: 'Two', cfi: '2' }, { text: 'Three', cfi: '3' }];
 

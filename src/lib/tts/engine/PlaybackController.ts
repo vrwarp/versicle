@@ -126,6 +126,8 @@ export class PlaybackController implements TtsEngine {
     private startPending: boolean = false;
     /** Counts utterances, so a queued provider event can tell whether its audio was superseded. */
     private utterance: number = 0;
+    /** stop()/pause() calls whose task has not run yet. A start ahead of one of them is unwanted. */
+    private pendingHalts: number = 0;
     /**
      * Coalesces a BURST of scrubber `seekto` actions into one settled apply, so
      * the lock-screen scrubber stops lagging (see {@link SeekCoalescer}). The
@@ -788,6 +790,7 @@ export class PlaybackController implements TtsEngine {
                 });
                 this.startPending = false;
             } catch (e) {
+                if (this.pendingHalts > 0) return; // cancelled by the user; see playInternal
                 logger.error("Preview error", e);
                 this.setStatus('stopped');
                 this.isPreviewing = false;
@@ -905,6 +908,9 @@ export class PlaybackController implements TtsEngine {
 
             const processedText = lexiconApplier.applyLexicon(item.text, rules);
 
+            // The stop or pause queued behind this task sets the status.
+            if (this.pendingHalts > 0) return;
+
             await this.providerManager.play(processedText, {
                 voiceId,
                 speed: this.speed
@@ -921,11 +927,19 @@ export class PlaybackController implements TtsEngine {
             }
 
         } catch (e) {
+            // A deliberate stop or pause cut the start short, in whatever shape
+            // the provider reports that. The halt's own task sets the status;
+            // surfacing it would toast the user for their own action.
+            if (this.pendingHalts > 0) {
+                logger.debug("Playback start cancelled", e);
+                return;
+            }
             if (isPlaybackInterruption(e)) {
-                // Deliberate stop/swap aborted the synthesis mid-flight — the stop
-                // path already owns the status; surfacing it would toast the user
-                // for their own action.
+                // Interrupted from outside (e.g. the OS paused the element while
+                // it was starting). Nothing else will move the status on, so
+                // settle on 'paused': Play then retries this sentence.
                 logger.debug("Playback start interrupted", e);
+                this.setStatus('paused');
                 return;
             }
             if (isProviderPlaybackError(e) && this.currentProviderId !== 'local') {
@@ -954,9 +968,21 @@ export class PlaybackController implements TtsEngine {
         return this.playInternal(true);
     }
 
+    /**
+     * Cancel a start that is still waiting on the provider, at call time: the
+     * halting task itself is queued behind that start, and a cloud synthesis
+     * can hold the queue for as long as its network timeout.
+     */
+    private announceHalt(): void {
+        this.pendingHalts++;
+        if (this.startPending) this.providerManager.stop();
+    }
+
     pause() {
         this.dragnet.armPause();
+        this.announceHalt();
         return this.enqueue('pause', async () => {
+            this.pendingHalts--;
             flightRecorder.record('APS', 'pause', { index: this.stateManager.currentIndex });
             this.providerManager.pause();
             this.setStatus('paused');
@@ -976,7 +1002,9 @@ export class PlaybackController implements TtsEngine {
         // checkpoints instead of racing the stop.
         this.taskSequencer.bumpEpoch('stop');
         this.seekCoalescer.cancel();
+        this.announceHalt();
         return this.enqueue('stop', async () => {
+            this.pendingHalts--;
             await this.stopInternal();
         });
     }
