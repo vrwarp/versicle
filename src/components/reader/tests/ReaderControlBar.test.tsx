@@ -11,6 +11,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { ReaderControlBar } from '../ReaderControlBar';
+import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import { FakeReaderEngine } from '@domains/reader/engine/FakeReaderEngine';
 import { setActiveReaderEngine } from '@domains/reader/engine/activeEngineRegistry';
 import { usePreferencesStore } from '@store/usePreferencesStore';
@@ -356,6 +357,30 @@ describe('ReaderControlBar', () => {
       cfiRange: 'cfi'
     });
     expect(dispatchCompass).toHaveBeenCalledWith({ type: 'ACTION_COMMITTED' });
+  });
+
+  it('regression: stores a highlight as the book spells it under Force Traditional', async () => {
+    const add = vi.fn();
+    const range = document.createRange();
+    const node = document.body.appendChild(document.createElement('p'));
+    node.textContent = '银行';
+    range.selectNodeContents(node);
+    setActiveReaderEngine({ getRange: async () => range } as unknown as ReaderEngine);
+    usePreferencesStore.setState({ forceTraditionalChinese: true });
+    try {
+      mockUseAnnotationStore.mockImplementation((selector: any) => selector({ add }));
+      mockUseReaderUIStore.mockImplementation((selector: any) => selector(readerUIState({
+        currentBookId: '123',
+        compass: annotationMode({ selection: { x: 0, y: 0, cfiRange: 'cfi', text: '銀行' } }),
+      })));
+      render(<ReaderControlBar />);
+      fireEvent.click(screen.getByTestId('popover-color-yellow'));
+      await vi.waitFor(() => expect(add).toHaveBeenCalledWith(expect.objectContaining({ text: '银行', cfiRange: 'cfi' })));
+    } finally {
+      usePreferencesStore.setState({ forceTraditionalChinese: false });
+      setActiveReaderEngine(null);
+      node.remove();
+    }
   });
 
   it('opens LexiconManager when the pronounce action is triggered', () => {

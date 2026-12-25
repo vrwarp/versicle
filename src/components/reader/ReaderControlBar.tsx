@@ -28,11 +28,9 @@ import { LexiconManager } from './LexiconManager';
 
 import { useRemoteProgress } from '@hooks/useRemoteProgress';
 import { findTocItem, resolveSyntheticPreference } from '@lib/reader/titleResolver';
-import { textWithoutRuby } from '@lib/utils';
 import { CURRENT_BOOK_VERSION } from '@lib/constants';
 import { readerCommandsRegistry } from '@domains/reader/ui/ReaderCommands';
-import { getActiveReaderEngine } from '@domains/reader/engine/activeEngineRegistry';
-import { usePreferencesStore } from '@store/usePreferencesStore';
+import { withBookText } from './bookTextOf';
 import { compassOwnsSelection, resolvePillVariant, type PillVariant } from '@store/compassMachine';
 
 /**
@@ -55,20 +53,6 @@ function readerIframeHasActiveSelection(): boolean {
         }
     }
     return false;
-}
-
-/**
- * The selection as the BOOK spells it. Forced Traditional display rewrites
- * only the rendered page, while read-aloud (and so the lexicon rules) works on
- * the book's own text: a rule keyed on the displayed 銀行 never fires in a
- * book that says 银行. The conversion keeps the length, so a different length
- * means the range is not the same passage and the displayed text stands.
- */
-async function bookTextOf(cfiRange: string, displayed: string): Promise<string> {
-    const range = await getActiveReaderEngine()?.getRange(cfiRange);
-    // The selection came without its printed ruby, so read the source alike.
-    const source = range ? textWithoutRuby(range, range.toString()) : undefined;
-    return source?.length === displayed.length ? source : displayed;
 }
 
 export const ReaderControlBar: React.FC = () => {
@@ -210,12 +194,9 @@ export const ReaderControlBar: React.FC = () => {
                     if (selection?.annotationId) {
                         update(selection.annotationId, { color: payload });
                     } else {
-                        add({
-                            type: 'highlight',
-                            color: payload,
-                            bookId: currentBookId,
-                            text: selection?.text || '',
-                            cfiRange: selection?.cfiRange || ''
+                        const cfiRange = selection?.cfiRange || '';
+                        withBookText(cfiRange, selection?.text || '', (text) => {
+                            add({ type: 'highlight', color: payload, bookId: currentBookId, text, cfiRange });
                         });
                     }
                     dispatchCompass({ type: 'ACTION_COMMITTED' });
@@ -233,13 +214,10 @@ export const ReaderControlBar: React.FC = () => {
                     if (selection?.annotationId) {
                         update(selection.annotationId, { note: payload, type: 'note' });
                     } else {
-                        add({
-                            type: 'note',
-                            note: payload,
-                            bookId: currentBookId,
-                            text: selection?.text || '',
-                            cfiRange: selection?.cfiRange || '',
-                            color: 'yellow' // Default color for notes if not specified
+                        const cfiRange = selection?.cfiRange || '';
+                        withBookText(cfiRange, selection?.text || '', (text) => {
+                            // Yellow is the default color for notes.
+                            add({ type: 'note', note: payload, bookId: currentBookId, text, cfiRange, color: 'yellow' });
                         });
                     }
                     showToast("Note saved", "success");
@@ -277,12 +255,7 @@ export const ReaderControlBar: React.FC = () => {
                         setLexiconText(term.trim());
                         setLexiconOpen(true);
                     };
-                    const { text, cfiRange } = selection;
-                    if (usePreferencesStore.getState().forceTraditionalChinese) {
-                        void bookTextOf(cfiRange, text).then(openLexicon);
-                    } else {
-                        openLexicon(text);
-                    }
+                    withBookText(selection.cfiRange, selection.text, openLexicon);
                     dispatchCompass({ type: 'ACTION_COMMITTED' });
                 }
                 break;

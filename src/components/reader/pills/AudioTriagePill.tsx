@@ -10,6 +10,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useAnnotationStore } from '@store/useAnnotationStore';
 import { readerCommandsRegistry } from '@domains/reader/ui/ReaderCommands';
+import { withBookText } from '../bookTextOf';
 import { PillShell } from '../../ui/PillShell';
 import { Button } from '../../ui/Button';
 
@@ -26,26 +27,23 @@ export const AudioTriagePill: React.FC = () => {
   if (compass.mode !== 'audio-triage') return null;
   const target = compass.annotation;
 
-  const onConfirmTriage = async () => {
-    let newCfiRange = target.cfiRange;
-    let newText = target.text;
-
+  const onConfirmTriage = () => {
     // If the user adjusted the selection, use the new bounds.
     // Otherwise, fall back to the original annotation data.
     const refined = readerCommandsRegistry.get()?.refineSelection();
-    if (refined) {
-      newCfiRange = refined.cfiRange;
-      newText = refined.text;
-    }
 
     // Mutate CRDT Store: Delete dirty dragnet, insert precise highlight
-    removeAnnotation(target.id);
-    addAnnotation({
-      ...target,
-      cfiRange: newCfiRange,
-      text: newText,
-      type: 'highlight' // Elevate status
-    });
+    const replace = (cfiRange: string, text: string) => {
+      removeAnnotation(target.id);
+      addAnnotation({
+        ...target,
+        cfiRange,
+        text,
+        type: 'highlight' // Elevate status
+      });
+    };
+    if (refined) withBookText(refined.cfiRange, refined.text, (text) => replace(refined.cfiRange, text));
+    else replace(target.cfiRange, target.text);
 
     dispatchCompass({ type: 'ACTION_COMMITTED' });
   };
