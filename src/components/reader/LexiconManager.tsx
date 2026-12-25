@@ -624,7 +624,7 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
                                                 <ArrowDown size={12} />
                                             </Button>
                                         </div>
-                                        <Button variant="ghost" size="sm" aria-label="Edit rule" onClick={() => setEditingRule({ ...rule, matchType: rule.matchType || (rule.isRegex ? 'regex' : 'ignore_case') })} className="h-7 px-2 text-xs text-primary hover:text-primary hover:bg-primary/10">Edit</Button>
+                                        <Button variant="ghost" size="sm" aria-label="Edit rule" onClick={() => { setIsAdding(false); setEditingRule({ ...rule, matchType: rule.matchType || (rule.isRegex ? 'regex' : 'ignore_case') }); }} className="h-7 px-2 text-xs text-primary hover:text-primary hover:bg-primary/10">Edit</Button>
                                         <Button variant="ghost" size="icon" aria-label="Delete rule" onClick={() => handleDelete(rule.id)} className="h-7 w-7 text-destructive hover:bg-destructive/10 hover:text-destructive"><Trash2 size={16} /></Button>
                                     </div>
                                 </>

@@ -134,6 +134,25 @@ describe('LexiconManager', () => {
     });
   });
 
+  describe('regression: editing a rule while the add form is open', () => {
+    afterEach(() => {
+      useLexiconStore.setState({ rules: {} });
+    });
+
+    it('closes the add form instead of showing the rule in two places', () => {
+      useLexiconStore.setState({
+        rules: { r1: { id: 'r1', original: 'foo', replacement: 'bar', created: 0, order: 0 } },
+      });
+      render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
+      fireEvent.click(screen.getByTestId('lexicon-add-rule-btn'));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit rule' }));
+
+      expect(screen.getAllByTestId('lexicon-input-original')).toHaveLength(1);
+      expect(screen.getByTestId('lexicon-add-rule-btn')).toBeInTheDocument();
+    });
+  });
+
   describe('rule editing forms', () => {
     afterEach(() => {
       useLexiconStore.setState({ rules: {} });
