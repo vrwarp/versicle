@@ -147,4 +147,15 @@ describe('when Android speech goes wrong', () => {
         expect(phone.asked).toEqual([]);
         await rig.close();
     });
+
+    it('uses the chosen voice even when the speech service was not ready at startup', async () => {
+        await start({ readyAfterMs: 1_500 });
+        await rig.setVoice('en-us-x-sim-b');
+        await rig.advance(5_000);
+        await rig.loadChapter(0);
+        await rig.until('chapter 2', () => rig.audible === line(2, 1));
+        expect(new Set(phone.records.map((record) => record.voice))).toEqual(new Set(['en-us-x-sim-b']));
+        expect(phone.asked.slice(0, 5)).toEqual([...chapter(1), line(2, 1)]);
+        await rig.close();
+    });
 });

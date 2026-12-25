@@ -210,7 +210,13 @@ export class CapacitorTTSProvider implements ITTSProvider {
         // Ignore errors if nothing was playing
     }
 
-    // A stop, pause, dispose or newer play during the await owns the speaker now.
+    // Android binds to its speech service in the background, so the voice list can be
+    // empty at startup. Without it the chosen voice is unknown and silently replaced.
+    if (options.voiceId && this.voiceMap.size === 0 && this.activeUtteranceId === myId) {
+        await this.getVoices();
+    }
+
+    // A stop, pause, dispose or newer play during the awaits owns the speaker now.
     // Rejecting as an interruption also keeps the caller from queueing a preload.
     if (this.activeUtteranceId !== myId) throw interrupted();
 
