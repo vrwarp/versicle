@@ -6,6 +6,10 @@ export const RegexPatterns = {
     // Matches standalone page numbers (e.g., "12", "Page 12", "pg. 12") on a line by themselves
     PAGE_NUMBER: /^\s*(?:(?:page|pg\.?)\s*)?\d+\s*$/i,
 
+    // Page numbers as Chinese books print them: 第12页, 第１２頁/共300頁, － 12 －, ·12·, １２.
+    // A bare Han number is not one of them: it is usually a chapter heading (十二).
+    PAGE_NUMBER_CHINESE: /^\s*(?:第\s*[\d０-９〇零一二三四五六七八九十百千]+\s*[页頁](?:\s*[/／,，]?\s*共\s*[\d０-９〇零一二三四五六七八九十百千]+\s*[页頁])?|([－—―─━·・•])\s*[\d０-９]+\s*\1|[\d０-９]+)\s*$/,
+
     // Matches URLs, capturing the domain.
     // Group 1: Domain (the only capture group; protocol, "www." and path/query are non-capturing)
     // Chinese puts no space after a URL, so its last character may not be Han, kana, CJK

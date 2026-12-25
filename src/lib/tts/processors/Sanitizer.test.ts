@@ -130,3 +130,15 @@ describe('regression: separators in Chinese typesetting', () => {
     }
   });
 });
+
+describe('regression: page numbers in Chinese books', () => {
+  it.each(['第12页', '第 １２ 頁', '第十二页', '第3页/共120页', '第3頁，共120頁', '－ 12 －', '— 12 —', '·12·', '・１２・', '１２'])('drops %s', (text) => {
+    expect(Sanitizer.sanitize(text)).toBe('');
+  });
+
+  it('keeps headings, dates and sentences that mention a page', () => {
+    for (const text of ['十二', '第十二章', '2023年', '见第12页', '第12页说明', '12个', '第12页。他说']) {
+      expect(Sanitizer.sanitize(text)).toBe(text);
+    }
+  });
+});

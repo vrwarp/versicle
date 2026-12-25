@@ -44,7 +44,7 @@ export class Sanitizer {
         // 1. Remove Page Numbers (if the text is JUST a page number or very short line)
         // We generally process chunks of text, so we need to be careful.
         // If the segment is just a page number, return empty string.
-        if (RegexPatterns.PAGE_NUMBER.test(processed)) {
+        if (RegexPatterns.PAGE_NUMBER.test(processed) || RegexPatterns.PAGE_NUMBER_CHINESE.test(processed)) {
             return '';
         }
 
