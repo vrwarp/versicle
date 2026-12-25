@@ -82,13 +82,12 @@ describe('PinyinGeometryEngine (characterization heritage: P6 entry gate)', () =
     const { doc, textNode } = makeFixtureDoc(text);
 
     const positions = collectNodePinyinPositions(doc, textNode, IFRAME_OFFSET);
-    // 𠀀 is \p{Script=Han}; pinyin-pro returns the char itself for unknown
-    // readings (the BMP behavior, uniform for Ext-B Han).
-    expect(positions.length).toBe(4);
+    // 𠀀 is \p{Script=Han} but has no dictionary reading, so it is not
+    // annotated; the characters after it keep their own readings.
+    expect(positions.length).toBe(3);
     const p = getPinyin(text); // per CODE POINT: [𠀀, zhōng, wén, hǎo]
 
     const expected = [
-      { char: '\u{20000}', pinyin: p[0], unitStart: 0, unitLen: 2 },
       { char: '中', pinyin: p[1], unitStart: 2, unitLen: 1 },
       { char: '文', pinyin: p[2], unitStart: 3, unitLen: 1 },
       { char: '好', pinyin: p[3], unitStart: 4, unitLen: 1 },
@@ -199,6 +198,28 @@ describe('PinyinGeometryEngine (characterization heritage: P6 entry gate)', () =
         'image/svg+xml',
       );
       expect(findHanTextNodes(doc).map((n) => n.nodeValue)).toEqual(['封面']);
+    });
+  });
+
+  describe('regression: Han the dictionary does not read directly', () => {
+    const annotated = (text: string): string[] => {
+      const { doc, textNode } = makeFixtureDoc(text);
+      return collectNodePinyinPositions(doc, textNode, IFRAME_OFFSET).map((p) => p.char + p.pinyin);
+    };
+
+    it('reads Kangxi radicals and compatibility ideographs as their unified character', () => {
+      // PDF-converted books carry U+2F08, U+2F2F, U+2F8F for 人, 工, 行.
+      expect(annotated('\u2f08\u2f2f\u94f6\u2f8f')).toEqual([
+        '\u2f08rén',
+        '\u2f2fgōng',
+        '银yín',
+        '\u2f8fháng',
+      ]);
+      expect(annotated('\uf9fa')).toEqual(['\uf9fazhuàng']);
+    });
+
+    it('draws nothing over a character with no known reading', () => {
+      expect(annotated('𠮷野家')).toEqual(['野yě', '家jiā']);
     });
   });
 });

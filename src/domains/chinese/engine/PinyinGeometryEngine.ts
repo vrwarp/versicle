@@ -49,8 +49,25 @@ export function getPinyin(text: string): string[] {
   if (!pinyinFn) {
     throw new Error('Pinyin module not loaded. Call ensurePinyin() first.');
   }
-  const base = pinyinFn(text, { type: 'array', toneType: 'symbol' });
-  return applyPolyphonicOverrides(text, base);
+  const unified = unifyHan(text);
+  const base = pinyinFn(unified, { type: 'array', toneType: 'symbol' });
+  return applyPolyphonicOverrides(unified, base);
+}
+
+/**
+ * Han code points outside the unified blocks that merely duplicate a unified
+ * character: Kangxi radicals (U+2F00, the ⼈ of a PDF-converted book) and
+ * compatibility ideographs (U+F900, U+2F800).
+ */
+const HAN_COMPAT_RE = /[\u2f00-\u2fdf\uf900-\ufaff\u{2f800}-\u{2fa1f}]/gu;
+
+/**
+ * `text` with compatibility Han folded to the unified character, which is
+ * the only form the pinyin dictionary knows. Each of them folds to exactly
+ * one code point, so per-code-point alignment is kept.
+ */
+function unifyHan(text: string): string {
+  return text.replace(HAN_COMPAT_RE, (char) => char.normalize('NFKC'));
 }
 
 /**
@@ -171,7 +188,9 @@ export function measureNodePinyinPositions(
   let unit = 0;
   for (let cp = 0; cp < codePoints.length; cp++) {
     const char = codePoints[cp];
-    if (HAN_RE.test(char) && readings[cp]) {
+    // The dictionary echoes a character it has no reading for: an echo is
+    // not pinyin, and drawn it would repeat the glyph above itself.
+    if (HAN_RE.test(char) && readings[cp] && !HAN_RE.test(readings[cp])) {
       try {
         range.setStart(textNode, unit);
         range.setEnd(textNode, unit + char.length);
