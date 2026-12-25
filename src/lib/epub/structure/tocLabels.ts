@@ -61,20 +61,38 @@ function glossaryLetters(items: NavigationItem[]): NavigationItem[] {
   return letters.some(({ label }) => !isLowQualityLabel(label)) ? [...letters, ...nested] : nested;
 }
 
+type EntrySet = ReadonlySet<NavigationItem>;
+
+/**
+ * `read`, asked once per tree. Trees are replaced, never edited in place, and
+ * opening a book rates the same one while choosing the source, while borrowing
+ * labels and again against the stored copy.
+ */
+function oncePerTree(read: (items: NavigationItem[]) => EntrySet): (items: NavigationItem[]) => EntrySet {
+  const known = new WeakMap<NavigationItem[], EntrySet>();
+  return (items) => {
+    let entries = known.get(items);
+    if (!entries) known.set(items, (entries = read(items)));
+    return entries;
+  };
+}
+
 /** The entries whose label says nothing: placeholders, and every entry of a tree of three or more that repeats one label. */
-export function emptyEntries(items: NavigationItem[]): Set<NavigationItem> {
+export const emptyEntries = oncePerTree((items) => {
   const flat = flatten(items);
   const isRepeated = flat.length >= 3 && new Set(flat.map(({ label }) => label.trim().toLowerCase())).size === 1;
   return new Set(isRepeated ? flat : flat.filter(({ label }) => isPlaceholderLabel(label)));
-}
+});
 
 /** The entries whose label carries no title: those that say nothing, and those that are only a number. */
-export function junkEntries(items: NavigationItem[]): Set<NavigationItem> {
+export const junkEntries = oncePerTree((items) => {
   const letters = new Set(glossaryLetters(items));
-  const junk = emptyEntries(items);
-  for (const item of flatten(items)) if (isLowQualityLabel(item.label) && !letters.has(item)) junk.add(item);
+  const junk = new Set(emptyEntries(items));
+  for (const item of flatten(items)) {
+    if (!junk.has(item) && !letters.has(item) && isLowQualityLabel(item.label)) junk.add(item);
+  }
   return junk;
-}
+});
 
 /** Share of entries whose labels are junk (0 for an empty tree). */
 export function junkLabelRate(items: NavigationItem[]): number {

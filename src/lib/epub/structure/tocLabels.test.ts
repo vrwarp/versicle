@@ -594,3 +594,29 @@ describe('regression: a book in one file under one entry', () => {
     expect(reads).toBeLessThan(20);
   });
 });
+
+describe('regression: the same tree rated several times while a book opens', () => {
+  it('reads the labels of each source once, and those of the chosen tree no more', () => {
+    let reads = 0;
+    const source = (prefix: string): NavigationItem[] =>
+      Array.from({ length: 50 }, (_, i) => ({
+        id: `${prefix}${i}`,
+        href: `ch${i}.xhtml`,
+        get label() {
+          reads++;
+          return `The Mill, Part ${i} of the Story`;
+        },
+      }));
+    const nav = source('nav');
+    const { toc } = chooseTocSource([
+      { kind: 'nav', items: nav },
+      { kind: 'ncx', items: source('ncx') },
+    ]);
+    expect(toc).toBe(nav);
+    // One label takes a handful of checks; both trees have 100.
+    expect(reads).toBeLessThanOrEqual(500);
+    reads = 0;
+    expect(repairTocLabels(toc)).toBe(nav);
+    expect(reads).toBe(0);
+  });
+});
