@@ -137,3 +137,27 @@ describe('ResumeBadge Performance', () => {
     });
   });
 });
+
+describe('regression: a book not read on this device announces the place it will open at', () => {
+  const REMOTES = {
+    'device-2': { percentage: 0.75, currentCfi: '/2', lastRead: 100 },
+    'device-3': { percentage: 0.4, currentCfi: '/3', lastRead: 200 },
+  };
+
+  it('is the most recent device, not an older one that got further', () => {
+    render(<ResumeBadge bookId="book-1" allProgress={REMOTES} onResumeClick={vi.fn()} />);
+    expect(screen.getByTestId('resume-badge')).toHaveTextContent('40%');
+  });
+
+  it('is the furthest device that is ahead once the book has been read here', () => {
+    const own = { percentage: 0.1, currentCfi: '/1', lastRead: 50 };
+    render(<ResumeBadge bookId="book-1" allProgress={{ ...REMOTES, 'device-1': own }} onResumeClick={vi.fn()} />);
+    expect(screen.getByTestId('resume-badge')).toHaveTextContent('75%');
+  });
+
+  it('is no device behind the percentage a reading-list import left here without a CFI', () => {
+    const own = { percentage: 0.9, currentCfi: '', lastRead: 50 };
+    render(<ResumeBadge bookId="book-1" allProgress={{ ...REMOTES, 'device-1': own }} onResumeClick={vi.fn()} />);
+    expect(screen.queryByTestId('resume-badge')).not.toBeInTheDocument();
+  });
+});

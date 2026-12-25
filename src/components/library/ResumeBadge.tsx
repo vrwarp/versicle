@@ -27,11 +27,14 @@ export const ResumeBadge: React.FC<ResumeBadgeProps> = React.memo(({ allProgress
   const resumeInfo = useMemo(() => {
     if (!allProgress) return null;
 
-    const localProgress = allProgress[currentDeviceId];
+    // An entry at 0% without a CFI is a book that was opened here but has no
+    // place yet. (A reading-list import leaves a percentage and no CFI.)
+    const ownProgress = allProgress[currentDeviceId];
+    const localProgress = ownProgress?.currentCfi || ownProgress?.percentage ? ownProgress : undefined;
     const localPercentage = localProgress?.percentage || 0;
     const localLastRead = localProgress?.lastRead || 0;
 
-    let bestRemote: { deviceId: string; percentage: number; cfi: string } | null = null;
+    let bestRemote: { deviceId: string; percentage: number; cfi: string; lastRead: number } | null = null;
 
     for (const [deviceId, progress] of Object.entries(allProgress)) {
       if (deviceId === currentDeviceId) continue;
@@ -41,14 +44,22 @@ export const ResumeBadge: React.FC<ResumeBadgeProps> = React.memo(({ allProgress
       const remoteLastRead = remoteProgress.lastRead || 0;
 
       // Remote has further progress AND is more recent
-      if (remotePercentage > localPercentage && remoteLastRead > localLastRead) {
-        if (!bestRemote || remotePercentage > bestRemote.percentage) {
-          bestRemote = {
-            deviceId,
-            percentage: remotePercentage,
-            cfi: remoteProgress.currentCfi || ''
-          };
-        }
+      if (!(remotePercentage > localPercentage && remoteLastRead > localLastRead)) continue;
+
+      // Of several, the furthest. A book not read here yet opens at the most
+      // RECENT place instead (getProgress() falls back to it), so that is the
+      // one to announce: the furthest may be an older visit the click would
+      // not lead to.
+      const isBetter =
+        !bestRemote ||
+        (localProgress ? remotePercentage > bestRemote.percentage : remoteLastRead > bestRemote.lastRead);
+      if (isBetter) {
+        bestRemote = {
+          deviceId,
+          percentage: remotePercentage,
+          cfi: remoteProgress.currentCfi || '',
+          lastRead: remoteLastRead
+        };
       }
     }
 
