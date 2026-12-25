@@ -96,7 +96,7 @@ export class Sanitizer {
 
         // 4. Handle Visual Separators
         // If the text is just a separator, we might return a pause or empty string.
-        if (RegexPatterns.SEPARATOR.test(processed)) {
+        if (RegexPatterns.SEPARATOR.test(processed) || RegexPatterns.SEPARATOR_CHINESE.test(processed)) {
             // For now, return empty. The TTS engine handles silence for empty segments or we can inject a pause later.
             return '';
         }

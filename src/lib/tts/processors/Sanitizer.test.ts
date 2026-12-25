@@ -118,3 +118,15 @@ describe('regression: note numbers in Chinese brackets', () => {
     expect(Sanitizer.sanitize('Values in [1-3] are valid.')).toBe('Values in [1-3] are valid.');
   });
 });
+
+describe('regression: separators in Chinese typesetting', () => {
+  it.each(['＊＊＊', '＊　＊　＊', '————', '——', '……', '………………', '◆◆◆', '◇ ◇ ◇', '〇〇〇', '※※※', '　　★★★　'])('drops %s', (text) => {
+    expect(Sanitizer.sanitize(text)).toBe('');
+  });
+
+  it('keeps the same characters inside a sentence', () => {
+    for (const text of ['二〇〇〇年', '他说……', '〇〇〇先生', '——他走了']) {
+      expect(Sanitizer.sanitize(text)).toBe(text);
+    }
+  });
+});
