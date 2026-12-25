@@ -139,3 +139,28 @@ describe('regression: what a class says about a block and what it says about the
     expect(line.classes.split(' ').sort()).toEqual(['big', 'c', 'chapter-title']);
   });
 });
+
+describe('regression: Chinese headings', () => {
+  it('separates a chapter number from a title in an element of its own', () => {
+    expect(texts('<h1><span>第一章</span><span>風起</span></h1><h1><b>第12回</b>林黛玉</h1><h1><span>卷三</span><span>列传</span></h1>')).toEqual([
+      '第一章 風起',
+      '第12回 林黛玉',
+      '卷三 列传',
+    ]);
+    expect(texts('<p>他读到<span>第三章</span>就睡了</p><h1><span>第一</span><span>章</span></h1>')).toEqual(['他读到第三章就睡了', '第一章']);
+  });
+
+  it('drops a note mark from a title', () => {
+    expect(texts('<h1>总论<sup>①</sup></h1><h1>緒論<sup>〔1〕</sup></h1><h1>楔子<a href="#n1">［1］</a></h1><h1>自序<sup>注1</sup></h1>')).toEqual([
+      '总论',
+      '緒論',
+      '楔子',
+      '自序',
+    ]);
+    expect(texts('<p><a href="#c1">（一）</a>总论</p>')).toEqual(['（一）总论']);
+  });
+
+  it('leaves out a ruby text container', () => {
+    expect(texts('<h1><ruby>漢<rt>ㄏㄢˋ</rt><rtc>hàn</rtc></ruby>字</h1>')).toEqual(['漢字']);
+  });
+});
