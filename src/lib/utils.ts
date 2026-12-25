@@ -11,18 +11,6 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function containsCJK(text: string): boolean {
-  if (!text) return false;
-  // Matches standard CJK Unified Ideographs
-  return /[\u4E00-\u9FFF]/.test(text);
-}
-
-export function isCJKLanguageCode(code?: string): boolean {
-  if (!code) return false;
-  const lowerCode = code.toLowerCase();
-  return lowerCode.startsWith('zh') || lowerCode.startsWith('ja') || lowerCode.startsWith('ko');
-}
-
 /**
  * Best-effort right-to-left detection from a BCP-47 language code. Used to
  * mirror the paginated page-turn rails — the leading ("next page") edge sits on

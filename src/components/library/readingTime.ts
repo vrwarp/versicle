@@ -3,12 +3,18 @@
  * BookCard and BookListItem; the rendering rides the locale-aware kernel
  * formatter.
  *
- * Heuristic: 180 wpm × 5 chars/word.
+ * Heuristic: 180 wpm × 5 chars/word; 300 characters a minute for Chinese,
+ * Japanese and Korean, where a character is a syllable and not a letter (the
+ * rate the audio pill and the lock screen use).
  */
+import { normalizeLanguageCode } from '@lib/language-utils';
 import { formatDuration } from '@kernel/locale/format';
 
-export function formatReadingTime(chars?: number): string | null {
+const SYLLABIC_LANGUAGES = new Set(['zh', 'ja', 'ko']);
+
+export function formatReadingTime(chars?: number, language?: string): string | null {
   if (!chars) return null;
-  const minutes = Math.ceil(chars / (180 * 5));
+  const charsPerMinute = SYLLABIC_LANGUAGES.has(normalizeLanguageCode(language)) ? 300 : 180 * 5;
+  const minutes = Math.ceil(chars / charsPerMinute);
   return formatDuration(minutes);
 }
