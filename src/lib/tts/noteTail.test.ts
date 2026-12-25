@@ -515,3 +515,45 @@ describe('regression: numbered Chinese study questions are not references', () =
         ]))).toBe(-1);
     });
 });
+
+describe('regression: note numbers in Chinese typography', () => {
+    const zh = (n: number) => Array.from({ length: n }, (_, i) => `他沿着河岸慢慢地走，想起了第${i + 1}次来这里的情形。`);
+    const entries = [
+        '鲁迅：《呐喊》，北京：人民文学出版社，1979年，第12页。',
+        '钱穆：《国史大纲》，北京：商务印书馆，1996年，第34页。',
+        '陈寅恪：《柳如是别传》，上海：上海古籍出版社，1980年，第5页。',
+    ];
+
+    it.each([
+        ['circled', ['①', '②', '③']],
+        ['tortoise-shell brackets', ['〔1〕', '〔2〕', '〔3〕']],
+        ['fullwidth brackets', ['［1］', '［2］', '［3］']],
+        ['fullwidth parentheses and digits', ['（１）', '（２）', '（３）']],
+        ['lenticular brackets', ['【1】', '【2】', '【3】']],
+    ])('pairs superscripts with entries numbered in %s', (_style, labels) => {
+        const tail = locate([
+            ...zh(4),
+            ...labels.map((t): [string, Mark[]] => ['这一点学者早有论述。', [{ t }]]),
+            ...entries.map((e, i) => `${labels[i]}${e}`),
+        ]);
+        expect(tail).toEqual({ start: 7, evidence: 'paired', pairs: 3 });
+    });
+
+    it('matches a bare superscript with an entry numbered in another style', () => {
+        const tail = locate([
+            ...zh(4),
+            ...[1, 2, 3].map((n): [string, Mark[]] => ['这一点学者早有论述。', [{ t: String(n) }]]),
+            ...entries.map((e, i) => `${'①②③'[i]}${e}`),
+        ]);
+        expect(tail?.start).toBe(7);
+    });
+
+    it('finds a closing run nothing refers to', () => {
+        const run = (labels: string[], texts = entries) => section([...zh(6), ...texts.map((e, i) => `${labels[i]}${e}`)]).groups;
+        expect(findNumberedTail(run(['〔1〕', '〔2〕', '〔3〕']))).toBe(6);
+        expect(findNumberedTail(run(['①', '②', '③']))).toBe(6);
+        // Numbered points of the text itself stay.
+        expect(findNumberedTail(run(['①', '②', '③'], ['先把水烧开。', '再把茶叶放进去。', '最后静置三分钟。']))).toBe(-1);
+        expect(findNumberedTail(run(['【1】', '【2】', '【3】'], ['先把水烧开。', '再把茶叶放进去。', '最后静置三分钟。']))).toBe(-1);
+    });
+});

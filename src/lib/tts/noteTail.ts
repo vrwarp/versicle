@@ -82,6 +82,18 @@ interface NoteReference {
 const NUMBERED_BOOK = String.raw`(?:Sam(?:uel)?|Kings|Kgs|Chr(?:on(?:icles)?)?|Cor(?:inthians)?|Thess(?:alonians)?|Tim(?:othy)?|Pet(?:er)?|John|Jn|Macc(?:abees)?|Esd(?:ras)?|Baruch)\b[.\s]*(?:[\d:(—–-]|$)`;
 
 /**
+ * Note numbers as Chinese and Japanese books print them, written plainly:
+ * "①" → "(1)", "〔１〕" → "[1]", "（1）" → "(1)".
+ */
+function plainLabel(text: string): string {
+    return text
+        .replace(/[①-⑳㉑-㉟㊱-㊿⑴-⒇]/gu, c => `(${c.normalize('NFKC').replace(/\D/g, '')})`)
+        .replace(/[０-９（）［］]/gu, c => c.normalize('NFKC'))
+        .replace(/[〔【]/g, '[')
+        .replace(/[〕】]/g, ']');
+}
+
+/**
  * A number opening a group's text: `12. Smith`, `[12] Smith`, `(12) Smith`,
  * `12 Smith`. A number followed by a colon is a verse ("3:16").
  */
@@ -90,9 +102,12 @@ const TEXT_LABEL_RE = new RegExp(
     'i',
 );
 
+/** A label and what tells it from a book of the Bible lie within this many characters. */
+const MAX_LABEL_CONTEXT = 60;
+
 /** The label a group's own text opens with, or null. */
 function textLabel(fullText: string): string | null {
-    const m = TEXT_LABEL_RE.exec(fullText);
+    const m = TEXT_LABEL_RE.exec(plainLabel(fullText.slice(0, MAX_LABEL_CONTEXT)));
     return m ? m[1] ?? m[2] ?? m[3] : null;
 }
 
@@ -234,7 +249,7 @@ export const LINKED_RUN_MIN_POSITION = 0.5;
 
 /** "[12]" → "12", "12." → "12", "*" → "*". */
 function normalizeLabel(text: string): string {
-    return text.replace(/[\s[\]().:]/g, '').toLowerCase();
+    return plainLabel(text).replace(/[\s[\]().:]/g, '').toLowerCase();
 }
 
 const ID_ASSERTION_RE = /\[((?:\^.|[^\]^])*)\]/g;
@@ -795,7 +810,7 @@ export function findNumberedTail(joined: ReadonlyArray<NoteGroup>): number {
     const run = groups.slice(start);
     if (run.length < 2 || start < groups.length * 0.6) return -1;
     if (share(run, g => /[?？]/.test(g.fullText)) >= 0.5) return -1;
-    const bracketed = run.every(g => /^\s*\[/.test(g.fullText));
+    const bracketed = run.every(g => /^\s*[[［〔]/.test(g.fullText));
     return bracketed || share(run, g => namesSource(g.fullText)) >= MIN_UNLINKED_SOURCES ? start : -1;
 }
 
