@@ -96,6 +96,9 @@ export interface SyncCheckpoint {
   protected?: boolean;
 }
 
+/** A checkpoint without its document copy, which can be tens of MB: what a list shows. */
+export type SyncCheckpointSummary = Omit<SyncCheckpoint, 'blob'>;
+
 /**
  * Log entry for synchronization events.
  */

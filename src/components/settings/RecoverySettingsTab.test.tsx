@@ -1,5 +1,7 @@
-import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { CheckpointInspector } from '@domains/sync/checkpoints/CheckpointInspector';
+import { CheckpointService } from '@domains/sync/checkpoints/CheckpointService';
 import { RecoverySettingsTab, type RecoverySettingsTabProps } from './RecoverySettingsTab';
 
 describe('RecoverySettingsTab', () => {
@@ -23,14 +25,48 @@ describe('RecoverySettingsTab', () => {
 
     it('renders checkpoints when present', () => {
         const checkpoints = [
-            { id: 1, timestamp: 1706900000000, trigger: 'manual', blob: new Uint8Array(), size: 10 },
-            { id: 2, timestamp: 1706900100000, trigger: 'sync', blob: new Uint8Array(), size: 20 }
+            { id: 1, timestamp: 1706900000000, trigger: 'manual', size: 10 },
+            { id: 2, timestamp: 1706900100000, trigger: 'sync', size: 20 }
         ];
         render(<RecoverySettingsTab {...defaultProps} checkpoints={checkpoints} />);
 
         expect(screen.getByText('manual')).toBeInTheDocument();
         expect(screen.getByText('sync')).toBeInTheDocument();
         expect(screen.getAllByText('Inspect')).toHaveLength(2);
+    });
+
+    describe('regression: only the inspected checkpoint has its document read', () => {
+        afterEach(() => {
+            vi.restoreAllMocks();
+        });
+
+        const checkpoints = [
+            { id: 1, timestamp: 1706900000000, trigger: 'manual', size: 10 },
+            { id: 2, timestamp: 1706900100000, trigger: 'sync', size: 20 }
+        ];
+
+        it('diffs the stored copy of the chosen entry', async () => {
+            const blob = new Uint8Array([1, 2]);
+            const getCheckpoint = vi.spyOn(CheckpointService, 'getCheckpoint').mockResolvedValue({ ...checkpoints[1], blob });
+            const diff = vi.spyOn(CheckpointInspector, 'diffCheckpoint').mockReturnValue({});
+            render(<RecoverySettingsTab {...defaultProps} checkpoints={checkpoints} />);
+            expect(getCheckpoint).not.toHaveBeenCalled();
+
+            fireEvent.click(screen.getAllByText('Inspect')[1]);
+
+            await waitFor(() => expect(diff).toHaveBeenCalledWith(blob));
+            expect(getCheckpoint.mock.calls).toEqual([[2]]);
+        });
+
+        it('reports a checkpoint that was pruned since the list was read', async () => {
+            vi.spyOn(CheckpointService, 'getCheckpoint').mockResolvedValue(undefined);
+            vi.spyOn(console, 'error').mockImplementation(() => undefined);
+            render(<RecoverySettingsTab {...defaultProps} checkpoints={checkpoints} />);
+
+            fireEvent.click(screen.getAllByText('Inspect')[0]);
+
+            expect(await screen.findByText('Failed to inspect checkpoint.')).toBeInTheDocument();
+        });
     });
 
     it('shows recovery status when present', () => {
