@@ -25,6 +25,15 @@ interface ReadingListDialogProps {
 const CHECKBOX_HIT_AREA = "relative after:absolute after:-inset-3.5 after:content-['']";
 
 /**
+ * Text sorts the way a reader expects: `<` on strings is code-unit order, which
+ * puts every lowercase or accented title after "Z". One collator serves every
+ * comparison, since `localeCompare` with options builds one per call.
+ */
+const textCollator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
+const NO_ENTRIES: Record<string, ReadingListEntry> = {};
+
+/**
  * A single row in the reading list table.
  */
 const ReadingListRow = React.memo(({ entry, isSelected, onToggleSelection, onEdit, onDelete }: {
@@ -102,8 +111,13 @@ ReadingListRow.displayName = 'ReadingListRow';
  * Also provides access to individual entry editing.
  */
 export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOpenChange }) => {
-    const entriesMap = useReadingListStore(state => state.entries);
-    const entries = useMemo(() => Object.values(entriesMap || {}), [entriesMap]);
+    // A closed dialog ignores store writes. It keeps the last entries it
+    // showed, so the exit animation has its rows.
+    const liveEntries = useReadingListStore(state => (open ? state.entries : null));
+    const [heldEntries, setHeldEntries] = useState(liveEntries);
+    if (liveEntries && liveEntries !== heldEntries) setHeldEntries(liveEntries);
+    const entriesMap = liveEntries ?? heldEntries ?? NO_ENTRIES;
+    const entries = useMemo(() => Object.values(entriesMap), [entriesMap]);
 
     const [sortField, setSortField] = useState<keyof ReadingListEntry>('lastUpdated');
     const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
@@ -157,10 +171,8 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
             if (aVal === undefined) return 1;
             if (bVal === undefined) return -1;
 
-            // Text sorts the way a reader expects: `<` on strings is code-unit
-            // order, which put every lowercase or accented title after "Z".
             if (typeof aVal === 'string' && typeof bVal === 'string') {
-                const order = aVal.localeCompare(bVal, undefined, { sensitivity: 'base', numeric: true });
+                const order = textCollator.compare(aVal, bVal);
                 return sortDirection === 'asc' ? order : -order;
             }
 
@@ -219,14 +231,14 @@ export const ReadingListDialog: React.FC<ReadingListDialogProps> = ({ open, onOp
     const handleDelete = useCallback((entry: ReadingListEntry) => askToDelete([entry]), [askToDelete]);
 
     const showToast = useToastStore(state => state.showToast);
-    const removeEntry = useReadingListStore(state => state.removeEntry);
+    const removeEntries = useReadingListStore(state => state.removeEntries);
     const upsertEntry = useReadingListStore(state => state.upsertEntry);
 
     const handleBatchDelete = () => askToDelete(entries.filter(e => selectedEntries.has(e.filename)));
 
     const confirmDelete = () => {
         const removed = new Set(entriesToDelete.map(e => e.filename));
-        removed.forEach(filename => removeEntry(filename));
+        removeEntries(removed);
         setSelectedEntries(prev => new Set([...prev].filter(f => !removed.has(f))));
         deletedRef.current = true;
         setIsDeleteOpen(false);

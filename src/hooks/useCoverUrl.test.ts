@@ -134,6 +134,26 @@ describe('useCoverUrl hook', () => {
     });
   });
 
+  describe('regression: a card with no object URL schedules nothing', () => {
+    it('leaves no timer behind on mount', () => {
+      renderHook(() => useCoverUrl(mockBookId, undefined, undefined));
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('still clears an object URL once the cover goes away', () => {
+      const { result, rerender } = renderHook(
+        ({ blob }: { blob: Blob | undefined }) => useCoverUrl(mockBookId, blob, undefined),
+        { initialProps: { blob: mockBlob as Blob | undefined } },
+      );
+      act(() => { vi.runAllTimers(); });
+      expect(result.current).toBe('blob:mock-url');
+
+      rerender({ blob: undefined });
+      act(() => { vi.runAllTimers(); });
+      expect(result.current).toBeUndefined();
+    });
+  });
+
   it('revokes and recreates object URL when blob changes', () => {
     const blob1 = new Blob(['image-data-1'], { type: 'image/jpeg' });
     const blob2 = new Blob(['image-data-2'], { type: 'image/jpeg' });

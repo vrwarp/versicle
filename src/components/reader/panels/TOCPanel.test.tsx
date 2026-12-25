@@ -40,7 +40,6 @@ describe('TOCPanel', () => {
         onEnhanceTOC: vi.fn(),
         bookId: 'test-book',
         engine: undefined,
-        historyTick: 0,
         onHistoryNavigate: vi.fn()
     };
 
@@ -231,5 +230,23 @@ describe('TOCPanel', () => {
     it('regression: keeps enhancement progress visible with Generated Titles off', () => {
         render(<TOCPanel {...defaultProps} isEnhancing tocProgress={{ current: 1, total: 4 }} />);
         expect(screen.getByText('Enhancing... (1/4)')).toBeInTheDocument();
+    });
+
+    describe('regression: entries are not rebuilt when the owner re-renders', () => {
+        it('leaves the list alone for a new handler, and navigates with the latest handler', () => {
+            let reads = 0;
+            const toc: NavigationItem[] = [
+                { id: 'ch1', href: 'chapter1.xhtml', get label() { reads += 1; return 'Chapter 1'; } },
+            ];
+            const { rerender } = render(<TOCPanel {...defaultProps} toc={toc} />);
+            const before = reads;
+
+            const onNavigate = vi.fn();
+            rerender(<TOCPanel {...defaultProps} toc={toc} onNavigate={onNavigate} />);
+
+            expect(reads).toBe(before);
+            fireEvent.click(screen.getByText('Chapter 1'));
+            expect(onNavigate).toHaveBeenCalledWith('chapter1.xhtml');
+        });
     });
 });

@@ -48,7 +48,7 @@ export function wireSyncEvents(): () => void {
           toast('sync.cleanSync.started', 'info');
         } else if (event.phase === 'applied') {
           toast('sync.cleanSync.applied', 'success');
-        } else {
+        } else if (event.phase === 'failed') {
           toast('sync.cleanSync.failed', 'error');
         }
         break;

@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo, useEffect, type ReactNode, type KeyboardEvent } from 'react';
+import { useState, useRef, useMemo, useEffect, useLayoutEffect, useCallback, memo, type ReactNode, type KeyboardEvent } from 'react';
 import { LexiconService } from '@lib/tts/LexiconService';
 import { effectiveBiblePreference, resolveBiblePreference, type BiblePreference } from '@lib/tts/biblePreference';
 import { citesScripture, type ScriptureProfile } from '@lib/tts/scriptureProfile';
@@ -222,6 +222,70 @@ function RuleBadge({ testId, meaning, children }: { testId: string; meaning: str
     );
 }
 
+interface RuleRowProps {
+    rule: LexiconRule;
+    index: number;
+    isLast: boolean;
+    onMove: (index: number, direction: 'up' | 'down') => void;
+    onEdit: (rule: LexiconRule) => void;
+    onDelete: (rule: LexiconRule, index: number) => void;
+}
+
+/**
+ * A saved rule's row. Memoized: the dialog re-renders on every keystroke in
+ * its forms, and a lexicon can hold thousands of rules.
+ */
+const RuleRow = memo(function RuleRow({ rule, index, isLast, onMove, onEdit, onDelete }: RuleRowProps) {
+    return (
+        <>
+            <div className="basis-full sm:basis-0 grow flex flex-col gap-1 min-w-0 py-1">
+                {/* No flex-wrap: a long original (a regex) wraps inside its own
+                    column, beside the badges, instead of dropping below them. */}
+                <div className="flex items-baseline gap-2">
+                    {matchTypeOf(rule) === 'regex' && <RuleBadge testId="lexicon-regex-badge" meaning="Regular expression">Re</RuleBadge>}
+                    {rule.matchType === 'match_case' && <RuleBadge testId="lexicon-match-case-badge" meaning="Matches case">Aa</RuleBadge>}
+                    {rule.applyBeforeGlobal && <RuleBadge testId="lexicon-priority-badge" meaning="Applied before global rules">Pre</RuleBadge>}
+                    <span data-testid="lexicon-rule-original" className="font-mono text-sm break-all text-foreground min-w-0">{rule.original}</span>
+                </div>
+                <div className="flex items-center gap-2 pl-1">
+                    <CornerDownRight size={14} className="text-muted-foreground shrink-0" />
+                    <span className="font-semibold text-foreground/80 text-sm break-words min-w-0">{rule.replacement}</span>
+                </div>
+            </div>
+            <div className="flex gap-2 items-center ml-auto">
+                <div className="flex flex-col pointer-coarse:flex-row mr-2">
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Move rule up: ${rule.original}`}
+                        data-move-rule={`up:${rule.id}`}
+                        data-testid={`lexicon-move-up-${index}`}
+                        onClick={() => onMove(index, 'up')}
+                        disabled={index === 0}
+                        className="h-5 w-5 pointer-coarse:h-11 pointer-coarse:w-11 text-muted-foreground hover:text-foreground"
+                    >
+                        <ArrowUp size={12} />
+                    </Button>
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Move rule down: ${rule.original}`}
+                        data-move-rule={`down:${rule.id}`}
+                        data-testid={`lexicon-move-down-${index}`}
+                        onClick={() => onMove(index, 'down')}
+                        disabled={isLast}
+                        className="h-5 w-5 pointer-coarse:h-11 pointer-coarse:w-11 text-muted-foreground hover:text-foreground"
+                    >
+                        <ArrowDown size={12} />
+                    </Button>
+                </div>
+                <Button variant="ghost" size="sm" aria-label={`Edit rule: ${rule.original}`} data-edit-rule={rule.id} onClick={() => onEdit(rule)} className="h-7 pointer-coarse:h-11 px-2 text-xs text-primary hover:text-primary hover:bg-primary/10">Edit</Button>
+                <Button variant="ghost" size="icon" aria-label={`Delete rule: ${rule.original}`} title="Delete rule" onClick={() => onDelete(rule, index)} className={`${ICON_BUTTON_CLASS} text-destructive hover:bg-destructive/10 hover:text-destructive`}><Trash2 size={16} /></Button>
+            </div>
+        </>
+    );
+});
+
 interface LexiconManagerProps {
     /** Whether the dialog is open. */
     open: boolean;
@@ -236,9 +300,12 @@ interface LexiconManagerProps {
  * Supports adding, editing, deleting, importing/exporting rules, and testing pronunciation.
  *
  * @param props - Component props.
+ * Memoized: it stays mounted while closed in panels that re-render during
+ * playback, and builds one row per rule on each render.
+ *
  * @returns The LexiconManager dialog component.
  */
-export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManagerProps) {
+export const LexiconManager = memo(function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManagerProps) {
     const [editingRule, setEditingRule] = useState<Partial<LexiconRule> | null>(null);
     const [isAdding, setIsAdding] = useState(false);
     const lexiconService = LexiconService.getInstance();
@@ -341,10 +408,10 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
 
     // A result describes one sentence under one set of rules. Left on screen
     // after either changes it is wrong, and Play would speak it.
-    const clearTestResult = () => {
+    const clearTestResult = useCallback(() => {
         setTestOutput('');
         setTestTrace([]);
-    };
+    }, []);
 
     const updateDraft = (draft: Partial<LexiconRule>) => {
         setEditingRule(draft);
@@ -407,6 +474,14 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
         }
     };
 
+    // Starting an edit depends on the open draft, which changes on every
+    // keystroke; the memoized rows get one stable handler.
+    const startEditingRef = useRef(startEditing);
+    useLayoutEffect(() => {
+        startEditingRef.current = startEditing;
+    });
+    const editRule = useCallback((rule: LexiconRule) => void startEditingRef.current(rule), []);
+
     /** Changes which rules are listed. A row being edited may leave the list, taking its form with it. */
     const changeView = async (apply: () => void) => {
         if (editingRule && !isAdding) {
@@ -451,7 +526,7 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
         closeForm();
     };
 
-    const moveRule = async (index: number, direction: 'up' | 'down') => {
+    const moveRule = useCallback(async (index: number, direction: 'up' | 'down') => {
         const newRules = [...rules];
         const targetIndex = direction === 'up' ? index - 1 : index + 1;
 
@@ -470,9 +545,9 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
         const updates = newRules.map((rule, idx) => ({ id: rule.id, order: idx }));
         await lexiconService.reorderRules(updates)
             .catch(() => showToast('lexicon.change.failed', 'error'));
-    };
+    }, [rules, lexiconService, showToast]);
 
-    const handleDelete = async (rule: LexiconRule, index: number) => {
+    const handleDelete = useCallback(async (rule: LexiconRule, index: number) => {
         const proceed = await confirm({
             titleKey: 'lexicon.delete.title',
             bodyKey: rule.bookId && rule.bookId !== 'global' ? 'lexicon.delete.bodyBook' : 'lexicon.delete.bodyGlobal',
@@ -485,7 +560,7 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
         clearTestResult();
         await lexiconService.deleteRule(rule.id)
             .catch(() => showToast('lexicon.change.failed', 'error'));
-    };
+    }, [rules, lexiconService, confirm, clearTestResult, showToast]);
 
     const performReplacement = async (useAllRules: boolean) => {
         let rulesToApply: LexiconRule[] = [];
@@ -650,17 +725,15 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
             setIsImporting(true);
             try {
                 // Added before the old ones go, so a failure part-way loses nothing.
-                for (const r of newRules) {
-                    await lexiconService.saveRule({
-                        original: r.original,
-                        replacement: r.replacement,
-                        isRegex: r.isRegex,
-                        matchType: r.matchType,
-                        bookId: scope === 'book' ? (currentBookId || undefined) : undefined,
-                        applyBeforeGlobal: r.applyBeforeGlobal,
-                        language: r.language
-                    });
-                }
+                await lexiconService.addRules(newRules.map((r) => ({
+                    original: r.original,
+                    replacement: r.replacement,
+                    isRegex: r.isRegex,
+                    matchType: r.matchType,
+                    bookId: scope === 'book' ? (currentBookId || undefined) : undefined,
+                    applyBeforeGlobal: r.applyBeforeGlobal,
+                    language: r.language
+                })));
                 if (rulesToDelete.length > 0) {
                     await lexiconService.deleteRules(rulesToDelete.map(r => r.id));
                 }
@@ -824,52 +897,14 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
                                     isSaving={isSaving}
                                 />
                             ) : (
-                                <>
-                                    <div className="basis-full sm:basis-0 grow flex flex-col gap-1 min-w-0 py-1">
-                                        {/* No flex-wrap: a long original (a regex) wraps inside its own
-                                            column, beside the badges, instead of dropping below them. */}
-                                        <div className="flex items-baseline gap-2">
-                                            {matchTypeOf(rule) === 'regex' && <RuleBadge testId="lexicon-regex-badge" meaning="Regular expression">Re</RuleBadge>}
-                                            {rule.matchType === 'match_case' && <RuleBadge testId="lexicon-match-case-badge" meaning="Matches case">Aa</RuleBadge>}
-                                            {rule.applyBeforeGlobal && <RuleBadge testId="lexicon-priority-badge" meaning="Applied before global rules">Pre</RuleBadge>}
-                                            <span data-testid="lexicon-rule-original" className="font-mono text-sm break-all text-foreground min-w-0">{rule.original}</span>
-                                        </div>
-                                        <div className="flex items-center gap-2 pl-1">
-                                            <CornerDownRight size={14} className="text-muted-foreground shrink-0" />
-                                            <span className="font-semibold text-foreground/80 text-sm break-words min-w-0">{rule.replacement}</span>
-                                        </div>
-                                    </div>
-                                    <div className="flex gap-2 items-center ml-auto">
-                                        <div className="flex flex-col pointer-coarse:flex-row mr-2">
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                aria-label={`Move rule up: ${rule.original}`}
-                                                data-move-rule={`up:${rule.id}`}
-                                                data-testid={`lexicon-move-up-${index}`}
-                                                onClick={() => moveRule(index, 'up')}
-                                                disabled={index === 0}
-                                                className="h-5 w-5 pointer-coarse:h-11 pointer-coarse:w-11 text-muted-foreground hover:text-foreground"
-                                            >
-                                                <ArrowUp size={12} />
-                                            </Button>
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                aria-label={`Move rule down: ${rule.original}`}
-                                                data-move-rule={`down:${rule.id}`}
-                                                data-testid={`lexicon-move-down-${index}`}
-                                                onClick={() => moveRule(index, 'down')}
-                                                disabled={index === rules.length - 1}
-                                                className="h-5 w-5 pointer-coarse:h-11 pointer-coarse:w-11 text-muted-foreground hover:text-foreground"
-                                            >
-                                                <ArrowDown size={12} />
-                                            </Button>
-                                        </div>
-                                        <Button variant="ghost" size="sm" aria-label={`Edit rule: ${rule.original}`} data-edit-rule={rule.id} onClick={() => startEditing(rule)} className="h-7 pointer-coarse:h-11 px-2 text-xs text-primary hover:text-primary hover:bg-primary/10">Edit</Button>
-                                        <Button variant="ghost" size="icon" aria-label={`Delete rule: ${rule.original}`} title="Delete rule" onClick={() => handleDelete(rule, index)} className={`${ICON_BUTTON_CLASS} text-destructive hover:bg-destructive/10 hover:text-destructive`}><Trash2 size={16} /></Button>
-                                    </div>
-                                </>
+                                <RuleRow
+                                    rule={rule}
+                                    index={index}
+                                    isLast={index === rules.length - 1}
+                                    onMove={moveRule}
+                                    onEdit={editRule}
+                                    onDelete={handleDelete}
+                                />
                             )}
                         </div>
                     ))}
@@ -1013,4 +1048,4 @@ export function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManag
             </div>
         </UiDialog>
     );
-}
+});

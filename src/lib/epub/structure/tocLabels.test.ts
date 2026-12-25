@@ -575,3 +575,48 @@ describe('regression: a part that opens the file of its first chapter', () => {
     expect(labels(repairTocLabels(chapters, [[{ id: 'x', href: 'c1.xhtml', label: 'The Shore' }]]))).toEqual(['The Shore', 'Chapter Two']);
   });
 });
+
+describe('regression: a book in one file under one entry', () => {
+  it('goes through the sections of the group a fixed number of times, not once per section', () => {
+    let reads = 0;
+    const counted: NavigationItem = {
+      id: 'last',
+      label: 'The Last Section',
+      get href() {
+        reads++;
+        return 'book.xhtml#last';
+      },
+    };
+    const numbers = Array.from({ length: 200 }, (_, i) => ({ id: `s${i}`, href: `book.xhtml#s${i}`, label: `Chapter ${i + 1}` }));
+    const toc = [{ id: 'book', href: 'book.xhtml', label: 'The Long Road', subitems: [...numbers, counted] }];
+    const fixed = repairTocLabels(toc, [], headingsOf([['book.xhtml', 'The Mill']]));
+    expect(fixed[0].subitems?.[0].label).toBe('Chapter 1');
+    expect(reads).toBeLessThan(20);
+  });
+});
+
+describe('regression: the same tree rated several times while a book opens', () => {
+  it('reads the labels of each source once, and those of the chosen tree no more', () => {
+    let reads = 0;
+    const source = (prefix: string): NavigationItem[] =>
+      Array.from({ length: 50 }, (_, i) => ({
+        id: `${prefix}${i}`,
+        href: `ch${i}.xhtml`,
+        get label() {
+          reads++;
+          return `The Mill, Part ${i} of the Story`;
+        },
+      }));
+    const nav = source('nav');
+    const { toc } = chooseTocSource([
+      { kind: 'nav', items: nav },
+      { kind: 'ncx', items: source('ncx') },
+    ]);
+    expect(toc).toBe(nav);
+    // One label takes a handful of checks; both trees have 100.
+    expect(reads).toBeLessThanOrEqual(500);
+    reads = 0;
+    expect(repairTocLabels(toc)).toBe(nav);
+    expect(reads).toBe(0);
+  });
+});

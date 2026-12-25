@@ -498,48 +498,111 @@ function backgroundUrls(css: string, doc: Document, shared: boolean): string[] {
 
 const IMAGE_SUFFIX = `\\.(?:${[...IMAGE_TYPES.keys()].join('|')})`;
 const ENDS_LIKE_IMAGE = new RegExp(`${IMAGE_SUFFIX}$`);
+const MENTIONS_IMAGE = new RegExp(IMAGE_SUFFIX, 'i');
+/** Where an image extension ends, in folded text. */
+const IMAGE_ENDS = new RegExp(`${IMAGE_SUFFIX}(?![a-z0-9])`, 'g');
+
+const COMMON_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
 
 /**
- * Text in the form file names are compared in: entities and percent escapes
- * decoded, Unicode composed, case and whitespace folded.
+ * `text` with its entities decoded as HTML does. Nearly every chapter has
+ * some, so the parser, which knows them all, is only asked about a text with
+ * others than the common ones.
  */
-function foldNames(text: string): string {
-  // The HTML parser knows every entity; without a `<` it finds nothing but text.
-  const plain = text.includes('&')
-    ? new DOMParser().parseFromString(text.replace(/</g, '&lt;'), 'text/html').documentElement.textContent
-    : text;
-  return (plain ?? '')
-    .replace(/(?:%[0-9a-f]{2})+/gi, safeDecode)
-    .normalize('NFC')
-    .toLowerCase()
-    .replace(/\s+/g, ' ');
+function decodeEntities(text: string): string {
+  let isCommon = !text.includes('\0');
+  const plain = text.replace(
+    /&(?:(amp|lt|gt|quot|apos|nbsp);|#(\d{1,7});|#[xX]([0-9a-fA-F]{1,6});|(?=([a-zA-Z0-9#]))|)/g,
+    (whole, name?: string, decimal?: string, hex?: string, other?: string) => {
+      if (name) return COMMON_ENTITIES[name];
+      if (decimal || hex) {
+        const code = decimal ? parseInt(decimal, 10) : parseInt(hex!, 16);
+        // Outside these ranges HTML maps some codes to other characters.
+        if ((code >= 0x20 && code < 0x7f) || (code >= 0xa0 && code < 0xd800)) return String.fromCharCode(code);
+        isCommon = false;
+      }
+      if (other) isCommon = false;
+      return whole;
+    },
+  );
+  if (isCommon) return plain;
+  // Without a `<` it finds nothing but text.
+  return new DOMParser().parseFromString(text.replace(/</g, '&lt;'), 'text/html').documentElement.textContent ?? '';
+}
+
+/** Text with its entities and percent escapes decoded. */
+function decodeNames(text: string): string {
+  return (text.includes('&') ? decodeEntities(text) : text).replace(/(?:%[0-9a-f]{2})+/gi, safeDecode);
+}
+
+/** Decoded text in the form file names are compared in: Unicode composed, case and whitespace folded. */
+const foldDecoded = (text: string): string => text.normalize('NFC').toLowerCase().replace(/\s+/g, ' ');
+
+const foldNames = (text: string): string => foldDecoded(decodeNames(text));
+
+/** File names to look for in the texts of a book, in folded form. */
+class WantedNames {
+  private readonly names: Set<string>;
+  /** How many of the names have each length. */
+  private readonly perLength = new Map<number, number>();
+  /** Names without the extension of an image, which have to be searched for one by one. */
+  readonly unlikeImages: Set<string>;
+
+  constructor(names: Iterable<string>) {
+    this.names = new Set(names);
+    for (const { length } of this.names) this.perLength.set(length, (this.perLength.get(length) ?? 0) + 1);
+    this.unlikeImages = new Set([...this.names].filter((name) => !ENDS_LIKE_IMAGE.test(name)));
+  }
+
+  get size(): number {
+    return this.names.size;
+  }
+
+  get lengths(): ReadonlyMap<number, number> {
+    return this.perLength;
+  }
+
+  has(name: string): boolean {
+    return this.names.has(name);
+  }
+
+  delete(name: string): void {
+    if (!this.names.delete(name)) return;
+    this.unlikeImages.delete(name);
+    const left = this.perLength.get(name.length)! - 1;
+    if (left > 0) this.perLength.set(name.length, left);
+    else this.perLength.delete(name.length);
+  }
 }
 
 /** Comparisons of names made for one book; far more than any real one needs. */
 const MAX_LOOKUPS = 4_000_000;
 
 /**
- * Which of `names` (folded file names) the text contains; undefined when
+ * Which of the `wanted` names the text contains; undefined when
  * the `budget` of comparisons does not suffice to tell. References are not
  * parsed: a name is looked for as it stands, and counts unless it is the tail
  * of a longer one. Whole books are searched for hundreds of names, so only
  * the places where an image extension ends are compared.
  */
-function namesIn(text: string, names: readonly string[], budget: { left: number }): Set<string> | undefined {
+function namesIn(text: string, wanted: WantedNames, budget: { left: number }): Set<string> | undefined {
   if (budget.left < 0) return undefined;
   const found = new Set<string>();
-  const lengths = new Set(names.map((name) => name.length));
-  const wanted = new Set(names);
-  for (const folded of text.includes('\\') ? [foldNames(text), foldNames(unescapeCss(text))] : [foldNames(text)]) {
-    for (const match of folded.matchAll(new RegExp(`${IMAGE_SUFFIX}(?![a-z0-9])`, 'g'))) {
+  const { lengths, unlikeImages } = wanted;
+  for (const raw of text.includes('\\') ? [text, unescapeCss(text)] : [text]) {
+    const decoded = decodeNames(raw);
+    // Most chapters mention no image: folding their prose would be the bulk of the work.
+    if (unlikeImages.size === 0 && !MENTIONS_IMAGE.test(decoded)) continue;
+    const folded = foldDecoded(decoded);
+    for (const match of folded.matchAll(IMAGE_ENDS)) {
       if ((budget.left -= lengths.size) < 0) return undefined;
       const end = match.index + match[0].length;
-      for (const length of lengths) {
+      for (const length of lengths.keys()) {
         const name = folded.slice(Math.max(0, end - length), end);
         if (wanted.has(name) && !/[\p{L}\p{N}_-]/u.test(folded[end - length - 1] ?? '')) found.add(name);
       }
     }
-    for (const name of names) if (!ENDS_LIKE_IMAGE.test(name) && folded.includes(name)) found.add(name);
+    for (const name of unlikeImages) if (folded.includes(name)) found.add(name);
   }
   return found;
 }
@@ -579,6 +642,7 @@ export class CoverSearch {
   private readonly leading: readonly string[];
   private readonly texts = new Map<string, Promise<string | undefined>>();
   private readonly pages = new Map<string, Promise<PageReading | undefined>>();
+  private readonly names = new Map<string, NameReading>();
   private readonly seen = new Set<string>();
   private use?: Promise<ImageUse>;
   private allImages?: ReadonlyArray<{ href: string; name: NameReading }>;
@@ -624,7 +688,7 @@ export class CoverSearch {
   /** The page the book opens with, when it says that it is the cover. In a boxed set it may be that of the first volume. */
   async openingCover(): Promise<CoverCandidate[]> {
     const opening = await this.openingPage();
-    if (opening) await this.addCoverPage(opening.href, saysCover, this.namedPages.length > 1);
+    if (opening) await this.addCoverPage(opening.href, saysCover, () => this.namedPages.length > 1);
     return this.take();
   }
 
@@ -733,7 +797,14 @@ export class CoverSearch {
   private get images(): ReadonlyArray<{ href: string; name: NameReading }> {
     return (this.allImages ??= this.index.model.manifest
       .filter((m) => imageType(m.href, m.mediaType))
-      .map(({ href }) => ({ href, name: readEntry(this.index, href) })));
+      .map(({ href }) => ({ href, name: this.readName(href) })));
+  }
+
+  /** What a file's name says; the stages ask about the same files over and over. */
+  private readName(href: string): NameReading {
+    let name = this.names.get(href);
+    if (!name) this.names.set(href, (name = readEntry(this.index, href)));
+    return name;
   }
 
   /** Those no earlier stage offered in vain. */
@@ -743,11 +814,11 @@ export class CoverSearch {
 
   /** The pages, anywhere in the book, whose name says that they are the cover. */
   private get namedPages(): readonly string[] {
-    return (this.allNamedPages ??= this.index.spine.filter((href) => isCoverName(readEntry(this.index, href))));
+    return (this.allNamedPages ??= this.index.spine.filter((href) => isCoverName(this.readName(href))));
   }
 
   private isTitlePage(href: string, page: PageReading): boolean {
-    return page.isTitle || isTitleName(readEntry(this.index, href));
+    return page.isTitle || isTitleName(this.readName(href));
   }
 
   private isNamedByIsbn(href: string): boolean {
@@ -841,10 +912,10 @@ export class CoverSearch {
   }
 
   /** Add what a page shows when its markup or its name says that it is the cover. */
-  private async addCoverPage(href: string, isTrusted = saysCover, isDoubtful = false): Promise<void> {
+  private async addCoverPage(href: string, isTrusted = saysCover, isDoubtful = () => false): Promise<void> {
     const page = await this.page(href);
-    if (page && (page.isCover || isTrusted(readEntry(this.index, href)))) {
-      await this.addPage(href, page, 'cover-document', isDoubtful);
+    if (page && (page.isCover || isTrusted(this.readName(href)))) {
+      await this.addPage(href, page, 'cover-document', isDoubtful());
     }
   }
 
@@ -895,7 +966,7 @@ export class CoverSearch {
   }
 
   private nameOf(ref: string): NameReading {
-    return ref.startsWith('data:') ? readName('') : readEntry(this.index, ref);
+    return ref.startsWith('data:') ? readName('') : this.readName(ref);
   }
 
   private typeOf(ref: string): string {
@@ -940,7 +1011,7 @@ export class CoverSearch {
   /** Look for the file name of every image in every document, SVG and stylesheet of the package. */
   private async lookUpImages(): Promise<ImageUse> {
     const key = (href: string) => foldNames(basename(href)).trim();
-    const pending = new Set(this.images.map(({ href }) => key(href)));
+    const pending = new WantedNames(this.images.map(({ href }) => key(href)));
     const first = new Map<string, number>();
     const { manifest, spine } = this.index.model;
     const others = manifest
@@ -956,7 +1027,7 @@ export class CoverSearch {
       const isPicture = pending.has(key(href)) && !/\.svg$/i.test(href);
       // Not kept: a whole book is large, and nothing reads it again.
       const text = isPicture ? '' : await (this.texts.get(href) ?? this.port.readText(href).catch(() => undefined));
-      const names = isPicture ? [key(href)] : text === undefined ? undefined : namesIn(text, [...pending], budget);
+      const names = isPicture ? [key(href)] : text === undefined ? undefined : namesIn(text, pending, budget);
       if (!names) complete = false;
       for (const name of names ?? []) {
         first.set(name, at);

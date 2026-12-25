@@ -86,6 +86,7 @@ describe('DriveFolderPicker', () => {
 
         fireEvent.click(selectButton);
 
+        // On the click itself: linking a folder has nothing to wait for.
         expect(mockOnSelect).toHaveBeenCalledWith('f1', 'SubFolder');
     });
 

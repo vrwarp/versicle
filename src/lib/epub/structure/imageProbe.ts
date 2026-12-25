@@ -21,6 +21,10 @@ interface Size {
 }
 
 const HEADER_BYTES = 64 * 1024;
+/** Read around each further JPEG segment, when metadata pushes the frame size out of the header bytes. */
+const SEGMENT_BYTES = 4 * 1024;
+/** Segments hold at most 64 KiB, so this reaches past several megabytes of metadata. */
+const MAX_SEGMENT_READS = 64;
 
 function pngSize(b: Uint8Array, v: DataView): Size | null {
   const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -33,9 +37,11 @@ function gifSize(b: Uint8Array, v: DataView): Size | null {
   return { width: v.getUint16(6, true), height: v.getUint16(8, true) };
 }
 
-function jpegSize(b: Uint8Array, v: DataView): Size | null {
-  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return null;
-  let i = 2;
+const isJpeg = (b: Uint8Array): boolean => b.length >= 4 && b[0] === 0xff && b[1] === 0xd8;
+
+/** The frame size, or the position the segments go on at when it lies behind these bytes. */
+function jpegSize(b: Uint8Array, v: DataView, start: number): Size | number {
+  let i = start;
   while (i + 9 < b.length) {
     if (b[i] !== 0xff) {
       i++;
@@ -52,7 +58,20 @@ function jpegSize(b: Uint8Array, v: DataView): Size | null {
     }
     i += 2 + v.getUint16(i + 2);
   }
-  return null;
+  return i;
+}
+
+/** Editors put colour profiles, thumbnails and XMP in front of the frame size: hop from segment to segment to reach it. */
+async function readJpegSize(blob: Blob, header: Uint8Array, view: DataView): Promise<Size | null> {
+  let found = jpegSize(header, view, 2);
+  let at = 0;
+  for (let reads = 0; typeof found === 'number' && reads < MAX_SEGMENT_READS; reads++) {
+    at += found;
+    if (at + 9 >= blob.size) return null;
+    const bytes = new Uint8Array(await blob.slice(at, at + SEGMENT_BYTES).arrayBuffer());
+    found = jpegSize(bytes, new DataView(bytes.buffer), 0);
+  }
+  return typeof found === 'number' ? null : found;
 }
 
 function webpSize(b: Uint8Array, v: DataView): Size | null {
@@ -77,7 +96,8 @@ export async function readImageSize(blob: Blob): Promise<Size | null> {
   const bytes = new Uint8Array(await blob.slice(0, HEADER_BYTES).arrayBuffer());
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   try {
-    return pngSize(bytes, view) ?? gifSize(bytes, view) ?? jpegSize(bytes, view) ?? webpSize(bytes, view);
+    if (isJpeg(bytes)) return await readJpegSize(blob, bytes, view);
+    return pngSize(bytes, view) ?? gifSize(bytes, view) ?? webpSize(bytes, view);
   } catch {
     return null;
   }

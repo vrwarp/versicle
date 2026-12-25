@@ -255,6 +255,8 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
 
     const [searchQuery, setSearchQuery] = React.useState('');
     const [, setTick] = React.useState(0);
+    // What the pool table shows: the keys and usage of the last commit.
+    const shownUsageRef = React.useRef<{ keys: string[]; signature: string }>({ keys: [], signature: '' });
 
     // The component re-renders every second (the 1 s tick below, which exists
     // for the live quota snapshots read straight from the governor further
@@ -264,7 +266,17 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
     // stringified) ONCE per logs change, newest first, and the tail beyond
     // MAX_RENDERED_LOGS is summarized rather than rendered — Download Logs
     // still exports every entry.
+    // Entries are immutable, so an append stringifies only the new payload.
+    const [payloadCache] = React.useState(() => new WeakMap<object, string>());
     const logRows = React.useMemo(() => {
+        const payloadText = (log: (typeof logs)[number]) => {
+            let text = payloadCache.get(log);
+            if (text === undefined) {
+                text = JSON.stringify(log.payload);
+                payloadCache.set(log, text);
+            }
+            return text;
+        };
         const newestFirst = logs.slice().reverse();
         return newestFirst.slice(0, MAX_RENDERED_LOGS).map((log) => ({
             id: log.id,
@@ -274,19 +286,11 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
             bookTitle: log.bookTitle,
             sectionTitle: log.sectionTitle,
             correlationId: log.correlationId,
-            payload: JSON.stringify(log.payload),
+            payload: payloadText(log),
         }));
-    }, [logs]);
+    }, [logs, payloadCache]);
     const [showPreEmbedDetails, setShowPreEmbedDetails] = React.useState(false);
     const [showShareCachesDetails, setShowShareCachesDetails] = React.useState(false);
-
-    // Setup 1s interval to poll the live usage snapshots from the governor
-    React.useEffect(() => {
-        const timer = setInterval(() => {
-            setTick((t) => t + 1);
-        }, 1000);
-        return () => clearInterval(timer);
-    }, []);
 
     // Modal state for editing a specific rate limit pool
     const [editingPoolKey, setEditingPoolKey] = React.useState<string | null>(null);
@@ -378,6 +382,37 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
             if (!a.hasUsage && b.hasUsage) return 1;
             return 0; // preserve original relative order
         });
+
+    const readUsageSignature = (keys: string[]) =>
+        keys.map((key) => {
+            const { usage } = getPoolUsageAndLimits(key);
+            return `${usage.rpm},${usage.tpm},${usage.rpd}`;
+        }).join(';');
+    const shownKeys = filteredPools.map((pool) => pool.key);
+    const shownSignature = filteredPools
+        .map(({ usage }) => `${usage.rpm},${usage.tpm},${usage.rpd}`)
+        .join(';');
+    React.useLayoutEffect(() => {
+        shownUsageRef.current = { keys: shownKeys, signature: shownSignature };
+    });
+
+    // Poll the governor's live snapshots once a second, committing only when a
+    // figure in the pool table differs from what is on screen. The table is not
+    // rendered while AI features are off.
+    const readUsageSignatureRef = React.useRef(readUsageSignature);
+    React.useLayoutEffect(() => {
+        readUsageSignatureRef.current = readUsageSignature;
+    });
+    React.useEffect(() => {
+        if (!isEnabled) return;
+        const timer = setInterval(() => {
+            const { keys, signature } = shownUsageRef.current;
+            if (readUsageSignatureRef.current(keys) !== signature) {
+                setTick((t) => t + 1);
+            }
+        }, 1000);
+        return () => clearInterval(timer);
+    }, [isEnabled]);
 
     return (
         <div className="space-y-6">

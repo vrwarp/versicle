@@ -27,7 +27,7 @@ import { WorkspaceDeletedError } from '~types/errors';
 import type { PurgeReport, SyncBackend } from '../backend/SyncBackend';
 import { downloadWorkspaceState } from './downloadWorkspaceState';
 import { uploadMissingState, type UploadMissingStateResult } from './uploadMissingState';
-import { readDocSchemaVersion, readUpdateSchemaVersion } from './quarantine';
+import { readDocSchemaVersion } from './quarantine';
 import { AuthSession, type AuthChangeCallback } from './AuthSession';
 import { ProviderConnection } from './ProviderConnection';
 import { WorkspaceService, type RestoreFork } from '../workspaces/WorkspaceService';
@@ -64,6 +64,15 @@ function parkedTie(owner: string | null | undefined): { uid: string; workspaceId
   const [, uid, workspaceId] = (owner as string).split('|');
   return uid && workspaceId ? { uid, workspaceId } : null;
 }
+
+/** One run of the connect sequence, and the target it was started for. */
+interface ConnectSequence {
+  backend: SyncBackend;
+  workspaceId: string;
+  app: FirebaseApp | null;
+  ready: Promise<void>;
+}
+
 export class SyncOrchestrator {
   private readonly config: Required<SyncOrchestratorConfig>;
   private backendSelection: SyncBackendSelection;
@@ -72,6 +81,8 @@ export class SyncOrchestrator {
   private statusCallbacks: Set<StatusChangeCallback> = new Set();
   private currentApp: FirebaseApp | null = null;
   private started = false;
+  /** The connect sequence still running, clean sync included (see connect). */
+  private connecting: ConnectSequence | null = null;
   /** A routeUnassignedClient pass is in flight (see handleAuthStateChange). */
   private routingUnassigned = false;
 
@@ -289,7 +300,59 @@ export class SyncOrchestrator {
       return;
     }
 
+    // Auth reports one sign-in more than once: every start() re-registers the
+    // listener, and the first sign-in flips firebaseEnabled, which starts the
+    // orchestrator again. Nothing is attached until the sequence ends, so a
+    // repeat joins the one in flight; run side by side they would each
+    // download the library and attach a provider.
     const backend = this.getBackend(uid);
+    const app = getFirebaseApp();
+    const inFlight = this.connecting;
+    if (
+      inFlight &&
+      inFlight.backend === backend &&
+      inFlight.workspaceId === workspaceId &&
+      inFlight.app === app
+    ) {
+      logger.debug('Connect already in progress, joining it');
+      return inFlight.ready;
+    }
+
+    const entry: ConnectSequence = { backend, workspaceId, app, ready: Promise.resolve() };
+    this.connecting = entry;
+    entry.ready = this.runConnect(entry);
+    return entry.ready;
+  }
+
+  /**
+   * End a connect sequence. Must happen before its caller resumes: a detach
+   * followed by a connect has to run afresh, not join a finished sequence.
+   */
+  private endConnect(sequence: ConnectSequence): void {
+    if (this.connecting === sequence) this.connecting = null;
+  }
+
+  /** Run one connect sequence; a clean sync it starts ends it instead. */
+  private async runConnect(sequence: ConnectSequence): Promise<void> {
+    let cleanSyncStarted = false;
+    try {
+      cleanSyncStarted = await this.connectWorkspace(sequence);
+    } finally {
+      if (!cleanSyncStarted) this.endConnect(sequence);
+    }
+  }
+
+  /**
+   * The body of {@link connect}. Resolves true when it handed over to a clean
+   * sync that is still running, false when the sequence is over.
+   */
+  private async connectWorkspace(sequence: ConnectSequence): Promise<boolean> {
+    const { backend, workspaceId } = sequence;
+    // The two pre-flight reads are independent, so they share one round trip.
+    // The directory read is consumed after the tombstone verdict; its
+    // rejection must not go unhandled when that verdict ends the sequence.
+    const directory = backend.listWorkspaces();
+    directory.catch(() => undefined);
 
     // Check for Tombstone BEFORE connecting
     const isAlive = await backend.isWorkspaceAlive(workspaceId);
@@ -306,7 +369,7 @@ export class SyncOrchestrator {
     // Quarantine layer 1 — cheap pre-attach probe (§D5.1): a client
     // that was offline during a fleet migration is locked BEFORE any
     // remote bytes can reach the live doc. Maintained by layer 3 below.
-    const workspaceMeta = (await backend.listWorkspaces()).find(
+    const workspaceMeta = (await directory).find(
       (ws) => ws.workspaceId === workspaceId
     );
     if (workspaceMeta && workspaceMeta.schemaVersion > this.deps.currentSchemaVersion) {
@@ -314,7 +377,7 @@ export class SyncOrchestrator {
         `Pre-attach quarantine: workspace metadata declares schema v${workspaceMeta.schemaVersion} > supported v${this.deps.currentSchemaVersion}.`
       );
       this.deps.onObsolete(workspaceMeta.schemaVersion);
-      return;
+      return false;
     }
 
     if (this.provider.isAttached()) {
@@ -324,7 +387,7 @@ export class SyncOrchestrator {
         this.provider.detach();
       } else {
         logger.debug('Already connected, skipping');
-        return;
+        return false;
       }
     }
 
@@ -368,20 +431,20 @@ export class SyncOrchestrator {
 
     if (this.deps.isCleanClient()) {
       logger.info('Clean client detected. Checking for cloud data...');
-      this.performCleanSync(backend, workspaceId, maxWaitTime).catch((err) => {
-        logger.error('Clean sync failed:', err);
-        this.setStatus('error');
-      });
-    } else {
-      this.attachProvider(backend, workspaceId, maxWaitTime);
+      this.performCleanSync(sequence, maxWaitTime)
+        .catch((err) => {
+          logger.error('Clean sync failed:', err);
+          this.setStatus('error');
+        })
+        .finally(() => this.endConnect(sequence));
+      return true;
     }
+    this.attachProvider(sequence, maxWaitTime);
+    return false;
   }
 
-  private async performCleanSync(
-    backend: SyncBackend,
-    workspaceId: string,
-    maxWaitTime: number
-  ): Promise<void> {
+  private async performCleanSync(sequence: ConnectSequence, maxWaitTime: number): Promise<void> {
+    const { backend, workspaceId } = sequence;
     this.setStatus('connecting');
     const events = this.deps.events;
 
@@ -389,7 +452,7 @@ export class SyncOrchestrator {
       const hasCloudData = await backend.probeHasData(workspaceId);
       if (!hasCloudData) {
         logger.info('No cloud data found. Client is officially the first device.');
-        this.attachProvider(backend, workspaceId, maxWaitTime);
+        this.attachProvider(sequence, maxWaitTime);
         return;
       }
 
@@ -398,17 +461,29 @@ export class SyncOrchestrator {
 
       // Clean-sync behavior: a connect failure or timeout resolves with
       // whatever synced (treated as "remote empty").
+      let incomingVersion = 1;
       const downloaded = await downloadWorkspaceState(backend, workspaceId, {
         maxWaitTimeMs: maxWaitTime,
         maxUpdatesThreshold: this.config.maxUpdatesThreshold,
         timeoutMs: 15000,
         onAttachError: 'resolve',
+        // Quarantine layer 1 — synchronous pre-apply check (§D5.1): the
+        // version is read off the temp doc the update is encoded from,
+        // BEFORE any byte touches the live doc.
+        inspect: (doc) => {
+          incomingVersion = readDocSchemaVersion(doc);
+        },
       });
 
-      // Quarantine layer 1 — synchronous pre-apply check (§D5.1):
-      // prove the downloaded state's version on a scratch doc BEFORE
-      // any byte touches the live doc.
-      const incomingVersion = readUpdateSchemaVersion(downloaded);
+      // Same rule as attachProvider: the download took a while, and another
+      // library's data must not be merged into the one that is active now.
+      if (this.getActiveWorkspaceId() !== workspaceId) {
+        logger.info(`Workspace ${workspaceId} is no longer the active one; dropping its download.`);
+        events.emit({ type: 'clean-sync', phase: 'cancelled' });
+        this.attachProvider(sequence, maxWaitTime); // ends the sequence, attaches nothing
+        return;
+      }
+
       if (incomingVersion > this.deps.currentSchemaVersion) {
         logger.warn(
           `Clean-sync quarantine: cloud data is schema v${incomingVersion} > supported v${this.deps.currentSchemaVersion}. Nothing was applied.`
@@ -424,7 +499,7 @@ export class SyncOrchestrator {
       events.emit({ type: 'clean-sync', phase: 'applied' });
 
       // Connect the main provider now that the initial load is done
-      this.attachProvider(backend, workspaceId, maxWaitTime);
+      this.attachProvider(sequence, maxWaitTime);
     } catch (error) {
       logger.error('Failed clean sync:', error);
       this.setStatus('error');
@@ -432,7 +507,18 @@ export class SyncOrchestrator {
     }
   }
 
-  private attachProvider(backend: SyncBackend, workspaceId: string, maxWaitTime: number): void {
+  private attachProvider(sequence: ConnectSequence, maxWaitTime: number): void {
+    const { backend, workspaceId } = sequence;
+    // From here isAttached() answers a repeated connect, also one made from
+    // inside the status fan-out below.
+    this.endConnect(sequence);
+    // The active library changed while this sequence was in flight: a provider
+    // for the old one would keep syncing the live doc into it.
+    if (this.getActiveWorkspaceId() !== workspaceId) {
+      logger.info(`Workspace ${workspaceId} is no longer the active one; not attaching.`);
+      if (!this.provider.isAttached() && !this.connecting) this.setStatus('disconnected');
+      return;
+    }
     this.provider.attach(backend, workspaceId, {
       maxWaitTimeMs: maxWaitTime,
       maxUpdatesThreshold: this.config.maxUpdatesThreshold,

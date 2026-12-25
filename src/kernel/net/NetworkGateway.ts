@@ -189,6 +189,42 @@ function checkConsent(destination: EgressDestination, consent: EgressConsentCont
 }
 
 /**
+ * One signal that aborts with the controller or any upstream signal.
+ *
+ * The composition outlives `egress()`: the caller reads the response body
+ * afterwards and its signal must still cancel that read. A caller may hold one
+ * signal for a whole indexing run or Drive scan, so a listener per request on
+ * it would pile up for the length of the run. `AbortSignal.any` holds its
+ * sources weakly; WebViews without it get listeners, which `detach` removes
+ * when the request fails and there is no body to cancel.
+ */
+function composeSignals(
+  controller: AbortController,
+  upstream: AbortSignal[],
+): { signal: AbortSignal; detach: () => void } {
+  if (upstream.length === 0) return { signal: controller.signal, detach: () => {} };
+  if (typeof AbortSignal.any === 'function') {
+    return { signal: AbortSignal.any([controller.signal, ...upstream]), detach: () => {} };
+  }
+  const listeners = new Map<AbortSignal, () => void>();
+  for (const s of upstream) {
+    if (s.aborted) {
+      controller.abort(s.reason);
+      continue;
+    }
+    const onAbort = () => controller.abort(s.reason);
+    listeners.set(s, onAbort);
+    s.addEventListener('abort', onAbort, { once: true });
+  }
+  return {
+    signal: controller.signal,
+    detach: () => {
+      for (const [s, onAbort] of listeners) s.removeEventListener('abort', onAbort);
+    },
+  };
+}
+
+/**
  * Policy-checked fetch. Throws typed `AppError`s (codes NET_*) for policy
  * failures; network-level failures propagate as the platform's own errors
  * (TypeError) exactly like raw fetch, so existing retry logic keeps working.
@@ -239,14 +275,10 @@ export async function egress(
 
   // Compose caller signal(s) with the per-destination timeout.
   const controller = new AbortController();
-  const abortUpstream = (reason?: unknown) => controller.abort(reason);
-  const upstreamSignals = [init.signal, opts.signal].filter(
-    (s): s is AbortSignal => s != null,
+  const { signal, detach } = composeSignals(
+    controller,
+    [init.signal, opts.signal].filter((s): s is AbortSignal => s != null),
   );
-  for (const s of upstreamSignals) {
-    if (s.aborted) controller.abort(s.reason);
-    else s.addEventListener('abort', () => abortUpstream(s.reason), { once: true });
-  }
 
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -258,8 +290,9 @@ export async function egress(
   }
 
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await fetch(url, { ...init, signal });
   } catch (error) {
+    detach();
     if (timedOut) {
       throw new NetTimeoutError(destinationId, destination.timeoutMs ?? 0);
     }

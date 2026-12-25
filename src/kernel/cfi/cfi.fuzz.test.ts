@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { mergeCfiRanges, generateCfiRange, parseCfiRange, getParentCfi } from './index';
+import { tryParseCfiPoint } from './epubcfiShim';
 import { SeededRandom, DEFAULT_FUZZ_SEED, DEFAULT_FUZZ_ITERATIONS } from '@test/fuzz-utils';
 
 describe('cfi-utils Fuzzing', () => {
@@ -170,5 +171,38 @@ describe('cfi-utils Fuzzing', () => {
                 throw e;
             }
         }
+    });
+
+    describe('regression: re-reading an earlier page of a long history', () => {
+        const page = (step: number, from: number, to: number) =>
+            generateCfiRange(`epubcfi(/6/${step}!/4/2/1:${from})`, `epubcfi(/6/${step}!/4/2/1:${to})`);
+
+        it('merges into a normalized list exactly as the full sweep does', () => {
+            const rng = new SeededRandom(SEED);
+            let ranges = mergeCfiRanges([page(2, 0, 5), page(200, 0, 5), page(400, 0, 5)]);
+            for (let i = 0; i < 400; i++) {
+                const from = rng.nextInt(0, 500);
+                const start = `epubcfi(/6/${rng.nextInt(1, 40) * 2}!/4/2/1:${from})`;
+                const next = i % 10 === 0
+                    ? generateCfiRange(start, `epubcfi(/6/${rng.nextInt(1, 40) * 2}!/4/2/1:${from})`)
+                    : generateCfiRange(start, start.replace(`:${from})`, `:${from + rng.nextInt(0, 40)})`));
+                const incremental = mergeCfiRanges(ranges, next);
+                // The sweep decides everything when the list arrives as one argument.
+                expect(incremental).toEqual(mergeCfiRanges([...ranges, next]));
+                ranges = incremental;
+            }
+        });
+
+        it('parses a logarithmic number of entries, not the whole list', () => {
+            const ranges = mergeCfiRanges(Array.from({ length: 500 }, (_, i) => page((i + 1) * 2, 0, 5)));
+            const proto = Object.getPrototypeOf(tryParseCfiPoint('epubcfi(/6/2!/4/2/1:0)')) as { parse(cfi: string): unknown };
+            const parse = vi.spyOn(proto, 'parse');
+            const merged = mergeCfiRanges(ranges, page(500, 2, 9));
+            const parses = parse.mock.calls.length;
+            parse.mockRestore();
+            expect(merged).toHaveLength(500);
+            expect(merged[249]).toBe(page(500, 0, 9));
+            expect(parses).toBeLessThan(40);
+        });
     });
 });

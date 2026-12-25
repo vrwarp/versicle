@@ -309,11 +309,11 @@ describe('ReadingHistoryPanel', () => {
       vi.mocked(useBookProgress).mockReturnValue({ readingSessions: [session] } as any);
       const length = vi.spyOn(mockBook.locations, 'length').mockReturnValue(0);
       const props = { bookId: 'b', engine: mockEngine, onNavigate: vi.fn() };
-      const { rerender } = render(<ReadingHistoryPanel {...props} trigger={0} />);
+      const { rerender } = render(<ReadingHistoryPanel {...props} />);
       expect(screen.getByTestId('history-sublabel')).not.toHaveTextContent('%');
 
       length.mockRestore();
-      rerender(<ReadingHistoryPanel {...props} trigger={1} />);
+      rerender(<ReadingHistoryPanel {...props} />);
       expect(screen.getByTestId('history-sublabel')).toHaveTextContent('50%');
     });
 
@@ -334,6 +334,28 @@ describe('ReadingHistoryPanel', () => {
       expect(screen.getAllByRole('listitem')).toHaveLength(1);
       expect(screen.getByRole('button', { name: /^Jump to Chapter One, Listened, .*50%$/ })).toBeInTheDocument();
       expect(screen.getByText('1 entry, newest first')).toBeInTheDocument();
+    });
+  });
+
+  describe('regression: sessions are located only where the percentage is shown', () => {
+    const sessions: ReadingSession[] = Array.from({ length: 50 }, (_, i) => ({
+      cfiRange: 'epubcfi(/6/14!/4/2,/1:0,/1:5)',
+      startTime: 1000 + i,
+      endTime: 1000 + i,
+      type: 'page',
+      label: i < 25 ? 'Chapter 1' : 'Chapter 2',
+    }));
+
+    it('looks up one CFI per group, and none when only completedRanges change', () => {
+      (useBookProgress as any).mockReturnValue({ completedRanges: ['a'], readingSessions: sessions });
+      const onNavigate = vi.fn();
+      const { rerender } = render(<ReadingHistoryPanel bookId="book1" engine={mockEngine} onNavigate={onNavigate} />);
+      expect(screen.getAllByRole('button')).toHaveLength(2);
+      expect(mockBook.locations.percentageFromCfi).toHaveBeenCalledTimes(2);
+
+      (useBookProgress as any).mockReturnValue({ completedRanges: ['a', 'b'], readingSessions: sessions });
+      rerender(<ReadingHistoryPanel bookId="book1" engine={mockEngine} onNavigate={onNavigate} />);
+      expect(mockBook.locations.percentageFromCfi).toHaveBeenCalledTimes(2);
     });
   });
 });

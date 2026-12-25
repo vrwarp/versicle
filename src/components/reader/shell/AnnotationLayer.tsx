@@ -8,7 +8,8 @@
  *  - renders the note-marker geometry overlay (useCfiCoordinates +
  *    AnnotationMarkerOverlay portal into the engine container).
  */
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { memo, useEffect, useMemo, useRef } from 'react';
+import { shallow } from 'zustand/shallow';
 import { useShallow } from 'zustand/react/shallow';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import type { HighlightLayerManager } from '@domains/reader/engine/HighlightLayerManager';
@@ -36,6 +37,41 @@ function latestAnnotation(captured: UserAnnotation): UserAnnotation {
   return useAnnotationStore.getState().annotations[captured.id] ?? captured;
 }
 
+/**
+ * Selects one book's annotations, scanning the library-wide map once per map
+ * identity (every store write that touches an annotation replaces the map).
+ */
+function createBookAnnotationsSelector(bookId: string | undefined) {
+  let scanned: Record<string, UserAnnotation> | null = null;
+  let list: UserAnnotation[] = [];
+  return ({ annotations }: { annotations: Record<string, UserAnnotation> }): UserAnnotation[] => {
+    if (annotations !== scanned) {
+      scanned = annotations;
+      list = Object.values(annotations).filter(a => a.bookId === bookId);
+    }
+    return list;
+  };
+}
+
+/**
+ * Selects the passages that carry a note marker. The array keeps its identity
+ * while the passages are the same: a new one re-measures every marker, which
+ * reads layout, and a plain highlight or a recolor moves none of them.
+ */
+function createNoteCfisSelector(selectAnnotations: ReturnType<typeof createBookAnnotationsSelector>) {
+  let source: UserAnnotation[] | null = null;
+  let cfis: string[] = [];
+  return (state: { annotations: Record<string, UserAnnotation> }): string[] => {
+    const list = selectAnnotations(state);
+    if (list !== source) {
+      source = list;
+      const next = list.filter(a => !!a.note).map(a => a.cfiRange);
+      if (!shallow(cfis, next)) cfis = next;
+    }
+    return cfis;
+  };
+}
+
 export interface AnnotationLayerProps {
   bookId: string | undefined;
   engine: ReaderEngine | null;
@@ -49,7 +85,25 @@ export interface AnnotationLayerProps {
   measureDeps: unknown[];
 }
 
-export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
+/** Prop equality with `measureDeps` compared by element: the shell builds that array per render. */
+function sameLayerProps(prev: AnnotationLayerProps, next: AnnotationLayerProps): boolean {
+  return (
+    prev.bookId === next.bookId &&
+    prev.engine === next.engine &&
+    prev.highlights === next.highlights &&
+    prev.isReady === next.isReady &&
+    prev.containerNode === next.containerNode &&
+    prev.viewerRef === next.viewerRef &&
+    prev.measureDeps.length === next.measureDeps.length &&
+    prev.measureDeps.every((dep, i) => Object.is(dep, next.measureDeps[i]))
+  );
+}
+
+/**
+ * Memoized: the shell re-renders on every page turn (book progress is part of
+ * the metadata it holds), and none of that reaches this layer.
+ */
+export const AnnotationLayer = memo<AnnotationLayerProps>(function AnnotationLayer({
   bookId,
   engine,
   highlights,
@@ -57,23 +111,15 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
   containerNode,
   viewerRef,
   measureDeps,
-}) => {
+}) {
   const loadAnnotations = useAnnotationStore(state => state.loadAnnotations);
   const dispatchCompass = useReaderUIStore(state => state.dispatchCompass);
 
-  // BOLT OPTIMIZATION: Fine-grained selector for annotations
-  // Only re-render when annotations for THIS specific book change, not when any annotation in the library changes.
-  const annotationList = useAnnotationStore(useShallow(state => {
-    const list = [];
-    for (const key in state.annotations) {
-      if (Object.prototype.hasOwnProperty.call(state.annotations, key)) {
-        if (state.annotations[key].bookId === bookId) {
-          list.push(state.annotations[key]);
-        }
-      }
-    }
-    return list;
-  }));
+  // Re-renders only when an annotation of THIS book changes. The selector is
+  // memoized per book, so a render or a store write that leaves the library's
+  // annotation map alone does not scan it.
+  const selectBookAnnotations = useMemo(() => createBookAnnotationsSelector(bookId), [bookId]);
+  const annotationList = useAnnotationStore(useShallow(selectBookAnnotations));
 
   // Load Annotations from DB
   useEffect(() => {
@@ -208,10 +254,8 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
     [annotationList]
   );
 
-  const noteCfis = useMemo(() =>
-    noteAnnotations.map(a => a.cfiRange),
-    [noteAnnotations]
-  );
+  const selectNoteCfis = useMemo(() => createNoteCfisSelector(selectBookAnnotations), [selectBookAnnotations]);
+  const noteCfis = useAnnotationStore(selectNoteCfis);
 
   // Calculate coordinates for note markers (engine geometry primitive)
   const markerCoords = useCfiCoordinates(engine, noteCfis, measureDeps);
@@ -219,13 +263,19 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
   // Merge coordinates with annotation metadata
   const markers = useMemo(() => {
     // Several notes can sit on one passage. Each is measured separately but at
-    // the same point, so hand them out in turn and fan the markers out —
+    // the same point, so hand them out in store order and fan the markers out —
     // otherwise only the first note could ever be opened from the page.
+    const byCfi = new Map<string, UserAnnotation[]>();
+    for (const annotation of noteAnnotations) {
+      const sameCfi = byCfi.get(annotation.cfiRange);
+      if (sameCfi) sameCfi.push(annotation);
+      else byCfi.set(annotation.cfiRange, [annotation]);
+    }
     const seen = new Map<string, number>();
     return markerCoords.flatMap(coord => {
       const nth = seen.get(coord.cfi) ?? 0;
       seen.set(coord.cfi, nth + 1);
-      const annotation = noteAnnotations.filter(a => a.cfiRange === coord.cfi)[nth];
+      const annotation = byCfi.get(coord.cfi)?.[nth];
       if (!annotation) return []; // deleted since the last measurement
       return [{
         id: annotation.id,
@@ -252,4 +302,4 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
       containerNode={containerNode}
     />
   );
-};
+}, sameLayerProps);

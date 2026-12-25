@@ -16,11 +16,23 @@ import {
   type EpubJsBookLike,
 } from './epubSecurity';
 
-const bookWith = (): { book: EpubJsBookLike; hooks: Array<(html: string) => string> } => {
-  const hooks: Array<(html: string) => string> = [];
-  const book = {
-    spine: { hooks: { serialize: { register: (h: (html: string) => string) => hooks.push(h) } } },
-  } as unknown as EpubJsBookLike;
+const bookWith = (): { book: EpubJsBookLike; hooks: Array<(html: string) => Promise<string>> } => {
+  const hooks: Array<(html: string) => Promise<string>> = [];
+  const book: EpubJsBookLike = {
+    spine: {
+      hooks: {
+        serialize: {
+          register: (hook) => {
+            hooks.push(async (html) => {
+              const section = { output: html };
+              await hook(html, section);
+              return section.output;
+            });
+          },
+        },
+      },
+    },
+  };
   return { book, hooks };
 };
 
@@ -54,59 +66,59 @@ describe('registerSanitizeHook — the build-environment gate', () => {
     ).not.toThrow();
   });
 
-  it('sanitizes by default', () => {
+  it('sanitizes by default', async () => {
     const { book, hooks } = bookWith();
     registerSanitizeHook(book, { allowTestBypass: true, env: { dev: false, e2e: false } });
 
-    expect(hooks[0]('<p onclick="alert(1)">hi</p>')).not.toContain('onclick');
+    expect(await hooks[0]('<p onclick="alert(1)">hi</p>')).not.toContain('onclick');
   });
 
-  it('honours the kill-switch only when the path opts in AND the build allows it', () => {
+  it('honours the kill-switch only when the path opts in AND the build allows it', async () => {
     window.__VERSICLE_SANITIZATION_DISABLED__ = true;
     const dirty = '<p onclick="alert(1)">hi</p>';
 
     const dev = bookWith();
     registerSanitizeHook(dev.book, { allowTestBypass: true, env: { dev: true, e2e: false } });
-    expect(dev.hooks[0](dirty)).toBe(dirty);
+    expect(await dev.hooks[0](dirty)).toBe(dirty);
 
     const e2e = bookWith();
     registerSanitizeHook(e2e.book, { allowTestBypass: true, env: { dev: false, e2e: true } });
-    expect(e2e.hooks[0](dirty)).toBe(dirty);
+    expect(await e2e.hooks[0](dirty)).toBe(dirty);
   });
 
-  it('is UNREACHABLE in a production build even with the flag set', () => {
+  it('is UNREACHABLE in a production build even with the flag set', async () => {
     window.__VERSICLE_SANITIZATION_DISABLED__ = true;
     const { book, hooks } = bookWith();
 
     registerSanitizeHook(book, { allowTestBypass: true, env: { dev: false, e2e: false } });
 
-    expect(hooks[0]('<p onclick="alert(1)">hi</p>')).not.toContain('onclick');
+    expect(await hooks[0]('<p onclick="alert(1)">hi</p>')).not.toContain('onclick');
   });
 
-  it('is unreachable for a path that does NOT opt in — ingestion always sanitizes', () => {
+  it('is unreachable for a path that does NOT opt in — ingestion always sanitizes', async () => {
     window.__VERSICLE_SANITIZATION_DISABLED__ = true;
     const { book, hooks } = bookWith();
 
     registerSanitizeHook(book, { allowTestBypass: false, env: { dev: true, e2e: true } });
 
-    expect(hooks[0]('<p onclick="alert(1)">hi</p>')).not.toContain('onclick');
+    expect(await hooks[0]('<p onclick="alert(1)">hi</p>')).not.toContain('onclick');
   });
 
-  it('sanitizes in a bypass-reachable build while the flag is unset', () => {
+  it('sanitizes in a bypass-reachable build while the flag is unset', async () => {
     const { book, hooks } = bookWith();
 
     registerSanitizeHook(book, { allowTestBypass: true, env: { dev: true, e2e: true } });
 
-    expect(hooks[0]('<p onclick="alert(1)">hi</p>')).not.toContain('onclick');
+    expect(await hooks[0]('<p onclick="alert(1)">hi</p>')).not.toContain('onclick');
   });
 
-  it('falls back to the real build gates when no env is injected', () => {
+  it('falls back to the real build gates when no env is injected', async () => {
     const { book, hooks } = bookWith();
 
     registerSanitizeHook(book, { allowTestBypass: true });
 
     expect(hooks).toHaveLength(1);
-    expect(hooks[0]('<p>clean</p>')).toContain('clean');
+    expect(await hooks[0]('<p>clean</p>')).toContain('clean');
   });
 });
 

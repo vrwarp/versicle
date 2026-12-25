@@ -1,45 +1,17 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { Profiler } from 'react';
 import { SyncPulseIndicator } from './SyncPulseIndicator';
 import { useSyncStore } from '@store/useSyncStore';
-import { describe, it, expect, vi } from 'vitest';
+import { beforeEach, describe, it, expect } from 'vitest';
 
-// Mock the store hook
-vi.mock('@store/useSyncStore');
-
-// Define the state type based on the hook
-type SyncStoreState = ReturnType<typeof useSyncStore.getState>;
-
-const defaultMockState: SyncStoreState = {
-  firebaseConfig: {
-    apiKey: '',
-    authDomain: '',
-    projectId: '',
-    storageBucket: '',
-    messagingSenderId: '',
-    appId: ''
-  },
-  setFirebaseConfig: vi.fn(),
-  firebaseEnabled: false,
-  setFirebaseEnabled: vi.fn(),
-  firestoreStatus: 'disconnected',
-  setFirestoreStatus: vi.fn(),
-  firebaseAuthStatus: 'loading',
-  setFirebaseAuthStatus: vi.fn(),
-  firebaseUserEmail: null,
-  setFirebaseUserEmail: vi.fn(),
-  lastSyncTime: null,
-  setLastSyncTime: vi.fn(),
-  activeWorkspaceId: null,
-  setActiveWorkspaceId: vi.fn(),
-  hasCompletedOnboarding: false,
-  setHasCompletedOnboarding: vi.fn(),
-};
+beforeEach(() => {
+  useSyncStore.setState({ firestoreStatus: 'disconnected', lastSyncTime: null, firebaseUserEmail: null });
+});
 
 describe('SyncPulseIndicator', () => {
   it('renders with correct status role and accessible text for connected state', () => {
-    vi.mocked(useSyncStore).mockReturnValue({
-      ...defaultMockState,
+    useSyncStore.setState({
       firestoreStatus: 'connected',
       lastSyncTime: new Date('2023-01-01T12:00:00').getTime(),
     });
@@ -52,8 +24,7 @@ describe('SyncPulseIndicator', () => {
   });
 
   it('renders with correct status role and accessible text for syncing state', () => {
-    vi.mocked(useSyncStore).mockReturnValue({
-      ...defaultMockState,
+    useSyncStore.setState({
       firestoreStatus: 'connecting',
     });
 
@@ -65,8 +36,7 @@ describe('SyncPulseIndicator', () => {
   });
 
   it('renders with correct status role and accessible text for error state', () => {
-    vi.mocked(useSyncStore).mockReturnValue({
-      ...defaultMockState,
+    useSyncStore.setState({
       firestoreStatus: 'error',
     });
 
@@ -81,8 +51,7 @@ describe('SyncPulseIndicator', () => {
   });
 
   it('regression: keeps the changing sync time out of the announced text', () => {
-    vi.mocked(useSyncStore).mockReturnValue({
-      ...defaultMockState,
+    useSyncStore.setState({
       firestoreStatus: 'connected',
       lastSyncTime: new Date('2023-01-01T12:00:00').getTime(),
     });
@@ -93,5 +62,26 @@ describe('SyncPulseIndicator', () => {
     expect(indicator).toHaveTextContent(/^Synced$/);
     // An old sync names its day, not just a time that reads as today.
     expect(indicator.title).toContain('1/1/23');
+  });
+});
+
+describe('regression: re-renders only when the indicator changes', () => {
+  it('ignores unrelated writes and saves within the same minute', () => {
+    const at = new Date('2023-01-01T12:00:05').getTime();
+    useSyncStore.setState({ firestoreStatus: 'connected', lastSyncTime: at });
+    let commits = 0;
+    render(
+      <Profiler id="pulse" onRender={() => commits++}>
+        <SyncPulseIndicator />
+      </Profiler>,
+    );
+    const mounted = commits;
+
+    act(() => useSyncStore.setState({ firebaseUserEmail: 'a@example.com' }));
+    act(() => useSyncStore.setState({ lastSyncTime: at + 5000 }));
+    expect(commits).toBe(mounted);
+
+    act(() => useSyncStore.setState({ lastSyncTime: at + 60_000 }));
+    expect(commits).toBe(mounted + 1);
   });
 });

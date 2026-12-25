@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   useGlobalSearch,
@@ -155,6 +155,27 @@ const SearchHistorySection = React.memo<SearchHistorySectionProps>(({ onPillClic
 });
 SearchHistorySection.displayName = 'SearchHistorySection';
 
+const noop = () => {};
+
+/**
+ * The display-only cover. The `book` object is memoized on its fields so the
+ * memoized BookCover is skipped when the surrounding row re-renders.
+ */
+const StaticBookCover: React.FC<{
+  bookId: string;
+  title: string;
+  author: string;
+  coverPalette?: number[];
+  coverUrl?: string;
+  coverBlob?: Blob | null;
+}> = ({ bookId, title, author, coverPalette, coverUrl, coverBlob }) => {
+  const book = useMemo(
+    () => ({ id: bookId, title, author, coverPalette, coverUrl, coverBlob }),
+    [bookId, title, author, coverPalette, coverUrl, coverBlob],
+  );
+  return <BookCover book={book} onDelete={noop} onOffload={noop} onRestore={noop} showActions={false} />;
+};
+
 interface IndexingStatusGridProps {
   indexingStatuses: BookIndexingStatus[];
 }
@@ -178,19 +199,13 @@ const IndexingStatusGrid = React.memo<IndexingStatusGridProps>(({ indexingStatus
             book.status === 'unindexed' ? 'opacity-70 dark:opacity-60 grayscale' : ''
           }`}
         >
-          <BookCover
-            book={{
-              id: book.bookId,
-              title: book.title,
-              author: book.author,
-              coverPalette: book.coverPalette,
-              coverUrl: book.coverUrl,
-              coverBlob: book.coverBlob,
-            }}
-            onDelete={() => {}}
-            onOffload={() => {}}
-            onRestore={() => {}}
-            showActions={false}
+          <StaticBookCover
+            bookId={book.bookId}
+            title={book.title}
+            author={book.author}
+            coverPalette={book.coverPalette}
+            coverUrl={book.coverUrl}
+            coverBlob={book.coverBlob}
           />
 
           {/* Status Badges Overlay */}
@@ -351,6 +366,54 @@ const SearchMatchCard = React.memo<SearchMatchCardProps>(({
 });
 SearchMatchCard.displayName = 'SearchMatchCard';
 
+/**
+ * One book's run of matches. Memoized on the group: a highlight arriving for
+ * one card replaces only that card's group, so the other groups are skipped.
+ */
+const SearchResultGroup = React.memo<
+  { group: GroupedBookMatches } & Pick<SearchResultsListProps, 'onResultClick' | 'triggerHighlightFor'>
+>(({ group, onResultClick, triggerHighlightFor }) => {
+  return (
+    <div className="bg-card rounded-2xl border border-border/80 overflow-hidden shadow-sm flex flex-col md:flex-row">
+      {/* Left Side: Book Cover Sidebar */}
+      <div className="w-full md:w-44 bg-muted/10 p-4 flex flex-row md:flex-col items-center gap-4 border-b md:border-b-0 md:border-r border-border shrink-0">
+        <div className="w-16 md:w-28 aspect-[2/3] rounded-lg shadow-md overflow-hidden relative shrink-0">
+          <StaticBookCover
+            bookId={group.bookId}
+            title={group.bookTitle}
+            author={group.author}
+            coverPalette={group.coverPalette}
+            coverUrl={group.coverUrl}
+            coverBlob={group.coverBlob}
+          />
+        </div>
+        <div className="flex flex-col md:text-center select-none overflow-hidden">
+          <h4 title={group.bookTitle} className="font-bold text-sm md:text-base text-foreground line-clamp-2 leading-snug [overflow-wrap:anywhere]">
+            {group.bookTitle}
+          </h4>
+          <p className="text-xs text-muted-foreground line-clamp-1 mt-1">
+            {group.author}
+          </p>
+        </div>
+      </div>
+
+      {/* Right Side: Matches list */}
+      <div className="flex-1 min-w-0 flex flex-col divide-y divide-border">
+        {group.matches.map((match, idx) => (
+          <SearchMatchCard
+            key={`${match.href}-${match.charOffset}-${idx}`}
+            bookId={group.bookId}
+            match={match}
+            onResultClick={onResultClick}
+            triggerHighlightFor={triggerHighlightFor}
+          />
+        ))}
+      </div>
+    </div>
+  );
+});
+SearchResultGroup.displayName = 'SearchResultGroup';
+
 const SearchResultsList = React.memo<SearchResultsListProps>(({
   query,
   results,
@@ -402,51 +465,12 @@ const SearchResultsList = React.memo<SearchResultsListProps>(({
       ) : (
         <div className="flex flex-col gap-6 max-w-4xl mx-auto w-full">
           {results.map((group, groupIdx) => (
-            <div
+            <SearchResultGroup
               key={`${group.bookId}-${groupIdx}`}
-              className="bg-card rounded-2xl border border-border/80 overflow-hidden shadow-sm flex flex-col md:flex-row"
-            >
-              {/* Left Side: Book Cover Sidebar */}
-              <div className="w-full md:w-44 bg-muted/10 p-4 flex flex-row md:flex-col items-center gap-4 border-b md:border-b-0 md:border-r border-border shrink-0">
-                <div className="w-16 md:w-28 aspect-[2/3] rounded-lg shadow-md overflow-hidden relative shrink-0">
-                  <BookCover
-                    book={{
-                      id: group.bookId,
-                      title: group.bookTitle,
-                      author: group.author,
-                      coverPalette: group.coverPalette,
-                      coverUrl: group.coverUrl,
-                      coverBlob: group.coverBlob,
-                    }}
-                    onDelete={() => {}}
-                    onOffload={() => {}}
-                    onRestore={() => {}}
-                    showActions={false}
-                  />
-                </div>
-                <div className="flex flex-col md:text-center select-none overflow-hidden">
-                  <h4 title={group.bookTitle} className="font-bold text-sm md:text-base text-foreground line-clamp-2 leading-snug [overflow-wrap:anywhere]">
-                    {group.bookTitle}
-                  </h4>
-                  <p className="text-xs text-muted-foreground line-clamp-1 mt-1">
-                    {group.author}
-                  </p>
-                </div>
-              </div>
-
-              {/* Right Side: Matches list */}
-              <div className="flex-1 min-w-0 flex flex-col divide-y divide-border">
-                {group.matches.map((match, idx) => (
-                  <SearchMatchCard
-                    key={`${match.href}-${match.charOffset}-${idx}`}
-                    bookId={group.bookId}
-                    match={match}
-                    onResultClick={onResultClick}
-                    triggerHighlightFor={triggerHighlightFor}
-                  />
-                ))}
-              </div>
-            </div>
+              group={group}
+              onResultClick={onResultClick}
+              triggerHighlightFor={triggerHighlightFor}
+            />
           ))}
           {truncated && (
             <p className="text-center text-muted-foreground text-xs">

@@ -61,12 +61,6 @@ const EMPTY_METERS: QuotaMeters = {
  * re-rendering GenAIPanel, and with it the ~900-line GenAISettingsTab, which is
  * a plain unmemoized child. Comparing here lets the hook return the PREVIOUS
  * object, which React treats as no change.
- *
- * What that removes is the PANEL's per-second render and the duplicate tab
- * render it caused: two tab renders a second become one. It does NOT leave the
- * settings tab idle — GenAISettingsTab runs its own 1 s `setTick` interval to
- * refresh its per-pool rows, so it still commits once a second on its own.
- * Ending that costs a change in the tab, not here.
  */
 function sameMeters(a: QuotaMeters, b: QuotaMeters): boolean {
   return (

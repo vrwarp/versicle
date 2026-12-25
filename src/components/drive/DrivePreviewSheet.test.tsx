@@ -209,4 +209,14 @@ describe('DrivePreviewSheet', () => {
       expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
     });
   });
+  describe('regression: a closed sheet ignores library writes', () => {
+    it('selects nothing from the book store while no file is shown', () => {
+      render(<DrivePreviewSheet file={null} onClose={vi.fn()} onImport={vi.fn()} />);
+
+      const selector = (useBookStore as unknown as Mock).mock.calls.at(-1)?.[0] as (
+        state: { books: Record<string, LibraryBook> },
+      ) => unknown;
+      expect(selector({ books: {} })).toBeNull();
+    });
+  });
 });

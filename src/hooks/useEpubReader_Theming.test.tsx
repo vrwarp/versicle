@@ -80,19 +80,23 @@ vi.mock('epubjs', () => ({
   })),
 }));
 
-const TestHost: React.FC<{ theme?: string; viewMode?: 'paginated' | 'scrolled' }> = ({
-  theme = 'light',
-  viewMode = 'paginated',
-}) => {
+const CUSTOM_THEME = { bg: '#fff', fg: '#000' };
+
+const TestHost: React.FC<{
+  theme?: string;
+  viewMode?: 'paginated' | 'scrolled';
+  initialLocation?: string;
+}> = ({ theme = 'light', viewMode = 'paginated', initialLocation }) => {
   const viewerRef = useRef<HTMLDivElement>(null);
   const options: EpubReaderOptions = {
     viewMode,
     currentTheme: theme,
-    customTheme: { bg: '#fff', fg: '#000' },
+    customTheme: CUSTOM_THEME,
     fontFamily: 'serif',
     fontSize: 100,
     lineHeight: 1.5,
     shouldForceFont: false,
+    initialLocation,
   };
   useEpubReader('theming-book', viewerRef as unknown as React.RefObject<HTMLElement>, options);
   return <div ref={viewerRef} data-testid="viewer" />;
@@ -120,6 +124,17 @@ describe('regression: theme change does not reflow (D5)', () => {
   it('initial application never reflows (renderTo already has the mode)', async () => {
     await boot();
     expect(slot.flow).not.toHaveBeenCalled();
+  });
+
+  it('a new start location for the open book does not re-apply the theme', async () => {
+    const { rerender } = await boot();
+    slot.select!.mockClear();
+
+    rerender(<TestHost initialLocation="epubcfi(/6/8!/4/2)" />);
+    expect(slot.select).not.toHaveBeenCalled();
+
+    rerender(<TestHost initialLocation="epubcfi(/6/8!/4/2)" theme="dark" />);
+    expect(slot.select).toHaveBeenCalled();
   });
 
   it('initial theme application re-displays to correct potential layout shifts', async () => {

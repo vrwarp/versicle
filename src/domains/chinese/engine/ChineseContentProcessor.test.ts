@@ -391,4 +391,57 @@ describe('ChineseContentProcessor (CH-2 matrix)', () => {
     expect(engine.listenerCount).toBe(0);
     expect(onPositions).not.toHaveBeenCalled();
   });
+
+  describe('regression: page turns with pinyin and Traditional off', () => {
+    it('do not walk the chapter again until a preference needs it', async () => {
+      prefs = { forceTraditionalChinese: false, showPinyin: false };
+      const engine = new StubEngine();
+      const view = makeView('ch1.xhtml', '你好');
+      engine.views = [view];
+      const processor = new ChineseContentProcessor(engine.asEngine(), hooks());
+      const walk = vi.spyOn(view.document, 'createTreeWalker');
+      processor.start();
+      await settle();
+      expect(walk).toHaveBeenCalledTimes(1);
+
+      for (let turn = 0; turn < 3; turn++) {
+        engine.emit({ type: 'resized' });
+        await settle();
+      }
+      expect(walk).toHaveBeenCalledTimes(1);
+
+      prefs.showPinyin = true;
+      processor.refresh();
+      await settle();
+      expect(positions).toHaveLength(2);
+
+      prefs.showPinyin = false;
+      processor.refresh();
+      await settle();
+      expect(positions).toEqual([]);
+      processor.dispose();
+    });
+
+    it('do not walk a converted chapter again while pinyin stays off', async () => {
+      prefs = { forceTraditionalChinese: true, showPinyin: false };
+      const engine = new StubEngine();
+      const view = makeView('ch1.xhtml', '你好');
+      engine.views = [view];
+      const processor = new ChineseContentProcessor(engine.asEngine(), hooks());
+      const walk = vi.spyOn(view.document, 'createTreeWalker');
+      processor.start();
+      await vi.waitFor(() => expect(walk).toHaveBeenCalledTimes(1));
+      await settle();
+
+      engine.emit({ type: 'resized' });
+      await settle();
+      expect(walk).toHaveBeenCalledTimes(1);
+
+      prefs.forceTraditionalChinese = false;
+      processor.refresh();
+      await settle();
+      expect(walk).toHaveBeenCalledTimes(2);
+      processor.dispose();
+    });
+  });
 });

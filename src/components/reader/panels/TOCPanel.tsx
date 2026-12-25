@@ -1,4 +1,4 @@
-import React, { useCallback, useRef } from 'react';
+import React, { memo, useCallback, useLayoutEffect, useRef } from 'react';
 import type { NavigationItem } from '~types/book';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/Tabs';
 import { Switch } from '../../ui/Switch';
@@ -38,7 +38,6 @@ export interface TOCPanelProps {
     // History tab
     bookId: string;
     engine?: ReaderEngine;
-    historyTick: number;
     onHistoryNavigate: (cfi: string, endCfi?: string) => void;
     /**
      * Content language of the book (`book.language`) — applied as `lang=`
@@ -48,42 +47,18 @@ export interface TOCPanelProps {
     contentLang?: string;
 }
 
-export const TOCPanel: React.FC<TOCPanelProps> = ({
-    toc,
-    syntheticToc,
-    useSyntheticToc,
-    onUseSyntheticTocChange,
-    activeTocId,
-    deviceMarkers,
-    onNavigate,
-    isEnhancing,
-    tocProgress,
-    onEnhanceTOC,
-    bookId,
-    engine,
-    historyTick,
-    onHistoryNavigate,
-    contentLang
-}) => {
-    const showToast = useToastStore(state => state.showToast);
+interface TocListProps extends Pick<TOCPanelProps, 'activeTocId' | 'deviceMarkers' | 'onNavigate' | 'contentLang'> {
+    items: NavigationItem[];
+    /** Shown when there are no items. */
+    emptyHint: string;
+}
 
-    // Opens the list at the current chapter: in a long book it is far below
-    // the first screen. Runs whenever the list mounts (panel opened, or back
-    // from the History tab). Sets scrollTop directly because scrollIntoView
-    // would also move the reader behind the panel.
-    const revealedList = useRef<HTMLDivElement | null>(null);
-    const revealActiveItem = useCallback((list: HTMLDivElement | null) => {
-        // A repeated ref call for the same list must not undo the reader's own scrolling.
-        if (!list || list === revealedList.current) return;
-        revealedList.current = list;
-        const active = list.querySelector('[aria-current]');
-        if (!active) return;
-        const listBox = list.getBoundingClientRect();
-        const activeBox = active.getBoundingClientRect();
-        if (activeBox.bottom > listBox.bottom) {
-            list.scrollTop += activeBox.top - listBox.top - list.clientHeight / 2;
-        }
-    }, []);
+/**
+ * The chapter entries. Memoized: the panel's owner re-renders on every
+ * relocation, and a long book lists hundreds or thousands of entries.
+ */
+const TocList = memo(function TocList({ items, emptyHint, activeTocId, deviceMarkers, contentLang, onNavigate }: TocListProps) {
+    const showToast = useToastStore(state => state.showToast);
 
     const renderTOCItem = (item: NavigationItem, index: number, level: number = 0, parentId: string = 'toc-item') => {
         // Every level renders: a five-level book (part › chapter › section ›
@@ -143,6 +118,64 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
     };
 
     return (
+        <ul className="space-y-2">
+            {items.map((item, index) => renderTOCItem(item, index))}
+            {items.length === 0 && (
+                <li className="text-sm text-muted-foreground">{emptyHint}</li>
+            )}
+        </ul>
+    );
+});
+
+export const TOCPanel: React.FC<TOCPanelProps> = ({
+    toc,
+    syntheticToc,
+    useSyntheticToc,
+    onUseSyntheticTocChange,
+    activeTocId,
+    deviceMarkers,
+    onNavigate,
+    isEnhancing,
+    tocProgress,
+    onEnhanceTOC,
+    bookId,
+    engine,
+    onHistoryNavigate,
+    contentLang
+}) => {
+    // A stable handler for the memoized list: the owner passes a new
+    // `onNavigate` on each of its renders.
+    const onNavigateRef = useRef(onNavigate);
+    useLayoutEffect(() => {
+        onNavigateRef.current = onNavigate;
+    });
+    const navigateTo = useCallback((href: string) => onNavigateRef.current(href), []);
+
+    const emptyHint = useSyntheticToc
+        ? 'No generated titles available.'
+        : engine
+            ? 'This book has no table of contents. Turn the pages or use search to find your place.'
+            : 'Loading chapters...';
+
+    // Opens the list at the current chapter: in a long book it is far below
+    // the first screen. Runs whenever the list mounts (panel opened, or back
+    // from the History tab). Sets scrollTop directly because scrollIntoView
+    // would also move the reader behind the panel.
+    const revealedList = useRef<HTMLDivElement | null>(null);
+    const revealActiveItem = useCallback((list: HTMLDivElement | null) => {
+        // A repeated ref call for the same list must not undo the reader's own scrolling.
+        if (!list || list === revealedList.current) return;
+        revealedList.current = list;
+        const active = list.querySelector('[aria-current]');
+        if (!active) return;
+        const listBox = list.getBoundingClientRect();
+        const activeBox = active.getBoundingClientRect();
+        if (activeBox.bottom > listBox.bottom) {
+            list.scrollTop += activeBox.top - listBox.top - list.clientHeight / 2;
+        }
+    }, []);
+
+    return (
         <div data-testid="reader-toc-sidebar" className="w-64 shrink-0 bg-surface border-r border-border z-50 absolute inset-y-0 left-0 flex flex-col">
             <Tabs defaultValue="chapters" className="w-full h-full flex flex-col">
                 <div className="p-4 pb-0">
@@ -184,17 +217,14 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
                             )}
                         </div>
 
-                        <ul className="space-y-2">
-                            {(useSyntheticToc ? syntheticToc : toc).map((item, index) => renderTOCItem(item, index))}
-                            {useSyntheticToc && syntheticToc.length === 0 && (
-                                <li className="text-sm text-muted-foreground">No generated titles available.</li>
-                            )}
-                            {!useSyntheticToc && toc.length === 0 && (
-                                <li className="text-sm text-muted-foreground">
-                                    {engine ? 'This book has no table of contents. Turn the pages or use search to find your place.' : 'Loading chapters...'}
-                                </li>
-                            )}
-                        </ul>
+                        <TocList
+                            items={useSyntheticToc ? syntheticToc : toc}
+                            emptyHint={emptyHint}
+                            activeTocId={activeTocId}
+                            deviceMarkers={deviceMarkers}
+                            contentLang={contentLang}
+                            onNavigate={navigateTo}
+                        />
                     </div>
                 </TabsContent>
 
@@ -202,7 +232,6 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
                     <ReadingHistoryPanel
                         bookId={bookId}
                         engine={engine ?? null}
-                        trigger={historyTick}
                         onNavigate={onHistoryNavigate}
                     />
                 </TabsContent>

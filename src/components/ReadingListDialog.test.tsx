@@ -71,8 +71,9 @@ const mockEntries = {
     }
 };
 
-const { mockRemoveEntry, mockUpsertEntry } = vi.hoisted(() => ({
+const { mockRemoveEntry, mockRemoveEntries, mockUpsertEntry } = vi.hoisted(() => ({
     mockRemoveEntry: vi.fn(),
+    mockRemoveEntries: vi.fn(),
     mockUpsertEntry: vi.fn()
 }));
 
@@ -82,8 +83,9 @@ vi.mock('@store/useReadingListStore', () => ({
         (selector: any) => selector ? selector({
             entries: mockEntries,
             removeEntry: mockRemoveEntry,
+            removeEntries: mockRemoveEntries,
             upsertEntry: mockUpsertEntry
-        }) : { entries: mockEntries, removeEntry: mockRemoveEntry, upsertEntry: mockUpsertEntry },
+        }) : { entries: mockEntries, removeEntry: mockRemoveEntry, removeEntries: mockRemoveEntries, upsertEntry: mockUpsertEntry },
         {
             getState: () => ({
                 entries: mockEntries,
@@ -97,6 +99,20 @@ vi.mock('@store/useReadingListStore', () => ({
 describe('ReadingListDialog', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+    });
+
+    describe('regression: batch delete is one store write', () => {
+        it('hands every selected entry to the store at once', () => {
+            render(<ReadingListDialog open={true} onOpenChange={vi.fn()} />);
+            fireEvent.click(screen.getByRole('checkbox', { name: /select all/i }));
+            fireEvent.click(screen.getByRole('button', { name: /delete \(3\)/i }));
+            const confirmation = screen.getAllByRole('dialog').at(-1)!;
+            fireEvent.click(within(confirmation).getByRole('button', { name: /^delete$/i }));
+
+            expect(mockRemoveEntry).not.toHaveBeenCalled();
+            expect(mockRemoveEntries).toHaveBeenCalledTimes(1);
+            expect([...mockRemoveEntries.mock.calls[0][0]].sort()).toEqual(['book1.epub', 'book2.epub', 'book3.epub']);
+        });
     });
 
     it('renders correctly', () => {
@@ -250,7 +266,7 @@ describe('ReadingListDialog', () => {
         const confirmButton = within(confirmationDialog as HTMLElement).getByRole('button', { name: 'Delete' });
         fireEvent.click(confirmButton);
 
-        expect(mockRemoveEntry).toHaveBeenCalledWith('book1.epub');
+        expect(mockRemoveEntries).toHaveBeenCalledWith(new Set(['book1.epub']));
     });
 
     describe('regression: deleting and exporting show their result', () => {
@@ -313,5 +329,19 @@ describe('ReadingListDialog', () => {
     it('describes ratings in words', () => {
         render(<ReadingListDialog open={true} onOpenChange={vi.fn()} />);
         expect(screen.getByRole('img', { name: '5 out of 5 stars' })).toBeInTheDocument();
+    });
+});
+
+describe('regression: a closed dialog does no per-entry work', () => {
+    it('does not read or sort the entries while closed', () => {
+        const entry = mockEntries['book1.epub'];
+        const read = vi.fn(() => 1000);
+        Object.defineProperty(entry, 'lastUpdated', { configurable: true, enumerable: true, get: read });
+        try {
+            render(<ReadingListDialog open={false} onOpenChange={() => { }} />);
+            expect(read).not.toHaveBeenCalled();
+        } finally {
+            Object.defineProperty(entry, 'lastUpdated', { configurable: true, enumerable: true, writable: true, value: 1000 });
+        }
     });
 });

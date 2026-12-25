@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useTTSSettingsStore, selectActiveRate } from '@store/useTTSSettingsStore';
 import { isDeviceProviderId } from '@lib/tts/providers/registry';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
@@ -66,7 +66,7 @@ export const UnifiedAudioPanel = () => {
   const [showBusy, setShowBusy] = useState(false);
   const showToast = useToastStore(state => state.showToast);
 
-  const languageVoices = voices.filter(v => v.lang.startsWith(activeLanguage));
+  const languageVoices = useMemo(() => voices.filter(v => v.lang.startsWith(activeLanguage)), [voices, activeLanguage]);
 
   // Every sentence passes briefly through 'loading', so only a wait the
   // listener would notice is shown.
@@ -87,6 +87,16 @@ export const UnifiedAudioPanel = () => {
          Promise.resolve(loadVoices()).catch(() => {});
      }
   }, [view, voices.length, loadVoices]);
+
+  // Radix Select renders its items even while closed (it portals them into a
+  // fragment), and a voice list runs to hundreds of entries: constant elements
+  // keep every tick of a speed-slider drag from re-rendering them all.
+  const voiceItems = useMemo(
+     () => languageVoices.map(v => (
+        <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>
+     )),
+     [languageVoices]
+  );
 
   // Helper for voice selection (writes the profile; the TtsController pushes
   // the change to the engine and resolves the playback-store voice object)
@@ -208,9 +218,7 @@ export const UnifiedAudioPanel = () => {
                        <SelectTrigger id="voice-select" aria-label="Select voice"><SelectValue placeholder="Select Voice" /></SelectTrigger>
                        <SelectContent>
                           <SelectItem value="default">Default</SelectItem>
-                          {languageVoices.map(v => (
-                              <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>
-                          ))}
+                          {voiceItems}
                        </SelectContent>
                     </Select>
                     {languageVoices.length === 0 && !isRefreshing && (

@@ -110,6 +110,8 @@ const ReaderFrame: React.FC<{ onRetry: () => void }> = ({ onRetry }) => {
     // book's own title.
     const sectionTitle =
         currentSectionTitle === 'Unknown' || currentSectionTitle === 'Chapter' ? null : currentSectionTitle;
+    // Stable, so the memoized header can skip the shell's renders.
+    const openSyncPanel = useCallback(() => setSyncPanelOpen(true), []);
 
     // Any compass interaction collapses whenever a sidebar/immersive mode opens.
     useEffect(() => {
@@ -137,7 +139,7 @@ const ReaderFrame: React.FC<{ onRetry: () => void }> = ({ onRetry }) => {
                 <ReaderChrome
                     title={sectionTitle || controller.bookMetadata?.title || 'Reading'}
                     bookTitle={controller.bookMetadata?.title}
-                    onOpenSyncPanel={() => setSyncPanelOpen(true)}
+                    onOpenSyncPanel={openSyncPanel}
                 />
 
                 {/* Main Content — a real <main> landmark so the reader body
@@ -147,7 +149,6 @@ const ReaderFrame: React.FC<{ onRetry: () => void }> = ({ onRetry }) => {
                         bookId={bookId}
                         engine={controller.engine}
                         bookMetadata={controller.bookMetadata}
-                        historyTick={controller.historyTick}
                         searchSession={controller.searchSession}
                         onSearchNavigate={(result) => {
                             void controller.navigateToSearchResult(result);

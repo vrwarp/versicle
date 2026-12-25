@@ -15,24 +15,30 @@ export const MAX_SNAPSHOTS = 10;
 
 class DiagnosticsRepo {
   /**
+   * `createdAt` by snapshot id. Rows are written once and never rewritten, and
+   * reading one row for its stamp deserializes its whole eventsJSON payload.
+   * Rebuilt from the stored ids by every save at the cap, so it stays bounded.
+   */
+  private createdAtById = new Map<string, number>();
+
+  /**
    * Persist one snapshot, pruning the oldest rows down to MAX_SNAPSHOTS in
-   * the SAME gated transaction. The createdAt scan happens outside the gate
-   * (only ids/timestamps are retained, never eventsJSON payloads).
+   * the SAME gated transaction. The createdAt scan happens outside the gate,
+   * runs only at the cap, and reads only rows whose stamp is not known yet
+   * (they can be ~100s of KB each).
    */
   async saveSnapshot(snap: FlightSnapshotRow): Promise<void> {
     const db = await getConnection();
 
-    // Readonly metadata scan (cursor; rows can be ~100s of KB of eventsJSON,
-    // but cursor.value materializes them anyway — collect only id/createdAt).
+    const ids = await db.getAllKeys('flight_snapshots');
     const existing: { id: string; createdAt: number }[] = [];
-    {
-      const tx = db.transaction('flight_snapshots', 'readonly');
-      let cursor = await tx.store.openCursor();
-      while (cursor) {
-        existing.push({ id: cursor.value.id, createdAt: cursor.value.createdAt });
-        cursor = await cursor.continue();
+    if (ids.length >= MAX_SNAPSHOTS) {
+      for (const id of ids) {
+        const createdAt =
+          this.createdAtById.get(id) ?? (await db.get('flight_snapshots', id))?.createdAt;
+        if (createdAt !== undefined) existing.push({ id, createdAt });
       }
-      await tx.done;
+      this.createdAtById = new Map(existing.map((e) => [e.id, e.createdAt]));
     }
 
     const toDelete: string[] = [];
@@ -49,6 +55,7 @@ class DiagnosticsRepo {
       for (const id of toDelete) store.delete(id);
       store.put(snap);
     });
+    this.createdAtById.set(snap.id, snap.createdAt);
   }
 
   /** All snapshots, newest first, WITHOUT the heavy eventsJSON payload. */

@@ -470,5 +470,25 @@ describe('SearchEngine', () => {
             expect(best).toHaveLength(1);
             expect(best[0].index).toBe(2);
         });
+
+        describe('regression: repeated texts are embedded once', () => {
+            it('runs the model only for texts it has not seen, with the same scores', async () => {
+                const tern = await import('@ternlight/mini');
+                const sentence = 'The whale breached beside the boat.';
+                const [fresh] = await engine.findBestSentences('sea voyage', [[sentence]]);
+
+                const known = (engine as unknown as { sentenceEmbeddings: Map<string, Float32Array> })
+                    .sentenceEmbeddings;
+                const queryVector = known.get('sea voyage');
+                expect([...known.keys()]).toEqual(['sea voyage', sentence]);
+                expect(queryVector).toEqual(tern.embed('sea voyage'));
+
+                const [again] = await engine.findBestSentences('sea voyage', [[sentence, 'A second line.']]);
+                expect(again.scores[0]).toBe(fresh.scores[0]);
+                // The same vector objects are still in use: nothing was re-embedded.
+                expect(known.get('sea voyage')).toBe(queryVector);
+                expect(known.size).toBe(3);
+            });
+        });
     });
 });

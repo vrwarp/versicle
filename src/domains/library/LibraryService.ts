@@ -56,6 +56,10 @@ export class LibraryService {
   private hydrating = false;
   private unsubscribeInventory: (() => void) | null = null;
   private knownBookIds = new Set<string>();
+  /** Books that appeared since the last delta check; non-empty while one is scheduled. */
+  private addedBookIds: string[] = [];
+  /** A delta pass was refused because another was running. */
+  private deltaDropped = false;
   /**
    * Projection entries {@link ensureFullMetadata} wrote. Keyed by the entry
    * OBJECT, not the book id: whatever later replaces the entry (a forced
@@ -75,18 +79,48 @@ export class LibraryService {
 
     this.knownBookIds = new Set(Object.keys(this.deps.inventory.all()));
     const unsubscribe = this.deps.inventory.subscribe((books) => {
-      const ids = Object.keys(books);
-      const hasNew = ids.some((id) => !this.knownBookIds.has(id));
-      this.knownBookIds = new Set(ids);
-      if (hasNew) {
-        void this.hydrate().catch((e) => logger.error('Delta hydration failed:', e));
+      // Every inventory write lands here, nearly all of them on a book that
+      // is already known: the id set is rebuilt only when it changed.
+      let count = 0;
+      const added: string[] = [];
+      for (const id in books) {
+        count++;
+        if (!this.knownBookIds.has(id)) added.push(id);
       }
+      if (added.length === 0 && count === this.knownBookIds.size) return;
+      this.knownBookIds = new Set(Object.keys(books));
+      if (added.length > 0) this.scheduleDeltaHydration(added);
     });
     this.unsubscribeInventory = () => {
       unsubscribe();
       this.unsubscribeInventory = null;
     };
     return this.unsubscribeInventory;
+  }
+
+  /**
+   * Hydrate for books that just appeared, once the current synchronous work
+   * is over. The import pipeline writes the inventory entry and then the
+   * projection entry in one go, so by then a local import has everything a
+   * pass would read; a pass covers the whole library, and running one per
+   * imported book makes a batch import cost books times library size. A book
+   * that arrived any other way (sync, a restored backup) has no projection
+   * entry yet and does start a pass.
+   */
+  private scheduleDeltaHydration(added: readonly string[]): void {
+    const isScheduled = this.addedBookIds.length > 0;
+    this.addedBookIds.push(...added);
+    if (isScheduled) return;
+    queueMicrotask(() => {
+      const ids = this.addedBookIds;
+      this.addedBookIds = [];
+      const staticIds = this.deps.projection.staticIds();
+      if (!this.deltaDropped && ids.every((id) => staticIds.has(id))) return;
+      // A running pass does not cover books added after it started and
+      // refuses a second one; the next delta has to catch up on these.
+      if (this.hydrating) this.deltaDropped = true;
+      void this.hydrate().catch((e) => logger.error('Delta hydration failed:', e));
+    });
   }
 
   /**
@@ -106,31 +140,35 @@ export class LibraryService {
     if (this.hydrating && !forceBookIds) return;
 
     this.hydrating = true;
+    this.deltaDropped = false;
     projection.setHydrating(true);
     try {
       // Capture the offloaded snapshot BEFORE any async work to detect
       // concurrent removals during the DB read (I-5).
       const offloadedBefore = new Set(projection.offloaded());
 
-      let manifests: (Awaited<ReturnType<LibraryPersistence['getBookMetadata']>>)[];
+      const force = new Set(forceBookIds ?? []);
+      // An entry already in the projection is kept unless forced (I-1), so
+      // reading its manifest again would only be thrown away.
+      const presentIds = projection.staticIds();
+      const wantedIds = bookIds.filter((id) => force.has(id) || !presentIds.has(id));
+
+      let manifests: (Awaited<ReturnType<LibraryPersistence['getBookMetadata']>>)[] = [];
       if (persistence.getBookMetadataBulk) {
-        manifests = await persistence.getBookMetadataBulk(bookIds);
+        // The bulk read is the boot projection (no stored TOC, no cover bytes).
+        // A forced id is an explicit "refresh THIS book" and replaces whatever
+        // is in the projection, so it must not downgrade a full entry — those
+        // few are read through the single-book path instead.
+        const bulkIds = wantedIds.filter((id) => !force.has(id));
+        const forcedIds = wantedIds.filter((id) => force.has(id));
+        if (bulkIds.length > 0) manifests = await persistence.getBookMetadataBulk(bulkIds);
+        if (forcedIds.length > 0) {
+          manifests = manifests.concat(await Promise.all(forcedIds.map((id) => persistence.getBookMetadata(id))));
+        }
       } else {
-        manifests = await Promise.all(bookIds.map((id) => persistence.getBookMetadata(id)));
+        manifests = await Promise.all(wantedIds.map((id) => persistence.getBookMetadata(id)));
       }
 
-      const force = new Set(forceBookIds ?? []);
-      // The bulk read is the boot projection (no stored TOC, no cover bytes).
-      // A forced id is an explicit "refresh THIS book" and replaces whatever
-      // is in the projection, so it must not downgrade a full entry — re-read
-      // those few through the single-book path.
-      if (persistence.getBookMetadataBulk && force.size > 0) {
-        await Promise.all(
-          bookIds.map(async (id, i) => {
-            if (force.has(id)) manifests[i] = await persistence.getBookMetadata(id);
-          }),
-        );
-      }
       const staticIds = projection.staticIds();
       // Collected, then written ONCE (boot critical path): a per-book write
       // re-derives the whole library view per book, so hydrating an N-book

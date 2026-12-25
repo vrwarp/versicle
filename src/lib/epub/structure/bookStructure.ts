@@ -55,8 +55,9 @@ export async function readBookStructure(
   if (options.toc === false) return { index, nav: null, ncx: null, identifiers };
 
   const { navPath, ncxPath } = index.model;
-  const navText = navPath ? await readTextSafe(archive, index.toZipPath(navPath)) : undefined;
-  const ncxText = ncxPath ? await readTextSafe(archive, index.toZipPath(ncxPath)) : undefined;
+  const [navText, ncxText] = await Promise.all(
+    [navPath, ncxPath].map((path) => (path ? readTextSafe(archive, index.toZipPath(path)) : undefined)),
+  );
   return {
     index,
     nav: navText ? parseNavDocument(parseMarkup(navText, 'application/xhtml+xml')) : null,

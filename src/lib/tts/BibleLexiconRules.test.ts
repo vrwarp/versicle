@@ -88,3 +88,50 @@ describe('regression: loadBibleLexicon does not cache a failed load', () => {
         await expect(freshLoad()).resolves.toEqual({ abbreviations: ['Gen'], rules: [] });
     });
 });
+
+describe('regression: book rules run on sentences that hold no number', () => {
+    const load = async (): Promise<LexiconRule[]> =>
+        (await loadBibleLexicon()).rules.map((r, i) => ({ ...r, id: `bible-${i}`, created: 0, order: i }));
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('skips every number-only rule when the sentence has no digit', async () => {
+        const rules = await load();
+        lexiconApplier.applyLexicon('warm the compile cache', rules);
+        const replace = vi.spyOn(RegExp.prototype, Symbol.replace);
+        lexiconApplier.applyLexicon('The answer is simple, and so am I.', rules);
+        // Only the few rules without the trailing number lookahead (and initialisms) remain.
+        expect(replace.mock.calls.length).toBeLessThan(10);
+    });
+
+    it('gives the output of running every rule', async () => {
+        const rules = await load();
+        const everyRule = (text: string) =>
+            rules.reduce(
+                (t, r) => t.replace(new RegExp(r.original.normalize('NFKD'), 'g'), r.replacement.normalize('NFKD')),
+                text.normalize('NFKD'),
+            );
+        for (const text of ['See Gen 1:2a and 1 Cor. 3:4-5.', 'He is in Rome', '約3:16 但3個月', 'v43a', 'Rom. ch. viii']) {
+            expect(lexiconApplier.applyLexicon(text, rules, { initialisms: false })).toBe(everyRule(text));
+            expect(lexiconApplier.applyLexiconWithTrace(text, rules, { initialisms: false }).final).toBe(everyRule(text));
+        }
+    });
+
+    it('still runs a number rule on a digit an earlier rule wrote', () => {
+        const base = { created: 0, isRegex: true, matchType: 'regex' as const };
+        const rules: LexiconRule[] = [
+            { ...base, id: 'a', original: 'three', replacement: '3', order: 0 },
+            { ...base, id: 'b', original: '\\b(Gen|Ge)\\.?(?=\\s?\\d+)', replacement: 'Genesis', order: 1 },
+        ];
+        expect(lexiconApplier.applyLexicon('Gen three', rules)).toBe('Genesis 3');
+    });
+
+    it('does not process a sentence again when it is played after its preload', async () => {
+        const rules = await load();
+        const text = 'Compare Rom. 8:28 with this.';
+        const first = lexiconApplier.applyLexicon(text, rules);
+        const replace = vi.spyOn(RegExp.prototype, Symbol.replace);
+        expect(lexiconApplier.applyLexicon(text, rules)).toBe(first);
+        expect(replace).not.toHaveBeenCalled();
+    });
+});

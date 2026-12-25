@@ -46,10 +46,14 @@ export const SyncPulseIndicator: React.FC<SyncPulseIndicatorProps> = ({
     className
 }) => {
     // firestoreStatus may be 'error' (see FirestoreSyncStatus)
-    const { firestoreStatus, lastSyncTime } = useSyncStore();
-
-    // Map store status (with firestore prefix) to local concept
-    const status = firestoreStatus;
+    const status = useSyncStore((s) => s.firestoreStatus);
+    // Only the connected tooltip shows the time, to the minute: subscribe to
+    // that, so committed saves and unrelated store writes do not re-render.
+    const syncedMinute = useSyncStore((s) =>
+        s.firestoreStatus === 'connected' && s.lastSyncTime
+            ? Math.floor(s.lastSyncTime / 60_000)
+            : null
+    );
 
     // Use derived state for visual feedback
     const isError = status === 'error';
@@ -57,12 +61,12 @@ export const SyncPulseIndicator: React.FC<SyncPulseIndicatorProps> = ({
     const titleText = useMemo(() => {
         if (isError) return `Sync Error`; // Detailed error not in store currently
         if (status === 'connected') {
-            if (!lastSyncTime) return 'Synced';
-            return `Synced (Last: ${formatDateTime(lastSyncTime)})`;
+            if (syncedMinute === null) return 'Synced';
+            return `Synced (Last: ${formatDateTime(syncedMinute * 60_000)})`;
         }
         if (status === 'connecting') return 'Syncing...';
         return 'Not Synced';
-    }, [status, isError, lastSyncTime]);
+    }, [status, isError, syncedMinute]);
 
     return (
         <div

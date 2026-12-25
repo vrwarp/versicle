@@ -483,6 +483,9 @@ export class ReadingSessionRecorder {
   /** Does the previous segment qualify for a history entry? */
   private previousQualifies(item: QueuedRecording): boolean {
     if (!item.previous) return false;
+    // Ignore generic "Chapter" placeholder. Decided here, ahead of the snap
+    // pass: snapping resolves two ranges and segments their text.
+    if (isPlaceholderLabel(item.previousTitle ?? undefined)) return false;
     const isScroll = item.e.viewMode === 'scrolled';
     const shouldSave = isScroll ? item.previousDurationMs > 2000 : true;
     return Boolean(
@@ -494,15 +497,9 @@ export class ReadingSessionRecorder {
   }
 
   /** The previous-range entry from already-resolved CFIs. */
-  private previousEntry(
-    item: QueuedRecording,
-    start: string,
-    end: string,
-  ): SessionUpdateEntry | null {
+  private previousEntry(item: QueuedRecording, start: string, end: string): SessionUpdateEntry {
     const type: ReadingEventType = item.e.viewMode === 'scrolled' ? 'scroll' : 'page';
     const label = item.previousTitle || undefined;
-    // Ignore generic "Chapter" placeholder
-    if (isPlaceholderLabel(label)) return null;
     return { range: generateCfiRange(start, end), type, label };
   }
 
@@ -536,11 +533,8 @@ export class ReadingSessionRecorder {
           snapCfiToSentence(item.resolver, start, language),
           snapCfiToSentence(item.resolver, end, language),
         ]);
-        const entry = this.previousEntry(item, snappedStart, snappedEnd);
-        if (entry) {
-          updates.push(entry);
-          historyAppended = true;
-        }
+        updates.push(this.previousEntry(item, snappedStart, snappedEnd));
+        historyAppended = true;
       } catch (err) {
         logger.error('History processing failed', err);
         // Continue even if history fails, to save current location
@@ -560,11 +554,8 @@ export class ReadingSessionRecorder {
     let historyAppended = false;
 
     if (this.previousQualifies(item) && item.resolver) {
-      const entry = this.previousEntry(item, item.previous!.start, item.previous!.end);
-      if (entry) {
-        updates.push(entry);
-        historyAppended = true;
-      }
+      updates.push(this.previousEntry(item, item.previous!.start, item.previous!.end));
+      historyAppended = true;
     }
 
     updates.push(this.currentEntry(item));

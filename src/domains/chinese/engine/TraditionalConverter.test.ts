@@ -2,12 +2,13 @@
  * TraditionalConverter unit suite: the `_originalText` round-trip semantics
  * + the CH-7 length guard.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   __resetOpenCCForTests,
   __setOpenCCForTests,
   applyDisplayScript,
   ensureOpenCC,
+  getPinyinSourceText,
   toTraditional,
   traditionalGuardRecorder,
 } from './TraditionalConverter';
@@ -78,5 +79,24 @@ describe('TraditionalConverter', () => {
     const restored = applyDisplayScript(node, false);
     expect(restored).toBe(text);
     expect(node.nodeValue).toBe(text);
+  });
+
+  describe('regression: OpenCC runs once per node, not once per page turn', () => {
+    it('reuses both conversions across passes and reconverts when the converter changes', () => {
+      const toTw = vi.fn((text: string) => text.replace('汉', '漢'));
+      const toCn = vi.fn((text: string) => text);
+      __setOpenCCForTests(toTw, toCn);
+      const node = makeTextNode('汉字');
+
+      for (let pass = 0; pass < 3; pass++) {
+        expect(getPinyinSourceText(node)).toBe('汉字');
+        expect(applyDisplayScript(node, true)).toBe('漢字');
+      }
+      expect(toTw).toHaveBeenCalledTimes(1);
+      expect(toCn).toHaveBeenCalledTimes(1);
+
+      __setOpenCCForTests((text) => text.replace('字', '号'));
+      expect(applyDisplayScript(node, true)).toBe('汉号');
+    });
   });
 });

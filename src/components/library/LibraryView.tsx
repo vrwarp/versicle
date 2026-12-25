@@ -34,7 +34,7 @@ import { BackButtonPriority } from '@store/useBackNavigationStore';
 import { useImportController } from '@app/library/useImportController';
 import { presentError } from '@app/errors/presentError';
 import { LibrarySearchBar, type LibrarySearchBarRef } from './LibrarySearchBar';
-import { compareTitles } from '@kernel/locale/format';
+import { collationRanks } from './libraryOrder';
 import {
   LIBRARY_PAGE_SIZE,
   recallLibraryPager,
@@ -216,6 +216,32 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
     setIsContentMissingOpen(true);
   }, []);
 
+  const booksRef = useRef(books);
+  useEffect(() => {
+    booksRef.current = books;
+  }, [books]);
+  const handleNotesContentMissing = useCallback((bookId: string) => {
+    const book = booksRef.current.find((b) => b.id === bookId);
+    if (book) handleRestore(book);
+  }, [handleRestore]);
+
+  // The other contexts take nothing from the library rows. Their elements are
+  // held so that a library delta (one progress write per spoken sentence while
+  // read-aloud runs in the background) re-renders this shell, not every note
+  // or Drive card.
+  const contextView = useMemo(() => {
+    switch (context) {
+      case 'notes':
+        return <GlobalNotesViewLazy onContentMissing={handleNotesContentMissing} />;
+      case 'search':
+        return <GlobalSemanticSearchViewLazy />;
+      case 'drive':
+        return <DriveLibraryViewLazy viewMode={viewMode} />;
+      default:
+        return null;
+    }
+  }, [context, viewMode, handleNotesContentMissing]);
+
   const handledLocationStateRef = useRef<unknown>(null);
 
   // Check for reprocessing or missing-file restore request from navigation state
@@ -280,7 +306,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
     }
   };
 
+  // Reads the maps at click time: as dependencies they would hand every
+  // mounted card a new callback, and so a re-render, on each metadata write.
   const handleBookOpen = useCallback((book: BookMetadata) => {
+    const { staticMetadata, offloadedBookIds } = useLibraryStore.getState();
     // Check if file is missing (Ghost or Offloaded)
     const isGhost = !staticMetadata[book.id] && !offloadedBookIds.has(book.id);
     const isOffloaded = book.isOffloaded || offloadedBookIds.has(book.id);
@@ -296,7 +325,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
     } else {
       navigate(`/read/${book.id}`);
     }
-  }, [navigate, staticMetadata, offloadedBookIds, handleRestore]);
+  }, [navigate, handleRestore]);
 
   // Missing-file (ghost / offloaded) books are routed to the restore flow by
   // handleBookOpen itself.
@@ -449,7 +478,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
       }
     }
 
-    // 3. Sort the filtered results
+    // 3. Sort the filtered results. The alphabetical orders compare
+    // precomputed collation ranks (see libraryOrder.ts), taken over the whole
+    // library so a query or filter change finds them ready.
+    const ranks =
+      librarySortOrder === 'title' || librarySortOrder === 'author'
+        ? collationRanks(books, librarySortOrder)
+        : undefined;
+    const titleRanks = librarySortOrder === 'author' ? collationRanks(books, 'title') : undefined;
+    const rankOf = (text: string | undefined) => ranks?.get(text || '') ?? 0;
+    const titleRankOf = (text: string | undefined) => titleRanks?.get(text || '') ?? 0;
     return filtered.sort((a, b) => {
       switch (librarySortOrder) {
         case 'recent':
@@ -462,16 +500,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
           return (b.lastRead || 0) - (a.lastRead || 0) || (b.addedAt || 0) - (a.addedAt || 0);
         }
         case 'author':
-          // Sort by author ascending (A-Z) — cached numeric collator (I18N-10).
+          // Sort by author ascending (A-Z) — numeric collation (I18N-10).
           // Books without an author go last; one author's books are in title order.
           return (
             Number(!a.author) - Number(!b.author) ||
-            compareTitles(a.author || '', b.author || '') ||
-            compareTitles(a.title || '', b.title || '')
+            rankOf(a.author) - rankOf(b.author) ||
+            titleRankOf(a.title) - titleRankOf(b.title)
           );
         case 'title':
-          // Sort by title ascending (A-Z) — cached numeric collator (I18N-10)
-          return compareTitles(a.title || '', b.title || '');
+          // Sort by title ascending (A-Z) — numeric collation (I18N-10)
+          return rankOf(a.title) - rankOf(b.title);
         default:
           return 0;
       }
@@ -833,10 +871,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
             </div>
           }
         >
-          <GlobalNotesViewLazy onContentMissing={(bookId) => {
-            const book = books.find(b => b.id === bookId);
-            if (book) handleRestore(book);
-          }} />
+          {contextView}
         </Suspense>
       ) : context === 'search' ? (
         <Suspense
@@ -846,7 +881,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
             </div>
           }
         >
-          <GlobalSemanticSearchViewLazy />
+          {contextView}
         </Suspense>
       ) : context === 'drive' ? (
         <Suspense
@@ -856,7 +891,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
             </div>
           }
         >
-          <DriveLibraryViewLazy viewMode={viewMode} />
+          {contextView}
         </Suspense>
       ) : (
         <section className="flex-1 w-full">

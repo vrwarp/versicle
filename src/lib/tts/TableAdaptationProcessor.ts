@@ -82,6 +82,22 @@ export class TableAdaptationProcessor {
     }
 
     /**
+     * False when {@link processTableAdaptations} could only repeat cached
+     * adaptations to its callback: the section lists no table and the book's
+     * once-only empty-section check is already claimed. A prewarm, which has
+     * no use for that report, then needs no section text.
+     */
+    async mayHaveTableWork(bookId: string, sectionId: string): Promise<boolean> {
+        if (this.emptySectionProbedBookId !== bookId) return true;
+        try {
+            const locations = await this.getTableLocations(bookId);
+            return locations.some(t => t.sectionId === sectionId);
+        } catch {
+            return true;
+        }
+    }
+
+    /**
      * Retrieves cached table adaptations from DB or triggers GenAI detection if missing.
      */
     async processTableAdaptations(
@@ -249,6 +265,7 @@ export class TableAdaptationProcessor {
      */
     public mapSentencesToAdaptations(sentences: SentenceNode[], adaptationsMap: Map<string, string>): { indices: number[], text: string }[] {
         const result: { indices: number[], text: string }[] = [];
+        if (adaptationsMap.size === 0) return result;
 
         // We only care about CFIs that are keys in our adaptations map (which come from table images)
         // Sort by length descending to handle nested tables (match most specific first)
@@ -285,6 +302,18 @@ export class TableAdaptationProcessor {
             return { original: root, clean: cleanRoot, parsedRangeStart, parsedRangeEnd };
         });
 
+        // Path → the roots at it, in order of preference. A sentence lies under
+        // few paths, so it is looked up at each length a root path has rather
+        // than tested against every table of the section.
+        type RankedRoot = (typeof parsedRoots)[number] & { rank: number };
+        const rootsByPath = new Map<string, RankedRoot[]>();
+        parsedRoots.forEach((root, rank) => {
+            const sharing = rootsByPath.get(root.clean);
+            if (sharing) sharing.push({ ...root, rank });
+            else rootsByPath.set(root.clean, [{ ...root, rank }]);
+        });
+        const pathLengths = [...new Set(parsedRoots.map(root => root.clean.length))];
+
         const cfiComparer = new CfiComparator();
 
         // Iterate through all sentences and check if they belong to any known table root
@@ -298,11 +327,7 @@ export class TableAdaptationProcessor {
             let parsedSentenceCfi: ParsedCfiPoint | null = null;
 
             // Check if this sentence is a child of any known table adaptation root.
-            const match = parsedRoots.find(({ clean, parsedRangeStart, parsedRangeEnd }) => {
-                // Prefix match at a step boundary via the kernel's canonical
-                // cfiContains (THE separator set).
-                if (!cfiContains(clean, cleanCfi)) return false;
-
+            const isInBounds = ({ parsedRangeStart, parsedRangeEnd }: RankedRoot): boolean => {
                 // If the table root is a range (e.g. encompasses multiple siblings), verify strictly within bounds.
                 // This prevents false positives where siblings of the table share the same parent prefix.
                 if (parsedRangeStart && parsedRangeEnd) {
@@ -325,7 +350,17 @@ export class TableAdaptationProcessor {
                 }
 
                 return true;
-            });
+            };
+            let match: RankedRoot | undefined;
+            for (const length of pathLengths) {
+                if (length > cleanCfi.length) continue;
+                const sharing = rootsByPath.get(cleanCfi.slice(0, length));
+                // Prefix match at a step boundary via the kernel's canonical
+                // cfiContains (THE separator set).
+                if (!sharing || !cfiContains(sharing[0].clean, cleanCfi)) continue;
+                const found = sharing.find(isInBounds);
+                if (found && (!match || found.rank < match.rank)) match = found;
+            }
 
             if (match) {
                 const matchedRoot = match.original;

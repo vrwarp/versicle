@@ -27,10 +27,13 @@ interface BookCardProps {
     book: BookMetadata;
     onRestore?: (book: BookMetadata) => void;
 }
+const { bookCardProps } = vi.hoisted(() => ({ bookCardProps: vi.fn() }));
 vi.mock('./BookCard', () => ({
-    BookCard: ({ book, onRestore }: BookCardProps) => (
-        <button type="button" data-testid="book-card" onClick={() => onRestore?.(book)}>{book.title}</button>
-    )
+    BookCard: (props: BookCardProps) => {
+        const { book, onRestore } = props;
+        bookCardProps(props);
+        return <button type="button" data-testid="book-card" onClick={() => onRestore?.(book)}>{book.title}</button>;
+    }
 }));
 
 // Mock EmptyLibrary
@@ -40,8 +43,12 @@ vi.mock('./EmptyLibrary', () => ({
 
 // Mock the lazy notes view: this suite renders the notes CONTEXT of the shell
 // (regression block below) and only cares about what the shell itself builds.
+const { notesRendered } = vi.hoisted(() => ({ notesRendered: vi.fn() }));
 vi.mock('../notes/GlobalNotesView', () => ({
-    GlobalNotesView: () => <div data-testid="global-notes-view">Notes</div>
+    GlobalNotesView: ({ onContentMissing }: { onContentMissing: (bookId: string) => void }) => {
+        notesRendered();
+        return <button type="button" data-testid="global-notes-view" onClick={() => onContentMissing('late')}>Notes</button>;
+    }
 }));
 
 // Mock ReprocessingInterstitial
@@ -960,5 +967,58 @@ describe('regression: the shelf mounts one page of books, not the whole library'
 
         expect(cards()).toHaveLength(60);
         expect(screen.queryByTestId('library-scroll-sentinel')).not.toBeInTheDocument();
+    });
+});
+
+describe('regression: a metadata write leaves the other cards with the props they had', () => {
+    it('hands an untouched card the same book and callbacks', async () => {
+        const inventory = (id: string, addedAt: number): UserInventoryItem => ({
+            bookId: id, title: `Title ${id}`, author: 'A', addedAt, lastInteraction: addedAt, tags: [], status: 'unread' as const,
+        });
+        const meta = (id: string) => ({ id, title: `Static ${id}`, author: 'A', addedAt: 1, version: 1 }) as BookMetadata;
+        useBookStore.setState({ books: { a: inventory('a', 2), b: inventory('b', 1) } });
+        useLibraryStore.setState({ staticMetadata: { a: meta('a') }, offloadedBookIds: new Set<string>(), isLoading: false, error: null });
+        usePreferencesStore.setState({ libraryFilterMode: 'all', librarySortOrder: 'recent', libraryLayout: 'grid' });
+        const propsOf = (id: string) =>
+            bookCardProps.mock.calls.map(([props]) => props).filter((props) => props.book.id === id).at(-1);
+
+        render(
+            <MemoryRouter>
+                <LibraryView />
+            </MemoryRouter>,
+        );
+        const before = propsOf('a');
+
+        await act(async () => useLibraryStore.getState().setStaticMetadata('b', meta('b')));
+
+        expect(propsOf('b').book.title).toBe('Static b');
+        expect(propsOf('a')).toEqual(before);
+        for (const key of Object.keys(before)) expect(propsOf('a')[key]).toBe(before[key]);
+    });
+});
+
+describe('regression: a library delta does not re-render the notes context', () => {
+    it('renders the notes once, and still restores a book that arrived later', async () => {
+        useBookStore.setState({ books: {} });
+        useLibraryStore.setState({ staticMetadata: {}, offloadedBookIds: new Set<string>(), isLoading: false, error: null });
+        render(
+            <MemoryRouter>
+                <LibraryView context="notes" />
+            </MemoryRouter>,
+        );
+        const notes = await screen.findByTestId('global-notes-view');
+        notesRendered.mockClear();
+
+        await act(async () =>
+            useBookStore.setState({
+                books: {
+                    late: { bookId: 'late', title: 'Late', author: 'A', addedAt: 1, lastInteraction: 1, tags: [], status: 'unread' as const },
+                },
+            }),
+        );
+        expect(notesRendered).not.toHaveBeenCalled();
+
+        fireEvent.click(notes);
+        expect(await screen.findByText('Content Missing')).toBeInTheDocument();
     });
 });

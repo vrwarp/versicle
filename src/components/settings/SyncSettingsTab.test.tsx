@@ -4,6 +4,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { SyncSettingsTab, type SyncSettingsTabProps } from './SyncSettingsTab';
 import * as createSync from '@app/sync/createSync';
 import { useToastStore } from '@store/useToastStore';
+import { useDriveStore } from '@store/useDriveStore';
 
 // Mock UI components
 vi.mock('../ui/Select', () => ({
@@ -315,5 +316,24 @@ describe('SyncSettingsTab', () => {
         fireEvent.change(input, { target: { value: ' Tablet ' } });
         fireEvent.submit(input);
         expect(onDeviceRename).toHaveBeenCalledWith('Tablet');
+    });
+
+    describe('regression: toasts and Drive scan state do not re-render the tab', () => {
+        it('ignores store fields the tab does not render', () => {
+            let commits = 0;
+            render(
+                <React.Profiler id="sync-tab" onRender={() => { commits++; }}>
+                    <SyncSettingsTab {...defaultProps} />
+                </React.Profiler>
+            );
+            commits = 0;
+            act(() => {
+                useToastStore.getState().showToast('hello', 'info');
+            });
+            act(() => {
+                useDriveStore.getState().setScanning(true);
+            });
+            expect(commits).toBe(0);
+        });
     });
 });

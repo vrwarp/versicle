@@ -15,7 +15,8 @@ interface AnnotationCardProps {
     contentLang?: string;
 }
 
-export const AnnotationCard: React.FC<AnnotationCardProps> = ({ annotation, onNavigate, contentLang }) => {
+// Memoised: one note edit or one library write must not re-render every card.
+export const AnnotationCard: React.FC<AnnotationCardProps> = React.memo(({ annotation, onNavigate, contentLang }) => {
     // Scoped selectors: one card per annotation renders in the Notes view,
     // and a bare useAnnotationStore() call would re-render EVERY card
     // whenever any annotation changed (e.g. editing one note).
@@ -211,4 +212,5 @@ export const AnnotationCard: React.FC<AnnotationCardProps> = ({ annotation, onNa
             </div>
         </div>
     );
-};
+});
+AnnotationCard.displayName = 'AnnotationCard';

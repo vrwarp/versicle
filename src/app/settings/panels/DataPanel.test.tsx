@@ -1,3 +1,4 @@
+import { Profiler } from 'react';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -254,6 +255,28 @@ describe('DataPanel', () => {
         expect(screen.getByTestId('backup-status').textContent).toBe('Export cancelled. Nothing was saved.'),
       );
       backup.mockRestore();
+    });
+  });
+
+  describe('regression: a progress write does not re-render the panel', () => {
+    it('ignores entry updates that keep the reading-list size', () => {
+      const entry: ReadingListEntry = {
+        filename: 'a.epub', title: 'A', author: 'x', percentage: 0.1, lastUpdated: 1, status: 'to-read',
+      };
+      useReadingListStore.setState({ entries: { 'a.epub': entry } });
+      let commits = 0;
+      render(
+        <MemoryRouter>
+          <Profiler id="data-panel" onRender={() => { commits++; }}>
+            <DataPanel />
+          </Profiler>
+        </MemoryRouter>,
+      );
+      commits = 0;
+      act(() => {
+        useReadingListStore.setState({ entries: { 'a.epub': { ...entry, percentage: 0.2 } } });
+      });
+      expect(commits).toBe(0);
     });
   });
 });

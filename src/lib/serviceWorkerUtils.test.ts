@@ -194,3 +194,33 @@ describe('regression: the Update Required lock can actually update (updateServic
     await expect(updateServiceWorkerNow(nav, vi.fn())).resolves.toBe('unavailable');
   });
 });
+
+describe('regression: boot gate does not sit out the backoff after the worker claims the page', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+        resetServiceWorkerRegistrationSignalForTests();
+    });
+
+    it('resolves on controllerchange without waiting for the next poll', async () => {
+        vi.useFakeTimers();
+        resetServiceWorkerRegistrationSignalForTests();
+        const container = Object.assign(new EventTarget(), {
+            ready: Promise.resolve(),
+            controller: null as object | null,
+        });
+        const resolved = vi.fn();
+        const promise = waitForServiceWorkerController({ serviceWorker: container } as unknown as Navigator)
+            .then(resolved);
+
+        // Polls fall at 315ms and 635ms; the worker claims in between.
+        await vi.advanceTimersByTimeAsync(330);
+        expect(resolved).not.toHaveBeenCalled();
+        container.controller = {};
+        container.dispatchEvent(new Event('controllerchange'));
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(resolved).toHaveBeenCalled();
+        await promise;
+        expect(vi.getTimerCount()).toBe(0);
+    });
+});

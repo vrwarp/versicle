@@ -54,7 +54,12 @@ function candidates(path: string, ctx: TocResolveContext): string[] {
  */
 export function resolveTocHref(href: string, ctx: TocResolveContext): string | null {
   const [path, fragment] = splitFragment(href.trim());
-  if (!path) return null;
+  const file = path ? spineFileOf(path, ctx) : null;
+  return file && withFragment(file, fragment);
+}
+
+/** The spine href a path without a fragment means. */
+function spineFileOf(path: string, ctx: TocResolveContext): string | null {
   const readings = candidates(path, ctx);
   // Exact matches across every reading first, then progressively weaker
   // matches — a weak match on the preferred reading must not beat an exact
@@ -66,7 +71,7 @@ export function resolveTocHref(href: string, ctx: TocResolveContext): string | n
     for (const reading of readings) {
       const hit = ctx.index.find(reading, strength);
       if (!hit || hit.strength !== strength) continue;
-      if (ctx.index.spineIndexOf(hit.entry.href) >= 0) return withFragment(hit.entry.href, fragment);
+      if (ctx.index.spineIndexOf(hit.entry.href) >= 0) return hit.entry.href;
       nonSpineHit = true;
     }
     if (nonSpineHit) return null;
@@ -140,15 +145,24 @@ function tidyLabels(items: NavigationItem[]): NavigationItem[] {
  */
 export function resolveToc(items: NavigationItem[], ctx: TocResolveContext): NavigationItem[] {
   let previousFile: string | null = null;
+  // Every section of a chapter names the chapter's file.
+  const files = new Map<string, string | null>();
+  const spineFile = (path: string): string | null => {
+    let file = files.get(path);
+    if (file === undefined) files.set(path, (file = spineFileOf(path, ctx)));
+    return file;
+  };
+  let navFile: string | null | undefined;
 
   const walk = (list: NavigationItem[], parentFile: string | null): NavigationItem[] =>
     list.map((item) => {
       const raw = (item.href ?? '').trim();
       const [rawPath, fragment] = splitFragment(raw);
-      let target: string | null = rawPath ? resolveTocHref(raw, ctx) : null;
+      const ownFile = rawPath ? spineFile(rawPath) : null;
+      let target: string | null = ownFile && withFragment(ownFile, fragment);
 
       if (!target && !rawPath && fragment) {
-        const navFile = ctx.tocPath !== undefined ? resolveTocHref(ctx.tocPath, { ...ctx, order: 'stored' }) : null;
+        if (navFile === undefined) navFile = ctx.tocPath !== undefined ? resolveTocHref(ctx.tocPath, { ...ctx, order: 'stored' }) : null;
         const file = fileOf(navFile) ?? parentFile ?? previousFile;
         if (file) target = withFragment(file, fragment);
       }

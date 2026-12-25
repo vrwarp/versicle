@@ -1,4 +1,5 @@
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Label } from '../ui/Label';
 import { Input } from '../ui/Input';
 import { PasswordInput } from '../ui/PasswordInput';
@@ -164,7 +165,15 @@ export const SyncSettingsTab: React.FC<SyncSettingsTabProps> = ({
 
     // Drive Folder Picker State
     const [isPickerOpen, setIsPickerOpen] = React.useState(false);
-    const { linkedFolderName, setLinkedFolder, trickleEnabled, setTrickleEnabled, index: driveIndex } = useDriveStore();
+    const { linkedFolderName, setLinkedFolder, trickleEnabled, setTrickleEnabled, index: driveIndex } = useDriveStore(
+        useShallow((state) => ({
+            linkedFolderName: state.linkedFolderName,
+            setLinkedFolder: state.setLinkedFolder,
+            trickleEnabled: state.trickleEnabled,
+            setTrickleEnabled: state.setTrickleEnabled,
+            index: state.index,
+        })),
+    );
     const [isScanning, setIsScanning] = React.useState(false);
 
     // Preview-cache occupancy. Re-read on mount and after a clear; the trickle
@@ -172,7 +181,8 @@ export const SyncSettingsTab: React.FC<SyncSettingsTabProps> = ({
     const [previewStats, setPreviewStats] = React.useState<DrivePreviewStats | null>(null);
     const [hasPreviewStatsFailed, setHasPreviewStatsFailed] = React.useState(false);
     const [isClearingPreviews, setIsClearingPreviews] = React.useState(false);
-    const { showToast } = useToastStore();
+    // showToast only: the toast on screen must not re-render this tab.
+    const { showToast } = useToastStore(useShallow((state) => ({ showToast: state.showToast })));
     const confirm = useConfirm();
 
     // Workspace State

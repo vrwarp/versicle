@@ -156,4 +156,18 @@ describe('BookListItem', () => {
             expect(screen.getByText('50%')).toHaveAttribute('aria-hidden', 'true');
         });
     });
+
+    describe('regression: off-screen rows do not load their covers', () => {
+        it('defers the cover image to the browser', () => {
+            Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { controller: {} } });
+            try {
+                const { container } = renderItem({ ...mockBook, coverUrl: '/__versicle__/covers/1' });
+                const cover = container.querySelector('img');
+                expect(cover).toHaveAttribute('loading', 'lazy');
+                expect(cover).toHaveAttribute('decoding', 'async');
+            } finally {
+                Reflect.deleteProperty(navigator, 'serviceWorker');
+            }
+        });
+    });
 });

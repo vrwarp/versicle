@@ -158,3 +158,37 @@ describe('titleResolver', () => {
     });
   });
 });
+
+describe('regression: a TOC looked up on every page turn', () => {
+  /** A TOC whose entries count how often their href is read. */
+  const countedToc = (files: number) => {
+    const count = { reads: 0 };
+    const toc = Array.from({ length: files }, (_, i): NavigationItem => ({
+      id: `id${i}`,
+      label: `Chapter ${i}`,
+      get href() {
+        count.reads++;
+        return `Text/ch${i}.xhtml#top`;
+      },
+    }));
+    return { toc, count };
+  };
+
+  it('walks the tree once, however many lookups follow', () => {
+    const { toc, count } = countedToc(300);
+    expect(findTocItem(toc, 'OEBPS/Text/ch299.xhtml')?.id).toBe('id299');
+    count.reads = 0;
+    for (let i = 0; i < 20; i++) {
+      expect(findTocItem(toc, `text/ch${280 + i}.xhtml`)?.id).toBe(`id${280 + i}`);
+      expect(findTocItem(toc, 'Text/unlisted.xhtml')).toBeNull();
+      expect(tocFragmentsFor(toc, 'ch299.xhtml')).toEqual(['top']);
+    }
+    expect(count.reads).toBeLessThan(300);
+  });
+
+  it('answers from the tree it is given', () => {
+    const first = [{ id: 'a', href: 'a.xhtml', label: 'One' }];
+    expect(findTocItem(first, 'a.xhtml')?.label).toBe('One');
+    expect(findTocItem([{ ...first[0], label: 'Two' }], 'a.xhtml')?.label).toBe('Two');
+  });
+});

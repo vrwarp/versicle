@@ -49,6 +49,7 @@ import { getDeviceId } from '@lib/device-id';
 import type { SyncBackend } from '@domains/sync';
 import type { DeviceInfo } from '~types/device';
 import { createLogger } from '@lib/logger';
+import { idlePause } from './idlePause';
 
 const logger = createLogger('ArtifactPublisher');
 
@@ -89,6 +90,8 @@ export interface ArtifactPublisherDeps {
   getBackend(): { backend: SyncBackend; workspaceId: string } | null;
   /** Cooperative cancel + live re-check (opt-in flipped off / shutdown). */
   shouldContinue(): boolean;
+  /** Breathing room after each book whose rows were read (idle callback in the app). */
+  pause?(): Promise<void>;
 }
 
 /** This device sent a heartbeat within the recent-activity window. */
@@ -119,19 +122,26 @@ export async function runArtifactPublish(deps: ArtifactPublisherDeps): Promise<v
     if (!deps.isUploadConsented(bookId)) continue;
 
     try {
+      // Read the backend FRESH per book, and BEFORE the row: a pass that is not
+      // connected (sync connects after boot, or is off) must not load a book's
+      // whole vector row only to find there is nowhere to send it.
+      if (!deps.getBackend()) return;
+
       // Only locally-embedded books have a row to publish; absent → skip.
       const row = await deps.getRow(bookId);
       if (!row) continue;
+      // The row is the book's whole vector set: let the user's work go first.
+      await deps.pause?.();
 
       // Older manifests may lack a contentHash — without a content identity
       // there is no content-addressed key to publish under, so skip cleanly.
       const contentHash = await deps.getContentHash(bookId);
       if (!contentHash) continue;
 
-      // Read the backend FRESH per book: a disconnect mid-pass turns this into
-      // a silent no-op for the rest of the run (the next idle pass retries).
+      // Read again after the row and manifest reads: a disconnect mid-pass is a
+      // silent no-op for the rest of the run (the next idle pass retries).
       const handle = deps.getBackend();
-      if (!handle) return;
+      if (!handle || !deps.shouldContinue()) return;
 
       // Derive the key from the ROW's stamp (NOT live config) so the published
       // object is content-addressed by what was actually embedded — the peer
@@ -143,6 +153,11 @@ export async function runArtifactPublish(deps: ArtifactPublisherDeps): Promise<v
         quant: row.quant,
         extractionVersion: row.extractionVersion,
       });
+      // Every boot revisits every embedded book, and nearly all of them are
+      // already published. The HEAD record answers that without copying the
+      // book's vectors into a blob on the main thread.
+      if ((await handle.backend.headArtifact(handle.workspaceId, `embedCache/${key}`)) !== null) continue;
+
       const bytes = serializeArtifactBlob(row);
       // ifAbsent (head-before-put): a key already present is a backend no-op, so
       // racing devices writing byte-identical content is harmless.
@@ -215,6 +230,7 @@ export const artifactPublisherTask: BootTask = {
         // (no-sync = null = silent no-op). Read fresh per call.
         getBackend: () => peekSyncOrchestrator()?.getConnectedArtifactBackend() ?? null,
         shouldContinue: () => !cancelled && useGenAIStore.getState().shareAiCaches,
+        pause: idlePause,
       }).catch((err) => {
         logger.warn('Artifact publish failed (will retry next boot):', err);
       });

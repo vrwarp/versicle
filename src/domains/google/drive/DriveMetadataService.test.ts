@@ -208,6 +208,30 @@ describe('DriveMetadataService', () => {
     void calls;
   });
 
+  describe('regression: hydrateBatch orders only uncached entries', () => {
+    it('does no comparisons when the whole index is cached', async () => {
+      const entries = ['a', 'b', 'c'].map((id) => ({
+        id,
+        size: 10,
+        modifiedTime: '2026-01-01T00:00:00Z',
+      }));
+      const cache = makeCache();
+      for (const { id } of entries) cache.store.set(id, { fileId: id, status: 'ok' });
+      const svc = new DriveMetadataService({
+        client: { downloadFileRange: vi.fn() },
+        cache,
+        index: makeIndex(entries),
+      });
+      const compare = vi.spyOn(String.prototype, 'localeCompare');
+      try {
+        await svc.hydrateBatch();
+        expect(compare).not.toHaveBeenCalled();
+      } finally {
+        compare.mockRestore();
+      }
+    });
+  });
+
   describe('hydrateBatch (R7 trickle)', () => {
     it('hydrates only not-yet-cached entries, newest first, up to the batch size', async () => {
       const buf = await buildEpubBuffer('Trickled');

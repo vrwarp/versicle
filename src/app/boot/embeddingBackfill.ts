@@ -30,7 +30,7 @@
 import type { BootTask } from '../bootstrap';
 import { ACTIVE_DEVICE_WINDOW_MS } from '@app/quota/embedSpendReconciler';
 import { NetRateLimitedError, retryAfterMsOf } from '~types/errors';
-import { EmbeddingIndexer } from '@domains/search';
+import { CURRENT_QUANT, EmbeddingIndexer, sectionHasEmbeddableText } from '@domains/search';
 import { getEmbeddingClient } from '@domains/google';
 import { getArtifactConsult } from '@app/google/artifactConsult';
 import { SearchEngine } from '@lib/search-engine';
@@ -44,6 +44,7 @@ import { getDeviceId } from '@lib/device-id';
 import type { DeviceInfo } from '~types/device';
 import type { QuotaLimits } from '@kernel/quota';
 import { createLogger } from '@lib/logger';
+import { idlePause } from './idlePause';
 
 const logger = createLogger('EmbeddingBackfill');
 
@@ -83,12 +84,19 @@ export interface EmbeddingBackfillDeps {
   /** The device mesh + this device id, for the heartbeat-active gate. */
   getDevices(): Record<string, DeviceInfo>;
   selfId: string;
+  /** False only when the browser knows there is no network. */
+  isOnline(): boolean;
   /** Wall clock (injected for the active-device window math; testability). */
   now(): number;
   /** Candidate book ids (useBookStore.books keys). */
   listBooks(): string[];
   /** True when the local binary is present (getOffloadedStatus === false). */
   hasLocalBinary(bookId: string): Promise<boolean>;
+  /**
+   * True when every embeddable section already has a current vector on this
+   * device, so there is nothing to download and nothing to embed.
+   */
+  isLocallyEmbedded(bookId: string): Promise<boolean>;
   /**
    * This device's effective background-lane quota limits — the base daily
    * request limit reduced by what other active devices have already spent today.
@@ -114,6 +122,8 @@ export interface EmbeddingBackfillDeps {
   hydrateFromArtifact(bookId: string): Promise<boolean>;
   /** Cooperative cancel + live re-check (opt-in flipped off / shutdown). */
   shouldContinue(): boolean;
+  /** Breathing room after each book whose rows were read (idle callback in the app). */
+  pause?(): Promise<void>;
 }
 
 /** This device sent a heartbeat within the recent-activity window. */
@@ -129,7 +139,8 @@ function isSelfActive(deps: EmbeddingBackfillDeps): boolean {
  * trickles EVERY book present on this device through the background-lane
  * indexer until this device's share of the daily request budget is exhausted
  * or shouldContinue() goes false. Returns `'retry'` when the pass stopped on
- * an error (NetRateLimitedError backpressure, or any book failing to embed)
+ * an error (NetRateLimitedError backpressure, any book failing to embed, or
+ * the network being gone)
  * so the caller re-runs it after {@link ERROR_RETRY_DELAY_MS}; `'complete'`
  * otherwise.
  */
@@ -145,6 +156,10 @@ export async function runEmbeddingBackfill(
   for (const bookId of deps.listBooks()) {
     if (!deps.shouldContinue()) return { outcome: 'complete' };
 
+    // Offline, every remaining book would load its text, chunk it and fail to
+    // embed, and the retry would do it all again 90 s later.
+    if (!deps.isOnline()) return { outcome: 'retry' };
+
     // Every book whose binary is present locally is a candidate — the
     // background lane covers the WHOLE on-device library (the foreground
     // indexer covers the currently open book, and the per-section resume-skip
@@ -153,6 +168,21 @@ export async function runEmbeddingBackfill(
     // at boot, and BEFORE the quota gate so the shared-cache check below only
     // runs for books this lane would actually embed.
     if (!(await deps.hasLocalBinary(bookId))) continue;
+
+    // A finished book needs neither the network nor quota. Every boot and every
+    // retry pass walks the whole library again, and the shared cache holds the
+    // very blob this device published or already took: without this check each
+    // pass downloads and rewrites the vectors of every finished book.
+    // Rows it cannot read count as unfinished, so they reach the per-book error
+    // handling below and never end the pass for the books after this one.
+    const finished = await deps.isLocallyEmbedded(bookId).catch((err) => {
+      logger.warn(`Could not check the embeddings of ${bookId}:`, err);
+      return false;
+    });
+    // The check loads the book's text and vectors: let the user's work go first.
+    await deps.pause?.();
+    if (finished) continue;
+    if (!deps.shouldContinue()) return { outcome: 'complete' };
 
     // Reuse a peer's embeddings before spending any quota — and do this BEFORE
     // the cross-device quota gate below. A book whose embeddings already exist in
@@ -195,6 +225,30 @@ export async function runEmbeddingBackfill(
     }
   }
   return { outcome: hadError ? 'retry' : 'complete' };
+}
+
+/**
+ * Whether the stored vectors cover the book's current text under the live
+ * config: the same {href, sectionTextHash} + stamp match the indexer's
+ * resume-skip uses, over every section that can be embedded. Any doubt (no
+ * journal, a corpus without stamped hashes) answers false, which leaves the
+ * decision to the consult and the indexer. The journal is read first: it is
+ * small, and most unfinished books stop there.
+ */
+async function isLocallyEmbedded(bookId: string): Promise<boolean> {
+  const job = await embeddingsRepo.getJob(bookId);
+  if (!job || job.sections.length === 0) return false;
+  const corpus = await searchTextRepo.get(bookId);
+  if (!corpus) return false;
+  const journal = new Map(job.sections.map((s) => [s.href, s.sectionTextHash]));
+  const embeddable = corpus.sections.filter((s) => sectionHasEmbeddableText(s.text));
+  if (!embeddable.every((s) => !!s.sectionTextHash && journal.get(s.href) === s.sectionTextHash)) return false;
+
+  const row = await embeddingsRepo.get(bookId);
+  const { embeddingModel, embeddingDims } = useGenAIStore.getState();
+  if (!row || row.model !== embeddingModel || row.dims !== embeddingDims || row.quant !== CURRENT_QUANT) return false;
+  const stored = new Set(row.sections.map((s) => s.href));
+  return embeddable.every((s) => stored.has(s.href));
 }
 
 /**
@@ -248,12 +302,14 @@ export const embeddingBackfillTask: BootTask = {
         isClientConfigured: () => getEmbeddingClient().isConfigured(),
         getDevices: () => useDeviceStore.getState().devices,
         selfId: getDeviceId(),
+        isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
         now: () => Date.now(),
         listBooks: () => Object.keys(useBookStore.getState().books),
         hasLocalBinary: async (bookId) => {
           const status = await bookContent.getOffloadedStatus([bookId]);
           return status.get(bookId) === false;
         },
+        isLocallyEmbedded,
         // This device's effective background daily limit + its live spend so far,
         // read through the in-memory seam wireGoogle installed (so this task
         // never imports the quota governor). When the seam is absent (boot ran
@@ -278,6 +334,7 @@ export const embeddingBackfillTask: BootTask = {
           return row != null;
         },
         shouldContinue: () => !cancelled && useGenAIStore.getState().preEmbedLibrary,
+        pause: idlePause,
       })
         .then(({ outcome, retryAfterMs }) => {
           // An errored pass re-runs after the delay; the resume-skip makes the

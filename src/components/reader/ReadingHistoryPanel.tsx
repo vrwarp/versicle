@@ -11,18 +11,14 @@ interface Props {
     engine: ReaderEngine | null;
     onNavigate: (cfi: string, endCfi?: string) => void;
     onClose?: () => void;
-    trigger?: number;
 }
 
 interface HistoryItem {
-    range: string;
     label: string;
     subLabel: string;
-    timestamp: number;
     targetCfi: string;
     endCfi: string;
     type: ReadingEventType;
-    sessionCount: number;
 }
 
 /** What each icon stands for: the tooltip, and part of the spoken name. */
@@ -31,6 +27,17 @@ const TYPE_NAMES: Record<ReadingEventType, string> = {
     page: 'Read',
     scroll: 'Read by scrolling',
 };
+
+/** One recorded session, or one legacy completed range. */
+interface HistorySource {
+    cfi: string;
+    startTime: number;
+    type: ReadingEventType;
+    label?: string;
+}
+
+const NO_SESSIONS: ReadingSession[] = [];
+const NO_RANGES: string[] = [];
 
 /**
  * Pick the dominant type from a list of session types.
@@ -45,8 +52,10 @@ function dominantType(types: ReadingEventType[]): ReadingEventType {
 export const ReadingHistoryPanel: React.FC<Props> = ({ bookId, engine, onNavigate }) => {
     // Reactive progress from Yjs store
     const progress = useBookProgress(bookId);
-    const readingSessions = useMemo(() => progress?.readingSessions || [], [progress]);
-    const completedRanges = useMemo(() => progress?.completedRanges || [], [progress]);
+    const readingSessions = progress?.readingSessions ?? NO_SESSIONS;
+    // Legacy fallback, read only when no session is recorded: completedRanges
+    // changes on every page turn, and must not rebuild a session-based list.
+    const legacyRanges = readingSessions.length > 0 ? NO_RANGES : progress?.completedRanges ?? NO_RANGES;
 
     // Positions are computed in the background after a book opens. Until then
     // there is no percentage to show; the count is a dependency so the list
@@ -54,124 +63,65 @@ export const ReadingHistoryPanel: React.FC<Props> = ({ bookId, engine, onNavigat
     const locationCount = engine?.locations.length() ?? 0;
 
     const items = useMemo(() => {
-        const processSession = (session: ReadingSession): HistoryItem => {
-            const cfi = session.cfiRange;
-            let label = session.label || 'Reading segment';
-            let percentage: number | null = null;
-            const targetCfi = cfi;
+        const sources: HistorySource[] = readingSessions.length > 0
+            ? readingSessions.map(s => ({ cfi: s.cfiRange, startTime: s.startTime, type: s.type, label: s.label }))
+            : legacyRanges.map(range => ({ cfi: range, startTime: 0, type: 'page' }));
 
-            const parsed = parseCfiRange(cfi);
-            const endCfi = parsed?.fullEnd ?? cfi;
+        // Locating a CFI walks the location registry, so it runs only for an
+        // entry that shows its percentage: a group's newest one, or one whose
+        // label falls back to it.
+        const percentageOf = (cfi: string): number | null => {
+            if (!engine || locationCount === 0) return null;
+            // An entry saved as a single position has no range to parse.
+            const start = parseCfiRange(cfi)?.fullStart ?? (cfi.startsWith('epubcfi(') ? cfi : null);
+            return start ? engine.locations.percentageFromCfi(start) : null;
+        };
 
-            if (engine) {
-                // An entry saved as a single position has no range to parse.
-                const start = parsed?.fullStart ?? (cfi.startsWith('epubcfi(') ? cfi : null);
-                if (start && locationCount > 0) {
-                    percentage = engine.locations.percentageFromCfi(start);
-                }
+        const labelOf = (source: HistorySource): string => {
+            if (!engine) return source.label || 'Reading segment';
+            // Always prefer the resolved label, for consistent merging; the
+            // recorded one is the fallback when resolution fails.
+            const resolved = engine.getNavLabel(source.cfi);
+            if (resolved) return resolved;
+            const recorded = source.label?.trim();
+            if (recorded && recorded !== 'Chapter') return recorded;
+            const percentage = percentageOf(source.cfi);
+            return percentage === null ? 'Reading segment' : `Segment at ${formatPercent(percentage)}`;
+        };
 
-                // Always prefer resolved label if available to ensure consistency for merging
-                // Use session.label as fallback if resolution fails or engine not available
-                const resolved = engine.getNavLabel(cfi);
-                if (resolved) {
-                    label = resolved;
-                } else if (session.label && session.label.trim() !== 'Chapter' && session.label.trim() !== '') {
-                    label = session.label.trim();
-                } else {
-                    label = percentage === null ? 'Reading segment' : `Segment at ${formatPercent(percentage)}`;
-                }
+        // Newest first; consecutive entries with the same label (= same
+        // section) form one group, shown as its newest entry.
+        const grouped: HistoryItem[] = [];
+        for (let i = sources.length - 1; i >= 0; i--) {
+            const source = sources[i];
+            const label = labelOf(source);
+            const last = grouped[grouped.length - 1];
+            if (last && last.label === label) {
+                last.type = dominantType([last.type, source.type]);
+                continue;
             }
 
             const details: string[] = [];
-            if (session.startTime) {
-                const date = new Date(session.startTime);
+            if (source.startTime) {
+                const date = new Date(source.startTime);
                 if (!isNaN(date.getTime())) {
                     details.push(formatDate(date), formatTime(date));
                 }
             }
+            const percentage = percentageOf(source.cfi);
             if (percentage !== null) details.push(formatPercent(percentage));
-            const subLabel = details.join(' • ');
 
-            return {
-                range: cfi,
+            grouped.push({
                 label,
-                subLabel,
-                timestamp: session.startTime,
-                targetCfi,
-                endCfi,
-                type: session.type,
-                sessionCount: 1
-            };
-        };
-
-        // Legacy fallback: if no sessions recorded yet, use completedRanges
-        const processLegacyRange = (range: string): HistoryItem => {
-            let label = 'Reading segment';
-            let percentage: number | null = null;
-            const targetCfi = range;
-
-            const parsed = parseCfiRange(range);
-            const endCfi = parsed?.fullEnd ?? range;
-
-            if (engine) {
-                if (parsed && locationCount > 0) {
-                    percentage = engine.locations.percentageFromCfi(parsed.fullStart);
-                }
-
-                const resolved = engine.getNavLabel(range);
-                if (resolved) {
-                    label = resolved;
-                } else {
-                    label = percentage === null ? 'Reading segment' : `Segment at ${formatPercent(percentage)}`;
-                }
-            }
-
-            const subLabel = percentage === null ? '' : formatPercent(percentage);
-
-            return {
-                range,
-                label,
-                subLabel,
-                timestamp: 0,
-                targetCfi,
-                endCfi,
-                type: 'page',
-                sessionCount: 1
-            };
-        };
-
-        // Build raw items
-        let rawItems: HistoryItem[];
-
-        if (readingSessions.length > 0) {
-            rawItems = readingSessions.map(processSession);
-        } else if (completedRanges.length > 0) {
-            // Legacy fallback: ranges only (no session metadata); grouped by label below
-            rawItems = completedRanges.map(processLegacyRange);
-        } else {
-            return [];
-        }
-
-        // Group consecutive sessions by section (same label = same section)
-        const grouped: HistoryItem[] = [];
-        for (let i = rawItems.length - 1; i >= 0; i--) {
-            const item = rawItems[i];
-            const last = grouped.length > 0 ? grouped[grouped.length - 1] : null;
-
-            if (last && last.label === item.label) {
-                // Merge: keep the most recent timestamp (last is newer since we iterate in reverse)
-                last.sessionCount += 1;
-                last.type = dominantType([last.type, item.type]);
-                // Extend the target to the earliest range in the group
-                last.range = item.range;
-            } else {
-                grouped.push({ ...item });
-            }
+                subLabel: details.join(' • '),
+                targetCfi: source.cfi,
+                endCfi: parseCfiRange(source.cfi)?.fullEnd ?? source.cfi,
+                type: source.type,
+            });
         }
 
         return grouped;
-    }, [readingSessions, completedRanges, engine, locationCount]);
-
+    }, [readingSessions, legacyRanges, engine, locationCount]);
 
     if (items.length === 0) {
         return (

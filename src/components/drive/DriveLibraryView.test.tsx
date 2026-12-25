@@ -134,6 +134,7 @@ function setLibraryBooks(
       }) => unknown,
     ) => selector({ books }),
   );
+  Object.assign(useBookStore, { getState: () => ({ books }) });
 }
 
 function renderShelf(viewMode: 'grid' | 'list' = 'grid') {
@@ -739,5 +740,40 @@ describe('DriveLibraryView', () => {
       renderShelf('grid');
       expect(screen.queryByText('Unknown Author')).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('regression: typing in the shelf search does not re-sort the index', () => {
+  it('reads no modification times when only the query changes', async () => {
+    const originalIntersectionObserver = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver =
+      FakeIntersectionObserver as unknown as typeof IntersectionObserver;
+    try {
+      let reads = 0;
+      const files = makeFiles(10).map((file) => {
+        const { modifiedTime } = file;
+        return Object.defineProperty(file, 'modifiedTime', {
+          get: () => {
+            reads += 1;
+            return modifiedTime;
+          },
+        });
+      });
+      setDriveState({ index: files });
+      setLibraryBooks({});
+      renderShelf('grid');
+      expect(reads).toBeGreaterThan(0);
+      reads = 0;
+
+      fireEvent.change(screen.getByTestId('drive-search-input'), { target: { value: 'Book 00' } });
+      await waitFor(() => {
+        expect(screen.queryByTestId('drive-card-file-0')).toBeInTheDocument();
+      });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
+
+      expect(reads).toBe(0);
+    } finally {
+      globalThis.IntersectionObserver = originalIntersectionObserver;
+    }
   });
 });

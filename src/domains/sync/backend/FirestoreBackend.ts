@@ -76,6 +76,39 @@ const PURGE_SUBCOLLECTIONS = [
   'embedCache',
 ] as const;
 
+/** Firestore's cap on the writes in one batch; also the purge page size. */
+const PURGE_PAGE_SIZE = 500;
+
+/** Cloud Storage has no bulk delete, so blob deletes overlap up to this many. */
+const DELETE_CONCURRENCY = 8;
+
+/**
+ * Run `task` over `items`, at most `concurrency` at a time. After a rejection
+ * no further item is started; the first error is rethrown once the tasks
+ * already in flight have settled, so nothing keeps running behind the caller.
+ */
+async function forEachConcurrently<T>(
+  items: Iterable<T>,
+  concurrency: number,
+  task: (item: T) => Promise<void>
+): Promise<void> {
+  const queue = items[Symbol.iterator]();
+  const errors: unknown[] = [];
+  const worker = async (): Promise<void> => {
+    while (errors.length === 0) {
+      const next = queue.next();
+      if (next.done) return;
+      try {
+        await task(next.value);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: concurrency }, worker));
+  if (errors.length > 0) throw errors[0];
+}
+
 /**
  * The provider event surface the adapter listens to. y-cinder's emitter is
  * an untyped ObservableV2 at this boundary; the provider emits `saved` after
@@ -234,7 +267,7 @@ export class FirestoreBackend implements SyncBackend {
     const subRef = collection(db, path);
     let deleted = 0;
     for (;;) {
-      const snapshot = await getDocs(query(subRef, limit(500)));
+      const snapshot = await getDocs(query(subRef, limit(PURGE_PAGE_SIZE)));
       if (snapshot.size === 0) break;
       const batch = writeBatch(db);
       snapshot.docs.forEach((docSnap) => {
@@ -242,6 +275,9 @@ export class FirestoreBackend implements SyncBackend {
       });
       await batch.commit();
       deleted += snapshot.size;
+      // A short page from the server is the last one. A short page from the
+      // local cache proves nothing, so the drain loop reads again.
+      if (snapshot.size < PURGE_PAGE_SIZE && !snapshot.metadata.fromCache) break;
     }
     return deleted;
   }
@@ -254,15 +290,14 @@ export class FirestoreBackend implements SyncBackend {
   private async purgeStoragePrefix(prefix: StorageReference): Promise<number> {
     const listing = await listAll(prefix);
     let deleted = 0;
-    for (const item of listing.items) {
+    await forEachConcurrently(listing.items, DELETE_CONCURRENCY, async (item) => {
       try {
         await deleteObject(item);
         deleted++;
       } catch (error) {
-        if ((error as { code?: string })?.code === 'storage/object-not-found') continue;
-        throw error;
+        if ((error as { code?: string })?.code !== 'storage/object-not-found') throw error;
       }
-    }
+    });
     for (const sub of listing.prefixes) {
       deleted += await this.purgeStoragePrefix(sub);
     }
@@ -276,12 +311,17 @@ export class FirestoreBackend implements SyncBackend {
     // 1. Sweep the residual subcollection docs (rules permit deletes in a
     // tombstoned workspace — cleanup must stay possible).
     let docsDeleted = 0;
-    for (const sub of PURGE_SUBCOLLECTIONS) {
-      docsDeleted += await this.purgeSubcollection(
-        db,
-        `${this.docPath(workspaceId)}/${sub}`
-      );
-    }
+    await forEachConcurrently(
+      PURGE_SUBCOLLECTIONS,
+      PURGE_SUBCOLLECTIONS.length,
+      async (sub) => {
+        const deleted = await this.purgeSubcollection(
+          db,
+          `${this.docPath(workspaceId)}/${sub}`
+        );
+        docsDeleted += deleted;
+      }
+    );
 
     // 2. Sweep the Cloud Storage blobs under exactly this workspace's
     // prefix (never broader: a BYO project's bucket may hold unrelated files).
@@ -463,7 +503,9 @@ export class FirestoreBackend implements SyncBackend {
       );
     }
 
-    for (const key of victims) {
+    // Per key the head goes before the blob, so a head hit always implies the
+    // blob is present; different keys are independent.
+    await forEachConcurrently(victims, DELETE_CONCURRENCY, async (key) => {
       await deleteDoc(doc(db, this.artifactPath(workspaceId, `embedCache/${key}`)));
       headsDeleted += 1;
       if (storage) {
@@ -471,11 +513,10 @@ export class FirestoreBackend implements SyncBackend {
           await deleteObject(ref(storage, this.artifactPath(workspaceId, `embeddings/${key}.bin`)));
           blobsDeleted += 1;
         } catch (error) {
-          if ((error as { code?: string })?.code === 'storage/object-not-found') continue;
-          throw error;
+          if ((error as { code?: string })?.code !== 'storage/object-not-found') throw error;
         }
       }
-    }
+    });
 
     logger.info(
       `Swept workspace ${workspaceId} artifacts: ${headsDeleted} heads, ${blobsDeleted} blobs.`

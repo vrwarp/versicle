@@ -1,3 +1,4 @@
+import { Profiler } from 'react';
 import React from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -236,6 +237,23 @@ describe('GenAISettingsTab', () => {
             });
 
             expect(payloadCalls()).toBe(afterMount);
+            stringify.mockRestore();
+        });
+
+        it('stringifies only the new payload when an entry is appended', () => {
+            const stringify = vi.spyOn(JSON, 'stringify');
+            const payloadCalls = () =>
+                stringify.mock.calls.filter(
+                    ([value]) => typeof value === 'object' && value !== null && 'marker' in value,
+                ).length;
+            const { rerender } = render(<GenAISettingsTab {...defaultProps} isEnabled={true} logs={bigLogs} />);
+            const afterMount = payloadCalls();
+
+            const appended = { ...bigLogs[0], id: 'log-new', payload: { marker: true, index: 500 } };
+            rerender(<GenAISettingsTab {...defaultProps} isEnabled={true} logs={[...bigLogs, appended]} />);
+
+            expect(payloadCalls()).toBe(afterMount + 1);
+            expect(screen.getByText(/"index":500/)).toBeInTheDocument();
             stringify.mockRestore();
         });
 
@@ -564,5 +582,36 @@ describe('GenAISettingsTab', () => {
         expect(button).toBeDisabled();
         await act(async () => finish());
         expect(button).toBeEnabled();
+    });
+
+    describe('regression: the quota poll commits only when a shown figure moves', () => {
+        it('stays idle on unchanged usage and re-renders when usage changes', () => {
+            vi.useFakeTimers();
+            let rpm = 1;
+            const getQuotaSnapshot = () => ({
+                fg: { rpm, tpm: 0, rpd: 0, limits: { rpm: 100, tpm: 30000, rpd: 1000 } },
+                fgd: { rpm: 0, tpm: 0, rpd: 0, limits: { rpm: 100, tpm: 30000, rpd: 1000 } },
+                bg: { rpm: 0, tpm: 0, rpd: 0, limits: { rpm: 100, tpm: 30000, rpd: 1000 } },
+            });
+            let commits = 0;
+            render(
+                <Profiler id="genai-tab" onRender={() => { commits++; }}>
+                    <GenAISettingsTab {...defaultProps} isEnabled={true} getQuotaSnapshot={getQuotaSnapshot} />
+                </Profiler>,
+            );
+            const tick = () => act(() => { vi.advanceTimersByTime(1000); });
+            tick();
+            commits = 0;
+
+            tick();
+            tick();
+            expect(commits).toBe(0);
+
+            rpm = 7;
+            tick();
+            expect(commits).toBeGreaterThan(0);
+            expect(screen.getAllByText('7').length).toBeGreaterThan(0);
+            vi.useRealTimers();
+        });
     });
 });

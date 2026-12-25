@@ -247,8 +247,9 @@ export class BackupService {
    * the real sizes, so the archive reads back the same everywhere — the
    * round-trip through `restoreFullBackup` is pinned in the suite.
    *
-   * Progress keeps `generateAsync`'s semantics: the same `metadata.percent`
-   * values, forwarded as they arrive.
+   * `onPercent` fires only when the whole-number part of `metadata.percent`
+   * advances: JSZip emits one chunk per few KB, and each report re-renders
+   * the status line.
    */
   private generateZipBlob(zip: JSZip, onPercent: (percent: number) => void): Promise<Blob> {
     return new Promise<Blob>((resolve, reject) => {
@@ -256,11 +257,16 @@ export class BackupService {
       // ArrayBufferLike, which lib.dom's BlobPart (ArrayBufferView<ArrayBuffer>)
       // does not accept. The runtime values are plain Uint8Arrays.
       const chunks: BlobPart[] = [];
+      let reported = -1;
       zip
         .generateInternalStream({ type: 'uint8array', streamFiles: true })
         .on('data', (chunk, metadata) => {
           chunks.push(chunk as BlobPart);
-          onPercent(metadata.percent);
+          const whole = Math.floor(metadata.percent);
+          if (whole > reported) {
+            reported = whole;
+            onPercent(metadata.percent);
+          }
         })
         .on('error', reject)
         .on('end', () => {

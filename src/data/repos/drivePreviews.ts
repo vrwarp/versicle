@@ -82,7 +82,24 @@ function toPreview(row: CacheDrivePreviewRow): DrivePreview {
   };
 }
 
+/** What the occupancy readout and the eviction sweep need to know of a row. */
+interface MeasuredRow {
+  fileId: string;
+  lastAccessedAt: number;
+  size: number;
+  unextractable: boolean;
+}
+
 class DrivePreviewsRepo {
+  /**
+   * Row sizes learned by the last {@link measureRows}, valid while the row still
+   * carries the `lastAccessedAt` it was measured at. Measuring a row reads its
+   * cover (IndexedDB cannot project fields), and the trickle crawler sweeps
+   * after every batch, so only rows this map does not cover are read again.
+   * Replaced by every measurement: at most one entry per stored row.
+   */
+  private measured = new Map<string, Omit<MeasuredRow, 'fileId'>>();
+
   /**
    * The cached preview for a Drive file, or undefined when never fetched.
    * Bumps `lastAccessedAt` (debounced, fire-and-forget) so LRU tracks reads.
@@ -152,6 +169,8 @@ class DrivePreviewsRepo {
         cover,
         coverType,
       };
+      // A rewrite inside the measured millisecond would keep a stale size valid.
+      this.measured.delete(row.fileId);
       await write(['cache_drive_previews'], (tx) => {
         tx.objectStore('cache_drive_previews').put(row);
       });
@@ -173,25 +192,16 @@ class DrivePreviewsRepo {
 
   /**
    * Row counts + stored cover bytes, for the settings occupancy readout.
-   * Streams a readonly cursor rather than `getAll` — the latter would
-   * materialize every cover buffer just to measure it.
+   * Goes through {@link measureRows}, so covers measured before are not read
+   * again just to add up their sizes.
    */
   async stats(): Promise<DrivePreviewStats> {
     try {
       const db = await getConnection();
-      const tx = db.transaction('cache_drive_previews', 'readonly');
-      let cached = 0;
-      let unextractable = 0;
-      let bytes = 0;
-      let cursor = await tx.store.openCursor();
-      while (cursor) {
-        const row = cursor.value;
-        if (row.status === 'unextractable') unextractable += 1;
-        else cached += 1;
-        bytes += rowByteSize(row);
-        cursor = await cursor.continue();
-      }
-      await tx.done;
+      const rows = await this.measureRows(db);
+      const unextractable = rows.filter((row) => row.unextractable).length;
+      const cached = rows.length - unextractable;
+      const bytes = rows.reduce((sum, row) => sum + row.size, 0);
       return { cached, unextractable, bytes };
     } catch (error) {
       handleDbError(error);
@@ -230,10 +240,56 @@ class DrivePreviewsRepo {
   }
 
   /**
+   * Every row as a {@link MeasuredRow}, reading the covers of only
+   * the rows {@link measured} does not cover. `by_lastAccessed` index keys
+   * carry the stamp that validates the memo; a row without a stamp is absent
+   * from that index, so a count mismatch falls back to the full cursor.
+   */
+  private async measureRows(
+    db: Awaited<ReturnType<typeof getConnection>>,
+  ): Promise<MeasuredRow[]> {
+    const entries: MeasuredRow[] = [];
+    const measure = (row: CacheDrivePreviewRow) =>
+      entries.push({
+        fileId: row.fileId,
+        lastAccessedAt: row.lastAccessedAt ?? 0,
+        size: rowByteSize(row),
+        unextractable: row.status === 'unextractable',
+      });
+
+    const tx = db.transaction('cache_drive_previews', 'readonly');
+    const index = tx.store.index('by_lastAccessed');
+    if (this.measured.size > 0 && (await index.count()) === (await tx.store.count())) {
+      let cursor = await index.openKeyCursor();
+      while (cursor) {
+        const fileId = cursor.primaryKey;
+        const known = this.measured.get(fileId);
+        if (known && known.lastAccessedAt === cursor.key) {
+          entries.push({ fileId, ...known });
+        } else {
+          const row = await tx.store.get(fileId);
+          if (row) measure(row);
+        }
+        cursor = await cursor.continue();
+      }
+    } else {
+      let cursor = await tx.store.openCursor();
+      while (cursor) {
+        measure(cursor.value);
+        cursor = await cursor.continue();
+      }
+    }
+    await tx.done;
+
+    this.measured = new Map(entries.map(({ fileId, ...known }) => [fileId, known]));
+    return entries;
+  }
+
+  /**
    * Eviction sweep. Deletes (a) orphans — rows whose fileId is no longer in
    * `validFileIds` (the file left the Drive index), when a set is supplied —
-   * and (b) LRU rows beyond `budgetBytes`. Streams a readonly cursor (no
-   * getAll of cover blobs) then deletes oldest-first in gated batches.
+   * and (b) LRU rows beyond `budgetBytes`. Measures rows one at a time
+   * ({@link measureRows}, no getAll of cover blobs) then deletes oldest-first in gated batches.
    */
   async runEviction(
     validFileIds?: Set<string>,
@@ -242,22 +298,11 @@ class DrivePreviewsRepo {
     try {
       const db = await getConnection();
 
-      const entries: { fileId: string; lastAccessedAt: number; size: number; orphan: boolean }[] =
-        [];
-      let totalBytes = 0;
-      {
-        const tx = db.transaction('cache_drive_previews', 'readonly');
-        let cursor = await tx.store.openCursor();
-        while (cursor) {
-          const row = cursor.value;
-          const size = rowByteSize(row);
-          const orphan = validFileIds ? !validFileIds.has(row.fileId) : false;
-          entries.push({ fileId: row.fileId, lastAccessedAt: row.lastAccessedAt ?? 0, size, orphan });
-          totalBytes += size;
-          cursor = await cursor.continue();
-        }
-        await tx.done;
-      }
+      const entries = (await this.measureRows(db)).map((e) => ({
+        ...e,
+        orphan: validFileIds ? !validFileIds.has(e.fileId) : false,
+      }));
+      const totalBytes = entries.reduce((sum, e) => sum + e.size, 0);
 
       const toDelete: string[] = [];
       let freedBytes = 0;

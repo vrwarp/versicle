@@ -63,8 +63,8 @@ const DataPanel: React.FC = () => {
   const confirm = useConfirm();
   const showToast = useToastStore((state) => state.showToast);
 
-  const readingListEntries = useReadingListStore(state => state.entries);
-  const readingListCount = readingListEntries ? Object.keys(readingListEntries).length : 0;
+  // The count only: reading progress rewrites entries while this panel is open.
+  const readingListCount = useReadingListStore(state => (state.entries ? Object.keys(state.entries).length : 0));
   const [isReadingListOpen, setIsReadingListOpen] = useState(false);
   const [isCsvImporting, setIsCsvImporting] = useState(false);
   const [csvImportMessage, setCsvImportMessage] = useState('');

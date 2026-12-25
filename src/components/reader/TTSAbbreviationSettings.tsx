@@ -1,4 +1,4 @@
-import React, { useState, useRef, useId } from 'react';
+import React, { useState, useRef, useId, useMemo } from 'react';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { useShallow } from 'zustand/react/shallow';
 import { DEFAULT_ALWAYS_MERGE, DEFAULT_SENTENCE_STARTERS } from '@lib/tts/TextSegmenter';
@@ -68,14 +68,32 @@ const StringListManager: React.FC<StringListManagerProps> = ({
         setNewItem('');
     };
 
-    const handleRemove = (item: string, button: HTMLElement) => {
-        onItemsChange(items.filter(i => i !== item));
-        // The pressed button is gone; keep keyboard focus in the list, or at
-        // the field above it once the list is empty.
-        const row = button.parentElement;
-        const next = (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector('button');
-        (next ?? newItemRef.current)?.focus();
-    };
+    // Memoized: the add field re-renders this component on every keystroke, and
+    // an imported list can hold hundreds of items.
+    const chips = useMemo(() => {
+        const handleRemove = (item: string, button: HTMLElement) => {
+            onItemsChange(items.filter(i => i !== item));
+            // The pressed button is gone; keep keyboard focus in the list, or at
+            // the field above it once the list is empty.
+            const row = button.parentElement;
+            const next = (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector('button');
+            (next ?? newItemRef.current)?.focus();
+        };
+        return items.map((item) => (
+            <div key={item} className="flex max-w-full items-center gap-1 bg-background border border-border px-2 py-1 rounded text-xs">
+                <span className="min-w-0 break-words">{item}</span>
+                <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={(e) => handleRemove(item, e.currentTarget)}
+                    className="h-4 w-4 pointer-coarse:h-9 pointer-coarse:w-9 shrink-0 text-muted-foreground hover:text-destructive hover:bg-transparent"
+                    aria-label={`Remove ${item}`}
+                >
+                    <X className="w-3 h-3" />
+                </Button>
+            </div>
+        ));
+    }, [items, onItemsChange]);
 
     const isDefault = items.length === defaults.length && items.every((item, index) => item === defaults[index]);
 
@@ -195,20 +213,7 @@ const StringListManager: React.FC<StringListManagerProps> = ({
                     {items.length === 0 && (
                          <span className="text-xs text-muted-foreground p-1">Nothing in this list. Add an entry above, or use Reset to bring back the defaults.</span>
                     )}
-                    {items.map((item) => (
-                        <div key={item} className="flex max-w-full items-center gap-1 bg-background border border-border px-2 py-1 rounded text-xs">
-                            <span className="min-w-0 break-words">{item}</span>
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={(e) => handleRemove(item, e.currentTarget)}
-                                className="h-4 w-4 pointer-coarse:h-9 pointer-coarse:w-9 shrink-0 text-muted-foreground hover:text-destructive hover:bg-transparent"
-                                aria-label={`Remove ${item}`}
-                            >
-                                <X className="w-3 h-3" />
-                            </Button>
-                        </div>
-                    ))}
+                    {chips}
                 </div>
             </div>
 

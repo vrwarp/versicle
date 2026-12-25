@@ -187,8 +187,13 @@ export async function createCoverResponse(bookId: string): Promise<Response> {
       // A legacy row that still holds a real Blob carries its own type; every
       // other lane lost it, so sniff (see sniffCoverType). Unknown bytes are
       // served as opaque rather than mislabelled as an image format.
+      // Raw bytes are already in memory: reading them back out of the Blob would
+      // add an async blob read to every cover of a scrolling grid.
+      const head = coverData instanceof Blob
+        ? (blob.type ? undefined : await blob.slice(0, COVER_SNIFF_BYTES).arrayBuffer())
+        : (coverData as ArrayBuffer).slice(0, COVER_SNIFF_BYTES);
       const contentType = blob.type
-        || sniffCoverType(new Uint8Array(await blob.slice(0, COVER_SNIFF_BYTES).arrayBuffer()))
+        || (head && sniffCoverType(new Uint8Array(head)))
         || 'application/octet-stream';
 
       return new Response(blob, {

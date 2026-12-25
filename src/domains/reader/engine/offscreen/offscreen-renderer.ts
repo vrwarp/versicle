@@ -108,7 +108,8 @@ export function tableMarkupOf(html: string): string {
 }
 
 /**
- * Does `source` (table markup, or a stylesheet's text) name the asset `href`?
+ * A test for "does this source (table markup, or a stylesheet's text) name
+ * the asset `href`?".
  *
  * Matched on the FILE NAME rather than a resolved URL on purpose: the same
  * asset is written `../images/x.png`, `images/x.png` or `x.png` depending on
@@ -116,18 +117,23 @@ export function tableMarkupOf(html: string): string {
  * and the markup. Comparing the (decoded and re-encoded) leaf name matches
  * all of those. It can only over-match — two same-named files in different
  * folders — which costs one extra inflated asset and never loses one.
+ *
+ * A matcher per asset, because every asset is tested against every section
+ * and stylesheet of the book: the spellings are derived once, and the usual
+ * plain file name, whose spellings coincide, is searched for once.
  */
-export function referencesAssetFile(source: string, href: string): boolean {
+export function assetReferenceMatcher(href: string): (source: string) => boolean {
   const path = href.replace(/[?#].*$/, '');
   const raw = path.slice(path.lastIndexOf('/') + 1);
-  if (!raw) return false;
+  if (!raw) return () => false;
   let decoded = raw;
   try {
     decoded = decodeURIComponent(raw);
   } catch {
     // Malformed escape: the raw form is the only candidate.
   }
-  return source.includes(raw) || source.includes(decoded) || source.includes(encodeURI(decoded));
+  const spellings = [...new Set([raw, decoded, encodeURI(decoded)])];
+  return (source) => spellings.some((spelling) => source.includes(spelling));
 }
 
 /**
@@ -177,19 +183,19 @@ async function inflateExtractionAssets(
   const assets = resources.assets ?? [];
   const keep: number[] = [];
   /** Heavy media held back until something extraction renders asks for it. */
-  const deferred = new Map<number, string>();
+  const deferred = new Map<number, (source: string) => boolean>();
   const stylesheets: string[] = [];
   for (let i = 0; i < resources.urls.length; i++) {
     const href = resources.urls[i];
     const asset = assets[i] ?? { href };
     if (asset.type === 'text/css' || (!asset.type && /\.css$/i.test(href))) stylesheets.push(href);
-    if (isHeavyMediaAsset(asset)) deferred.set(i, href);
+    if (isHeavyMediaAsset(asset)) deferred.set(i, assetReferenceMatcher(href));
     else keep.push(i);
   }
 
   const claimReferenced = (source: string) => {
-    for (const [index, href] of deferred) {
-      if (referencesAssetFile(source, href)) {
+    for (const [index, isNamedIn] of deferred) {
+      if (isNamedIn(source)) {
         keep.push(index);
         deferred.delete(index);
       }
@@ -358,6 +364,15 @@ export async function extractContentOffscreen(
     // helper also patches iframes already present).
     disconnectSandboxObserver = observeAndPatchSandbox(container);
 
+    /**
+     * Cancellation point (extractBook's `signal`). A book can be one long
+     * section, so it is honored inside a chapter as well as between them.
+     * The finally block below releases the rendition/container.
+     */
+    const throwIfCancelled = () => {
+      if (signal?.aborted) throw new CancellationError('Extraction cancelled');
+    };
+
     // Access spine items (epub.js exposes `each` or `items` by version)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const items = collectSpineItems<any>(book.spine);
@@ -373,11 +388,7 @@ export async function extractContentOffscreen(
     let tablesMs = 0;
 
     for (let i = 0; i < totalItems; i++) {
-      // Cancellation point between chapters (extractBook's `signal`). The
-      // finally block below releases the rendition/container.
-      if (signal?.aborted) {
-        throw new CancellationError('Extraction cancelled');
-      }
+      throwIfCancelled();
       const item = items[i];
       const progress = Math.round((i / totalItems) * 100);
       onProgress?.(progress, `Processing chapter ${i + 1} of ${totalItems}`);
@@ -430,6 +441,7 @@ export async function extractContentOffscreen(
             await new Promise((r) => setTimeout(r, 0));
             lastYieldTime = performance.now();
             yieldedMs += lastYieldTime - yieldStart;
+            throwIfCancelled();
           },
         });
         sentencesMs += performance.now() - sentencesStart - yieldedMs;
@@ -462,6 +474,7 @@ export async function extractContentOffscreen(
         // once for the tab. One observer beats re-probing every tag per table.
         let resetCachesForChapter = true;
         for (const table of tables) {
+          throwIfCancelled();
           try {
             const cfi = contents.cfiFromNode(table);
             const cache = resetCachesForChapter ? 'disabled' : 'soft';

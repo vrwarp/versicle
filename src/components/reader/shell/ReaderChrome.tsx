@@ -3,7 +3,7 @@
  * the WebKit flushSync navigation workaround (load-bearing — see the inline
  * comment).
  */
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { memo, useCallback, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { List, Settings, ArrowLeft, X, Search, Highlighter, Maximize, Minimize, Type, Headphones, Monitor } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
@@ -19,6 +19,13 @@ import { Popover, PopoverTrigger } from '../../ui/Popover';
 import { Sheet, SheetTrigger } from '../../ui/Sheet';
 import { UnifiedAudioPanel } from '../UnifiedAudioPanel';
 import { VisualSettings } from '../VisualSettings';
+
+/**
+ * Prop-less panels held as constant elements, so React skips them when the
+ * header re-renders (every page turn): they own their store subscriptions.
+ */
+const AUDIO_PANEL = <UnifiedAudioPanel />;
+const VISUAL_SETTINGS = <VisualSettings />;
 
 export interface ReaderChromeProps {
   /** Header title: section title → book title → 'Reading'. */
@@ -52,7 +59,11 @@ const HeaderButton = React.forwardRef<
 ));
 HeaderButton.displayName = 'HeaderButton';
 
-export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, bookTitle, onOpenSyncPanel }) => {
+/**
+ * Memoized: the shell re-renders on every page turn and saved sentence, and the
+ * header changes only with its title or its own subscriptions.
+ */
+export const ReaderChrome = memo<ReaderChromeProps>(function ReaderChrome({ title, bookTitle, onOpenSyncPanel }) {
   const navigate = useNavigate();
   const { id: bookId } = useParams<{ id: string }>();
   const { activeSidebar, setSidebar } = useSidebarState();
@@ -169,7 +180,7 @@ export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, bookTitle, on
               <Headphones className="w-5 h-5" />
             </HeaderButton>
           </SheetTrigger>
-          <UnifiedAudioPanel />
+          {AUDIO_PANEL}
         </Sheet>
         <HeaderButton
           ref={immersiveButtonRef}
@@ -185,7 +196,7 @@ export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, bookTitle, on
               <Type className="w-5 h-5" />
             </HeaderButton>
           </PopoverTrigger>
-          <VisualSettings />
+          {VISUAL_SETTINGS}
         </Popover>
         <HeaderButton
           data-testid="reader-sync-status-button"
@@ -210,4 +221,4 @@ export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, bookTitle, on
       </div>
     </header>
   );
-};
+});

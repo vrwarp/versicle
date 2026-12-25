@@ -17,17 +17,24 @@ function pad2(n: number): string {
 }
 
 /**
+ * One formatter for the process: constructing it loads locale and time-zone
+ * data, and the governor keys every acquire and commit by day.
+ */
+let ptFormatter: Intl.DateTimeFormat | undefined;
+
+/**
  * The midnight-PT day key (`YYYY-MM-DD` in America/Los_Angeles) for an epoch.
  * Uses `Intl` formatting so the runtime handles daylight-saving transitions,
  * avoiding the off-by-one errors a hand-rolled UTC offset would introduce.
  */
 export function ptDayString(epochMs: number): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
+  ptFormatter ??= new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Los_Angeles',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).formatToParts(new Date(epochMs));
+  });
+  const parts = ptFormatter.formatToParts(new Date(epochMs));
   const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
   const year = get('year');
   const month = get('month');

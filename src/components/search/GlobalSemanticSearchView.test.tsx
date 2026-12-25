@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import type { useGlobalSearch } from '@app/search/useGlobalSearch';
+import type { BookIndexingStatus, useGlobalSearch } from '@app/search/useGlobalSearch';
 import { useSearchHistoryStore } from '@store/useSearchHistoryStore';
 import { ConfirmHost } from '../ui/ConfirmDialog';
 import { GlobalSemanticSearchView } from './GlobalSemanticSearchView';
@@ -10,6 +10,18 @@ type SearchState = ReturnType<typeof useGlobalSearch>;
 
 let state: SearchState;
 vi.mock('@app/search/useGlobalSearch', () => ({ useGlobalSearch: () => state }));
+
+/** The books whose cover rendered, in order. */
+const { coverRenders } = vi.hoisted(() => ({ coverRenders: [] as string[] }));
+vi.mock('../library/BookCover', async () => {
+  const { memo } = await import('react');
+  return {
+    BookCover: memo(({ book }: { book: { id: string } }) => {
+      coverRenders.push(book.id);
+      return null;
+    }),
+  };
+});
 
 const executeSearch = vi.fn(async () => {});
 
@@ -34,15 +46,17 @@ const LocationProbe = () => {
   return <div data-testid="location">{pathname + search}</div>;
 };
 
+const view = (url: string) => (
+  <MemoryRouter initialEntries={[url]}>
+    <GlobalSemanticSearchView />
+    <LocationProbe />
+    <ConfirmHost />
+  </MemoryRouter>
+);
+
 const renderView = (overrides: Partial<SearchState> = {}, url = '/search?q=whale') => {
   state = { ...state, ...overrides };
-  return render(
-    <MemoryRouter initialEntries={[url]}>
-      <GlobalSemanticSearchView />
-      <LocationProbe />
-      <ConfirmHost />
-    </MemoryRouter>,
-  );
+  return render(view(url));
 };
 
 describe('GlobalSemanticSearchView', () => {
@@ -150,6 +164,41 @@ describe('GlobalSemanticSearchView', () => {
       expect(useSearchHistoryStore.getState().recentQueries).toHaveLength(1);
       fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
       await waitFor(() => expect(useSearchHistoryStore.getState().recentQueries).toHaveLength(0));
+    });
+  });
+
+  describe('regression: covers do not re-render with the list around them', () => {
+    const url = '/search?q=whale';
+
+    it('keeps every cover when one card receives its highlights', () => {
+      const highlighted = (bookId: string, end: number) => ({
+        ...group(bookId, 0),
+        matches: [{ ...match(0), sentenceHighlights: [{ start: 0, end, score: 1 }] }],
+      });
+      const second = highlighted('bk-2', 7);
+      coverRenders.length = 0;
+      const { rerender } = renderView({ results: [highlighted('bk-1', 7), second] }, url);
+      expect(coverRenders).toEqual(['bk-1', 'bk-2']);
+
+      state = { ...state, results: [highlighted('bk-1', 12), second] };
+      rerender(view(url));
+
+      expect(screen.getByText('Title bk-1')).toBeInTheDocument();
+      expect(coverRenders).toEqual(['bk-1', 'bk-2']);
+    });
+
+    it('keeps every cover when the indexing badges reload with equal books', () => {
+      const indexed = (bookId: string): BookIndexingStatus => ({
+        bookId,
+        title: bookId,
+        author: 'Author',
+        status: 'indexed',
+      });
+      coverRenders.length = 0;
+      const { rerender } = renderView({ status: 'idle', indexingStatuses: [indexed('bk-1'), indexed('bk-2')] }, '/search');
+      state = { ...state, indexingStatuses: [indexed('bk-1'), indexed('bk-2')] };
+      rerender(view('/search'));
+      expect(coverRenders).toEqual(['bk-1', 'bk-2']);
     });
   });
 });

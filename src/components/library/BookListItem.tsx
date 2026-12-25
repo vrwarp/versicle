@@ -100,6 +100,10 @@ export const BookListItem = React.memo(({ book, isGhostBook, onOpen, onDelete, o
                 >
                     {showImage ? (
                         <img
+                            // Every row down to the deepest page visited stays
+                            // mounted; only the ones near the viewport fetch and decode.
+                            loading="lazy"
+                            decoding="async"
                             src={displayUrl}
                             alt=""
                             onError={() => setFailedCoverUrl(displayUrl)}

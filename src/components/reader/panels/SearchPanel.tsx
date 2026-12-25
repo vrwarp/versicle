@@ -12,7 +12,7 @@
  * highlight (app/reader/searchNavigation).
  */
 import { canonicalizeChar } from '@domains/chinese/vocabulary/canonicalize';
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useLayoutEffect, memo } from 'react';
 import { Input } from '../../ui/Input';
 import { Button } from '../../ui/Button';
 import { Search, Loader2, X } from 'lucide-react';
@@ -48,6 +48,60 @@ export interface SearchPanelProps {
     onNavigate: (result: DetailedSearchResult) => void;
 }
 
+interface SearchResultListProps {
+    results: DetailedSearchResult[];
+    truncated: boolean;
+    /** The match the reader last jumped to. */
+    openedIndex: number | null;
+    onOpen: (result: DetailedSearchResult, index: number) => void;
+}
+
+/**
+ * The rendered matches. Memoized: the panel re-renders on every keystroke and
+ * embedding-status poll, and the list holds up to hundreds of rows.
+ */
+const SearchResultList = memo(function SearchResultList({ results, truncated, openedIndex, onOpen }: SearchResultListProps) {
+    return (
+    <ul className="space-y-4">
+        {results.map((result, idx) => {
+            return (
+                <li key={`${result.href}-${result.charOffset}-${idx}`} className="border-b border-border pb-2 last:border-0">
+                    <Button
+                        variant="ghost"
+                        data-testid={`search-result-${idx}`}
+                        aria-current={idx === openedIndex ? 'true' : undefined}
+                        className={cn("text-left w-full h-auto p-2 block items-start justify-start font-normal overflow-hidden", idx === openedIndex && "bg-accent/50")}
+                        onClick={() => onOpen(result, idx)}
+                    >
+                        <p className="text-xs text-muted-foreground mb-1 truncate" title={result.sectionTitle ? `${result.sectionTitle} · Result ${idx + 1}` : `Result ${idx + 1}`}>
+                            {result.sectionTitle ? `${result.sectionTitle} · ` : ''}Result {idx + 1}
+                        </p>
+                        <p className="text-sm text-foreground line-clamp-3 whitespace-normal break-words">
+                            {result.matchStartInExcerpt !== undefined && result.matchLengthInExcerpt !== undefined ? (
+                                <>
+                                    {result.excerpt.substring(0, result.matchStartInExcerpt)}
+                                    <strong className="font-semibold text-foreground bg-primary/20 px-0.5 rounded">
+                                        {result.excerpt.substring(result.matchStartInExcerpt, result.matchStartInExcerpt + result.matchLengthInExcerpt)}
+                                    </strong>
+                                    {result.excerpt.substring(result.matchStartInExcerpt + result.matchLengthInExcerpt)}
+                                </>
+                            ) : (
+                                result.excerpt
+                            )}
+                        </p>
+                    </Button>
+                </li>
+            );
+        })}
+        {truncated && (
+            <li className="text-center text-muted-foreground text-xs">
+                Showing the first {results.length} matches
+            </li>
+        )}
+    </ul>
+    );
+});
+
 export const SearchPanel: React.FC<SearchPanelProps> = ({
     bookId,
     session,
@@ -74,9 +128,6 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
     }, [restored]);
     const [embedStatus, setEmbedStatus] = useState<EmbeddingStatus | null>(null);
 
-    const embedStatusRef = useRef<EmbeddingStatus | null>(null);
-    embedStatusRef.current = embedStatus;
-
     // Indexing State
     const [isIndexing, setIsIndexing] = useState(false);
     const [indexProblem, setIndexProblem] = useState<'no-text' | 'failed' | null>(null);
@@ -90,6 +141,19 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
 
     const { showToast } = useToastStore();
     const importController = useImportController();
+
+    // A stable handler for the memoized list: the owner passes a new
+    // `onNavigate` on each of its renders.
+    const onNavigateRef = useRef(onNavigate);
+    useLayoutEffect(() => {
+        onNavigateRef.current = onNavigate;
+    });
+    const openResult = useCallback((result: DetailedSearchResult, index: number) => {
+        setOpenedIndex(index);
+        const last = lastSearches.get(session);
+        if (last) last.openedIndex = index;
+        onNavigateRef.current(result);
+    }, [session]);
 
     useEffect(() => {
         // A retry always runs to the end, because that is what clears its progress bar.
@@ -148,13 +212,14 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                         }
                     }
                 }
+                return status;
             } catch (e) {
                 logger.error('Failed to fetch embedding status', e);
             }
         };
 
-        void fetchStatus().then(() => {
-            const currentStatus = embedStatusRef.current;
+        // Decide from the fetched value: React has not rendered it yet.
+        void fetchStatus().then((currentStatus) => {
             if (
                 mounted &&
                 (!currentStatus || currentStatus.embeddedSections < currentStatus.totalSections)
@@ -263,13 +328,6 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
         inputRef.current?.focus();
     };
 
-    const openResult = (result: DetailedSearchResult, index: number) => {
-        setOpenedIndex(index);
-        const last = lastSearches.get(session);
-        if (last) last.openedIndex = index;
-        onNavigate(result);
-    };
-
     const waitingForIndex = isIndexing && !!activeSearchQuery && searchResults.length === 0;
     const noResults = !!activeSearchQuery && searchResults.length === 0 && !isSearching && !isIndexing && !searchFailed && !indexProblem;
 
@@ -375,43 +433,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                     {status}
                 </div>
                 {isSearching || waitingForIndex ? null : searchResults.length > 0 ? (
-                    <ul className="space-y-4">
-                        {searchResults.map((result, idx) => {
-                            return (
-                                <li key={`${result.href}-${result.charOffset}-${idx}`} className="border-b border-border pb-2 last:border-0">
-                                    <Button
-                                        variant="ghost"
-                                        data-testid={`search-result-${idx}`}
-                                        aria-current={idx === openedIndex ? 'true' : undefined}
-                                        className={cn("text-left w-full h-auto p-2 block items-start justify-start font-normal overflow-hidden", idx === openedIndex && "bg-accent/50")}
-                                        onClick={() => openResult(result, idx)}
-                                    >
-                                        <p className="text-xs text-muted-foreground mb-1 truncate" title={result.sectionTitle ? `${result.sectionTitle} · Result ${idx + 1}` : `Result ${idx + 1}`}>
-                                            {result.sectionTitle ? `${result.sectionTitle} · ` : ''}Result {idx + 1}
-                                        </p>
-                                        <p className="text-sm text-foreground line-clamp-3 whitespace-normal break-words">
-                                            {result.matchStartInExcerpt !== undefined && result.matchLengthInExcerpt !== undefined ? (
-                                                <>
-                                                    {result.excerpt.substring(0, result.matchStartInExcerpt)}
-                                                    <strong className="font-semibold text-foreground bg-primary/20 px-0.5 rounded">
-                                                        {result.excerpt.substring(result.matchStartInExcerpt, result.matchStartInExcerpt + result.matchLengthInExcerpt)}
-                                                    </strong>
-                                                    {result.excerpt.substring(result.matchStartInExcerpt + result.matchLengthInExcerpt)}
-                                                </>
-                                            ) : (
-                                                result.excerpt
-                                            )}
-                                        </p>
-                                    </Button>
-                                </li>
-                            );
-                        })}
-                        {truncated && (
-                            <li className="text-center text-muted-foreground text-xs">
-                                Showing the first {searchResults.length} matches
-                            </li>
-                        )}
-                    </ul>
+                    <SearchResultList results={searchResults} truncated={truncated} openedIndex={openedIndex} onOpen={openResult} />
                 ) : noResults ? (
                     <p className="mt-1 text-center text-muted-foreground text-xs break-words">
                         Nothing matches “{activeSearchQuery}”. Check the spelling or try fewer words.

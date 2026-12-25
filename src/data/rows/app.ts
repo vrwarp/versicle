@@ -16,7 +16,7 @@ import type { SyncCheckpoint, SyncLogEntry } from '~types/sync';
 import type { FlightSnapshot } from '~types/flight-recorder';
 
 /** `checkpoints` row (key: autoincrement id). */
-export const syncCheckpointRowSchema = z.looseObject({
+export const syncCheckpointRowSchema = /*#__PURE__*/ (() => z.looseObject({
   id: z.number(),
   timestamp: z.number(),
   blob: z.custom<Uint8Array>((v) => v instanceof Uint8Array, {
@@ -29,7 +29,7 @@ export const syncCheckpointRowSchema = z.looseObject({
    * rows persisted before it exist without it and are unprotected.
    */
   protected: z.boolean().optional(),
-});
+}))();
 export type SyncCheckpointRow = {
   id: number;
   timestamp: number;
@@ -40,13 +40,13 @@ export type SyncCheckpointRow = {
 };
 
 /** `sync_log` row — FROZEN (dead store, see module docs). */
-export const syncLogEntryRowSchema = z.looseObject({
+export const syncLogEntryRowSchema = /*#__PURE__*/ (() => z.looseObject({
   id: z.number(),
   timestamp: z.number(),
   level: z.enum(['info', 'warn', 'error']),
   message: z.string(),
   details: z.unknown().optional(),
-});
+}))();
 export type SyncLogEntryRow = {
   id: number;
   timestamp: number;
@@ -56,7 +56,7 @@ export type SyncLogEntryRow = {
 };
 
 /** `flight_snapshots` row (key: uuid id). */
-export const flightSnapshotRowSchema = z.looseObject({
+export const flightSnapshotRowSchema = /*#__PURE__*/ (() => z.looseObject({
   id: z.string().min(1),
   createdAt: z.number(),
   trigger: z.string(),
@@ -74,7 +74,7 @@ export const flightSnapshotRowSchema = z.looseObject({
   timeRange: z.looseObject({ first: z.number(), last: z.number() }),
   eventsJSON: z.string(),
   sizeBytes: z.number(),
-});
+}))();
 export type FlightSnapshotRow = {
   id: string;
   createdAt: number;
@@ -159,11 +159,11 @@ export const APP_METADATA_KEYS = {
  * @public C1 row contract: no parse call site yet — kept exported as the
  * drift-guard anchor (`_HistorySchemaMatches` below pins it to the type).
  */
-export const schemaHistoryEntrySchema = z.looseObject({
+export const schemaHistoryEntrySchema = /*#__PURE__*/ (() => z.looseObject({
   from: z.number(),
   to: z.number(),
   at: z.number(),
-});
+}))();
 export type SchemaHistoryEntry = { from: number; to: number; at: number };
 
 /**
@@ -172,12 +172,12 @@ export type SchemaHistoryEntry = { from: number; to: number; at: number };
  * stop mid-store); binary fields are elided to
  * `{ __binary: <ctor>, byteLength }` descriptors.
  */
-const legacyRecoveryStoreCaptureSchema = z.looseObject({
+const legacyRecoveryStoreCaptureSchema = /*#__PURE__*/ (() => z.looseObject({
   store: z.string(),
   rowCount: z.number(),
   capturedCount: z.number(),
   rowsJSON: z.string(),
-});
+}))();
 export type LegacyRecoveryStoreCapture = {
   store: string;
   rowCount: number;
@@ -190,12 +190,12 @@ export type LegacyRecoveryStoreCapture = {
  * @public C1 row contract: no parse call site yet — kept exported as the
  * drift-guard anchor (`_RecoverySchemaMatches` below pins it to the type).
  */
-export const legacyRecoveryRecordSchema = z.looseObject({
+export const legacyRecoveryRecordSchema = /*#__PURE__*/ (() => z.looseObject({
   capturedAt: z.number(),
   fromVersion: z.number(),
   truncated: z.boolean(),
   stores: z.array(legacyRecoveryStoreCaptureSchema),
-});
+}))();
 export type LegacyRecoveryRecord = {
   capturedAt: number;
   fromVersion: number;
@@ -212,7 +212,7 @@ export type LegacyRecoveryRecord = {
  * @public C1 row contract: parsed via the quotaCounter repo; pinned to the type
  * by `_QuotaSchemaMatches` below.
  */
-export const quotaDailyUsageSchema = z.looseObject({
+export const quotaDailyUsageSchema = /*#__PURE__*/ (() => z.looseObject({
   day: z.string(),
   pools: z.record(z.string(), z.looseObject({
     rpd: z.number(),
@@ -220,7 +220,7 @@ export const quotaDailyUsageSchema = z.looseObject({
   })).optional(),
   rpd: z.number().optional(),
   tpm: z.number().optional(),
-});
+}))();
 export type QuotaDailyUsageRow = {
   day: string;
   pools?: Record<string, { rpd: number; tpm?: number }>;
