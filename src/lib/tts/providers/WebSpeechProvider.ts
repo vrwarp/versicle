@@ -1,4 +1,5 @@
 import type { ITTSProvider, TTSOptions, TTSEvent, TTSVoice, Unsubscribe } from './types';
+import { voicesForLanguage } from './voiceLanguage';
 import { playEarconOscillators } from '../earcons';
 
 /**
@@ -12,8 +13,11 @@ export class WebSpeechProvider implements ITTSProvider {
   private voicesLoaded = false;
   private audioContext: AudioContext | null = null;
   private disposed = false;
+  /** The active book language; decides who speaks when no voice is chosen. */
+  private locale: string | null;
 
-  constructor() {
+  constructor(locale?: string) {
+    this.locale = locale || null;
     this.synth = window.speechSynthesis;
     if (!this.synth) {
       console.warn("WebSpeechProvider: window.speechSynthesis is not available");
@@ -66,6 +70,23 @@ export class WebSpeechProvider implements ITTSProvider {
     });
   }
 
+  /** LocaleAware: the active book language, used when no voice is chosen. */
+  setLocale(locale: string): void {
+    this.locale = locale || null;
+  }
+
+  /**
+   * The chosen voice. With none chosen the browser speaks in the PAGE's
+   * language, and its English voice skips every Chinese character, so a Chinese
+   * book gets the best Chinese voice there is.
+   */
+  private resolveVoice(voiceId: string): SpeechSynthesisVoice | undefined {
+    const chosen = this.voices.find(v => v.name === voiceId);
+    if (chosen || this.locale !== 'zh') return chosen;
+    const [best] = voicesForLanguage(this.describeVoices(), 'zh');
+    return best && this.voices.find(v => v.name === best.id && v.lang === best.lang);
+  }
+
   async getVoices(): Promise<TTSVoice[]> {
     if (!this.synth) return [];
     if (!this.voicesLoaded || this.voices.length === 0) {
@@ -83,6 +104,10 @@ export class WebSpeechProvider implements ITTSProvider {
     }
     // Plain serializable voice metadata; the live SpeechSynthesisVoice stays internal
     // (resolved from `this.voices` by id at play time).
+    return this.describeVoices();
+  }
+
+  private describeVoices(): TTSVoice[] {
     return this.voices.map(v => ({
       id: v.name,
       name: v.name,
@@ -100,8 +125,12 @@ export class WebSpeechProvider implements ITTSProvider {
 
     return new Promise((resolve, reject) => {
         const utterance = new SpeechSynthesisUtterance(text);
-        const voice = this.voices.find(v => v.name === options.voiceId);
+        const voice = this.resolveVoice(options.voiceId);
         if (voice) utterance.voice = voice;
+        // Android Chrome picks the speaker from `lang` alone and tags voices
+        // `zh_CN`; left unset, `lang` is the page's (English) language.
+        if (voice?.lang) utterance.lang = voice.lang.replace(/_/g, '-');
+        else if (this.locale === 'zh') utterance.lang = 'zh-CN';
         // Playback-time rate: local speech has no synthesized artifact (and thus no
         // cache), so the engine legitimately speaks live at the requested rate here.
         utterance.rate = options.speed;

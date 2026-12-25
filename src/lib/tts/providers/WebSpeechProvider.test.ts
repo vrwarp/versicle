@@ -184,6 +184,39 @@ describe('WebSpeechProvider', () => {
       });
   });
 
+  describe('regression: a Chinese book is not spoken in the page language', () => {
+      const voices = [{ name: 'Samantha', lang: 'en-US' }, { name: 'Sinji', lang: 'zh-HK' }, { name: 'Chinese China', lang: 'zh_CN' }];
+
+      const speak = async (voiceId: string) => {
+          await provider.init();
+          const started = provider.play('你好', { voiceId, speed: 1 });
+          mockUtterance.onstart();
+          await started;
+      };
+
+      it('uses a Mandarin voice when none is chosen', async () => {
+          mockSynth.getVoices.mockReturnValue(voices);
+          provider.setLocale('zh');
+          await speak('');
+          expect(mockUtterance.voice).toBe(voices[2]);
+          expect(mockUtterance.lang).toBe('zh-CN');
+      });
+
+      it('sends the language of the chosen voice', async () => {
+          mockSynth.getVoices.mockReturnValue(voices);
+          await speak('Sinji');
+          expect(mockUtterance.lang).toBe('zh-HK');
+      });
+
+      it('leaves the voice to the browser for an English book', async () => {
+          mockSynth.getVoices.mockReturnValue(voices);
+          provider.setLocale('en');
+          await speak('');
+          expect(mockUtterance.voice).toBeNull();
+          expect(mockUtterance.lang).toBeUndefined();
+      });
+  });
+
   describe('regression: playEarcon on a suspended context', () => {
       it('resumes once and swallows a rejected resume() (no unhandled rejection)', async () => {
           const resume = vi.fn().mockRejectedValue(new Error('InvalidStateError'));

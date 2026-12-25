@@ -103,9 +103,15 @@ describe('provider registry', () => {
             expect(asLocaleAware(piper)).toBe(piper);
         });
 
+        it('narrows the device provider to LocaleAware (it speaks the book language by default)', () => {
+            const device = fakeProvider('local');
+            expect(asLocaleAware(device)).toBe(device);
+        });
+
         it('returns null for non-capable providers — including unknown ids', () => {
             for (const id of ['local', 'google', 'openai', 'lemonfox', 'mock-cloud']) {
                 expect(asVoiceDownloadable(fakeProvider(id)), id).toBeNull();
+                if (id === 'local') continue;
                 expect(asLocaleAware(fakeProvider(id)), id).toBeNull();
             }
         });
