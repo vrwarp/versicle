@@ -448,6 +448,8 @@ export class PlaybackController implements TtsEngine {
         // yet-reset queue.
         const reset = this.enqueue('setBookId.reset', async () => {
             if (this.status !== 'stopped') {
+                // A paused book saved its place (and its pause time) when it paused.
+                if (isAudiblePlayback(this.status)) void this.savePlaybackState('stopped').catch(() => {});
                 this.setStatus('stopped');
                 this.providerManager.stop();
                 this.platformIntegration.stop().catch(e => logger.error("Failed to stop platform integration", e));

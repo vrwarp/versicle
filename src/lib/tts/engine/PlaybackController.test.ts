@@ -603,6 +603,43 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: switching books while playing saves where the old book was', () => {
+        const bookWith = (ctx: FakeEngineContext) => {
+            ctx.sections['book1'] = [];
+            ctx.sections['book2'] = [];
+        };
+
+        it('saves the interrupted sentence as the last played position', async () => {
+            const ctx = new FakeEngineContext();
+            bookWith(ctx);
+            const { svc, backend } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.setQueue([{ text: 'One', cfi: 'a' }, { text: 'Two', cfi: 'b' }], 1);
+            await svc.play();
+            backend.fireStart();
+
+            await svc.setBookId('book2');
+
+            expect(ctx.playbackPositions.at(-1)).toEqual({ bookId: 'book1', lastPlayedCfi: 'b' });
+            expect(ctx.persistedPauseTimes.at(-1)).toEqual({ bookId: 'book1', lastPauseTime: null });
+        });
+
+        it('leaves the pause time of a paused book alone', async () => {
+            const ctx = new FakeEngineContext();
+            bookWith(ctx);
+            const { svc } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.setQueue([{ text: 'One', cfi: 'a' }]);
+            await svc.play();
+            await svc.pause();
+
+            await svc.setBookId('book2');
+
+            expect(ctx.persistedPauseTimes.filter((w) => w.bookId === 'book1').at(-1)?.lastPauseTime)
+                .toEqual(expect.any(Number));
+        });
+    });
+
     describe('regression: the saved session is restored before anything else runs on the new book', () => {
         function savedSession() {
             const ctx = new FakeEngineContext();
