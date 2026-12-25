@@ -224,6 +224,9 @@ const FOREIGN_NAME_GLOSS = /\s?[(（][^()（）\p{Script=Han}]+[)）]/gu;
 /** A name in Chinese, which may keep a foreigner's initials: `F.S.菲茨杰拉德`. */
 const CHINESE_NAME = /^(?:\p{Lu}[.．]\s?){0,3}[\p{Script=Han}·•・‧．\s]{1,30}$/u;
 
+/** What else follows `作者`: `作者 简介`, `作者：余华，浙江海盐人，当代作家`. */
+const NOT_A_CHINESE_NAME = /[简簡][介历歷]|介[绍紹]|^(?:不[详詳]|未知|自述|自序)$|\p{Script=Han}{3}[人家生]$/u;
+
 /** The authors and editors in `（美）海明威著；吴劳译`. Somebody without a role has done what the next one with a role did, or `role`. */
 function readChinesePeople(text: string, role: 'authors' | 'editors' = 'authors'): Cataloged {
   const found = { authors: [] as string[], editors: [] as string[] };
@@ -235,7 +238,7 @@ function readChinesePeople(text: string, role: 'authors' | 'editors' = 'authors'
       const does = CHINESE_ROLE.exec(part);
       if (does) kind = does[1];
       const name = part.slice(0, does?.index).replace(ORIGIN, '').trim();
-      if (!CHINESE_NAME.test(name) || CJK_ORGANIZATION.test(name)) continue;
+      if (!CHINESE_NAME.test(name) || CJK_ORGANIZATION.test(name) || NOT_A_CHINESE_NAME.test(name)) continue;
       const isAuthor = kind ? /著|撰/.test(kind) && !/[译譯]/.test(kind) : role === 'authors';
       const isEditor = kind ? /^(?:主|[选選])?[编編]$/u.test(kind) : role === 'editors';
       const words = name.split(' ');
@@ -412,6 +415,15 @@ interface TitlePageClaims {
   displayed: string[];
 }
 
+/** `[美] 海明威 著`, `作者：余华`, or `著` below the name. A line that merely ends in 著 (`名家名著`) has no space, sign or origin to set the role apart. */
+function chineseByline(line: string, lineAbove = ''): string[] | undefined {
+  if (line.length > 60) return undefined;
+  const labelled = AUTHOR_FIELD.exec(line)?.[1];
+  if (labelled) return readChinesePeople(labelled).authors;
+  const credit = /^(?:原|[编編])?著$/u.test(line) ? `${lineAbove} ${line}` : line.replace(/\s?[◎●○⊙·•]\s?(?=(?:原|[编編])?著$)/u, ' ');
+  return /\s(?:原|[编編])?著$/u.test(credit) || (ORIGIN.test(credit) && credit.endsWith('著')) ? readChinesePeople(credit).authors : undefined;
+}
+
 /** Who a title page says the book is by, if this is one: a short page with the title, or the editors' own page facing it. */
 function parseTitlePage(lines: readonly string[], title: string | undefined): TitlePageClaims | undefined {
   const titleWords = new Set(foldedWords(title ?? ''));
@@ -432,6 +444,7 @@ function parseTitlePage(lines: readonly string[], title: string | undefined): Ti
   const claims: TitlePageClaims = { displayed: lines.flatMap(namesOn) };
   /** Has a line about somebody else been passed? A `by` below may belong to it. */
   let ofOther = titleAt < 0;
+  claims.credited = lines.map((line, i) => chineseByline(line, lines[i - 1])).find(Boolean);
   lines.forEach((line, i) => {
     const byline = BYLINE.exec(line);
     if (byline && !ofOther) claims.credited ??= some(namesOn(byline[1] || lines[i + 1]));
@@ -480,7 +493,7 @@ interface FrontMatter extends TitlePageClaims {
 
 /** Guide/landmark types and TOC labels that point straight at the pages wanted here. */
 const FRONT_PAGE_TYPE = /^(?:copyright-page|title-?page|cover)$/;
-const FRONT_PAGE_LABEL = /^\s*(?:copyright|title\s*page)\b/i;
+const FRONT_PAGE_LABEL = /^\s*(?:(?:copyright|title\s*page)\b|版\s*[权權]|扉\s*[页頁]|[书書]名[页頁])/iu;
 
 /** Read the pages that say who and what the book is. The title as far as it is known tells the title page. */
 async function readFrontMatter(source: BookTextSource, title: string | undefined): Promise<FrontMatter> {

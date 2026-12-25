@@ -577,3 +577,34 @@ describe('regression: the language of a Chinese book', () => {
     expect(await resolve({ 'a.xhtml': p(decimal) }, 'en')).toBe('zh');
   });
 });
+
+describe('regression: a Chinese title page credits the author behind the name', () => {
+  const byline = (...lines: string[]) => authorOf('<dc:title>老人与海</dc:title>', { 'title.xhtml': p('老人与海', ...lines) });
+
+  it.each([
+    [['[美] 海明威 著', '吴劳 译'], '海明威'],
+    [['（美）欧内斯特·海明威著'], '欧内斯特·海明威'],
+    [['作者：余华'], '余华'],
+    [['作　　者／余　華', '出 版 者／某某出版社'], '余華'],
+    [['鲁迅　许广平　著'], '鲁迅、许广平'],
+    [['余华◎著'], '余华'],
+    [['余华', '著'], '余华'],
+  ])('%j', async (lines, author) => expect(await byline(...lines)).toBe(author));
+
+  it('names no translator, publisher or unmarked line', async () => {
+    expect(await byline('吴劳 译', '上海译文出版社')).toBeUndefined();
+    expect(await byline('中篇小说', '名家名著')).toBeUndefined();
+    expect(await byline('某某出版社编著')).toBeUndefined();
+    expect(await byline('作者 简介', '作者：不详')).toBeUndefined();
+    expect(await byline('作者：余华，浙江海盐人，当代作家')).toBe('余华');
+  });
+
+  it('is found through the contents, however far back it stands', async () => {
+    const pages = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`${i}.xhtml`, p('正文')]));
+    pages['15.xhtml'] = p('书名：活着', '作者：余华', '字数：120千', '定价：28.00元');
+    for (const label of ['版权页', '版權頁', '版权信息', '扉页']) {
+      const { index, readText } = book('', pages);
+      expect((await resolveTitleAndAuthor({ index, readText, toc: [{ id: '1', href: '15.xhtml', label }] })).author).toBe('余华');
+    }
+  });
+});
