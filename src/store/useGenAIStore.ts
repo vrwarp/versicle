@@ -2,7 +2,6 @@ export type ReferenceDetectionStrategy = 'gemini' | 'deterministic';
 
 import { create } from 'zustand';
 import { persist, type PersistStorage } from 'zustand/middleware';
-import { shallow } from 'zustand/shallow';
 import { createDedupedJSONStorage } from '@lib/persistStorage';
 import type { GenAILogEntry } from '@domains/google';
 import type { ContentType } from '~types/content-analysis';
@@ -369,6 +368,13 @@ const sameLimits = (a: QuotaLimits, b: QuotaLimits): boolean =>
   a.rpm === b.rpm && a.tpm === b.tpm && a.rpd === b.rpd;
 
 /**
+ * Whether two persisted slices hold the same references. Local because this
+ * store is in the TTS worker's type graph, which may not gain a zustand module.
+ */
+const sameSlice = (a: PersistedGenAIState, b: PersistedGenAIState): boolean =>
+  (Object.keys(b) as (keyof PersistedGenAIState)[]).every((key) => a[key] === b[key]);
+
+/**
  * The deduped storage plus a check ABOVE the serializer: persist hands over a
  * freshly partialized slice after every set, and an activity-log append leaves
  * every field of it identical. Comparing the ~20 references skips the
@@ -382,7 +388,7 @@ function createGenAIStorage(): PersistStorage<PersistedGenAIState> | undefined {
   return {
     getItem: (name) => base.getItem(name),
     setItem: (name, value) => {
-      if (written !== null && shallow(written, value.state)) return;
+      if (written !== null && sameSlice(written, value.state)) return;
       base.setItem(name, value);
       written = value.state;
     },
