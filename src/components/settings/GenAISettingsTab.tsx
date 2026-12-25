@@ -201,7 +201,17 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
     // stringified) ONCE per logs change, newest first, and the tail beyond
     // MAX_RENDERED_LOGS is summarized rather than rendered — Download Logs
     // still exports every entry.
+    // Entries are immutable, so an append stringifies only the new payload.
+    const [payloadCache] = React.useState(() => new WeakMap<object, string>());
     const logRows = React.useMemo(() => {
+        const payloadText = (log: (typeof logs)[number]) => {
+            let text = payloadCache.get(log);
+            if (text === undefined) {
+                text = JSON.stringify(log.payload);
+                payloadCache.set(log, text);
+            }
+            return text;
+        };
         const newestFirst = logs.slice().reverse();
         return newestFirst.slice(0, MAX_RENDERED_LOGS).map((log) => ({
             id: log.id,
@@ -211,9 +221,9 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
             bookTitle: log.bookTitle,
             sectionTitle: log.sectionTitle,
             correlationId: log.correlationId,
-            payload: JSON.stringify(log.payload),
+            payload: payloadText(log),
         }));
-    }, [logs]);
+    }, [logs, payloadCache]);
     const [showPreEmbedDetails, setShowPreEmbedDetails] = React.useState(false);
     const [showShareCachesDetails, setShowShareCachesDetails] = React.useState(false);
 

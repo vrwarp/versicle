@@ -239,6 +239,23 @@ describe('GenAISettingsTab', () => {
             stringify.mockRestore();
         });
 
+        it('stringifies only the new payload when an entry is appended', () => {
+            const stringify = vi.spyOn(JSON, 'stringify');
+            const payloadCalls = () =>
+                stringify.mock.calls.filter(
+                    ([value]) => typeof value === 'object' && value !== null && 'marker' in value,
+                ).length;
+            const { rerender } = render(<GenAISettingsTab {...defaultProps} isEnabled={true} logs={bigLogs} />);
+            const afterMount = payloadCalls();
+
+            const appended = { ...bigLogs[0], id: 'log-new', payload: { marker: true, index: 500 } };
+            rerender(<GenAISettingsTab {...defaultProps} isEnabled={true} logs={[...bigLogs, appended]} />);
+
+            expect(payloadCalls()).toBe(afterMount + 1);
+            expect(screen.getByText(/"index":500/)).toBeInTheDocument();
+            stringify.mockRestore();
+        });
+
         it('renders the newest entries and says how many it is showing', () => {
             render(<GenAISettingsTab {...defaultProps} isEnabled={true} logs={bigLogs} />);
 
