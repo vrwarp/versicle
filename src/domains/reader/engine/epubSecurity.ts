@@ -22,7 +22,7 @@ export interface EpubJsBookLike {
   spine?: {
     hooks?: {
       serialize?: {
-        register(hook: (html: string) => string): void;
+        register(hook: (html: string, section: { output?: string }) => Promise<void> | void): void;
       };
     };
   };
@@ -54,6 +54,12 @@ export interface RegisterSanitizeHookOptions {
  * Registers the XSS sanitize-at-serialize hook on an epub.js Book.
  * Every byte of EPUB HTML passes through `sanitizeContent` before epub.js
  * renders it (the sanitize-at-serialize boundary).
+ *
+ * epub.js ignores what a serialize hook returns and renders `section.output`.
+ * It also hands every hook the ORIGINAL markup, and its own hook writes the
+ * version with blob URLs to `section.output`. It does wait for promises, so
+ * this one sanitizes a microtask later: after every other hook, whatever the
+ * registration order.
  */
 export function registerSanitizeHook(
   book: EpubJsBookLike,
@@ -69,14 +75,14 @@ export function registerSanitizeHook(
   // section on screen again from the same markup, so the last one is kept.
   let last: { html: string; clean: string } | undefined;
 
-  serialize.register((html: string) => {
+  serialize.register(async (_html, section) => {
     // E2E performance kill-switch — DEV/VITE_E2E builds only, opted-in
     // paths only. Unreachable in production by construction.
-    if (bypassReachable && isSanitizationDisabled()) {
-      return html;
-    }
+    if (bypassReachable && isSanitizationDisabled()) return;
+    await Promise.resolve();
+    const html = section.output ?? '';
     if (last?.html !== html) last = { html, clean: sanitizeContent(html) };
-    return last.clean;
+    section.output = last.clean;
   });
 }
 
