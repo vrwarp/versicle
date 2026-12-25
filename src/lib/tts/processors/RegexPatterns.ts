@@ -57,7 +57,7 @@ export const RegexPatterns = {
     // Visual separators like ***, ---, ___
     SEPARATOR: /^\s*[-*_]{3,}\s*$/,
 
-    // Separators in Chinese typesetting: ＊＊＊, ————, ……, ◆　◆　◆. A circle run (〇〇〇)
+    // Separators in Chinese typesetting: ＊＊＊, ————, ……, ◆◆◆. A circle run (〇〇〇)
     // counts only as a whole line, since inside a sentence it masks a name.
     SEPARATOR_CHINESE: /^\s*(?:(?:[＊－＿＝～—―─━═·・•●○◯〇■□◆◇★☆▲△▼▽※❖✦✽]\s*){3,}|(?:——|(?:…|⋯){2,})\s*)$/,
 
