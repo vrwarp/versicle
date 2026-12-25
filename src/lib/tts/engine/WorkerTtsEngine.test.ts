@@ -14,22 +14,59 @@ import { WorkerTtsEngine, type EngineHost, type BackendEvent } from './WorkerTts
 import type { EngineHostCommand } from './WorkerEngineContext';
 import type { BookContentPort } from './EngineContext';
 
+/** Storage ports for a book with nothing stored. */
+const emptyPorts = () => ({
+    content: {
+        getSections: async () => [],
+        getTTSPreparation: async () => undefined,
+        getTableImages: async () => [],
+        getBookStructure: async () => undefined,
+    } as unknown as BookContentPort,
+    session: {
+        loadSession: async () => undefined,
+        persistQueue: () => {},
+        persistPauseTime: async () => {},
+    },
+});
+
+/** A main-thread host that accepts every call and does nothing. */
+function inertHost(): EngineHost {
+    return {
+        platformName: () => 'web',
+        backendInit: async () => {},
+        backendPlay: async () => {},
+        backendPreload: async () => {},
+        backendPause: async () => {},
+        backendStop: async () => {},
+        backendGetVoices: async () => [],
+        backendSetLocale: async () => {},
+        backendPlayEarcon: async () => {},
+        backendDownloadVoice: async () => {},
+        backendDeleteVoice: async () => {},
+        backendIsVoiceDownloaded: async () => false,
+        backendSetProviderById: async () => {},
+        platformUpdateMetadata: () => {},
+        platformUpdatePlaybackState: () => {},
+        platformSetPositionState: () => {},
+        platformSetBackgroundAudioMode: () => {},
+        platformSetBackgroundVolume: () => {},
+        platformStop: async () => {},
+        lexiconGetCompiled: async () => ({ rules: [], version: 0 }),
+        lexiconGetBiblePreference: async () => 'default',
+        getContentAnalysis: async () => undefined,
+        getBookMetadata: async () => undefined,
+        genAIIsConfigured: async () => false,
+        genAIConfigure: () => {},
+        genAIDetectContentTypes: async () => ({ classifications: [], justification: '', agreedWithHeuristic: false }),
+        genAIGenerateTableAdaptations: async () => [],
+        applyHostCommand: () => {},
+    };
+}
+
 describe('WorkerTtsEngine over a MessageChannel (live worker bridge)', () => {
     it('runs orchestration across the boundary: play → backend proxy → provider event → status', async () => {
         const channel = new MessageChannel();
-        const engine = new WorkerTtsEngine({
-            content: {
-                getSections: async () => [],
-                getTTSPreparation: async () => undefined,
-                getTableImages: async () => [],
-                getBookStructure: async () => undefined,
-            } as unknown as BookContentPort,
-            session: {
-                loadSession: async () => undefined,
-                persistQueue: () => {},
-                persistPauseTime: async () => {},
-            },
-        });
+        const engine = new WorkerTtsEngine(emptyPorts());
         Comlink.expose(engine, channel.port1);
         channel.port1.start();
         const remote = Comlink.wrap<WorkerTtsEngine>(channel.port2);
@@ -40,33 +77,10 @@ describe('WorkerTtsEngine over a MessageChannel (live worker bridge)', () => {
         const hostCommands: EngineHostCommand[] = [];
         const earcons: string[] = [];
         const host: EngineHost = {
-            platformName: () => 'web',
-            backendInit: async () => {},
+            ...inertHost(),
             backendPlay: async (text, options) => { played.push({ text, ...options }); },
-            backendPreload: async () => {},
-            backendPause: async () => {},
-            backendStop: async () => {},
             backendGetVoices: async () => [{ id: 'v1', name: 'Voice 1', lang: 'en', provider: 'local' }],
-            backendSetLocale: async () => {},
             backendPlayEarcon: async (type) => { earcons.push(type); },
-            backendDownloadVoice: async () => {},
-            backendDeleteVoice: async () => {},
-            backendIsVoiceDownloaded: async () => false,
-            backendSetProviderById: async () => {},
-            platformUpdateMetadata: () => {},
-            platformUpdatePlaybackState: () => {},
-            platformSetPositionState: () => {},
-            platformSetBackgroundAudioMode: () => {},
-            platformSetBackgroundVolume: () => {},
-            platformStop: async () => {},
-            lexiconGetCompiled: async () => ({ rules: [], version: 0 }),
-            lexiconGetBiblePreference: async () => 'default',
-            getContentAnalysis: async () => undefined,
-            getBookMetadata: async () => undefined,
-            genAIIsConfigured: async () => false,
-            genAIConfigure: () => {},
-            genAIDetectContentTypes: async () => ({ classifications: [], justification: '', agreedWithHeuristic: false }),
-            genAIGenerateTableAdaptations: async () => [],
             applyHostCommand: (cmd) => hostCommands.push(cmd),
         };
 
@@ -106,5 +120,39 @@ describe('WorkerTtsEngine over a MessageChannel (live worker bridge)', () => {
 
         channel.port1.close();
         channel.port2.close();
+    });
+});
+
+describe('regression: a provider event from before a jump does not skip a sentence', () => {
+    it('ignores the end of the sentence the listener already left', async () => {
+        const spoken: Array<{ text: string; command: number | undefined }> = [];
+        const engine = new WorkerTtsEngine(emptyPorts());
+        await engine.connect({
+            ...inertHost(),
+            backendPlay: async (text, _options, command) => { spoken.push({ text, command }); },
+        });
+        engine.applyStateUpdate({ kind: 'settings', settings: {} as never });
+        engine.applyStateUpdate({ kind: 'genAI', settings: { isEnabled: false } as never });
+        engine.applyStateUpdate({ kind: 'activeLanguage', lang: 'en' });
+        engine.applyStateUpdate({ kind: 'analysis', snapshot: { sections: {} } });
+
+        engine.setQueue(['One.', 'Two.', 'Three.', 'Four.']
+            .map((text, i) => ({ text, cfi: `cfi${i}`, sourceIndices: [i] })), 0);
+        await engine.play();
+        const first = spoken[0].command;
+        engine.dispatchBackendEvent({ type: 'start', command: first });
+
+        engine.jumpTo(2);
+        await vi.waitFor(() => expect(spoken.map((s) => s.text)).toEqual(['One.', 'Three.']));
+
+        // Sentence one finished on the main thread just before the jump's stop got there.
+        engine.dispatchBackendEvent({ type: 'end', command: first });
+        // Sequenced behind the event, and a no-op without a book: resolves once it is handled.
+        await engine.skipToPreviousSection();
+        expect(spoken.map((s) => s.text)).toEqual(['One.', 'Three.']);
+
+        // The current sentence's own end still advances.
+        engine.dispatchBackendEvent({ type: 'end', command: spoken[1].command });
+        await vi.waitFor(() => expect(spoken.map((s) => s.text)).toEqual(['One.', 'Three.', 'Four.']));
     });
 });

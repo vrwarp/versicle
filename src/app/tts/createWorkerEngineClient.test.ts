@@ -147,4 +147,18 @@ describe('createWorkerEngineClient', () => {
             expect(workers[0].terminate).toHaveBeenCalled();
         }, 2000);
     });
+
+    it('stamps playback events with the last play/stop the backend received', async () => {
+        const client = await createWorkerEngineClient();
+        await workerEngine.host!.backendPlay('One.', { voiceId: 'v', speed: 1 }, 7);
+        backendState.events!.onStart();
+        await workerEngine.host!.backendStop(8);
+        backendState.events!.onEnd();
+
+        await vi.waitFor(() => expect(workerEngine.events).toEqual([
+            { type: 'start', command: 7 },
+            { type: 'end', command: 8 },
+        ]));
+        client.dispose();
+    });
 });

@@ -152,14 +152,17 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
     // The real audio backend lives on the main thread; its events are forwarded into the
     // worker. The build-context source is injected HERE (the composition root) — the
     // manager itself never reads a store.
+    // Each playback event carries the number of the last play/stop received here, so the
+    // worker can drop one that crossed a newer command on the way (see BackendEvent).
+    let command: number | undefined;
     const backend = new TTSProviderManager({
-        onStart: () => { void engine.dispatchBackendEvent({ type: 'start' }); },
-        onEnd: () => { void engine.dispatchBackendEvent({ type: 'end' }); },
+        onStart: () => { void engine.dispatchBackendEvent({ type: 'start', command }); },
+        onEnd: () => { void engine.dispatchBackendEvent({ type: 'end', command }); },
         onError: (error) => {
             const safe = error instanceof Error ? { message: error.message } : error;
-            void engine.dispatchBackendEvent({ type: 'error', error: safe });
+            void engine.dispatchBackendEvent({ type: 'error', error: safe, command });
         },
-        onTimeUpdate: (currentTime) => { void engine.dispatchBackendEvent({ type: 'timeupdate', currentTime }); },
+        onTimeUpdate: (currentTime) => { void engine.dispatchBackendEvent({ type: 'timeupdate', currentTime, command }); },
         onDownloadProgress: (voiceId, percent, status) => {
             void engine.dispatchBackendEvent({ type: 'downloadProgress', voiceId, percent, status });
         },
@@ -208,14 +211,20 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
     const host: EngineHost = {
         platformName: () => Capacitor.getPlatform(),
         backendInit: () => backend.init(),
-        backendPlay: (text, playOptions) => options.stubBackendPlayback
-            ? Promise.resolve()
-            : backend.play(text, playOptions) as Promise<void>,
+        backendPlay: (text, playOptions, playCommand) => {
+            command = playCommand;
+            return options.stubBackendPlayback
+                ? Promise.resolve()
+                : backend.play(text, playOptions) as Promise<void>;
+        },
         backendPreload: async (text, playOptions) => {
             if (!options.stubBackendPlayback) backend.preload(text, playOptions);
         },
         backendPause: async () => backend.pause(),
-        backendStop: async () => backend.stop(),
+        backendStop: async (stopCommand) => {
+            command = stopCommand;
+            backend.stop();
+        },
         backendGetVoices: () => backend.getVoices(),
         backendSetLocale: async (locale) => backend.setLocale(locale),
         backendPlayEarcon: async (type) => backend.playEarcon(type),
