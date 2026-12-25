@@ -170,10 +170,12 @@ export function parseReadingListCSV(csv: string): ReadingListEntry[] {
         }
 
         const filename = values[getIdx(HEADERS.FILENAME)];
-        const percentageStr = values[getIdx(HEADERS.PERCENTAGE)];
+        // A Chinese input method types full-width digits (５０％), which
+        // parseFloat, parseInt and Date all reject; NFKC folds them.
+        const percentageStr = values[getIdx(HEADERS.PERCENTAGE)]?.normalize('NFKC');
         const shelf = values[getIdx(HEADERS.SHELF)];
-        const dateRead = values[getIdx(HEADERS.DATE_READ)];
-        const ratingStr = values[getIdx(HEADERS.RATING)];
+        const dateRead = values[getIdx(HEADERS.DATE_READ)]?.normalize('NFKC');
+        const ratingStr = values[getIdx(HEADERS.RATING)]?.normalize('NFKC');
 
         // Filename Strategy:
         // 1. Use explicit Filename column if present (Versicle export).

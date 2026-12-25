@@ -182,3 +182,11 @@ describe('regression: a Latin title by different Chinese authors', () => {
         expect(a.filename).not.toBe(b.filename);
     });
 });
+
+describe('regression: numbers typed with a Chinese input method', () => {
+    it('reads full-width rating, percentage and date', () => {
+        const [entry] = parseReadingListCSV(
+            'Title,Author,My Rating,Percentage,Date Read\n活着,余华,５,５０％,２０２４－０３－０５');
+        expect(entry).toMatchObject({ rating: 5, percentage: 0.5, lastUpdated: new Date(2024, 2, 5).getTime() });
+    });
+});
