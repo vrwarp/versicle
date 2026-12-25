@@ -103,7 +103,8 @@ export class WorkerTtsEngine {
 
     /** Wire the engine to the main-thread host. Must be called once before any other method. */
     async connect(host: EngineHost): Promise<void> {
-        const platformName = host.platformName();
+        // `host` is a Comlink proxy in production, so even this plain getter answers with a promise.
+        const platformName = await host.platformName();
 
         this.ctx = new WorkerEngineContext({
             content: this.ports.content,

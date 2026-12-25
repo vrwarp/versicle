@@ -156,3 +156,18 @@ describe('regression: a provider event from before a jump does not skip a senten
         await vi.waitFor(() => expect(spoken.map((s) => s.text)).toEqual(['One.', 'Three.', 'Four.']));
     });
 });
+
+describe('regression: the worker knows its platform by name', () => {
+    it('resolves the platform name the host answers with across the boundary', async () => {
+        const channel = new MessageChannel();
+        const engine = new WorkerTtsEngine(emptyPorts());
+        Comlink.expose(engine, channel.port1);
+        const remote = Comlink.wrap<WorkerTtsEngine>(channel.port2);
+
+        await remote.connect(Comlink.proxy({ ...inertHost(), platformName: () => 'android' }));
+
+        expect(engine['ctx']?.platform.getPlatform()).toBe('android');
+        channel.port1.close();
+        channel.port2.close();
+    });
+});
