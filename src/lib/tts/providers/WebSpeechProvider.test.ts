@@ -217,6 +217,52 @@ describe('WebSpeechProvider', () => {
       });
   });
 
+  describe('regression: Chrome cuts long Chinese sentences off after 15 seconds', () => {
+      const text = `${'山'.repeat(40)}，${'水'.repeat(40)}。`;
+      const playWith = async (localService: boolean) => {
+          const spoken: { text: string; onstart?: () => void; onend?: () => void; onerror?: (e: { error: string }) => void }[] = [];
+          vi.mocked(global.SpeechSynthesisUtterance).mockImplementation(function (chunk?: string) {
+              const utterance = { text: chunk ?? '' };
+              spoken.push(utterance);
+              return utterance as unknown as SpeechSynthesisUtterance;
+          });
+          mockSynth.getVoices.mockReturnValue([{ name: 'Google 普通话', lang: 'zh-CN', localService }]);
+          await provider.init();
+          const started = provider.play(text, { voiceId: 'Google 普通话', speed: 1 });
+          spoken[0].onstart?.();
+          await started;
+          return spoken;
+      };
+
+      it('queues a network voice in short chunks and ends once', async () => {
+          const events = vi.fn();
+          provider.on(events);
+          const spoken = await playWith(false);
+          expect(spoken.map((u) => u.text)).toEqual([`${'山'.repeat(40)}，`, `${'水'.repeat(40)}。`]);
+
+          spoken[0].onend?.();
+          spoken[1].onstart?.();
+          expect(events.mock.calls).toEqual([[{ type: 'start' }]]);
+          spoken[1].onend?.();
+          expect(events).toHaveBeenLastCalledWith({ type: 'end' });
+      });
+
+      it('drops the queued chunks after a failure and reports it once', async () => {
+          const events = vi.fn();
+          provider.on(events);
+          const spoken = await playWith(false);
+          mockSynth.cancel.mockClear();
+          spoken[0].onerror?.({ error: 'network' });
+          spoken[1].onerror?.({ error: 'canceled' });
+          expect(mockSynth.cancel).toHaveBeenCalledOnce();
+          expect(events.mock.calls.filter(([e]) => e.type === 'error')).toHaveLength(1);
+      });
+
+      it('speaks a local voice in one piece', async () => {
+          expect((await playWith(true)).map((u) => u.text)).toEqual([text]);
+      });
+  });
+
   describe('regression: playEarcon on a suspended context', () => {
       it('resumes once and swallows a rejected resume() (no unhandled rejection)', async () => {
           const resume = vi.fn().mockRejectedValue(new Error('InvalidStateError'));

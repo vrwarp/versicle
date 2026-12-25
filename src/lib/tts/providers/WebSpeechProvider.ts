@@ -1,6 +1,14 @@
 import type { ITTSProvider, TTSOptions, TTSEvent, TTSVoice, Unsubscribe } from './types';
-import { voicesForLanguage } from './voiceLanguage';
+import { splitLongSentence } from './splitLongSentence';
+import { voiceSpeaksLanguage, voicesForLanguage } from './voiceLanguage';
 import { playEarconOscillators } from '../earcons';
+
+/**
+ * Chrome cuts a network voice off after about 15 seconds without firing `end`,
+ * so playback hangs there. Chinese is spoken at four to five characters a
+ * second: one ordinary long sentence reaches that.
+ */
+const MAX_NETWORK_CHINESE_CHARS = 50;
 
 /**
  * TTS Provider implementation using the browser's native Web Speech API.
@@ -124,47 +132,62 @@ export class WebSpeechProvider implements ITTSProvider {
     if (this.voices.length === 0) await this.init();
 
     return new Promise((resolve, reject) => {
-        const utterance = new SpeechSynthesisUtterance(text);
         const voice = this.resolveVoice(options.voiceId);
-        if (voice) utterance.voice = voice;
-        // Android Chrome picks the speaker from `lang` alone and tags voices
-        // `zh_CN`; left unset, `lang` is the page's (English) language.
-        if (voice?.lang) utterance.lang = voice.lang.replace(/_/g, '-');
-        else if (this.locale === 'zh') utterance.lang = 'zh-CN';
-        // Playback-time rate: local speech has no synthesized artifact (and thus no
-        // cache), so the engine legitimately speaks live at the requested rate here.
-        utterance.rate = options.speed;
+        const chunks = voice?.localService === false && voiceSpeaksLanguage({ id: voice.name, name: voice.name, lang: voice.lang, provider: 'local' }, 'zh')
+            ? splitLongSentence(text, MAX_NETWORK_CHINESE_CHARS)
+            : [text];
 
         let started = false;
-        utterance.onstart = () => {
-            started = true;
-            this.emit({ type: 'start' });
-            resolve();
-        };
-        utterance.onend = () => this.emit({ type: 'end' });
-        utterance.onerror = (e) => {
-            const errorMsg = `SpeechSynthesisError: ${e.error}`;
-            if (!started) {
-                // Single-shot contract: a failure to START surfaces through the
-                // rejection ONLY — never additionally as an 'error' event (a
-                // double-signal would make the engine's fallback fire twice).
-                reject(new Error(errorMsg));
-                return;
-            }
-            // Mid-playback failure (after play() resolved): the event channel is
-            // the only one left; the engine normalizes interruptions upstream.
-            this.emit({
-                type: 'error',
-                error: {
-                    error: e.error,
-                    message: errorMsg,
-                    type: e.type,
-                }
-            });
-        };
-        utterance.onboundary = (e) => this.emit({ type: 'boundary', charIndex: e.charIndex });
+        let failed = false;
+        let offset = 0;
+        chunks.forEach((chunk, i) => {
+            const utterance = new SpeechSynthesisUtterance(chunk);
+            const start = text.indexOf(chunk, offset);
+            offset = start + chunk.length;
+            if (voice) utterance.voice = voice;
+            // Android Chrome picks the speaker from `lang` alone and tags voices
+            // `zh_CN`; left unset, `lang` is the page's (English) language.
+            if (voice?.lang) utterance.lang = voice.lang.replace(/_/g, '-');
+            else if (this.locale === 'zh') utterance.lang = 'zh-CN';
+            // Playback-time rate: local speech has no synthesized artifact (and thus no
+            // cache), so the engine legitimately speaks live at the requested rate here.
+            utterance.rate = options.speed;
 
-        this.synth.speak(utterance);
+            utterance.onstart = () => {
+                if (started || failed) return;
+                started = true;
+                this.emit({ type: 'start' });
+                resolve();
+            };
+            utterance.onend = () => { if (i === chunks.length - 1) this.emit({ type: 'end' }); };
+            utterance.onerror = (e) => {
+                // One failure per play(): the chunks queued behind it are dropped.
+                if (failed) return;
+                failed = true;
+                if (chunks.length > 1) this.cancel();
+                const errorMsg = `SpeechSynthesisError: ${e.error}`;
+                if (!started) {
+                    // Single-shot contract: a failure to START surfaces through the
+                    // rejection ONLY — never additionally as an 'error' event (a
+                    // double-signal would make the engine's fallback fire twice).
+                    reject(new Error(errorMsg));
+                    return;
+                }
+                // Mid-playback failure (after play() resolved): the event channel is
+                // the only one left; the engine normalizes interruptions upstream.
+                this.emit({
+                    type: 'error',
+                    error: {
+                        error: e.error,
+                        message: errorMsg,
+                        type: e.type,
+                    }
+                });
+            };
+            utterance.onboundary = (e) => this.emit({ type: 'boundary', charIndex: start + e.charIndex });
+
+            this.synth.speak(utterance);
+        });
     });
   }
 
