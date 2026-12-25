@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Label } from '../ui/Label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/Select';
 import { PasswordInput } from '../ui/PasswordInput';
@@ -63,6 +63,16 @@ const ApiKeyField: React.FC<{
     onTest?: (provider: TTSApiKeyProviderId, key: string) => void;
 }> = ({ option, value, onCommit, onTest }) => {
     const [draft, setDraft] = useState(value);
+    // Closing settings (Escape, back) unmounts the field without a blur event,
+    // so commit the buffered draft on unmount too.
+    const latest = useRef({ draft, value, onCommit });
+    useEffect(() => {
+        latest.current = { draft, value, onCommit };
+    });
+    useEffect(() => () => {
+        const { draft, value, onCommit } = latest.current;
+        if (draft !== value) onCommit(option.id, draft);
+    }, [option.id]);
 
     const commit = () => {
         if (draft !== value) {
