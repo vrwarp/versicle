@@ -159,6 +159,10 @@ describe('CSV Util', () => {
 });
 
 describe('regression: Chinese titles opened in Excel', () => {
+    it('leaves a plain English list without one', () => {
+        expect(exportReadingListToCSV([{ filename: 'a.epub', title: 'Alice', author: 'Carroll', percentage: 0, lastUpdated: 0 }])).toMatch(/^Title,/);
+    });
+
     it('writes a UTF-8 byte-order mark, and reads its own file back', () => {
         const csv = exportReadingListToCSV([{
             filename: 'hlm.epub', title: '红楼梦', author: '曹雪芹', percentage: 0.5,

@@ -142,7 +142,9 @@ export function exportReadingListToCSV(entries: ReadingListEntry[]): string {
 
     // The UTF-8 byte-order mark is how Excel tells UTF-8 from the system code
     // page: without it a Chinese title opens as mojibake. Papa strips it on parse.
-    return '\uFEFF' + Papa.unparse([headerRow, ...rows], { newline: '\n' });
+    // A plain ASCII list reads the same either way and stays as it always was.
+    const csv = Papa.unparse([headerRow, ...rows], { newline: '\n' });
+    return /\P{ASCII}/u.test(csv) ? `\uFEFF${csv}` : csv;
 }
 
 /**
