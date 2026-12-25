@@ -50,9 +50,10 @@ export const PinyinOverlay: React.FC<PinyinOverlayProps> = React.memo(({
   // form of the DISPLAYED char (CH-6 read path, CRDT v7): suppression
   // works identically in Simplified and Traditional display modes.
   const spans = useMemo(() => {
-    return positions
-      .filter(pos => !knownCharacters[canonicalizeChar(pos.char)])
-      .map((pos, idx) => (
+    // Keys carry the index in the UNFILTERED list: marking one character known
+    // then removes its own spans and leaves every later span's key intact.
+    return positions.map((pos, idx) =>
+      knownCharacters[canonicalizeChar(pos.char)] ? null : (
         <span
           key={`${pos.char}-${idx}`}
           className="absolute text-muted-foreground whitespace-nowrap font-pinyin"
