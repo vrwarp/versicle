@@ -628,6 +628,11 @@ const bodyText = (markup: string): string =>
     .replace(/<[^<>]*\/>/g, ' ')
     .replace(/<(style|script)\b[\s\S]*?(?:<\/\1>|$)/gi, ' ')
     .replace(/<[^<>]*>/g, ' ')
+    // Some converters write every character outside ASCII as `&#x6D3B;`.
+    .replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));/gi, (_, hex?: string, decimal?: string) => {
+      const code = hex ? parseInt(hex, 16) : Number(decimal);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : ' ';
+    })
     .replace(/&\w+;/g, ' ')
     .replace(/\s+/g, ' ');
 
@@ -636,6 +641,8 @@ const LANGUAGE_SAMPLES = 3;
 const LANGUAGE_SAMPLE_CHARS = 10_000;
 /** Shorter documents (chapter dividers, plates) are passed over for the next one… */
 const LANGUAGE_MIN_CHARS = 1_000;
+/** A Han character says as much as this many letters. */
+const LETTERS_PER_HAN = 3;
 /** …within this many documents in all. */
 const LANGUAGE_MAX_READS = 9;
 
@@ -653,7 +660,8 @@ export async function resolveLanguage(source: BookTextSource, declared: string |
     for (; position < spine.length && reads < LANGUAGE_MAX_READS; position++) {
       reads++;
       const text = bodyText((await source.readText(spine[position])) ?? '');
-      if (text.length < LANGUAGE_MIN_CHARS) continue;
+      const han = text.match(/\p{Script=Han}/gu)?.length ?? 0;
+      if (text.length + han * (LETTERS_PER_HAN - 1) < LANGUAGE_MIN_CHARS) continue;
       sample += ` ${text.slice(0, LANGUAGE_SAMPLE_CHARS)}`;
       break;
     }

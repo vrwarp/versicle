@@ -559,3 +559,21 @@ describe('regression: a copyright notice in a Chinese book', () => {
     expect((await fromPage('活着', 'Copyright © 2012 余华')).title).toBe('活着');
   });
 });
+
+describe('regression: the language of a Chinese book', () => {
+  const resolve = (files: Record<string, string>, declared?: string) => resolveLanguage(book('', files), declared);
+  const TEXT = '那天夜里潮水涨了两次，港口的人都不知道该怎么办才好。';
+
+  it('is known from chapters of a few hundred characters, which hold as much text as a thousand letters', async () => {
+    const short = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`${i}.xhtml`, p(TEXT.repeat(18))]));
+    expect(await resolve(short)).toBe('zh');
+    expect(await resolve(short, 'en')).toBe('zh');
+  });
+
+  it('is known when every character is written as a numeric reference', async () => {
+    const hex = Array.from(TEXT.repeat(50), (c) => `&#x${c.codePointAt(0)!.toString(16)};`).join('');
+    const decimal = Array.from(TEXT.repeat(50), (c) => `&#${c.codePointAt(0)};`).join('');
+    expect(await resolve({ 'a.xhtml': p(hex) }, 'en')).toBe('zh');
+    expect(await resolve({ 'a.xhtml': p(decimal) }, 'en')).toBe('zh');
+  });
+});
