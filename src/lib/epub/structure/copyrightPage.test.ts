@@ -637,3 +637,10 @@ describe('regression: placeholder titles of Chinese tools', () => {
   it.each(['未命名', '未命名-1', '無標題', '无标题文档', '新建文本文档', '未知书名', '活着.TXT', '书名'])('flags %s', (t) => expect(isPlaceholderTitle(t)).toBe(true));
   it.each(['活着', '未命名的爱', '书名的故事', '无标题故事集'])('keeps %s', (t) => expect(isPlaceholderTitle(t)).toBe(false));
 });
+
+describe('regression: a Chinese name that ends like a role', () => {
+  it.each(['张译', '王绘'])('keeps %s whole', async (name) => {
+    const page = p('书名：门道', `作者：${name}`, '定价：39元', '版次：2020年1月', 'ISBN 978-7-02-000000-0');
+    expect((await resolveTitleAndAuthor(book('<dc:title>门道</dc:title>', { 'copy.xhtml': page }))).author).toBe(name);
+  });
+});

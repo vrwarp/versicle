@@ -235,7 +235,9 @@ function readChinesePeople(text: string, role: 'authors' | 'editors' = 'authors'
     const authors: string[] = [];
     const editors: string[] = [];
     for (const part of group.split(/\s?[,，、/／]\s?/).reverse()) {
-      const does = CHINESE_ROLE.exec(part);
+      let does = CHINESE_ROLE.exec(part);
+      // `张译`, `王绘` are whole names: a role never leaves one character of a name.
+      if (does && does[0] === does[1] && part.slice(0, does.index).replace(ORIGIN, '').trim().length === 1) does = null;
       if (does) kind = does[1];
       const name = part.slice(0, does?.index).replace(ORIGIN, '').trim();
       if (!CHINESE_NAME.test(name) || CJK_ORGANIZATION.test(name) || NOT_A_CHINESE_NAME.test(name)) continue;
