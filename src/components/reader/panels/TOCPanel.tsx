@@ -38,7 +38,6 @@ export interface TOCPanelProps {
     // History tab
     bookId: string;
     engine?: ReaderEngine;
-    historyTick: number;
     onHistoryNavigate: (cfi: string, endCfi?: string) => void;
     /**
      * Content language of the book (`book.language`) — applied as `lang=`
@@ -137,7 +136,6 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
     onEnhanceTOC,
     bookId,
     engine,
-    historyTick,
     onHistoryNavigate,
     contentLang
 }) => {
@@ -206,7 +204,6 @@ export const TOCPanel: React.FC<TOCPanelProps> = ({
                     <ReadingHistoryPanel
                         bookId={bookId}
                         engine={engine ?? null}
-                        trigger={historyTick}
                         onNavigate={onHistoryNavigate}
                     />
                 </TabsContent>

@@ -11,7 +11,6 @@ interface Props {
     engine: ReaderEngine | null;
     onNavigate: (cfi: string, endCfi?: string) => void;
     onClose?: () => void;
-    trigger?: number;
 }
 
 interface HistoryItem {

@@ -40,7 +40,6 @@ describe('TOCPanel', () => {
         onEnhanceTOC: vi.fn(),
         bookId: 'test-book',
         engine: undefined,
-        historyTick: 0,
         onHistoryNavigate: vi.fn()
     };
 
@@ -194,7 +193,7 @@ describe('TOCPanel', () => {
     });
 
     describe('regression: entries are not rebuilt when the owner re-renders', () => {
-        it('leaves the list alone for a relocation tick, and navigates with the latest handler', () => {
+        it('leaves the list alone for a new handler, and navigates with the latest handler', () => {
             let reads = 0;
             const toc: NavigationItem[] = [
                 { id: 'ch1', href: 'chapter1.xhtml', get label() { reads += 1; return 'Chapter 1'; } },
@@ -203,7 +202,7 @@ describe('TOCPanel', () => {
             const before = reads;
 
             const onNavigate = vi.fn();
-            rerender(<TOCPanel {...defaultProps} toc={toc} historyTick={1} onNavigate={onNavigate} />);
+            rerender(<TOCPanel {...defaultProps} toc={toc} onNavigate={onNavigate} />);
 
             expect(reads).toBe(before);
             fireEvent.click(screen.getByText('Chapter 1'));

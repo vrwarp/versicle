@@ -15,7 +15,7 @@
  * The shell (src/components/reader/ReaderShell.tsx) is pure composition
  * over this controller's return surface.
  */
-import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
+import { useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { useEpubReader, type EpubReaderOptions } from '@hooks/useEpubReader';
@@ -141,8 +141,6 @@ export interface ReaderController {
    * state here would re-render the entire shell per remeasure.
    */
   pinyinPositionsSource: PinyinPositionsSource;
-  /** Bumps when a reading-history entry lands (ReadingHistoryPanel refresh). */
-  historyTick: number;
   viewerRef: React.RefObject<HTMLDivElement | null>;
   scrollWrapperRef: React.RefObject<HTMLDivElement | null>;
   readerViewMode: 'paginated' | 'scrolled';
@@ -345,7 +343,6 @@ export function useReaderController(
   // Engine commands go through the TtsController facade (stable identities).
   const audio = useAudioCommands();
 
-  const [historyTick, setHistoryTick] = useState(0);
   const pinyinFeedRef = useRef<ReturnType<typeof createPinyinPositionsFeed> | null>(null);
   if (!pinyinFeedRef.current) {
     pinyinFeedRef.current = createPinyinPositionsFeed();
@@ -740,7 +737,6 @@ export function useReaderController(
         title: panicSaveState.current.currentSectionTitle,
         viewMode: panicSaveState.current.readerViewMode,
       }),
-      onHistoryRecorded: () => setHistoryTick(t => t + 1),
     });
     recorderRef.current = recorder;
     setActiveReadingSessionRecorder(recorder);
@@ -1060,7 +1056,6 @@ export function useReaderController(
     containerNode: engine?.getOverlayContainer() ?? null,
     commands,
     pinyinPositionsSource: pinyinFeed,
-    historyTick,
     viewerRef,
     scrollWrapperRef,
     readerViewMode,

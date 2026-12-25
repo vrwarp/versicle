@@ -113,7 +113,6 @@ export const ReaderShell: React.FC = () => {
                         bookId={bookId}
                         engine={controller.engine}
                         bookMetadata={controller.bookMetadata}
-                        historyTick={controller.historyTick}
                         searchSession={controller.searchSession}
                         onSearchNavigate={(result) => {
                             void controller.navigateToSearchResult(result);

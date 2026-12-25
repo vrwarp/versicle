@@ -28,7 +28,6 @@ export interface ReaderSidebarsProps {
   bookId: string | undefined;
   engine: ReaderEngine | null;
   bookMetadata: BookMetadata | null;
-  historyTick: number;
   /** The controller's reader-session search surface. */
   searchSession: SearchSession;
   /** Exact-occurrence navigation (app/reader/searchNavigation via the controller). */
@@ -39,7 +38,6 @@ export const ReaderSidebars: React.FC<ReaderSidebarsProps> = ({
   bookId,
   engine,
   bookMetadata,
-  historyTick,
   searchSession,
   onSearchNavigate,
 }) => {
@@ -103,7 +101,6 @@ export const ReaderSidebars: React.FC<ReaderSidebarsProps> = ({
           onEnhanceTOC={tocController.enhanceTOC}
           bookId={bookId || ''}
           engine={engine ?? undefined}
-          historyTick={historyTick}
           onHistoryNavigate={handleHistoryNavigate}
           contentLang={bookMetadata?.language}
         />
