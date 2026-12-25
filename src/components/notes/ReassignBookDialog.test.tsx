@@ -17,4 +17,10 @@ describe('regression: the reassign search matches Chinese across script', () => 
         expect(screen.getByText('紅樓夢')).toBeInTheDocument();
         expect(screen.queryByText('西遊記')).not.toBeInTheDocument();
     });
+
+    it('tags titles and authors with the book language', () => {
+        render(<ReassignBookDialog isOpen onClose={vi.fn()} onConfirm={vi.fn()} />);
+        expect(screen.getByText('紅樓夢')).toHaveAttribute('lang', 'zh-Hant');
+        expect(screen.getByText('曹雪芹')).toHaveAttribute('lang', 'zh-Hant');
+    });
 });

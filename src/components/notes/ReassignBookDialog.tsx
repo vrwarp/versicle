@@ -63,9 +63,9 @@ export const ReassignBookDialog: React.FC<ReassignBookDialogProps> = ({
                 className="w-full h-auto font-normal justify-start text-left flex-col items-start py-2 px-3"
                 onClick={() => setSelectedBookId(book.id)}
             >
-                <span className="font-medium line-clamp-1">{book.title || 'Untitled'}</span>
+                <span lang={book.language} className="font-medium line-clamp-1">{book.title || 'Untitled'}</span>
                 {book.author && (
-                    <span className="text-xs text-muted-foreground line-clamp-1">{book.author}</span>
+                    <span lang={book.language} className="text-xs text-muted-foreground line-clamp-1">{book.author}</span>
                 )}
             </Button>
         ));

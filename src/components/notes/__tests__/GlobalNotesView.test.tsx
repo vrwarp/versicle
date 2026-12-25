@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { GlobalNotesView } from '../GlobalNotesView';
 import { useLibraryStore } from '@store/useLibraryStore';
+import { useBookStore } from '@store/useBookStore';
+import type { UserInventoryItem } from '~types/user-data';
 import { useAnnotationStore } from '@store/useAnnotationStore';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 
@@ -273,5 +275,24 @@ describe('GlobalNotesView', () => {
             const blocks = screen.getAllByTestId('book-notes-block');
             expect(blocks.map(b => b.getAttribute('data-book'))).toEqual(['hit']);
         });
+    });
+
+    it('regression: tags inbox bookmarks with the book language so Han glyphs match it', () => {
+        useBookStore.setState({
+            books: { 'book-1': { bookId: 'book-1', title: '紅樓夢', author: '曹雪芹', language: 'zh' } as UserInventoryItem },
+        });
+        (useAnnotationStore as unknown as Mock).mockImplementation((selector) => selector({
+            annotations: { b: { id: 'b', bookId: 'book-1', type: 'audio_bookmark', pending: true, text: '滿紙荒唐言', created: 1 } },
+        }));
+        (useLibraryStore.getState as Mock).mockReturnValue({
+            staticMetadata: { 'book-1': { title: '紅樓夢' } },
+            offloadedBookIds: new Set(),
+        });
+
+        renderComponent();
+
+        expect(screen.getByText(/滿紙荒唐言/)).toHaveAttribute('lang', 'zh');
+        expect(screen.getByText('紅樓夢')).toHaveAttribute('lang', 'zh');
+        useBookStore.setState({ books: {} });
     });
 });

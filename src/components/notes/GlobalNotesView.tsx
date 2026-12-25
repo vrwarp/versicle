@@ -6,6 +6,7 @@ import { useGroupedAnnotations, type BookAnnotationGroup } from '@hooks/useGroup
 import { foldForSearch } from '../library/librarySearch';
 import { useDebounce } from '@hooks/useDebounce';
 import { BookOpen, Mic, Check, Trash2 } from 'lucide-react';
+import { useBookStore } from '@store/useBookStore';
 import { useLibraryStore } from '@store/useLibraryStore';
 import { useAnnotationStore, selectPendingAudioBookmarks } from '@store/useAnnotationStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -55,6 +56,9 @@ export const GlobalNotesView: React.FC<GlobalNotesViewProps> = ({ onContentMissi
     const navigate = useNavigate();
 
     const pendingBookmarks = useAnnotationStore(useShallow(selectPendingAudioBookmarks));
+    const bookLanguages = useBookStore(useShallow(state =>
+        Object.fromEntries(pendingBookmarks.map(({ bookId }) => [bookId, state.books[bookId]?.language])),
+    ));
 
     const handleNavigate = useCallback((bookId: string, cfiRange: string) => {
         if (isContentMissing(bookId)) {
@@ -108,14 +112,17 @@ export const GlobalNotesView: React.FC<GlobalNotesViewProps> = ({ onContentMissi
                         <div className="flex flex-col gap-3">
                             {pendingBookmarks.map(bookmark => {
                                 const book = useLibraryStore.getState().staticMetadata?.[bookmark.bookId];
+                                // Content-language attribution (i18n ADR §3): Han glyphs are
+                                // drawn in the font of the declared language.
+                                const contentLang = bookLanguages[bookmark.bookId];
                                 return (
                                     <div key={bookmark.id} className="rounded-xl border border-orange-500/30 bg-orange-500/5">
                                         <div className="p-4 flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
                                             <div className="flex-1 min-w-0">
-                                                <p className="text-sm italic text-muted-foreground mb-1 line-clamp-1">
+                                                <p lang={contentLang} className="text-sm italic text-muted-foreground mb-1 line-clamp-1">
                                                     {book?.title || 'Unknown Book'}
                                                 </p>
-                                                <p className="text-sm text-foreground line-clamp-3">
+                                                <p lang={contentLang} className="text-sm text-foreground line-clamp-3">
                                                     "{bookmark.text}"
                                                 </p>
                                             </div>
