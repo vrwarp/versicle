@@ -10,7 +10,7 @@ const TRADITIONAL_IN_GBK = 'baa3df85b5c49ff4cbfec1c1c1cbd2bbd2b9a1a3cbfbd566a3ac
 
 /** `markup` with the hex bytes `body` in place of its `#`. */
 function file(markup: string, body: string): Uint8Array {
-  const [before, after = ''] = markup.split('#').map((part) => Array.from(new TextEncoder().encode(part)));
+  const [before, after = []] = markup.split('#').map((part) => Array.from(new TextEncoder().encode(part)));
   return new Uint8Array([...before, ...(body.match(/../g) ?? []).map((byte) => parseInt(byte, 16)), ...after]);
 }
 
