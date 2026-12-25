@@ -63,7 +63,7 @@ const SearchHistorySection = React.memo<SearchHistorySectionProps>(({ onPillClic
             >
               <button
                 onClick={() => onPillClick(item.query)}
-                className="flex items-center gap-1.5 focus:outline-none"
+                className="flex items-center gap-1.5 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 <Star className="w-3.5 h-3.5 fill-current" />
                 <span>{item.query}</span>
@@ -92,7 +92,7 @@ const SearchHistorySection = React.memo<SearchHistorySectionProps>(({ onPillClic
             >
               <button
                 onClick={() => onPillClick(item.query)}
-                className="focus:outline-none"
+                className="rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 <span>{item.query}</span>
               </button>
@@ -115,9 +115,19 @@ SearchHistorySection.displayName = 'SearchHistorySection';
 
 interface IndexingStatusGridProps {
   indexingStatuses: BookIndexingStatus[];
+  /** The library itself has no books (as opposed to: their statuses are still being read). */
+  isLibraryEmpty: boolean;
 }
 
-const IndexingStatusGrid = React.memo<IndexingStatusGridProps>(({ indexingStatuses }) => {
+const IndexingStatusGrid = React.memo<IndexingStatusGridProps>(({ indexingStatuses, isLibraryEmpty }) => {
+  if (indexingStatuses.length === 0 && !isLibraryEmpty) {
+    return (
+      <div role="status" className="text-center py-8 text-muted-foreground">
+        Checking which books are indexed...
+      </div>
+    );
+  }
+
   if (indexingStatuses.length === 0) {
     return (
       <div className="text-center py-8 text-muted-foreground bg-muted/20 rounded-xl border border-dashed">
@@ -190,6 +200,8 @@ interface SearchResultsListProps {
   results: GroupedBookMatches[];
   /** The whole-library page was cut at the hook's TOP_K — say so under the list. */
   truncated: boolean;
+  /** There was no indexed book to search, so rewording the query cannot help. */
+  nothingIndexed: boolean;
   onResultClick: (bookId: string, href: string, charOffset: number, matchLength: number) => void;
   triggerHighlightFor: (bookId: string, href: string, charOffset: number, excerpt: string) => void;
 }
@@ -297,7 +309,7 @@ const SearchMatchCard = React.memo<SearchMatchCardProps>(({
 });
 SearchMatchCard.displayName = 'SearchMatchCard';
 
-const SearchResultsList = React.memo<SearchResultsListProps>(({ query, results, truncated, onResultClick, triggerHighlightFor }) => {
+const SearchResultsList = React.memo<SearchResultsListProps>(({ query, results, truncated, nothingIndexed, onResultClick, triggerHighlightFor }) => {
   const matchCount = results.reduce((acc, curr) => acc + curr.matches.length, 0);
   return (
     <div className="flex flex-col gap-6 animate-in fade-in duration-300">
@@ -312,7 +324,9 @@ const SearchResultsList = React.memo<SearchResultsListProps>(({ query, results, 
 
       {results.length === 0 ? (
         <div className="text-center py-20 text-muted-foreground bg-muted/10 rounded-2xl border border-dashed max-w-xl mx-auto w-full">
-          No matching passages found. Try another query.
+          {nothingIndexed
+            ? 'None of your books are indexed for semantic search yet. Open a book to index it, or turn on library pre-embedding in the Generative AI settings.'
+            : 'No matching passages found. Try another query.'}
         </div>
       ) : (
         <div className="flex flex-col gap-6 max-w-4xl mx-auto w-full">
@@ -387,7 +401,9 @@ export const GlobalSemanticSearchView: React.FC = () => {
     status,
     errorType,
     truncated,
+    nothingIndexed,
     indexingStatuses,
+    isLibraryEmpty,
     savedQueries,
     toggleSaved,
     executeSearch,
@@ -410,6 +426,13 @@ export const GlobalSemanticSearchView: React.FC = () => {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = inputVal.trim();
+    if (trimmed && trimmed === urlQuery) {
+      // The URL already says this query, so navigating would change nothing and
+      // the effect above would never fire: run it again here. This is how a
+      // failed search is retried (offline, rate limit, a key added since).
+      void executeSearch(trimmed);
+      return;
+    }
     setSearchParams(trimmed ? { q: trimmed } : {});
   };
 
@@ -488,20 +511,20 @@ export const GlobalSemanticSearchView: React.FC = () => {
             <h3 className="font-semibold text-lg text-foreground/80 flex items-center gap-2 border-b pb-2">
               <BookOpen className="w-5 h-5 text-primary" /> Library Indexing Status
             </h3>
-            <IndexingStatusGrid indexingStatuses={indexingStatuses} />
+            <IndexingStatusGrid indexingStatuses={indexingStatuses} isLibraryEmpty={isLibraryEmpty} />
           </div>
         </div>
       )}
 
       {status === 'searching' && (
-        <div className="flex flex-col justify-center items-center py-20 flex-1 gap-4">
+        <div role="status" className="flex flex-col justify-center items-center py-20 flex-1 gap-4">
           <div className="h-10 w-10 animate-spin rounded-full border-4 border-primary border-t-transparent shadow-sm" />
           <p className="text-muted-foreground font-medium animate-pulse">Running semantic search across library...</p>
         </div>
       )}
 
       {status === 'error' && (
-        <div className="flex flex-col justify-center items-center py-16 flex-1 text-center max-w-md mx-auto gap-4">
+        <div role="alert" className="flex flex-col justify-center items-center py-16 flex-1 text-center max-w-md mx-auto gap-4">
           {errorType === 'offline' && (
             <div className="flex flex-col items-center gap-3">
               <div className="p-3 bg-destructive/10 rounded-full text-destructive shadow-sm">
@@ -557,6 +580,7 @@ export const GlobalSemanticSearchView: React.FC = () => {
           query={query}
           results={results}
           truncated={truncated}
+          nothingIndexed={nothingIndexed}
           onResultClick={handleResultClick}
           triggerHighlightFor={triggerHighlightFor}
         />

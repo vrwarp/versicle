@@ -17,6 +17,7 @@ import { useReadingListStore } from '@store/useReadingListStore';
 import { useGenAIStore } from '@store/useGenAIStore';
 import { useSearchHistoryStore } from '@store/useSearchHistoryStore';
 import { makeInventoryItem } from '@test/harness';
+import { AppError } from '~types/errors';
 import type { UserInventoryItem } from '~types/user-data';
 import type { CacheEmbedJobsRow, CacheSearchTextRow } from '@data/rows/cache';
 import type { EmbeddedRowView } from '@domains/search/embeddingPort';
@@ -148,7 +149,18 @@ function makeDeps(opts: HarnessOptions = {}) {
 
   return {
     deps,
-    spies: { embeddingsGet, embeddingsGetJob, searchTextGet, embed, rankInt8, getExcerpt, segmentSentences, createSearchEngine, dispose },
+    spies: {
+      embeddingsGet,
+      embeddingsGetJob,
+      searchTextGet,
+      embed,
+      rankInt8,
+      findBestSentences: engine.findBestSentences,
+      getExcerpt,
+      segmentSentences,
+      createSearchEngine,
+      dispose,
+    },
   };
 }
 
@@ -512,6 +524,163 @@ describe('useGlobalSearch', () => {
         expect(result.current.indexingStatuses).toHaveLength(1);
       });
       expect(result.current.indexingStatuses[0]).toMatchObject({ status: 'unindexed' });
+    });
+  });
+
+  describe('regression: the indexing status survives a bad row and follows the indexer', () => {
+    it('lists every book when one job row cannot be read', async () => {
+      seedBooks('bk-1', 'bk-2');
+      const { deps } = makeDeps({ jobs: new Map([['bk-2', jobRow('bk-2', 2, 2)]]) });
+      const getJob = deps.embeddingsRepo.getJob;
+      deps.embeddingsRepo.getJob = vi.fn(async (bookId: string) => {
+        if (bookId === 'bk-1') throw new Error('damaged');
+        return getJob(bookId);
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      const { result } = renderHook(() => useGlobalSearch(deps));
+      await waitFor(() => {
+        expect(result.current.indexingStatuses).toHaveLength(2);
+      });
+      expect(Object.fromEntries(result.current.indexingStatuses.map((b) => [b.bookId, b.status]))).toEqual({
+        'bk-1': 'unindexed',
+        'bk-2': 'indexed',
+      });
+    });
+
+    it('does not call a library empty while its statuses are still being read', async () => {
+      seedBooks('bk-1');
+      const { deps } = makeDeps({ jobs: new Map([['bk-1', jobRow('bk-1', 1, 1)]]) });
+      const { result } = renderHook(() => useGlobalSearch(deps));
+      expect(result.current.indexingStatuses).toEqual([]);
+      expect(result.current.isLibraryEmpty).toBe(false);
+      await waitFor(() => {
+        expect(result.current.indexingStatuses).toHaveLength(1);
+      });
+    });
+
+    it('re-reads a badge when its job row is written, and drops the stale percentage', async () => {
+      seedBooks('bk-1');
+      const jobs = new Map([['bk-1', jobRow('bk-1', 5, 7)]]);
+      const { deps, spies } = makeDeps({ jobs });
+      const listeners = new Set<(bookId: string) => void>();
+      const subscribeToJobs = (listener: (bookId: string) => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      };
+
+      const { result, unmount } = renderHook(() =>
+        useGlobalSearch({ ...deps, embeddingsRepo: { ...deps.embeddingsRepo, subscribeToJobs } }),
+      );
+      await waitFor(() => {
+        expect(result.current.indexingStatuses[0]).toMatchObject({ status: 'partial', progressPercent: 71 });
+      });
+
+      jobs.set('bk-1', jobRow('bk-1', 7, 7));
+      await act(async () => {
+        for (const listener of listeners) listener('bk-1');
+      });
+      expect(result.current.indexingStatuses[0].status).toBe('indexed');
+      expect(result.current.indexingStatuses[0].progressPercent).toBeUndefined();
+      expect(spies.embeddingsGet).not.toHaveBeenCalled(); // still the job row alone
+
+      unmount();
+      expect(listeners.size).toBe(0);
+    });
+  });
+
+  describe('regression: a failed query never strands or mislabels the view', () => {
+    const indexed = () => ({
+      corpora: new Map([['bk-1', corpusRow('bk-1', 1)]]),
+      embeddings: new Map([['bk-1', embeddedRow('bk-1', 1)]]),
+      jobs: new Map([['bk-1', jobRow('bk-1', 1, 1)]]),
+    });
+
+    it('treats an unreadable query cache as a miss instead of spinning forever', async () => {
+      seedBooks('bk-1');
+      const { deps } = makeDeps(indexed());
+      deps.queryEmbeddingsRepo.get = vi.fn().mockRejectedValue(new Error('damaged'));
+      const { result } = renderHook(() => useGlobalSearch(deps));
+      await act(async () => {
+        await result.current.executeSearch('whale');
+      });
+      expect(result.current.status).toBe('success');
+      expect(result.current.results).toHaveLength(1);
+    });
+
+    it('recognizes a rate limit by its type, whatever the server calls it', async () => {
+      seedBooks('bk-1');
+      const { deps, spies } = makeDeps(indexed());
+      spies.embed.mockRejectedValueOnce(
+        new AppError('Too many requests, slow down.', { code: 'GENAI_UNKNOWN', context: { status: 429 } }),
+      );
+      const { result } = renderHook(() => useGlobalSearch(deps));
+      await act(async () => {
+        await result.current.executeSearch('whale');
+      });
+      expect(result.current.errorType).toBe('quota');
+    });
+
+    it('tells an unindexed library from a query without matches', async () => {
+      seedBooks('bk-1');
+      const { deps, spies } = makeDeps(indexed());
+      const { result } = renderHook(() => useGlobalSearch(deps));
+
+      spies.rankInt8.mockResolvedValueOnce([]);
+      await act(async () => {
+        await result.current.executeSearch('whale');
+      });
+      expect(result.current.results).toEqual([]);
+      expect(result.current.nothingIndexed).toBe(false);
+
+      spies.embeddingsGet.mockResolvedValueOnce(undefined);
+      await act(async () => {
+        await result.current.executeSearch('whale');
+      });
+      expect(result.current.nothingIndexed).toBe(true);
+
+      await act(async () => {
+        await result.current.executeSearch('whale');
+      });
+      expect(result.current.nothingIndexed).toBe(false);
+      expect(result.current.results).toHaveLength(1);
+    });
+  });
+
+  describe('regression: sentence highlights belong to the query that asked for them', () => {
+    it('drops scores that arrive after a newer query listed the same passage', async () => {
+      seedBooks('bk-1');
+      const { deps, spies } = makeDeps({
+        corpora: new Map([['bk-1', corpusRow('bk-1', 1)]]),
+        embeddings: new Map([['bk-1', embeddedRow('bk-1', 1, 6)]]),
+        jobs: new Map([['bk-1', jobRow('bk-1', 1, 1)]]),
+        rowsPerSection: 6,
+      });
+      const { result } = renderHook(() => useGlobalSearch(deps));
+      await act(async () => {
+        await result.current.executeSearch('first');
+      });
+      // The sixth card is past the eagerly scored five: it asks when scrolled to.
+      const sixth = result.current.results[0].matches[5];
+      let score!: (value: { index: number; cosine: number; scores: number[] }[]) => void;
+      spies.findBestSentences.mockImplementationOnce(
+        () => new Promise((resolve) => { score = resolve; }),
+      );
+      let pending!: Promise<void>;
+      act(() => {
+        pending = result.current.triggerHighlightFor('bk-1', sixth.href, sixth.charOffset, sixth.excerpt);
+      });
+
+      await act(async () => {
+        await result.current.executeSearch('second');
+      });
+      await act(async () => {
+        score([{ index: 0, cosine: 1, scores: [0.9] }]);
+        await pending;
+      });
+      expect(result.current.results[0].matches[5].sentenceHighlights).toEqual([{ start: 0, end: 10, score: 0 }]);
     });
   });
 

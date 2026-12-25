@@ -152,6 +152,27 @@ class EmbeddingsRepo {
    */
   private deltaBytes = 0;
 
+  /** Notified after a book's job row changed; see {@link EmbeddingsRepo.subscribeToJobs}. */
+  private readonly jobListeners = new Set<(bookId: string) => void>();
+
+  /**
+   * Call `listener` with the bookId after every write to that book's job row
+   * (progress saved, filled in from another device, removed, evicted), so an
+   * indexing-status view can follow a pass that runs while it is open. This
+   * context only — which covers every writer, since they all index on the main
+   * thread. Returns the unsubscribe.
+   */
+  subscribeToJobs(listener: (bookId: string) => void): () => void {
+    this.jobListeners.add(listener);
+    return () => {
+      this.jobListeners.delete(listener);
+    };
+  }
+
+  private notifyJobChanged(bookId: string): void {
+    for (const listener of this.jobListeners) listener(bookId);
+  }
+
   /**
    * The persisted embedding row for a book, or undefined when never embedded.
    * Re-wraps each section's `vectors` (→ Int8Array) and `scales`
@@ -223,6 +244,7 @@ class EmbeddingsRepo {
       await write(['cache_embed_jobs'], (tx) => {
         tx.objectStore('cache_embed_jobs').put(row);
       });
+      this.notifyJobChanged(row.bookId);
     } catch (error) {
       handleDbError(error);
     }
@@ -261,6 +283,7 @@ class EmbeddingsRepo {
         }
       });
       this.settleFold(plan);
+      this.notifyJobChanged(jobRow.bookId);
     } catch (error) {
       handleDbError(error);
     }
@@ -277,6 +300,7 @@ class EmbeddingsRepo {
         tx.objectStore('cache_embeddings').delete(bookId);
         tx.objectStore('cache_embed_jobs').delete(bookId);
       });
+      this.notifyJobChanged(bookId);
     } catch (error) {
       handleDbError(error);
     }
@@ -473,6 +497,7 @@ class EmbeddingsRepo {
           );
         });
         this.settleDelta(spend);
+        for (const id of ids) this.notifyJobChanged(id);
       };
 
       for (const entry of candidates) {

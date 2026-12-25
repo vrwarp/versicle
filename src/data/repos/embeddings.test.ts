@@ -216,6 +216,32 @@ describe('embeddingsRepo', () => {
   });
 });
 
+describe('regression: job writes are announced to open indexing-status views', () => {
+  afterEach(async () => {
+    await closeConnection();
+    await deleteAppDatabase();
+  });
+
+  it('names the book after every write that changes its job row, until unsubscribed', async () => {
+    const seen: string[] = [];
+    const unsubscribe = embeddingsRepo.subscribeToJobs((bookId) => seen.push(bookId));
+
+    await embeddingsRepo.put(row('bk-1')); // vectors alone change no badge
+    expect(seen).toEqual([]);
+    await embeddingsRepo.putJob(job('bk-1'));
+    await embeddingsRepo.putHydrated(row('bk-2'), job('bk-2'));
+    await embeddingsRepo.delete('bk-1');
+    expect(seen).toEqual(['bk-1', 'bk-2', 'bk-1']);
+    // Everything over a budget of nothing is evicted, job row included.
+    await embeddingsRepo.runEviction(new Map(), -1);
+    expect(seen).toEqual(['bk-1', 'bk-2', 'bk-1', 'bk-2']);
+
+    unsubscribe();
+    await embeddingsRepo.putJob(job('bk-3'));
+    expect(seen).toHaveLength(4);
+  });
+});
+
 describe('EmbeddingsRepo.runEviction (injected-recency LRU, Increment F §6/§8.3)', () => {
   beforeEach(() => {
     vi.spyOn(console, 'info').mockImplementation(() => {});
