@@ -18,9 +18,15 @@ export const COVERS_ENDPOINT_PREFIX = '/__versicle__/covers/';
  * interpolated raw (NOT URL-encoded) — book ids are UUIDs today and the SW
  * slices the pathname without decoding; encoding here would break the
  * existing contract.
+ *
+ * `fileHash` (the manifest's) puts the end of the book's content fingerprint
+ * in the query. The route ignores it; it is there so that the URL changes when
+ * the book's file is replaced. With one fixed URL an `<img>` already on the
+ * shelf kept showing the old file's cover.
  */
-export function coverUrl(bookId: string): string {
-  return `${COVERS_ENDPOINT_PREFIX}${bookId}`;
+export function coverUrl(bookId: string, fileHash?: string): string {
+  const url = `${COVERS_ENDPOINT_PREFIX}${bookId}`;
+  return fileHash ? `${url}?v=${encodeURIComponent(fileHash.slice(-17))}` : url;
 }
 
 /**
