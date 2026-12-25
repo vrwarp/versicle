@@ -84,8 +84,9 @@ export interface ImportOrchestratorDeps {
   persistence: LibraryPersistence;
   extractionOptions: ExtractionOptionsProvider;
   /**
-   * Called after a book's content was REPLACED by another file (not for a
-   * ghost adoption or a restore of the same file). Whatever was derived
+   * Called after a book's content was REPLACED by another file, by a replace
+   * or by a restore that overrode the content mismatch (not for a ghost
+   * adoption or a restore of the same file). Whatever was derived
    * from the old text and lives outside this domain goes stale with it —
    * the AI content analysis above all: its table descriptions are applied
    * by position, and after a new edition they were read over ordinary text.
@@ -118,6 +119,16 @@ async function realRepairContainer(file: File): Promise<File> {
 interface ImportSource {
   name: string;
   read(): Promise<File>;
+}
+
+/**
+ * Where a running import reports to. A single import owns the progress bar
+ * and the error banner; in a batch it has one file's share of the bar, and
+ * the summary names its failure.
+ */
+interface ImportReporter {
+  progress(percent: number, message: string): void;
+  failed(message: string): void;
 }
 
 interface QueueJob {
@@ -188,12 +199,18 @@ export class ImportOrchestrator {
   importFile(file: File, policy?: Partial<ImportPolicy>): Promise<ImportJobResult> {
     const effective: ImportPolicy = { onDuplicate: 'ask', adoptGhosts: true, ...policy };
     return this.enqueue('import', async () => {
-      this.deps.projection.importStarted();
+      const projection = this.deps.projection;
+      projection.importStarted();
+      // The outcome of an earlier batch says nothing about this file.
+      projection.setBatchSummary(null);
       try {
-        const result = await this.runImport(file, effective);
+        const result = await this.runImport(file, effective, {
+          progress: (percent, message) => projection.importProgress(percent, message),
+          failed: (message) => projection.setError(message),
+        });
         return result;
       } finally {
-        this.deps.projection.importFinished();
+        projection.importFinished();
       }
     });
   }
@@ -219,10 +236,13 @@ export class ImportOrchestrator {
         const seen = new Set<string>();
         for (let i = 0; i < sources.length; i++) {
           const source = sources[i];
-          projection.importProgress(
-            Math.round((i / sources.length) * 100),
-            `Importing ${i + 1} of ${sources.length}: ${source.name}`,
-          );
+          // One bar for the whole batch: a file moves it through its own share.
+          const progress = (percent: number) =>
+            projection.importProgress(
+              Math.round(((i + Math.min(100, Math.max(0, percent)) / 100) / sources.length) * 100),
+              `Importing ${i + 1} of ${sources.length}: ${source.name}`,
+            );
+          progress(0);
 
           if (seen.has(source.name)) {
             summary.skipped.push(source.name);
@@ -240,7 +260,7 @@ export class ImportOrchestrator {
             continue;
           }
 
-          const result = await this.runImport(epub, effective);
+          const result = await this.runImport(epub, effective, { progress, failed: () => undefined });
           switch (result.status) {
             case 'imported':
             case 'replaced':
@@ -313,6 +333,9 @@ export class ImportOrchestrator {
             onProgress: (p, m) => projection.importProgress(p, m),
           });
           await this.registerWithExistingId(bookId, extraction, 'restore', file.name);
+          // The user override put ANOTHER file's text under this id. Without a
+          // manifest there was no local text to go stale.
+          if (manifest) this.deps.onContentReplaced?.(bookId);
         }
       } catch (error) {
         projection.setError(error instanceof Error ? error.message : 'Failed to restore book.');
@@ -362,7 +385,7 @@ export class ImportOrchestrator {
 
   // ── Import pipeline stages ──────────────────────────────────────────────
 
-  private async runImport(original: File, policy: ImportPolicy): Promise<ImportJobResult> {
+  private async runImport(original: File, policy: ImportPolicy, report: ImportReporter): Promise<ImportJobResult> {
     try {
       // policy: filename duplicate (inventory first — synchronous, races
       // with recent adds excluded — then the DB index backstop).
@@ -396,11 +419,11 @@ export class ImportOrchestrator {
         }
         if (candidate) {
           logger.info(`"${original.name}" supplies the missing file for synced book ${existingId}; linking.`);
-          this.deps.projection.importProgress(0, 'Linking to existing entry...');
+          report.progress(0, 'Linking to existing entry...');
           const extraction = await this.extract(candidate, {
             depth: 'full',
             extraction: this.deps.extractionOptions(),
-            onProgress: (p, m) => this.deps.projection.importProgress(p, m),
+            onProgress: (p, m) => report.progress(p, m),
           });
           await this.registerWithExistingId(existingId, extraction, 'ghost', candidate.name);
           return { status: 'imported', bookId: existingId, adoptedGhost: true };
@@ -409,13 +432,13 @@ export class ImportOrchestrator {
       if (existingId && policy.onDuplicate === 'skip') return { status: 'skipped', filename: original.name };
 
       const file = await this.repairContainer(original);
-      if (existingId) return await this.replaceExisting(existingId, file);
+      if (existingId) return await this.replaceExisting(existingId, file, report);
 
       // identify + ghost probe: ONE metadata-depth extraction.
       let probe: BookMetadataExtraction | undefined;
       if (policy.adoptGhosts) {
         try {
-          this.deps.projection.importProgress(0, 'Checking for existing library entries...');
+          report.progress(0, 'Checking for existing library entries...');
           probe = await this.extract(file, { depth: 'metadata' });
         } catch (e) {
           // A probe failure falls through to the standard import (which
@@ -428,12 +451,12 @@ export class ImportOrchestrator {
           logger.info(
             `Found Ghost Book match by metadata for file "${file.name}": "${ghost.title}" (${ghost.bookId}). Linking binary file to existing record...`,
           );
-          this.deps.projection.importProgress(0, `Linking to existing entry: ${ghost.title}...`);
+          report.progress(0, `Linking to existing entry: ${ghost.title}...`);
           const extraction = await this.extract(file, {
             depth: 'full',
             extraction: this.deps.extractionOptions(),
             preamble: probe,
-            onProgress: (p, m) => this.deps.projection.importProgress(p, m),
+            onProgress: (p, m) => report.progress(p, m),
           });
           await this.registerWithExistingId(ghost.bookId, extraction, 'ghost', file.name);
           return { status: 'imported', bookId: ghost.bookId, adoptedGhost: true };
@@ -445,7 +468,7 @@ export class ImportOrchestrator {
         depth: 'full',
         extraction: this.deps.extractionOptions(),
         preamble: probe,
-        onProgress: (p, m) => this.deps.projection.importProgress(p, m),
+        onProgress: (p, m) => report.progress(p, m),
       });
       const persistStart = performance.now();
       await this.deps.persistence.ingest(extraction, { mode: 'add' });
@@ -458,19 +481,19 @@ export class ImportOrchestrator {
         error instanceof StorageFullError
           ? 'Device storage full. Please delete some books.'
           : 'Failed to import book.';
-      this.deps.projection.setError(message);
+      report.failed(message);
       return { status: 'failed', error: toAppError(error) };
     }
   }
 
-  private async replaceExisting(bookId: string, file: File): Promise<ImportJobResult> {
-    this.deps.projection.importProgress(0, 'Updating existing content...');
+  private async replaceExisting(bookId: string, file: File, report: ImportReporter): Promise<ImportJobResult> {
+    report.progress(0, 'Updating existing content...');
     logger.info(`Overwriting book ${bookId}. Preserving user progress.`);
 
     const extraction = await this.extract(file, {
       depth: 'full',
       extraction: this.deps.extractionOptions(),
-      onProgress: (p, m) => this.deps.projection.importProgress(p, m),
+      onProgress: (p, m) => report.progress(p, m),
     });
     await this.registerWithExistingId(bookId, extraction, 'replace', file.name);
     return { status: 'replaced', bookId };
@@ -680,8 +703,21 @@ export class ImportOrchestrator {
     return accepted;
   }
 
-  private async expandToSources(files: File[], summary: BatchImportSummary): Promise<ImportSource[]> {
+  private async expandToSources(picked: File[], summary: BatchImportSummary): Promise<ImportSource[]> {
     const projection = this.deps.projection;
+    // A folder pick hands over everything below the folder: covers, metadata,
+    // what the file manager left there. The user chose none of those one by
+    // one, so they are passed over, and only a folder with no book is named.
+    const folderOf = (file: File) => file.webkitRelativePath?.split('/')[0] || undefined;
+    const isBook = (file: File) => /\.(?:epub|zip)$/i.test(file.name) && !file.name.startsWith('._');
+    const files = picked.filter((file) => !folderOf(file) || isBook(file));
+    const foldersWithBooks = new Set(files.map(folderOf));
+    for (const folder of new Set(picked.map(folderOf))) {
+      if (folder && !foldersWithBooks.has(folder)) {
+        summary.failed.push({ filename: folder, reason: 'No EPUB files found in this folder.' });
+      }
+    }
+
     const totalSize = files.reduce((acc, f) => acc + f.size, 0);
     let processedBytes = 0;
     const sources: ImportSource[] = [];
@@ -701,6 +737,9 @@ export class ImportOrchestrator {
             projection.uploadProgress(percentOf(done), `Processing ${file.name}...`);
           });
           sources.push(...entries.map((entry) => ({ name: entry.name, read: () => entry.read() })));
+          if (entries.length === 0) {
+            summary.failed.push({ filename: file.name, reason: 'No EPUB files found in this archive.' });
+          }
         } catch (e) {
           logger.warn(`Failed to extract zip ${file.name}:`, e);
           summary.failed.push({
