@@ -521,6 +521,18 @@ const IGNORED_TAGS = new Set([
  */
 const TYPESETTING_CHARS_RE = /[\u00ad\u200b\u2060\ufeff]/g;
 
+/** True for an element the `hidden` attribute hides, unless a stylesheet shows it anyway. */
+function isHiddenByAttribute(el: Element): boolean {
+    if (!el.hasAttribute('hidden')) return false;
+    try {
+        // No display is known without a window or outside the document: trust the attribute.
+        const display = el.ownerDocument.defaultView?.getComputedStyle(el).display;
+        return !display || display === 'none';
+    } catch {
+        return true;
+    }
+}
+
 /** Cooperative-yield seam for {@link extractSentencesFromNodeAsync}. */
 export interface ExtractionYieldControl {
     /**
@@ -677,8 +689,8 @@ function createExtractionRun(
             const el = node as Element;
             const tagName = el.tagName.toUpperCase();
 
-            // Skip ignored tags
-            if (IGNORED_TAGS.has(tagName)) {
+            // Skip ignored tags and hidden elements
+            if (IGNORED_TAGS.has(tagName) || isHiddenByAttribute(el)) {
                 return;
             }
 

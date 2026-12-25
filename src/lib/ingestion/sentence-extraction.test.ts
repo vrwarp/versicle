@@ -723,3 +723,25 @@ describe('regression: invisible typesetting characters reached the voice', () =>
     expect(extract('<p>می\u200cخواهم 👩\u200d🚀</p>')[0].text).toBe('می\u200cخواهم 👩\u200d🚀');
   });
 });
+
+describe('regression: text the page hides was read aloud', () => {
+  const extract = (html: string) => {
+    const div = document.createElement('div');
+    div.innerHTML = html;
+    document.body.appendChild(div);
+    try {
+      return extractSentencesFromNode(div, () => 'cfi').sentences.map(s => s.text);
+    } finally {
+      div.remove();
+    }
+  };
+
+  it('skips an element with the hidden attribute, such as the landmarks of a contents page', () => {
+    expect(extract('<nav><ol><li>Chapter 1</li></ol></nav><nav hidden=""><ol><li>Start of Content</li></ol></nav>'))
+      .toEqual(['Chapter 1']);
+  });
+
+  it('reads an element that the book shows in spite of the attribute', () => {
+    expect(extract('<p hidden="" style="display: block">Shown after all.</p>')).toEqual(['Shown after all.']);
+  });
+});
