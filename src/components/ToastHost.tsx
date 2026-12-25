@@ -42,13 +42,15 @@ export const ToastHost: React.FC = () => {
     <div
       data-testid="toast-host"
       className={cn(
-        'fixed left-1/2 -translate-x-1/2 z-[100] flex flex-col items-center gap-2 pointer-events-none transition-[bottom] duration-200',
+        'fixed left-1/2 -translate-x-1/2 z-[100] flex flex-col items-center pointer-events-none transition-[bottom] duration-200',
         pillVisible
           ? 'bottom-[calc(7.25rem+var(--safe-area-inset-bottom))]'
           : 'bottom-[calc(1.5rem+var(--safe-area-inset-bottom))]',
       )}
     >
-      <div role="status" aria-live="polite" className="flex flex-col items-center gap-2 empty:hidden">
+      {/* Never hide an empty region: screen readers can miss text put into one
+          that was not rendered. */}
+      <div role="status" aria-live="polite" className="flex flex-col items-center gap-2">
         {others.map((toast) => (
           <Toast
             key={toast.id}
@@ -60,7 +62,7 @@ export const ToastHost: React.FC = () => {
           />
         ))}
       </div>
-      <div role="alert" aria-live="assertive" className="flex flex-col items-center gap-2 empty:hidden">
+      <div role="alert" aria-live="assertive" className="flex flex-col items-center gap-2 not-empty:mt-2">
         {errors.map((toast) => (
           <Toast
             key={toast.id}
