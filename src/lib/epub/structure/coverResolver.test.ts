@@ -557,6 +557,44 @@ describe('regression: hostile sizes take linear time', () => {
   });
 });
 
+describe('regression: a search through the whole book parses only the pages that need it', () => {
+  const chapters = (body: string) => Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`ch${i}.xhtml`, page(`<p>${body}</p>`)]));
+  const unusedIn = async (files: Record<string, string>) => describeAll(await search(book(files)).unused());
+
+  it('reads the common entities without the HTML parser', async () => {
+    const parse = vi.spyOn(DOMParser.prototype, 'parseFromString');
+    try {
+      const files = { ...chapters('Fish &amp; chips&#160;&#x2014; &quot;to go&quot; & back.'), 'plate.jpg': '' };
+      expect(await unusedIn(files)).toEqual(['unreferenced: plate.jpg']);
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it.each([
+    ['a &amp; b.jpg', 'a%20&amp;%20b.jpg'],
+    ['a & b.jpg', 'a & b.jpg'],
+    ['plate.jpg', 'plate&#46;jpg'],
+    ['plate.jpg', 'plate&#x2E;JPG'],
+    ['plate.jpg', 'plate&period;jpg'],
+    ['caf\u00e9.jpg', 'caf&eacute;.jpg'],
+    ['caf\u00e9.jpg', 'cafe\u0301.jpg'],
+    ['\u20ac.jpg', '&#128;.jpg'],
+    ['a\u00a9.jpg', 'a&copy.jpg'],
+  ])('finds %s written as %s', async (name, written) => {
+    const file = name.replace('&amp;', '&');
+    const files = { ...chapters('Plain.'), 'ch30.xhtml': page(`<img src="${written}"/>`), [file]: '' };
+    expect(await unusedIn(files)).toEqual([]);
+  });
+
+  it('finds a picture whose name has no image extension', async () => {
+    const b = book({ ...chapters('Plain.'), 'ch30.xhtml': page('<img src="Plate-7"/>'), 'plate-7': '', 'plate-8': '' });
+    for (const entry of b.index.model.manifest) if (entry.href.startsWith('plate')) entry.mediaType = 'image/jpeg';
+    expect(describeAll(await search(b).unused())).toEqual(['unreferenced: plate-8']);
+  });
+});
+
 describe('regression: names of the reading order are read when a page asks for them', () => {
   it('opens a book of many chapters without looking at each of them', async () => {
     const b = book(Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`ch${i}.xhtml`, page(PROSE)])));
