@@ -5,7 +5,7 @@
  * drop (dropPending cancels — never flushes — the debounced write) and the
  * mirror/coalescing round-trip.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { playbackCache } from './playbackCache';
 import { getConnection } from '../connection';
 import { idbWriteLockIdle } from '../write-gate';
@@ -202,6 +202,29 @@ describe('data/repos/playbackCache', () => {
 
       const state = await db.get('cache_session_state', id);
       expect(state).toBeUndefined();
+    });
+  });
+
+  describe('regression: clearing an absent pause stamp writes nothing', () => {
+    it('does not rewrite the queue on a stop that follows no pause', async () => {
+      playbackCache.saveQueue('noop-stop', [{ text: 'queued', cfi: null }]);
+      await playbackCache.flushPending();
+      await playbackCache.getSession('noop-stop');
+
+      const puts = vi.spyOn(IDBObjectStore.prototype, 'put');
+      try {
+        await playbackCache.savePauseTime('noop-stop', null);
+        await playbackCache.flushPending();
+        expect(puts).not.toHaveBeenCalled();
+
+        await playbackCache.savePauseTime('noop-stop', 7);
+        await playbackCache.savePauseTime('noop-stop', null);
+        await playbackCache.flushPending();
+        expect(puts).toHaveBeenCalledTimes(1);
+      } finally {
+        puts.mockRestore();
+      }
+      expect((await playbackCache.getSession('noop-stop'))?.lastPauseTime).toBeUndefined();
     });
   });
 });
