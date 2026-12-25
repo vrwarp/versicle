@@ -38,7 +38,7 @@ export interface AnnotatingRendition {
     /** epub.js internal per-section index of those keys (see pruneDanglingIndex). */
     _annotationsBySectionIndex?: Record<string, string[]>;
   };
-  views?: () => Array<{ pane?: { element?: Element } }> | undefined;
+  views?: () => Array<{ pane?: { element?: Element; render?: () => void } }> | undefined;
 }
 
 export interface AddHighlightOptions {
@@ -149,6 +149,20 @@ export class HighlightLayerManager {
   /** Tracked CFIs for a layer (diff-effect bookkeeping). */
   cfis(layer: HighlightLayerId): string[] {
     return Array.from(this.layerMap(layer).keys());
+  }
+
+  /**
+   * Puts every drawn highlight, of every layer, back on its words. epub.js
+   * re-measures a section's highlights only when the section's outer SIZE
+   * changes, so a typography change that moves the lines but still fills the
+   * same number of pages left them where the words used to be.
+   */
+  redraw(): void {
+    try {
+      this.rendition.views?.()?.forEach((view) => view.pane?.render?.());
+    } catch (e) {
+      logger.warn('Failed to redraw highlights', e);
+    }
   }
 
   /**

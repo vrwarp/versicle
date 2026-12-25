@@ -8,7 +8,7 @@
  *  - renders the note-marker geometry overlay (useCfiCoordinates +
  *    AnnotationMarkerOverlay portal into the engine container).
  */
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useReducer, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import type { HighlightLayerManager } from '@domains/reader/engine/HighlightLayerManager';
@@ -19,6 +19,7 @@ import {
 import { useAnnotationStore } from '@store/useAnnotationStore';
 import type { UserAnnotation } from '~types/user-data';
 import { useReaderUIStore } from '@store/useReaderUIStore';
+import { usePreferencesStore } from '@store/usePreferencesStore';
 import { useCfiCoordinates } from '@hooks/useCfiCoordinates';
 import { createLogger } from '@lib/logger';
 import { AnnotationMarkerOverlay } from '../AnnotationMarkerOverlay';
@@ -34,6 +35,52 @@ const logger = createLogger('AnnotationLayer');
  */
 function latestAnnotation(captured: UserAnnotation): UserAnnotation {
   return useAnnotationStore.getState().annotations[captured.id] ?? captured;
+}
+
+/** A touch that travels further than this, or lasts longer, is not a tap. */
+const TAP_SLOP_PX = 10;
+const TAP_MAX_MS = 500;
+
+/**
+ * Wrap a highlight's handler so that only a click or a TAP runs it. epub.js
+ * calls a highlight's callback on `touchstart` as well as on `click`, so a
+ * finger that merely landed on a highlight — to scroll past it, or to begin a
+ * long-press selection — opened it (and for a note focused the editor, which
+ * raises the on-screen keyboard). For a touch, wait for the finger to come up
+ * again where it went down. The click that follows a tap on most platforms
+ * then just repeats the same transition; iOS sends none for plain text, which
+ * is why touches cannot simply be ignored.
+ */
+function onTap(
+  viewerRef: React.RefObject<HTMLDivElement | null>,
+  handler: (e: Event) => void,
+): (e: Event) => void {
+  return (e) => {
+    const doc = e.type === 'touchstart' ? viewerRef.current?.querySelector('iframe')?.contentDocument : null;
+    if (!doc) {
+      if (e.type !== 'touchstart') handler(e);
+      return;
+    }
+    const startedAt = Date.now();
+    let origin: { x: number; y: number } | null = null;
+    const stop = () => {
+      doc.removeEventListener('touchmove', onMove);
+      doc.removeEventListener('touchend', onEnd);
+      doc.removeEventListener('touchcancel', stop);
+    };
+    const onMove = (move: TouchEvent) => {
+      const { clientX: x, clientY: y } = move.touches[0];
+      origin ??= { x, y };
+      if (Math.hypot(x - origin.x, y - origin.y) > TAP_SLOP_PX) stop();
+    };
+    const onEnd = () => {
+      stop();
+      if (Date.now() - startedAt < TAP_MAX_MS) handler(e);
+    };
+    doc.addEventListener('touchmove', onMove, { passive: true });
+    doc.addEventListener('touchend', onEnd);
+    doc.addEventListener('touchcancel', stop);
+  };
 }
 
 export interface AnnotationLayerProps {
@@ -137,7 +184,7 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
           if (annotation.type === 'audio-bookmark') {
             highlights.add('annotation', annotation.cfiRange, {
               className: AUDIO_BOOKMARK_PENDING_CLASS,
-              onClick: (e: Event) => {
+              onClick: onTap(viewerRef, (e) => {
                 e.preventDefault();
                 e.stopPropagation();
                 // 1. Programmatically select the block (engine selection utility)
@@ -157,13 +204,13 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
                     annotation: latestAnnotation(annotation),
                   });
                 }, 50);
-              },
+              }),
             });
           }
           else {
             highlights.add('annotation', annotation.cfiRange, {
               className,
-              onClick: (e: Event) => {
+              onClick: onTap(viewerRef, (e) => {
                 const me = e as MouseEvent;
                 // Handle click on highlight to show actions (delete/edit)
                 const iframe = viewerRef.current?.querySelector('iframe');
@@ -183,7 +230,7 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
                   x,
                   y,
                 });
-              },
+              }),
             });
           }
           // The manager logs-and-swallows epub.js failures; only track ids
@@ -213,8 +260,31 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
     [noteAnnotations]
   );
 
+  // Everything that lays the words out again without a page turn. The settings
+  // panel keeps size and line height PER LANGUAGE (`fontProfiles`), so neither
+  // changes the plain `fontSize` in `measureDeps`: the markers stayed behind.
+  const typography = usePreferencesStore(useShallow(state => ({
+    fontProfiles: state.fontProfiles,
+    fontSize: state.fontSize,
+    lineHeight: state.lineHeight,
+    fontFamily: state.fontFamily,
+    shouldForceFont: state.shouldForceFont,
+    showPinyin: state.showPinyin,
+  })));
+  const [layoutPass, countLayoutPass] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (!highlights || !isReady) return;
+    // One frame later: the new styles reach the book in an effect of this same
+    // commit that runs after this one (useEpubReader, further up the tree).
+    const frame = requestAnimationFrame(() => {
+      highlights.redraw();
+      countLayoutPass();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [typography, highlights, isReady]);
+
   // Calculate coordinates for note markers (engine geometry primitive)
-  const markerCoords = useCfiCoordinates(engine, noteCfis, measureDeps);
+  const markerCoords = useCfiCoordinates(engine, noteCfis, [...measureDeps, layoutPass]);
 
   // Merge coordinates with annotation metadata
   const markers = useMemo(() => {
