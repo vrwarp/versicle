@@ -77,6 +77,11 @@ Added at vendor time (Versicle-authored, not from the patch script):
    case and the espeak data file is re-created per instance, so that one needs device
    verification before it lands.
 
+9. **HTTP status check in `getBlob`** — a response outside 2xx (or a failed request,
+   status 0) rejects instead of being posted back and resolved as the asset. `PiperRuntime`
+   keeps every blob the worker posts and supplies it to later requests, so one 503 page
+   used to break Piper until the app was reloaded.
+
 ## Licensing
 
 - The combined Versicle work is **GPL-3.0-or-later** (see `third-party/inventory.json`

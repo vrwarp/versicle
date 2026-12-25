@@ -66,6 +66,16 @@ function describeBibleLexiconState(preference: BiblePreference, globalEnabled: b
     return auto.on === undefined ? chosen : `${chosen} Auto would be ${autoState} — ${auto.reason}.`;
 }
 
+/** Whether the lexicon engine can compile `pattern` as a user regex rule. */
+function isValidRegex(pattern: string): boolean {
+    try {
+        new RegExp(pattern.normalize('NFKD'), 'gi');
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 interface RuleRowProps {
     rule: LexiconRule;
     index: number;
@@ -150,6 +160,8 @@ interface LexiconManagerProps {
 export const LexiconManager = memo(function LexiconManager({ open, onOpenChange, initialTerm }: LexiconManagerProps) {
     const [editingRule, setEditingRule] = useState<Partial<LexiconRule> | null>(null);
     const [isAdding, setIsAdding] = useState(false);
+    // The draft whose save was refused; the message clears as soon as it is edited.
+    const [rejectedDraft, setRejectedDraft] = useState<Partial<LexiconRule> | null>(null);
     const lexiconService = LexiconService.getInstance();
     const audio = useAudioCommands();
 
@@ -160,8 +172,12 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
     const [languageFilter, setLanguageFilter] = useState<string>(bookLanguage);
 
     const [testInput, setTestInput] = useState('');
-    const [testOutput, setTestOutput] = useState('');
-    const [testTrace, setTestTrace] = useState<{ rule: LexiconRule, before: string, after: string }[]>([]);
+    const [testRun, setTestRun] = useState<{
+        /** What the result was computed from. */
+        sources: readonly unknown[];
+        output: string;
+        trace: { rule: LexiconRule, before: string, after: string }[];
+    } | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const confirm = useConfirm();
 
@@ -189,6 +205,12 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
         }
         return filtered;
     }, [rulesMap, scope, currentBookId, languageFilter]);
+
+    // A result is shown (and played) only while everything it came from is unchanged.
+    const testSources = [testInput, editingRule, rulesMap, settings, scope];
+    const freshRun = testRun?.sources.every((source, i) => source === testSources[i]) ? testRun : null;
+    const testOutput = freshRun?.output ?? '';
+    const testTrace = freshRun?.trace ?? [];
 
     const biblePreference = currentBookId ? (settings[currentBookId]?.bibleLexiconEnabled || 'default') : 'default';
     const isBibleLexiconEnabled = useTTSSettingsStore(state => state.isBibleLexiconEnabled);
@@ -231,6 +253,14 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
     const handleSave = async () => {
         if (!editingRule?.original || !editingRule?.replacement) return;
 
+        // The engine skips a pattern it cannot compile, so saving one would look
+        // successful and never change what is read.
+        const isRegexRule = editingRule.matchType === 'regex' || (!editingRule.matchType && editingRule.isRegex);
+        if (isRegexRule && !isValidRegex(editingRule.original)) {
+            setRejectedDraft(editingRule);
+            return;
+        }
+
         await lexiconService.saveRule({
             id: editingRule.id,
             original: editingRule.original,
@@ -246,6 +276,17 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
         setEditingRule(null);
     };
 
+    const regexError = rejectedDraft !== null && rejectedDraft === editingRule && (
+        <p role="alert" className="text-xs text-destructive">
+            Not saved: the original is not a valid regular expression.
+        </p>
+    );
+
+    const startEditing = useCallback((rule: Partial<LexiconRule>) => {
+        setIsAdding(false);
+        setEditingRule(rule);
+    }, []);
+
     const moveRule = useCallback(async (index: number, direction: 'up' | 'down') => {
         const newRules = [...rules];
         const targetIndex = direction === 'up' ? index - 1 : index + 1;
@@ -256,10 +297,19 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
         newRules[index] = newRules[targetIndex];
         newRules[targetIndex] = temp;
 
-        // Persist order
-        const updates = newRules.map((rule, idx) => ({ id: rule.id, order: idx }));
+        // Renumber the whole scope, not just the rows the language filter shows,
+        // so hidden rules keep their slots and never tie with a moved one.
+        const inScope = (r: LexiconRule) => scope === 'global'
+            ? !r.bookId || r.bookId === 'global'
+            : r.bookId === currentBookId;
+        const visible = new Set(rules.map(r => r.id));
+        let next = 0;
+        const updates = Object.values(rulesMap)
+            .filter(inScope)
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+            .map((r, idx) => ({ id: visible.has(r.id) ? newRules[next++].id : r.id, order: idx }));
         await lexiconService.reorderRules(updates);
-    }, [rules, lexiconService]);
+    }, [rules, rulesMap, scope, currentBookId, lexiconService]);
 
     const handleDelete = useCallback(async (id: string) => {
         await lexiconService.deleteRule(id);
@@ -324,8 +374,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
         }
 
         const { final, trace } = lexiconService.applyLexiconWithTrace(testInput, rulesToApply);
-        setTestOutput(final);
-        setTestTrace(trace);
+        setTestRun({ sources: testSources, output: final, trace });
         return final;
     };
 
@@ -455,6 +504,10 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                         <option value="all">All Languages</option>
                         <option value="en">English</option>
                         <option value="zh">Chinese</option>
+                        {/* The filter starts on the book's language, which needs an option to be shown. */}
+                        {bookLanguage !== 'en' && bookLanguage !== 'zh' && (
+                            <option value={bookLanguage}>This book ({bookLanguage})</option>
+                        )}
                         <option value="unscoped">Unscoped (Legacy)</option>
                     </select>
                 </div>
@@ -560,6 +613,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                                                 />
                                             </div>
                                         </div>
+                                        {regexError}
                                         <div className="flex items-center justify-between gap-2 mt-2 flex-wrap">
                                             <div className="flex items-center gap-4 flex-wrap">
                                                 <div className="flex items-center gap-2">
@@ -616,7 +670,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                                     index={index}
                                     isLast={index === rules.length - 1}
                                     onMove={moveRule}
-                                    onEdit={setEditingRule}
+                                    onEdit={startEditing}
                                     onDelete={handleDelete}
                                 />
                             )}
@@ -655,6 +709,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
                                 />
                             </div>
                         </div>
+                        {regexError}
                         <div className="flex items-center justify-between gap-2 mt-2 flex-wrap">
                             <div className="flex items-center gap-4 flex-wrap">
                                 <div className="flex items-center gap-2">

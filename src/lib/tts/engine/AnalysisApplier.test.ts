@@ -99,6 +99,16 @@ describe('AnalysisApplier', () => {
             expect(h.detectContentSkipMask).not.toHaveBeenCalled();
         });
 
+        it('applies saved tables while reference detection has no result yet', async () => {
+            const applyAdaptSpy = vi.spyOn(h.queue, 'applyTableAdaptations');
+            h.mapSentencesToAdaptations.mockReturnValue([{ indices: [0], text: 'Adapted table' }]);
+
+            h.pushAnalysis({ generatedAt: Date.now(), tableAdaptations: [{ rootCfi: 'cfi1', text: 'Adapted table' }] });
+            await h.settle();
+
+            expect(applyAdaptSpy).toHaveBeenCalledWith([{ indices: [0], text: 'Adapted table' }]);
+        });
+
         it('does NOT process when the analysis is for a different section', async () => {
             h.ctx.analyses['book-1/section-DIFFERENT'] = {
                 status: 'success',
@@ -150,6 +160,82 @@ describe('AnalysisApplier', () => {
             h.ctx.emitGenAIChange();
             await h.settle();
             expect(h.detectContentSkipMask).toHaveBeenCalledTimes(2);
+        });
+    });
+
+    describe('regression: re-applying analysis stalls the transport', () => {
+        it('keeps other commands running while skip-mask detection is still in flight', async () => {
+            const h = makeApplier();
+            h.ctx.genAISettings = GENAI_ON as never;
+            h.seedActiveSection();
+            let finishDetection: (mask: Set<number>) => void = () => {};
+            h.detectContentSkipMask.mockReturnValue(new Promise((r) => { finishDetection = r; }));
+
+            h.pushAnalysis({ status: 'success', generatedAt: 1 });
+            await h.settle();
+
+            const pause = vi.fn(async () => {});
+            void h.sequencer.enqueue('pause', pause);
+            await h.settle();
+            expect(pause).toHaveBeenCalled();
+
+            finishDetection(new Set([0]));
+            await h.settle();
+            expect(h.queue.queue[0].isSkipped).toBe(true);
+        });
+
+        it('drops a slow result that a newer update has overtaken', async () => {
+            const h = makeApplier();
+            h.ctx.genAISettings = GENAI_ON as never;
+            h.seedActiveSection();
+            let finishOld: (mask: Set<number>) => void = () => {};
+            h.detectContentSkipMask.mockReturnValueOnce(new Promise((r) => { finishOld = r; }));
+
+            h.pushAnalysis({ status: 'success', generatedAt: 1 });
+            h.ctx.genAISettings = { ...GENAI_ON, isContentAnalysisEnabled: false } as never;
+            h.pushAnalysis({ status: 'success', generatedAt: 2 });
+            await h.settle();
+            finishOld(new Set([0]));
+            await h.settle();
+
+            expect(h.queue.queue[0].isSkipped).not.toBe(true);
+        });
+    });
+
+    describe('regression: a late skip mask un-skips adapted table rows', () => {
+        function seedTable() {
+            const h = makeApplier();
+            h.ctx.genAISettings = GENAI_ON as never;
+            h.queue.setQueue([
+                { text: 'row one', cfi: 'cfi1', sourceIndices: [0] },
+                { text: 'row two', cfi: 'cfi2', sourceIndices: [1] },
+                { text: 'a reference', cfi: 'cfi3', sourceIndices: [2] },
+            ], 0, 0);
+            return h;
+        }
+        const table = [{ indices: [0, 1], text: 'Adapted table' }];
+
+        it('keeps the narrated table rows skipped when the mask arrives second', async () => {
+            const h = seedTable();
+            h.applier.adaptationsCallback('book-1', 0)(table);
+            h.applier.maskCallback('book-1', 0, 'section-1')(new Set([2]));
+            await h.settle();
+
+            expect(h.queue.queue.map((i) => !!i.isSkipped)).toEqual([false, true, true]);
+            expect(h.queue.queue[0].text).toBe('Adapted table');
+        });
+
+        it('leaves a table inside the skipped references unread, in either order', async () => {
+            const h = seedTable();
+            const inTail = new Set([0, 1, 2]);
+            h.applier.adaptationsCallback('book-1', 0)(table);
+            h.applier.maskCallback('book-1', 0, 'section-1')(inTail);
+            await h.settle();
+            expect(h.queue.queue.every((i) => i.isSkipped)).toBe(true);
+
+            h.applier.adaptationsCallback('book-1', 0)(table);
+            await h.settle();
+            expect(h.queue.queue.every((i) => i.isSkipped)).toBe(true);
         });
     });
 

@@ -7,7 +7,9 @@ export function playEarconOscillators(
     type: 'bookmark_captured' | 'bookmark_failed',
     destinationNode?: AudioNode
 ) {
-    if (audioContext.state === 'suspended') {
+    // iOS parks the context in 'interrupted' after a call or Siri, and it stays
+    // silent until it is resumed.
+    if (audioContext.state === 'suspended' || audioContext.state === 'interrupted') {
         // resume() rejects on a closed context; the earcon is best-effort, so
         // swallow it rather than raise an unhandled rejection.
         void Promise.resolve(audioContext.resume()).catch(() => { /* best-effort */ });

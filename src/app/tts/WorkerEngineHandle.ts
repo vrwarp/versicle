@@ -42,6 +42,7 @@ const INITIAL_SNAPSHOT: PlaybackSnapshot = Object.freeze({
     index: 0,
     sectionIndex: -1,
     activeCfi: null,
+    providerFellBack: false,
     error: null,
     download: null,
 });

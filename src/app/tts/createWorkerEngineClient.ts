@@ -116,10 +116,15 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
 
     // Surface worker load/runtime errors — otherwise a module-init failure inside the worker
     // would leave every Comlink call hanging forever (no response, no rejection).
-    let workerError: string | null = null;
+    // During boot such an error is final, so the guarded calls below reject on it at once.
+    let failBoot: (error: Error) => void = () => {};
+    const bootFailure = new Promise<never>((_, reject) => { failBoot = reject; });
+    bootFailure.catch(() => {}); // Also reported by whichever guarded call is racing it.
     worker.addEventListener('error', (e: ErrorEvent) => {
-        workerError = `${e.message}${e.filename ? ` (${e.filename}:${e.lineno})` : ''}`;
-        logger.error('TTS worker error', workerError);
+        // A script that could not be fetched fires a plain Event with no message.
+        const detail = `${e.message || 'worker script failed to load'}${e.filename ? ` (${e.filename}:${e.lineno})` : ''}`;
+        logger.error('TTS worker error', detail);
+        failBoot(new Error(`TTS worker failed: ${detail}`));
     });
 
     // The host side of the AppError transfer handler: errors the host's GenAI
@@ -132,12 +137,12 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timeout = new Promise<never>((_, reject) => {
             timer = setTimeout(
-                () => reject(new Error(`TTS worker ${label} timed out${workerError ? `: ${workerError}` : ''}`)),
+                () => reject(new Error(`TTS worker ${label} timed out`)),
                 WORKER_GUARD_TIMEOUT_MS,
             );
         });
         try {
-            return await Promise.race([op, timeout]);
+            return await Promise.race([op, timeout, bootFailure]);
         } finally {
             // Don't leave a dangling timer per guarded call once the op has settled.
             clearTimeout(timer);
@@ -147,14 +152,17 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
     // The real audio backend lives on the main thread; its events are forwarded into the
     // worker. The build-context source is injected HERE (the composition root) — the
     // manager itself never reads a store.
+    // Each playback event carries the number of the last play/stop received here, so the
+    // worker can drop one that crossed a newer command on the way (see BackendEvent).
+    let command: number | undefined;
     const backend = new TTSProviderManager({
-        onStart: () => { void engine.dispatchBackendEvent({ type: 'start' }); },
-        onEnd: () => { void engine.dispatchBackendEvent({ type: 'end' }); },
+        onStart: () => { void engine.dispatchBackendEvent({ type: 'start', command }); },
+        onEnd: () => { void engine.dispatchBackendEvent({ type: 'end', command }); },
         onError: (error) => {
             const safe = error instanceof Error ? { message: error.message } : error;
-            void engine.dispatchBackendEvent({ type: 'error', error: safe });
+            void engine.dispatchBackendEvent({ type: 'error', error: safe, command });
         },
-        onTimeUpdate: (currentTime) => { void engine.dispatchBackendEvent({ type: 'timeupdate', currentTime }); },
+        onTimeUpdate: (currentTime) => { void engine.dispatchBackendEvent({ type: 'timeupdate', currentTime, command }); },
         onDownloadProgress: (voiceId, percent, status) => {
             void engine.dispatchBackendEvent({ type: 'downloadProgress', voiceId, percent, status });
         },
@@ -203,14 +211,20 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
     const host: EngineHost = {
         platformName: () => Capacitor.getPlatform(),
         backendInit: () => backend.init(),
-        backendPlay: (text, playOptions) => options.stubBackendPlayback
-            ? Promise.resolve()
-            : backend.play(text, playOptions) as Promise<void>,
+        backendPlay: (text, playOptions, playCommand) => {
+            command = playCommand;
+            return options.stubBackendPlayback
+                ? Promise.resolve()
+                : backend.play(text, playOptions) as Promise<void>;
+        },
         backendPreload: async (text, playOptions) => {
             if (!options.stubBackendPlayback) backend.preload(text, playOptions);
         },
         backendPause: async () => backend.pause(),
-        backendStop: async () => backend.stop(),
+        backendStop: async (stopCommand) => {
+            command = stopCommand;
+            backend.stop();
+        },
         backendGetVoices: () => backend.getVoices(),
         backendSetLocale: async (locale) => backend.setLocale(locale),
         backendPlayEarcon: async (type) => backend.playEarcon(type),
@@ -238,7 +252,19 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
         applyHostCommand,
     };
 
-    await withWorkerGuard('connect', engine.connect(Comlink.proxy(host)));
+    let sliceUnsubs: Array<() => void> = [];
+    const dispose = () => {
+        try { sliceUnsubs.forEach((unsub) => unsub()); } catch (e) { logger.warn('dispose error', e); }
+        worker.terminate();
+    };
+
+    try {
+        await withWorkerGuard('connect', engine.connect(Comlink.proxy(host)));
+    } catch (e) {
+        // Nobody else holds this worker yet, so a failed boot has to stop it here.
+        dispose();
+        throw e;
+    }
 
     // --- State replication, driven entirely by the declarative spec (replicationSpec.ts). ---
     // Boot snapshots are awaited before this function resolves, so by the time the handle
@@ -246,35 +272,40 @@ export async function createWorkerEngineClient(options: WorkerEngineClientOption
     // throws on reads of never-replicated slices — no silent defaults).
     let currentBookId: string | null = null;
     const slices = createReplicatedSlices({ getCurrentBookId: () => currentBookId });
-    // Posted together: the message channel keeps their order, so the boot pays for one worker
-    // round trip rather than one per slice.
-    await Promise.all(slices.flatMap((slice) => slice.snapshot()).map((update) => engine.applyStateUpdate(update)));
-    const sliceUnsubs = slices.map((slice) =>
+    // Snapshots and live subscriptions start in one synchronous step: a store change that
+    // landed between the two would reach the worker through neither.
+    const bootSnapshots = slices.flatMap((slice) => slice.snapshot())
+        .map((update) => engine.applyStateUpdate(update));
+    sliceUnsubs = slices.map((slice) =>
         slice.subscribe((update) => { void engine.applyStateUpdate(update); }));
 
     // Readiness gate: refuse to hand out the engine unless every boot slice actually landed.
     const bootKinds = slices.filter((s) => s.replication === 'boot').map((s) => s.kind);
-    if (!(await engine.hasReplicated(bootKinds))) {
-        throw new Error(`TTS worker boot replication incomplete (expected: ${bootKinds.join(', ')})`);
+    try {
+        await withWorkerGuard('boot replication', Promise.all(bootSnapshots));
+        if (!(await withWorkerGuard('readiness check', engine.hasReplicated(bootKinds)))) {
+            throw new Error(`TTS worker boot replication incomplete (expected: ${bootKinds.join(', ')})`);
+        }
+    } catch (e) {
+        dispose();
+        throw e;
     }
 
     const setBook = async (bookId: string | null) => {
         currentBookId = bookId;
-        if (bookId) {
-            // Pre-push the per-book reads the engine performs synchronously inside setBookId.
-            await Promise.all(bookSnapshotUpdates(bookId).map((update) => engine.applyStateUpdate(update)));
-        }
-        engine.setBookId(bookId);
+        // Post everything in one go. The worker handles messages in posting order, so the
+        // per-book reads land before setBookId needs them; awaiting each reply instead would
+        // let a command issued right after setBook reach the worker ahead of the switch.
+        const updates = bookId ? bookSnapshotUpdates(bookId) : [];
+        await Promise.all([
+            ...updates.map((update) => engine.applyStateUpdate(update)),
+            engine.setBookId(bookId),
+        ]);
     };
 
     const subscribe = async (listener: SnapshotListener): Promise<() => void> => {
         const remoteUnsub = await engine.subscribe(Comlink.proxy(listener));
         return () => { void remoteUnsub(); };
-    };
-
-    const dispose = () => {
-        try { sliceUnsubs.forEach((unsub) => unsub()); } catch (e) { logger.warn('dispose error', e); }
-        worker.terminate();
     };
 
     return { engine, subscribe, setBook, dispose };

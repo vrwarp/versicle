@@ -15,6 +15,8 @@ export class AudioElementPlayer implements AudioSink {
   private onEndedCallback: (() => void) | null = null;
   private onErrorCallback: ((error: MediaError | null) => void) | null = null;
   private currentObjectUrl: string | null = null;
+  /** Set by stop(): events the element had already queued no longer matter. */
+  private stopped = false;
   private audioContext: AudioContext | null = null;
   private gainNode: GainNode | null = null;
   private sourceNode: MediaElementAudioSourceNode | null = null;
@@ -39,6 +41,7 @@ export class AudioElementPlayer implements AudioSink {
     };
 
     this.audio.onended = () => {
+      if (this.stopped) return;
       this.revokeCurrentUrl();
       if (this.onEndedCallback) {
         this.onEndedCallback();
@@ -46,6 +49,7 @@ export class AudioElementPlayer implements AudioSink {
     };
 
     this.audio.onerror = () => {
+      if (this.stopped) return;
       // The failed segment is done with its object URL, exactly like the ended
       // one above. Every terminal path (playBlob/playUrl/stop/onended/onerror)
       // revokes it: after a fallback swap (the engine's recovery moves to a
@@ -86,10 +90,12 @@ export class AudioElementPlayer implements AudioSink {
    * @returns A Promise that resolves when playback begins.
    */
   public playBlob(blob: Blob): Promise<void> {
+    this.stopped = false;
     this.revokeCurrentUrl();
     const url = URL.createObjectURL(blob);
     this.currentObjectUrl = url;
     this.audio.src = url;
+    this.resumeAudioContext();
     return this.audio.play();
   }
 
@@ -100,8 +106,10 @@ export class AudioElementPlayer implements AudioSink {
    * @returns A Promise that resolves when playback begins.
    */
   public playUrl(url: string): Promise<void> {
+    this.stopped = false;
     this.revokeCurrentUrl();
     this.audio.src = url;
+    this.resumeAudioContext();
     return this.audio.play();
   }
 
@@ -118,6 +126,8 @@ export class AudioElementPlayer implements AudioSink {
    * @returns A Promise that resolves when playback resumes.
    */
   public resume(): Promise<void> {
+    this.stopped = false;
+    this.resumeAudioContext();
     return this.audio.play();
   }
 
@@ -125,6 +135,7 @@ export class AudioElementPlayer implements AudioSink {
    * Stops playback, resets the position to the beginning, and cleans up resources.
    */
   public stop() {
+    this.stopped = true;
     this.audio.pause();
     this.audio.currentTime = 0;
     this.revokeCurrentUrl();
@@ -225,7 +236,16 @@ export class AudioElementPlayer implements AudioSink {
         this.gainNode.connect(this.audioContext.destination);
       }
     }
-    if (this.audioContext && this.audioContext.state === 'suspended') {
+    this.resumeAudioContext();
+  }
+
+  /**
+   * After the first earcon the element is heard only through the context, so a
+   * context the OS suspended (or interrupted, on iOS) would mute all speech.
+   */
+  private resumeAudioContext() {
+    const state = this.audioContext?.state;
+    if (this.audioContext && (state === 'suspended' || state === 'interrupted')) {
       // resume() rejects on a closed context; ducking is best-effort.
       void Promise.resolve(this.audioContext.resume()).catch(() => { /* best-effort */ });
     }

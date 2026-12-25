@@ -35,6 +35,11 @@ const DEFAULT_CACHE_NAME = 'piper-voices-v1';
  * model and the espeak MEMFS image (~18 MB) — alive for the rest of the session.
  */
 const DEFAULT_IDLE_TEARDOWN_MS = 5 * 60_000;
+/**
+ * How long a request may go without a single message from the worker before the worker is
+ * taken for wedged. Far longer than a slow device needs for one chunk, model load included.
+ */
+const SILENT_WORKER_TIMEOUT_MS = 2 * 60_000;
 
 export interface PiperRuntimeOptions {
     /** Base URL for piper_worker.js + piper_phonemize.{js,wasm,data}. */
@@ -208,6 +213,8 @@ export class PiperRuntime {
     private readonly idleTeardownMs: number;
 
     private worker: Worker | null = null;
+    /** The model of the last request posted to {@link worker}, whose ort session it keeps. */
+    private workerModelUrl: string | null = null;
     private requestSeq = 0;
     private pending: PendingRequest | null = null;
     /** Serializes generate() calls; reset (not poisoned) when a request fails. */
@@ -224,6 +231,8 @@ export class PiperRuntime {
     private modelLru = new Map<string, { model: Blob; config: Blob; configUrl: string }>();
     /** Armed at the end of every generate(); fires the idle teardown. */
     private idleTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Runs while a request is pending; every worker message restarts it. */
+    private silenceTimer: ReturnType<typeof setTimeout> | null = null;
     private disposed = false;
 
     constructor(opts: PiperRuntimeOptions = {}) {
@@ -283,8 +292,9 @@ export class PiperRuntime {
 
     /**
      * Delete a model from every tier. AWAITS the Cache API deletes (a
-     * fire-and-forget delete would race re-downloads) and drops the worker,
-     * whose ort session may hold the model.
+     * fire-and-forget delete would race re-downloads) and drops the worker
+     * when its ort session holds this model. A worker speaking another voice
+     * is left alone: tidying up downloads must not interrupt playback.
      */
     async deleteModel(modelUrl: string, configUrl: string): Promise<void> {
         this.modelLru.delete(modelUrl);
@@ -298,7 +308,9 @@ export class PiperRuntime {
                 console.warn('Failed to delete from cache:', modelUrl, e);
             }
         }
-        this.terminateWorker(new Error('Model deleted'));
+        if (this.workerModelUrl === modelUrl) {
+            this.terminateWorker(new Error('Model deleted'));
+        }
     }
 
     /**
@@ -351,9 +363,14 @@ export class PiperRuntime {
     private ensureWorker(): Worker {
         if (this.worker) return this.worker;
         const worker = new Worker(this.assetsBaseUrl + 'piper_worker.js');
-        worker.onmessage = (event: MessageEvent<PiperWorkerMessage>) =>
+        // Events a replaced worker had already queued must not touch its successor.
+        worker.onmessage = (event: MessageEvent<PiperWorkerMessage>) => {
+            if (this.worker !== worker) return;
+            if (this.pending) this.watchForSilence();
             this.handleWorkerMessage(event.data);
+        };
         worker.onerror = (e) => {
+            if (this.worker !== worker) return;
             console.error('Piper Worker Error', e);
             this.terminateWorker(new Error('Piper worker crashed during generation'));
         };
@@ -416,8 +433,14 @@ export class PiperRuntime {
                 break;
             }
             case 'error': {
-                if (!current) return;
-                if (data.requestId !== undefined && data.requestId !== current.id) return;
+                if (data.requestId === undefined) {
+                    // An uncaught exception inside the worker. The browser reports the same
+                    // crash again through onerror, so the worker is replaced now, before the
+                    // next queued request is posted to it and fails for the old crash.
+                    this.terminateWorker(new Error(String(data.error)));
+                    return;
+                }
+                if (!current || data.requestId !== current.id) return;
                 this.pending = null;
                 current.reject(new Error(String(data.error)));
                 break;
@@ -465,6 +488,22 @@ export class PiperRuntime {
         this.modelLru.clear();
     }
 
+    private clearSilenceTimer(): void {
+        if (this.silenceTimer !== null) clearTimeout(this.silenceTimer);
+        this.silenceTimer = null;
+    }
+
+    /**
+     * A wedged worker raises no event at all. Without this its request never settles, and
+     * every later one waits behind it until the app is reloaded.
+     */
+    private watchForSilence(): void {
+        this.clearSilenceTimer();
+        this.silenceTimer = setTimeout(() => {
+            this.terminateWorker(new Error('Piper worker stopped responding'));
+        }, SILENT_WORKER_TIMEOUT_MS);
+    }
+
     private terminateWorker(error: Error): void {
         const current = this.pending;
         this.pending = null;
@@ -490,6 +529,7 @@ export class PiperRuntime {
             try {
                 return await this.runGenerate(req);
             } finally {
+                this.clearSilenceTimer();
                 this.armIdleTeardown();
             }
         };
@@ -504,6 +544,12 @@ export class PiperRuntime {
     /** One request: resolve the model pair, (re)create the worker, post `init`, await the reply. */
     private async runGenerate(req: PiperGenerateRequest): Promise<PiperGenerateResult> {
         const pair = await this.getModelPair(req.modelUrl, req.configUrl);
+        // dispose() may have run during the read. A worker created now would have no owner
+        // left to terminate it.
+        if (this.disposed) {
+            this.modelLru.clear();
+            throw new Error('PiperRuntime is disposed');
+        }
 
         const worker = this.ensureWorker();
         const id = ++this.requestSeq;
@@ -535,6 +581,8 @@ export class PiperRuntime {
             }
         }
 
+        this.workerModelUrl = req.modelUrl;
+        this.watchForSilence();
         worker.postMessage({
             kind: 'init',
             requestId: id,

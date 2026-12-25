@@ -199,4 +199,60 @@ describe('AudioElementPlayer', () => {
           expect(closeThen).toHaveBeenCalledWith(undefined, expect.any(Function));
       });
   });
+
+  describe('regression: a stopped source stays silent', () => {
+      // The element queues `ended` and `error` as tasks, so one can still arrive
+      // after the stop() that made it irrelevant.
+      it('drops a late ended or error, then reports them again for the next source', async () => {
+          const onEnded = vi.fn();
+          const onError = vi.fn();
+          player.setOnEnded(onEnded);
+          player.setOnError(onError);
+
+          await player.playBlob(new Blob(['a']));
+          player.stop();
+          mockAudio.onended(new Event('ended'));
+          mockAudio.onerror(new Event('error'));
+          expect(onEnded).not.toHaveBeenCalled();
+          expect(onError).not.toHaveBeenCalled();
+
+          await player.playBlob(new Blob(['b']));
+          mockAudio.onended(new Event('ended'));
+          mockAudio.onerror(new Event('error'));
+          expect(onEnded).toHaveBeenCalledTimes(1);
+          expect(onError).toHaveBeenCalledTimes(1);
+      });
+  });
+
+  describe('regression: speech stays audible after the audio context is suspended', () => {
+      it.each(['suspended', 'interrupted'])('resumes a context left %s before playing', async (state) => {
+          const param = {
+              value: 1,
+              cancelScheduledValues: vi.fn(),
+              setValueAtTime: vi.fn(),
+              linearRampToValueAtTime: vi.fn(),
+              exponentialRampToValueAtTime: vi.fn(),
+          };
+          const node = () => ({ connect: vi.fn(), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn(), frequency: param, gain: param });
+          const ctx = {
+              state: 'running',
+              currentTime: 0,
+              destination: {},
+              resume: vi.fn().mockResolvedValue(undefined),
+              close: vi.fn().mockResolvedValue(undefined),
+              createGain: vi.fn(node),
+              createOscillator: vi.fn(node),
+              createMediaElementSource: vi.fn(node),
+          };
+          vi.stubGlobal('AudioContext', function () { return ctx; });
+
+          // The first earcon routes the element through the context for good.
+          player.playEarcon('bookmark_captured');
+          expect(ctx.resume).not.toHaveBeenCalled();
+
+          ctx.state = state;
+          await player.playBlob(new Blob(['next sentence']));
+          expect(ctx.resume).toHaveBeenCalledTimes(1);
+      });
+  });
 });

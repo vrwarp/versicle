@@ -979,3 +979,72 @@ describe('regression: TextSegmenter.regression', () => {
         });
     });
 });
+
+describe('regression: a word with an apostrophe or accent is not a single-letter initial', () => {
+    const refine = (first: string, second: string) => {
+        const nodes: SentenceNode[] = [first, second].map((text, i) => ({
+            text: text.normalize('NFKD'),
+            cfi: `epubcfi(/6/2!/4/2/1,:${i * 100},:${i * 100 + 50})`,
+        }));
+        return TextSegmenter.refineSegments(nodes, [], DEFAULT_ALWAYS_MERGE, DEFAULT_SENTENCE_STARTERS);
+    };
+
+    it.each([
+        ["Alice said she didn't.", 'Bob did.'],
+        ['The coat was Marcus’s.', 'Bob took his own.'],
+        ['Cantaron una canción.', 'Luego se fueron.'],
+        ['Das war schön.', 'Dann ging er.'],
+        ['Il pleut après.', 'Marie rentre.'],
+    ])('keeps "%s" apart from the next sentence', (first, second) => {
+        expect(refine(first, second)).toHaveLength(2);
+    });
+
+    it.each([
+        ['It was written by J.', 'Austen.'],
+        ["The novels of 'J.", "Austen' sold well."],
+        ["Les romans d'A.", 'Dumas.'],
+        ['He lives in Washington D.C.', 'Bob does not.'],
+        ['He read chapter IV.', 'Section two.'],
+    ])('still joins an initial or numeral: "%s"', (first, second) => {
+        expect(refine(first, second)).toHaveLength(1);
+    });
+});
+
+describe('regression: length merging recognises every quote style and script it joins', () => {
+    const merge = (first: string, second: string, locale: string) =>
+        TextSegmenter.mergeByLength([
+            { text: first, cfi: 'epubcfi(/6/2!/4/2/1,:0,:10)' },
+            { text: second, cfi: 'epubcfi(/6/2!/4/2/1,:10,:50)' },
+        ], 36, locale)[0].text;
+
+    it.each([
+        ['„Wer ist da?“', 'fragte er.', 'de'],
+        ['»Komm!«', 'rief sie.', 'de'],
+        ['‚Nein!‘', 'rief sie.', 'de'],
+        ['‹Viens !›', 'dit-elle.', 'fr'],
+        ['वह आया।', 'वह गया।', 'hi'],
+        ['من أنت؟', 'قال الرجل.', 'ar'],
+        ['وہ آیا۔', 'وہ گیا۔', 'ur'],
+    ])('adds no second terminator after %s', (first, second, locale) => {
+        expect(merge(first, second, locale)).toBe(`${first} ${second}`);
+    });
+
+    it('adds no full stop after speech cut off by a dash', () => {
+        expect(merge('“But I never—”', '“Quiet!”', 'en')).toBe('“But I never—” “Quiet!”');
+    });
+
+    it('still ends a quoted phrase that has no terminator', () => {
+        expect(merge('„Das Schloss“', 'Es war kalt.', 'de')).toBe('„Das Schloss“. Es war kalt.');
+    });
+});
+
+describe('regression: an abbreviation before a quoted sentence', () => {
+    it('ends the sentence when the quotation opens with a sentence starter', () => {
+        const sentences = [
+            { text: 'He said etc.', cfi: 'epubcfi(/6/2!/4/2,/1:0,/1:12)' },
+            { text: '“The dog ran.”', cfi: 'epubcfi(/6/2!/4/2,/1:13,/1:27)' },
+        ];
+        const refined = TextSegmenter.refineSegments(sentences, ['etc.'], [], ['The']);
+        expect(refined.map((s) => s.text)).toEqual(['He said etc.', '“The dog ran.”']);
+    });
+});

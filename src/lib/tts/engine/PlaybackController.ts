@@ -35,6 +35,9 @@ import { coverUrl } from '@data/covers';
 
 const logger = createLogger('PlaybackController');
 
+/** How long opening a book waits for its saved session before going on without it. */
+const SESSION_LOAD_TIMEOUT_MS = 8_000;
+
 /**
  * PlaybackController — the TTS engine's orchestration core.
  *
@@ -58,6 +61,9 @@ const logger = createLogger('PlaybackController');
  * worker (the production path); unit and parity tests build it with fakes via
  * `createWithContext`.
  */
+/** How long a sentence may take to sound before the listener is shown 'loading'. */
+const SLOW_START_MS = 1_000;
+
 export class PlaybackController implements TtsEngine {
     readonly engineName: string = 'PlaybackController';
     // TaskSequencer ensures async operations are executed serially to prevent race conditions.
@@ -97,6 +103,12 @@ export class PlaybackController implements TtsEngine {
     private lastPersistedQueueId: string | null = null;
     /** The assembled lexicon handle: null → refetch on next sentence. */
     private activeLexicon: CompiledLexicon | null = null;
+    /** Counts lexicon edits, so rules read before an edit are not kept. */
+    private lexiconChanges = 0;
+    /** The status a voice preview hands back when it is over. */
+    private statusAfterPreview: TTSStatus = 'stopped';
+    /** Speed and voice of the latest sentence sent to the provider. */
+    private spokenWith = '';
     /**
      * The lexicon output of the sentence handed to the last preload. That
      * sentence is normally the next one played, so its rule pass is reused.
@@ -112,13 +124,32 @@ export class PlaybackController implements TtsEngine {
      * failed sentence is replayed exactly once.
      */
     private currentProviderId: string = 'local';
+    /** True while the local voice stands in for a provider that failed. */
+    private providerFellBack: boolean = false;
     private currentBookId: string | null = null;
+    /**
+     * The book the QUEUE was built from. It trails `currentBookId` between a
+     * setBookId call and its reset task, so anything recorded about the queue
+     * (progress, history, the saved session) must use this id.
+     */
+    private queueBookId: string | null = null;
     private currentCoverUrl: string | null = null;
     private playlist: SectionMetadata[] = [];
     private playlistPromise: Promise<void> | null = null;
+    /** Releases a restore still waiting on the sections of the book being left. */
+    private leaveBook: (() => void) | null = null;
     private sessionRestored: boolean = false;
     private prerollEnabled: boolean = false;
     private isPreviewing: boolean = false;
+    /**
+     * True from the moment a new utterance is chosen until the provider reports
+     * it audible. Anything the provider says in between is about older audio.
+     */
+    private startPending: boolean = false;
+    /** Counts utterances, so a queued provider event can tell whether its audio was superseded. */
+    private utterance: number = 0;
+    /** stop()/pause() calls whose task has not run yet. A start ahead of one of them is unwanted. */
+    private pendingHalts: number = 0;
     /**
      * Coalesces a BURST of scrubber `seekto` actions into one settled apply, so
      * the lock-screen scrubber stops lagging (see {@link SeekCoalescer}). The
@@ -157,6 +188,7 @@ export class PlaybackController implements TtsEngine {
         // would queue them behind synthesis tasks for no benefit.
         const providerEvents: TTSProviderEvents = {
             onStart: () => {
+                this.startPending = false;
                 void this.enqueue('provider.start', async () => {
                     // Only a start the engine is waiting for flips to 'playing'. A
                     // start that was in flight when playback paused or stopped (native
@@ -166,16 +198,33 @@ export class PlaybackController implements TtsEngine {
                 });
             },
             onEnd: () => {
-                void this.enqueue('provider.end', () => this.handlePlaybackEnded());
+                // Judged on arrival: the audio still sounding while the next
+                // sentence is synthesised can end, and so can audio that a
+                // command queued ahead of this task is about to replace.
+                if (this.startPending) return;
+                const ended = this.utterance;
+                void this.enqueue('provider.end', async () => {
+                    if (ended === this.utterance) await this.handlePlaybackEnded();
+                });
             },
             onError: (error) => {
+                // A start that fails rejects play() instead, so an error event
+                // during one is about the audio it replaces (see onEnd).
+                if (this.startPending) return;
+                const failed = this.utterance;
                 void this.enqueue('provider.error', async () => {
+                    // Audio that was paused, stopped or replaced meanwhile must
+                    // not be brought back (or complained about) by its own late error.
+                    const live = this.status === 'playing' || this.status === 'loading';
+                    if (!live || failed !== this.utterance) return;
+
                     // Mid-playback failure on a non-local provider: recover inside
                     // THIS task (one sequenced task end-to-end — swap + replay).
                     // The manager doesn't self-swap or emit synthetic 'fallback'
                     // events, so this is the only fallback trigger on the event
                     // channel.
-                    if (this.currentProviderId !== 'local') {
+                    // A voice preview has no sentence to replay: it just fails.
+                    if (this.currentProviderId !== 'local' && !this.isPreviewing) {
                         logger.warn("Cloud provider error during playback; falling back to local provider", error);
                         await this.recoverWithLocalProvider();
                         return;
@@ -183,6 +232,7 @@ export class PlaybackController implements TtsEngine {
 
                     logger.error("TTS Provider Error", error);
                     this.setStatus('stopped');
+                    this.isPreviewing = false;
                     // Providers reject with Error instances OR plain
                     // { message } shapes (the provider contract pins both) —
                     // read .message structurally, never via instanceof.
@@ -235,6 +285,7 @@ export class PlaybackController implements TtsEngine {
         // the next sentence refetches the assembled rules.
         this.ctx.lexicon.subscribe(() => {
             this.activeLexicon = null;
+            this.lexiconChanges++;
         });
 
         this.analysis = new AnalysisApplier({
@@ -250,9 +301,9 @@ export class PlaybackController implements TtsEngine {
         // Subscribe to state manager changes
         this.stateManager.subscribe((snapshot) => {
             // Update Yjs Progress
-            if (this.currentBookId && snapshot.currentSectionIndex !== -1) {
+            if (this.queueBookId && snapshot.currentSectionIndex !== -1) {
                 this.ctx.readingState.updateTTSProgress(
-                    this.currentBookId,
+                    this.queueBookId,
                     snapshot.currentIndex,
                     snapshot.currentSectionIndex
                 );
@@ -264,9 +315,9 @@ export class PlaybackController implements TtsEngine {
             // queue's content identity. Resets publish an EMPTY queue with a
             // fresh queueId and must NOT clobber the persisted session (the
             // restore that follows a book switch still reads it).
-            if (this.currentBookId && snapshot.queue.length > 0 && snapshot.queueId !== this.lastPersistedQueueId) {
+            if (this.queueBookId && snapshot.queue.length > 0 && snapshot.queueId !== this.lastPersistedQueueId) {
                 this.lastPersistedQueueId = snapshot.queueId;
-                this.ctx.session.persistQueue(this.currentBookId, snapshot.queue);
+                this.ctx.session.persistQueue(this.queueBookId, snapshot.queue);
             }
             this.metadata.updateMediaSessionMetadata();
             this.publishSnapshot({ activeCfi: snapshot.currentItem?.cfi || null });
@@ -298,7 +349,10 @@ export class PlaybackController implements TtsEngine {
                 // Sequenced: a store subscription must not drive the FSM
                 // outside the sequencer.
                 if (this.status === 'playing' || this.status === 'loading') {
-                    void this.enqueue('languageSync.restart', () => this.playInternal(true));
+                    void this.enqueue('languageSync.restart', async () => {
+                        // A preview reports 'playing' too, but there is no sentence to restart.
+                        if (!this.isPreviewing) await this.playInternal(true);
+                    });
                 }
             }
         });
@@ -386,6 +440,8 @@ export class PlaybackController implements TtsEngine {
         this.pausedPositions.clear();
 
         this.taskSequencer.bumpEpoch('setBookId');
+        // The reset below is queued behind any start still being synthesised.
+        this.announceHalt();
 
         if (this.currentCoverUrl) {
             if (typeof URL !== 'undefined' && URL.revokeObjectURL) {
@@ -403,11 +459,17 @@ export class PlaybackController implements TtsEngine {
         }
 
         this.currentBookId = bookId;
+        this.leaveBook?.();
+        this.leaveBook = null;
+        // Dropped now, not when the new list arrives: if that load fails, the
+        // old book's sections must not be offered as the new book's.
+        this.playlist = [];
         this.sessionRestored = false;
         this.analysis.reset();
         this.book = { title: '', author: '', coverUrl: undefined, palette: undefined, perceptualPalette: undefined };
         this.activeLexicon = null;
         this.dragnet.clear('setBookId');
+        this.dragnet.forgetLeap();
         this.seekCoalescer.cancel();
         this.lastPersistedQueueId = null;
 
@@ -417,12 +479,18 @@ export class PlaybackController implements TtsEngine {
         // checkpoints (play, loadSection…) bails instead of touching the not-
         // yet-reset queue.
         const reset = this.enqueue('setBookId.reset', async () => {
+            this.pendingHalts--;
             if (this.status !== 'stopped') {
+                // A paused book saved its place (and its pause time) when it paused.
+                if (isAudiblePlayback(this.status)) void this.savePlaybackState('stopped').catch(() => {});
                 this.setStatus('stopped');
                 this.providerManager.stop();
                 this.platformIntegration.stop().catch(e => logger.error("Failed to stop platform integration", e));
             }
+            // The stop above silences a voice preview without an end event.
+            this.isPreviewing = false;
             this.stateManager.reset();
+            this.queueBookId = bookId;
         });
 
         if (bookId) {
@@ -461,25 +529,34 @@ export class PlaybackController implements TtsEngine {
             }).catch(e => logger.warn("Failed to load book metadata", e));
 
             this.playlistPromise = this.ctx.content.getSections(bookId).then(sections => {
-                if (this.currentBookId !== bookId) return; this.playlist = sections;
-                this.restoreQueue(bookId);
-            }).catch(e => logger.error("Failed to load playlist", e));
+                if (this.currentBookId === bookId) this.playlist = sections;
+            });
+            const left = new Promise<void>(resolve => { this.leaveBook = resolve; });
+            this.restoreQueue(bookId, Promise.race([this.playlistPromise, left]), left);
+            this.playlistPromise = this.playlistPromise.catch(e => logger.error("Failed to load playlist", e));
         } else {
-            this.playlist = [];
             this.playlistPromise = null;
         }
 
         return reset as Promise<void>;
     }
 
-    private async restoreQueue(bookId: string) {
+    /**
+     * Enqueued by setBookId itself, right behind the reset, so that whatever the
+     * caller asks for next (play, a section load) finds the saved session in
+     * place. A restore that ran later stopped audio that had just started.
+     */
+    private restoreQueue(bookId: string, playlistSettled: Promise<void>, left: Promise<void>) {
         // NOTE: the book-id guard below is deliberately NOT converted to
         // ctx.checkpoint(): stop() also bumps the epoch, and a user stop
         // between setBookId and the playlist resolving must not cancel the
         // restore (the queue should still be there for the next play).
-        this.enqueue('restoreQueue', async () => {
+        void this.enqueue('restoreQueue', async () => {
             try {
-                const session = await this.ctx.session.loadSession(bookId);
+                await playlistSettled;
+                if (this.currentBookId !== bookId) return;
+
+                const session = await this.loadSessionWhileWanted(bookId, left);
                 const state = session ? { bookId, queue: session.playbackQueue, updatedAt: session.updatedAt } : undefined;
                 const progress = this.ctx.readingState.getProgress(bookId);
 
@@ -558,6 +635,24 @@ export class PlaybackController implements TtsEngine {
         });
     }
 
+    /**
+     * The saved session, unless the read never answers (a hung IndexedDB
+     * transaction on WebKit). The restore holds the command queue, so an
+     * unbounded wait left every later button press dead, in any book.
+     */
+    private async loadSessionWhileWanted(bookId: string, left: Promise<void>) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const gaveUp = new Promise<undefined>(resolve => {
+            timer = setTimeout(() => resolve(undefined), SESSION_LOAD_TIMEOUT_MS);
+            void left.then(() => resolve(undefined));
+        });
+        try {
+            return await Promise.race([this.ctx.session.loadSession(bookId), gaveUp]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
     public setBackgroundAudioMode(mode: BackgroundAudioMode) {
         this.platformIntegration.setBackgroundAudioMode(mode, this.status === 'playing' || this.status === 'loading');
     }
@@ -570,13 +665,23 @@ export class PlaybackController implements TtsEngine {
         this.prerollEnabled = enabled;
     }
 
+    /**
+     * The newest provider swap. It waits its turn behind other commands, so provider
+     * queries wait for it: asked earlier, they would be answered by the old provider.
+     */
+    private providerSwap: Promise<unknown> = Promise.resolve();
+
     /** Swap the active provider by id — the uniform engine API on both transports. */
     public setProviderById(providerId: string) {
-        return this.enqueue('setProviderById', async () => {
+        const swap = this.enqueue('setProviderById', async () => {
             await this.stopInternal();
             this.providerManager.setProviderById(providerId);
             this.currentProviderId = providerId;
+            this.providerFellBack = false;
+            this.publishSnapshot();
         });
+        this.providerSwap = swap.catch(() => {});
+        return swap;
     }
 
     /**
@@ -588,6 +693,7 @@ export class PlaybackController implements TtsEngine {
             await this.stopInternal();
             this.providerManager.setProvider?.(provider);
             this.currentProviderId = provider.id;
+            this.providerFellBack = false;
         });
     }
 
@@ -605,6 +711,7 @@ export class PlaybackController implements TtsEngine {
         if (this.currentProviderId === 'local') return; // already recovered
         logger.warn('Falling back to local provider...');
         this.currentProviderId = 'local';
+        this.providerFellBack = true;
         this.providerManager.setProviderById('local');
         await this.playInternal(true);
     }
@@ -618,10 +725,12 @@ export class PlaybackController implements TtsEngine {
     }
 
     async init() {
+        await this.providerSwap;
         await this.providerManager.init();
     }
 
     async getVoices(): Promise<TTSVoice[]> {
+        await this.providerSwap;
         return this.providerManager.getVoices();
     }
 
@@ -646,7 +755,7 @@ export class PlaybackController implements TtsEngine {
         // previously queued navigation/playback tasks go stale.
         this.taskSequencer.bumpEpoch('loadSection');
         this.seekCoalescer.cancel();
-        return this.enqueue('loadSection', async (ctx) => {
+        return this.enqueueMove('loadSection', async (ctx) => {
             if (this.playlistPromise) await this.playlistPromise;
             // Epoch checkpoint: setBookId bumps the epoch synchronously, so a load
             // enqueued for the old book cancels here (P17/P18 own this behavior).
@@ -688,17 +797,19 @@ export class PlaybackController implements TtsEngine {
     }
 
     // Section skips are sequenced tasks: they mutate the queue via
-    // loadSectionInternal.
+    // loadSectionInternal. Like every relative move, they are meaningless once a
+    // context switch replaced the queue they were asked for, hence the checkpoints.
     public async skipToNextSection(): Promise<boolean> {
-        const loaded = await this.enqueue('skipToNextSection', async () => this.advanceToNextChapter());
+        const loaded = await this.enqueueMove('skipToNextSection', () => this.advanceToNextChapter());
         return loaded ?? false;
     }
 
     public async skipToPreviousSection(): Promise<boolean> {
-        const loaded = await this.enqueue('skipToPreviousSection', async () => {
+        const loaded = await this.enqueueMove('skipToPreviousSection', async () => {
             if (!this.currentBookId || this.playlist.length === 0) return false;
+            const bookId = this.currentBookId;
             let prevSectionIndex = this.stateManager.currentSectionIndex - 1;
-            while (prevSectionIndex >= 0) {
+            while (this.currentBookId === bookId && prevSectionIndex >= 0) {
                 const ok = await this.loadSectionInternal(prevSectionIndex, true);
                 if (ok) return true;
                 prevSectionIndex--;
@@ -724,8 +835,15 @@ export class PlaybackController implements TtsEngine {
     }
 
     jumpTo(index: number) {
-        return this.enqueue('jumpTo', async () => {
+        // An explicit pick supersedes a scrub that has not settled yet.
+        this.seekCoalescer.cancel();
+        return this.enqueueMove('jumpTo', async () => {
+            const from = this.stateManager.currentIndex;
             if (this.stateManager.jumpTo(index)) {
+                this.dragnet.noteLeap(from, index);
+                // The listener chose the position: the first play must not move
+                // it back to the last played sentence.
+                this.sessionRestored = true;
                 if (this.status === 'playing' || this.status === 'loading') {
                     // Hop sentences inside the live session (like prev() and
                     // setSpeed()): a transient 'stopped' would hand the arrow
@@ -742,9 +860,18 @@ export class PlaybackController implements TtsEngine {
 
     async preview(text: string): Promise<void> {
         return this.enqueue('preview', async () => {
-            await this.stopInternal();
+            // Stopped before its turn: the halt queued behind it settles the status.
+            if (this.pendingHalts > 0) return;
+            // A sample over a paused or finished book leaves it that way; a
+            // second sample keeps the state from before the first.
+            if (!this.isPreviewing) {
+                this.statusAfterPreview = this.status === 'paused' || this.status === 'completed' ? this.status : 'stopped';
+            }
+            if (this.statusAfterPreview === 'stopped') await this.stopInternal();
+            else this.providerManager.stop();
             this.isPreviewing = true;
             this.setStatus('playing');
+            this.beginUtterance();
 
             try {
                 const voiceId = this.voiceId || '';
@@ -752,11 +879,16 @@ export class PlaybackController implements TtsEngine {
                     voiceId,
                     speed: this.speed
                 });
-
+                this.startPending = false;
             } catch (e) {
-                logger.error("Preview error", e);
+                if (this.pendingHalts > 0) return; // cancelled by the user; see playInternal
                 this.setStatus('stopped');
                 this.isPreviewing = false;
+                if (isPlaybackInterruption(e)) {
+                    logger.debug("Preview interrupted", e);
+                    return;
+                }
+                logger.error("Preview error", e);
                 this.notifyError(e instanceof Error ? e.message : "Preview error");
             }
         });
@@ -796,6 +928,10 @@ export class PlaybackController implements TtsEngine {
             const dropped = this.seekCoalescer.flush();
             if (dropped && this.isSeekStillValid(dropped)) {
                 this.seekIndexTo(dropped.time);
+            } else if (this.status === 'playing' && !this.isPreviewing) {
+                // Headsets and car kits repeat 'play'; starting again would
+                // make the listener hear the sentence from the top.
+                return;
             }
             await this.dragnet.maybeCapture();
             return this.playInternal();
@@ -810,7 +946,8 @@ export class PlaybackController implements TtsEngine {
 
         const initialBookId = this.currentBookId;
 
-        if (this.status === 'stopped' && initialBookId && !this.sessionRestored) {
+        // A voice sample sets the status, but it is not a first play of the book.
+        if ((this.status === 'stopped' || this.isPreviewing) && initialBookId && !this.sessionRestored) {
             this.sessionRestored = true;
             try {
                 const book = await this.ctx.book.getMetadata(initialBookId);
@@ -836,6 +973,9 @@ export class PlaybackController implements TtsEngine {
         });
 
         if (!item) {
+            // A voice preview may be speaking even though there is no book audio.
+            this.providerManager.stop();
+            this.isPreviewing = false;
             this.setStatus('stopped');
             // the snapshot is published by setStatus
             return;
@@ -853,37 +993,55 @@ export class PlaybackController implements TtsEngine {
             this.setStatus('loading');
         }
 
+        this.beginUtterance();
+        // Book audio replaces a running preview, whose flag would otherwise make
+        // the end of this sentence stop playback.
+        this.isPreviewing = false;
+
         // Ensure persistence before play (deduped on queueId — a no-op unless
         // the queue content changed since the last persist).
         this.persistQueueNow();
 
+        let slowStart: ReturnType<typeof setTimeout> | undefined;
         try {
             const voiceId = this.voiceId || '';
 
-            if (!this.activeLexicon) {
-                const bookLang = initialBookId ? this.ctx.book.getBookLanguage(initialBookId) : 'en';
-                this.activeLexicon = await this.ctx.lexicon.getCompiled(initialBookId || undefined, bookLang);
+            let rules = this.activeLexicon?.rules;
+            if (!rules) {
+                const bookLang = normalizeLanguageCode(initialBookId ? this.ctx.book.getBookLanguage(initialBookId) : 'en');
+                const changes = this.lexiconChanges;
+                const compiled = await this.ctx.lexicon.getCompiled(initialBookId || undefined, bookLang);
                 if (this.currentBookId !== initialBookId) return;
+                rules = compiled.rules;
+                // Edited during the read: use these once and read again next sentence.
+                if (changes === this.lexiconChanges) this.activeLexicon = compiled;
             }
-            const rules = this.activeLexicon.rules;
 
             const prepared = this.preparedText;
             const processedText = prepared && prepared.source === item.text && prepared.rules === rules
                 ? prepared.processed
                 : lexiconApplier.applyLexicon(item.text, rules);
 
+            // The stop or pause queued behind this task sets the status.
+            if (this.pendingHalts > 0) return;
+
+            this.spokenWith = `${this.speed} ${this.voiceId}`;
+            // Between sentences the status stays 'playing' so nothing flickers. A
+            // start that takes this long is silence the listener should see.
+            slowStart = setTimeout(() => {
+                if (this.startPending && this.status === 'playing' && this.pendingHalts === 0) this.setStatus('loading');
+            }, SLOW_START_MS);
             await this.providerManager.play(processedText, {
                 voiceId,
                 speed: this.speed
             });
+            this.startPending = false;
+            clearTimeout(slowStart);
 
-            // Preload the sentence next() lands on, which is past any skipped
-            // items: synthesizing a skipped one is wasted work, and leaves the
-            // sentence that does follow to be synthesized during the gap.
-            const { queue } = this.stateManager;
-            let nextIndex = this.stateManager.currentIndex + 1;
-            while (queue[nextIndex]?.isSkipped) nextIndex++;
-            const nextItem = queue[nextIndex];
+            // The item next() will land on: skipped ones are never spoken, and
+            // native TTS queues whatever is preloaded right behind this sentence.
+            const currentIndex = this.stateManager.currentIndex;
+            const nextItem = this.stateManager.queue.find((candidate, i) => i > currentIndex && !candidate.isSkipped);
             if (nextItem) {
                 const nextProcessed = lexiconApplier.applyLexicon(nextItem.text, rules);
                 this.preparedText = { source: nextItem.text, rules, processed: nextProcessed };
@@ -894,11 +1052,20 @@ export class PlaybackController implements TtsEngine {
             }
 
         } catch (e) {
+            clearTimeout(slowStart);
+            // A deliberate stop or pause cut the start short, in whatever shape
+            // the provider reports that. The halt's own task sets the status;
+            // surfacing it would toast the user for their own action.
+            if (this.pendingHalts > 0) {
+                logger.debug("Playback start cancelled", e);
+                return;
+            }
             if (isPlaybackInterruption(e)) {
-                // Deliberate stop/swap aborted the synthesis mid-flight — the stop
-                // path already owns the status; surfacing it would toast the user
-                // for their own action.
+                // Interrupted from outside (e.g. the OS paused the element while
+                // it was starting). Nothing else will move the status on, so
+                // settle on 'paused': Play then retries this sentence.
                 logger.debug("Playback start interrupted", e);
+                this.setStatus('paused');
                 return;
             }
             if (isProviderPlaybackError(e) && this.currentProviderId !== 'local') {
@@ -916,14 +1083,50 @@ export class PlaybackController implements TtsEngine {
         }
     }
 
+    /** Everything the provider reports from here on, until the start, concerns older audio. */
+    private beginUtterance(): void {
+        this.utterance++;
+        this.startPending = true;
+    }
+
     private async resumeInternal(): Promise<void> {
         this.sessionRestored = true;
         return this.playInternal(true);
     }
 
+    /**
+     * Cancel a start that is still waiting on the provider, at call time: the
+     * halting task itself is queued behind that start, and a cloud synthesis
+     * can hold the queue for as long as its network timeout.
+     */
+    private announceHalt(): void {
+        this.pendingHalts++;
+        if (this.startPending) this.providerManager.stop();
+    }
+
+    /**
+     * Enqueue a command that leaves the current sentence. A start still waiting
+     * for its audio is no longer wanted and would hold the command back, so it
+     * ends now. Relative moves mean nothing once a context switch replaced the
+     * queue they were asked for, hence the checkpoint.
+     */
+    private enqueueMove<T>(label: string, move: (ctx: TaskContext) => Promise<T>): Promise<T | void> {
+        this.announceHalt();
+        return this.enqueue(label, async (ctx) => {
+            this.pendingHalts--; // before the checkpoint: a move that went stale is over too
+            ctx.checkpoint();
+            const result = await move(ctx);
+            // The move had nowhere to go and nothing replaced the start it ended.
+            if (this.startPending && this.pendingHalts === 0 && isAudiblePlayback(this.status)) await this.playInternal();
+            return result;
+        });
+    }
+
     pause() {
         this.dragnet.armPause();
+        this.announceHalt();
         return this.enqueue('pause', async () => {
+            this.pendingHalts--;
             flightRecorder.record('APS', 'pause', { index: this.stateManager.currentIndex });
             this.providerManager.pause();
             this.setStatus('paused');
@@ -943,7 +1146,9 @@ export class PlaybackController implements TtsEngine {
         // checkpoints instead of racing the stop.
         this.taskSequencer.bumpEpoch('stop');
         this.seekCoalescer.cancel();
+        this.announceHalt();
         return this.enqueue('stop', async () => {
+            this.pendingHalts--;
             await this.stopInternal();
         });
     }
@@ -954,28 +1159,30 @@ export class PlaybackController implements TtsEngine {
         // IndexedDB transaction can hang and would otherwise wedge the sequencer.
         void this.savePlaybackState('stopped').catch(() => {});
         await this.platformIntegration.stop();
+        this.setStatus('stopped');
         // A stop ends any voice preview too; otherwise the flag outlives it and
         // the next real sentence's end is mistaken for the preview's end.
         this.isPreviewing = false;
-        this.setStatus('stopped');
         this.providerManager.stop();
     }
 
     next() {
-        return this.enqueue('next', async () => {
+        return this.enqueueMove('next', async () => {
+            this.sessionRestored = true; // the listener chose the position (see jumpTo)
             flightRecorder.record('APS', 'next', { hasNext: this.stateManager.hasNext() });
             if (this.stateManager.hasNext()) {
                 this.stateManager.next();
                 if (this.status === 'paused') this.setStatus('stopped');
                 await this.playInternal();
-            } else {
+            } else if (!await this.advanceToNextChapter()) {
                 await this.stopInternal();
             }
         });
     }
 
     prev() {
-        return this.enqueue('prev', async () => {
+        return this.enqueueMove('prev', async () => {
+            this.sessionRestored = true; // the listener chose the position (see jumpTo)
             flightRecorder.record('APS', 'prev', { hasPrev: this.stateManager.hasPrev() });
             if (this.stateManager.hasPrev()) {
                 this.stateManager.prev();
@@ -996,6 +1203,11 @@ export class PlaybackController implements TtsEngine {
             // Superseded while queued (a slider drag sends one command per
             // step): the task of the newest value restarts the sentence once.
             if (this.speed !== speed) return;
+            if (this.isPreviewing) return; // applies to the next utterance
+            // The sentence does not change, so nothing else tells the lock
+            // screen: it would keep moving its scrubber at the old rate.
+            this.metadata.updatePosition(0);
+            if (this.isAlreadySpoken()) return;
             if (this.status === 'playing' || this.status === 'loading') {
                 this.providerManager.stop();
                 await this.playInternal();
@@ -1034,12 +1246,19 @@ export class PlaybackController implements TtsEngine {
     /**
      * Move the queue index to the seek `time`; if that maps to the SAME item,
      * step forward one (a seek that doesn't move snaps to the next
-     * sentence). Returns false only at the end of the queue — the
+     * sentence) — unless it targets the item's start, which replays it.
+     * Returns false only at the end of the queue — the
      * caller decides whether to advance a chapter ({@link applySettledSeek}) or
      * just resume the last item (the play() takeover).
      */
     private seekIndexTo(time: number): boolean {
-        if (this.stateManager.seekToTime(time)) return true;
+        this.sessionRestored = true; // the listener chose the position (see jumpTo)
+        const from = this.stateManager.currentIndex;
+        if (this.stateManager.seekToTime(time)) {
+            this.dragnet.noteLeap(from, this.stateManager.currentIndex);
+            return true;
+        }
+        if (time <= this.stateManager.getCurrentPosition(0)) return true;
         if (this.stateManager.hasNext()) {
             this.stateManager.next();
             return true;
@@ -1055,7 +1274,9 @@ export class PlaybackController implements TtsEngine {
     private async applySettledSeek(time: number): Promise<void> {
         const wasPlaying = (this.status === 'playing' || this.status === 'loading');
         if (!this.seekIndexTo(time)) {
-            await this.advanceToNextChapter();
+            // Loading the next chapter also plays it, so a scrub made while
+            // paused or stopped stays on the last sentence instead.
+            if (wasPlaying) await this.advanceToNextChapter();
             return;
         }
         if (wasPlaying) {
@@ -1067,7 +1288,8 @@ export class PlaybackController implements TtsEngine {
     }
 
     seek(offset: number) {
-        return this.enqueue('seek', async () => {
+        return this.enqueueMove('seek', async () => {
+            this.sessionRestored = true; // the listener chose the position (see jumpTo)
             if (offset > 0) {
                 if (this.stateManager.hasNext()) {
                     this.stateManager.next();
@@ -1086,11 +1308,22 @@ export class PlaybackController implements TtsEngine {
         });
     }
 
+    /**
+     * True when the sentence was last started with the present speed and voice.
+     * Changes queue up while a sentence starts (a dragged slider sends many):
+     * the first restart picks up the newest values, so the rest have no work.
+     */
+    private isAlreadySpoken(): boolean {
+        return this.spokenWith === `${this.speed} ${this.voiceId}`;
+    }
+
     setVoice(voiceId: string) {
         if (this.voiceId === voiceId) return;
         this.voiceId = voiceId;
         return this.enqueue('setVoice', async () => {
             if (this.voiceId !== voiceId) return; // superseded, as in setSpeed
+            if (this.isPreviewing) return; // applies to the next utterance
+            if (this.isAlreadySpoken()) return;
             if (this.status === 'playing' || this.status === 'loading') {
                 this.providerManager.stop();
                 await this.playInternal();
@@ -1105,8 +1338,8 @@ export class PlaybackController implements TtsEngine {
      */
     private async handlePlaybackEnded(): Promise<void> {
         if (this.isPreviewing) {
+            this.setStatus(this.statusAfterPreview);
             this.isPreviewing = false;
-            this.setStatus('stopped');
             return;
         }
         // An end that arrives while paused belongs to the utterance the pause
@@ -1114,11 +1347,11 @@ export class PlaybackController implements TtsEngine {
         // the current sentence (playInternal treats 'paused' as resume).
         if (this.status === 'stopped' || this.status === 'paused') return;
 
-        if (this.currentBookId) {
+        if (this.queueBookId) {
             const item = this.stateManager.getCurrentItem();
             if (item && item.cfi && !item.isPreroll) {
                 try {
-                    this.ctx.readingState.addCompletedRange(this.currentBookId, item.cfi, 'tts');
+                    this.ctx.readingState.addCompletedRange(this.queueBookId, item.cfi, 'tts');
                 } catch (e) {
                     logger.error("Failed to update history", e);
                 }
@@ -1149,12 +1382,14 @@ export class PlaybackController implements TtsEngine {
     private setStatus(status: TTSStatus) {
         this.assertSequencedMutation('setStatus');
         const oldStatus = this.status;
-        if ((oldStatus === 'playing' || oldStatus === 'loading') && (status === 'paused' || status === 'stopped')) {
-            if (this.currentBookId) {
+        // Only what was audible counts as heard: not a start that never came
+        // through, and not a preview, which speaks sample text.
+        if (!this.isPreviewing && !this.startPending && (oldStatus === 'playing' || oldStatus === 'loading') && (status === 'paused' || status === 'stopped')) {
+            if (this.queueBookId) {
                 const item = this.stateManager.getCurrentItem();
                 if (item && item.cfi && !item.isPreroll) {
                     try {
-                        this.ctx.readingState.addCompletedRange(this.currentBookId, item.cfi, 'tts');
+                        this.ctx.readingState.addCompletedRange(this.queueBookId, item.cfi, 'tts');
                     } catch (e) {
                         logger.error("Failed to update history", e);
                     }
@@ -1209,7 +1444,8 @@ export class PlaybackController implements TtsEngine {
             && last.status === this.status
             && last.index === index
             && last.sectionIndex === sectionIndex
-            && last.activeCfi === activeCfi) {
+            && last.activeCfi === activeCfi
+            && last.providerFellBack === this.providerFellBack) {
             return;
         }
         this.lastPublishedQueueId = queueId;
@@ -1222,6 +1458,7 @@ export class PlaybackController implements TtsEngine {
             index,
             sectionIndex,
             activeCfi,
+            providerFellBack: this.providerFellBack,
             error: opts.error ?? null,
             download: opts.download ?? null,
         };
@@ -1239,6 +1476,7 @@ export class PlaybackController implements TtsEngine {
             index: this.stateManager.currentIndex,
             sectionIndex: this.stateManager.currentSectionIndex,
             activeCfi: this.stateManager.getCurrentItem()?.cfi || null,
+            providerFellBack: this.providerFellBack,
             error: null,
             download: null,
         };
@@ -1281,27 +1519,30 @@ export class PlaybackController implements TtsEngine {
 
     /** Persist queue content NOW (deduped on queueId; reset/empty never persists). */
     private persistQueueNow(): void {
-        if (!this.currentBookId) return;
+        if (!this.queueBookId) return;
         const queue = this.stateManager.queue;
         if (queue.length === 0) return;
         if (this.stateManager.queueId === this.lastPersistedQueueId) return;
         this.lastPersistedQueueId = this.stateManager.queueId;
-        this.ctx.session.persistQueue(this.currentBookId, queue);
+        this.ctx.session.persistQueue(this.queueBookId, queue);
     }
 
     /**
      * @param request.readerAsked The reader is on this section and wants it
      *   ready to play: name the section, but do not move the reader.
+     * @param request.startAtEnd Start at the last item (rewinding into a section).
      */
     private async loadSectionInternal(
         sectionIndex: number,
         autoPlay: boolean,
-        { sectionTitle, readerAsked = false }: { sectionTitle?: string; readerAsked?: boolean } = {},
+        { sectionTitle, readerAsked = false, startAtEnd = false }:
+            { sectionTitle?: string; readerAsked?: boolean; startAtEnd?: boolean } = {},
     ): Promise<boolean> {
         if (!this.currentBookId || sectionIndex < 0 || sectionIndex >= this.playlist.length) return false;
 
         // Clear dragnet state on navigation to prevent capturing previous section context
         this.dragnet.clear('loadSection');
+        this.dragnet.forgetLeap();
         this.analysis.reset();
 
         const section = this.playlist[sectionIndex];
@@ -1330,7 +1571,8 @@ export class PlaybackController implements TtsEngine {
                 citationMarkers: ttsContent?.citationMarkers || [],
             };
 
-            const language = bookMetadata?.language || 'en';
+            // Profiles and lexicon rules are keyed by the base language ('en', not 'en-US').
+            const language = normalizeLanguageCode(bookMetadata?.language);
 
             const title = await resolveSectionTitle(
                 { contentAnalysis: this.ctx.contentAnalysis, content: this.ctx.content },
@@ -1355,7 +1597,11 @@ export class PlaybackController implements TtsEngine {
                 speed: this.speed,
                 characterCount: section.characterCount,
             });
-            newQueue = built.queue;
+            // Another book was opened during the reads above: anything written from
+            // here on would be saved as that book's queue and position.
+            if (this.currentBookId !== bookId) return false;
+            newQueue = await this.skipKnownNotes(built.queue, bookId, section.sectionId, content);
+            if (this.currentBookId !== bookId) return false;
 
             // Sync the Reader UI (CompassPill stays accurate during auto-advance).
             // The HOST write — the builder never touches UI ports.
@@ -1382,9 +1628,12 @@ export class PlaybackController implements TtsEngine {
                 // Detached persistence (see pause()): never let the session-state
                 // IndexedDB write wedge cross-section navigation on WebKit.
                 void this.savePlaybackState('stopped').catch(() => {});
+                // As in stopInternal: the stop above ended any voice preview.
+                this.isPreviewing = false;
                 this.setStatus('loading');
             } else {
                 await this.stopInternal();
+                if (this.currentBookId !== bookId) return false;
             }
 
             if (leftPausedAt && leftPausedAt.section >= 0 && leftPausedAt.index > 0) {
@@ -1392,16 +1641,19 @@ export class PlaybackController implements TtsEngine {
             }
             const remembered = autoPlay ? undefined : this.pausedPositions.get(sectionIndex);
             this.pausedPositions.delete(sectionIndex);
-            const startIndex = remembered !== undefined && remembered < newQueue.length ? remembered : 0;
+            const read = newQueue.map((item, i) => (item.isSkipped ? -1 : i)).filter(i => i !== -1);
+            let startIndex = remembered !== undefined && remembered < newQueue.length ? remembered : read[0] ?? 0;
+            if (startAtEnd) startIndex = read.at(-1) ?? newQueue.length - 1;
 
             this.stateManager.setQueue(newQueue, startIndex, sectionIndex);
             // Automatic persist and notify (the state-manager subscription).
 
             if (autoPlay) {
                 await this.playInternal();
+                if (this.currentBookId !== bookId) return false;
             }
 
-            this.analysis.applyCachedAnalysis(this.currentBookId, section.sectionId, content ?? undefined);
+            this.analysis.applyCachedAnalysis(bookId, section.sectionId, content ?? undefined);
             // ONE analysis trigger, carrying {sentences, citationMarkers} TOGETHER.
             void this.analysisDriver.triggerAnalysis(
                 bookId,
@@ -1410,20 +1662,40 @@ export class PlaybackController implements TtsEngine {
                 this.analysis.maskCallback(bookId, sectionIndex, section.sectionId),
                 this.analysis.adaptationsCallback(bookId, sectionIndex)
             );
-            void this.analysisDriver.prewarmNextSection(this.currentBookId, sectionIndex, this.playlist);
+            void this.analysisDriver.prewarmNextSection(bookId, sectionIndex, this.playlist);
             return true;
         }
 
         return false;
     }
 
+    /**
+     * Mark the sentences an EARLIER analysis found to be notes. Later verdicts
+     * reach the live queue through the {@link AnalysisApplier}; one already known
+     * has to count before playback picks the sentence to start from.
+     */
+    private async skipKnownNotes(
+        queue: TTSQueueItem[], bookId: string, sectionId: string, content: SectionContent,
+    ): Promise<TTSQueueItem[]> {
+        const { isEnabled, isContentAnalysisEnabled, contentFilterSkipTypes } = this.ctx.genAI.getSettings();
+        if (!isEnabled || !isContentAnalysisEnabled || !contentFilterSkipTypes?.length) return queue;
+        // Without a finished verdict this would wait for the model.
+        if (this.ctx.contentAnalysis.getAnalysis(bookId, sectionId)?.status !== 'success') return queue;
+        const mask = await this.analysisDriver.detectContentSkipMask(bookId, sectionId, contentFilterSkipTypes, content);
+        if (!mask?.size) return queue;
+        return queue.map(item => (item.sourceIndices?.length && item.sourceIndices.every(i => mask.has(i))
+            ? { ...item, isSkipped: true }
+            : item));
+    }
+
     private async advanceToNextChapter(): Promise<boolean> {
         if (!this.currentBookId || this.playlist.length === 0) return false;
 
+        const bookId = this.currentBookId;
         let nextSectionIndex = this.stateManager.currentSectionIndex + 1;
         if (this.stateManager.currentSectionIndex === -1) nextSectionIndex = 0;
 
-        while (nextSectionIndex < this.playlist.length) {
+        while (this.currentBookId === bookId && nextSectionIndex < this.playlist.length) {
             flightRecorder.record('APS', 'playNext.advance', {
                 fromSection: this.stateManager.currentSectionIndex,
                 toSection: nextSectionIndex
@@ -1438,36 +1710,33 @@ export class PlaybackController implements TtsEngine {
     private async retreatToPreviousChapter(): Promise<boolean> {
         if (!this.currentBookId || this.playlist.length === 0) return false;
 
+        const bookId = this.currentBookId;
         let prevSectionIndex = this.stateManager.currentSectionIndex - 1;
 
-        while (prevSectionIndex >= 0) {
-            // Load without autoplay
-            const loaded = await this.loadSectionInternal(prevSectionIndex, false);
-            if (loaded) {
-                // Jump to end
-                this.stateManager.jumpToEnd();
-                await this.playInternal();
-                return true;
-            }
+        while (this.currentBookId === bookId && prevSectionIndex >= 0) {
+            // Autoplay hops inside the live session; loading without it would stop
+            // the media session, which can end background playback on Android.
+            const loaded = await this.loadSectionInternal(prevSectionIndex, true, { startAtEnd: true });
+            if (loaded) return true;
             prevSectionIndex--;
         }
         return false;
     }
 
     private async savePlaybackState(status: TTSStatus) {
-        if (!this.currentBookId) return;
+        if (!this.queueBookId) return;
 
         // updatePlaybackPosition in Yjs
         const currentItem = this.stateManager.getCurrentItem();
         const lastPlayedCfi = (currentItem && currentItem.cfi) ? currentItem.cfi : undefined;
 
         if (lastPlayedCfi) {
-            this.ctx.readingState.updatePlaybackPosition(this.currentBookId, lastPlayedCfi);
+            this.ctx.readingState.updatePlaybackPosition(this.queueBookId, lastPlayedCfi);
         }
 
         // Persist the pause timestamp through the SessionStore port (callers
         // detach this promise — the WebKit policy on the port).
         const isPaused = status === 'paused';
-        await this.ctx.session.persistPauseTime(this.currentBookId, isPaused ? Date.now() : null);
+        await this.ctx.session.persistPauseTime(this.queueBookId, isPaused ? Date.now() : null);
     }
 }

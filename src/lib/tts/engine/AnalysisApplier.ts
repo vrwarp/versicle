@@ -11,8 +11,8 @@
  *    reactive update), all submitting queue mutations as SEQUENCED commands
  *    with the book/section guard evaluated inside the task.
  *
- * The applier never writes the queue itself — it hands masks/adaptations to
- * the controller-owned QueueModel inside sequenced tasks.
+ * The applier only writes the controller-owned QueueModel inside sequenced
+ * tasks.
  */
 import type { SectionAnalysisDriver, SectionContent } from '../SectionAnalysisDriver';
 import type { QueueModel } from '../QueueModel';
@@ -23,6 +23,11 @@ import type {
     TableAdaptation,
 } from './EngineContext';
 import type { SectionMetadata } from '~types/book';
+import { createLogger } from '../../logger';
+
+const logger = createLogger('AnalysisApplier');
+
+type TableAdaptations = { indices: number[], text: string }[];
 
 export interface AnalysisApplierDeps {
     ctx: EngineContext;
@@ -33,9 +38,17 @@ export interface AnalysisApplierDeps {
     getSection: (sectionIndex: number) => SectionMetadata | undefined;
 }
 
+/** Tables count on their own: the status only tells how reference detection went. */
+function hasResults(analysis: SectionAnalysis | undefined): analysis is SectionAnalysis {
+    return analysis?.status === 'success' || !!analysis?.tableAdaptations?.length;
+}
+
 export class AnalysisApplier {
     private lastAppliedAnalysisSectionId: string | null = null;
     private lastAppliedAnalysisTimestamp: number = 0;
+    private generation = 0;
+    /** What was last applied per section: each write has to respect the other. */
+    private applied: { key: string, mask: Set<number>, adaptations: TableAdaptations } | null = null;
 
     constructor(private readonly deps: AnalysisApplierDeps) {}
 
@@ -70,12 +83,13 @@ export class AnalysisApplier {
     reset(): void {
         this.lastAppliedAnalysisSectionId = null;
         this.lastAppliedAnalysisTimestamp = 0;
+        this.applied = null;
     }
 
     /**
-     * Re-run the handler against the cached snapshot when a success row exists.
-     * `content` is the section's prepared content when the caller already read
-     * it, or the {@link readContent} still in flight.
+     * Re-run the handler against the cached snapshot when it has results for the
+     * section. `content` is the section's prepared content when the caller already
+     * read it, or the {@link readContent} still in flight.
      */
     applyCachedAnalysis(
         bookId: string,
@@ -83,7 +97,7 @@ export class AnalysisApplier {
         content?: SectionContent | Promise<SectionContent | undefined>,
     ): void {
         const analysis = this.deps.ctx.contentAnalysis.getAnalysis(bookId, sectionId);
-        if (analysis && analysis.status === 'success') {
+        if (hasResults(analysis)) {
             this.handleContentAnalysisUpdate(this.deps.ctx.contentAnalysis.getSnapshot(), content);
         }
     }
@@ -118,7 +132,7 @@ export class AnalysisApplier {
         const key = `${bookId}/${section.sectionId}`;
         const analysis = state.sections[key];
 
-        if (analysis && analysis.status === 'success') {
+        if (hasResults(analysis)) {
             // Skip if we've already processed this exact analysis update for this specific section
             if (this.lastAppliedAnalysisSectionId === section.sectionId && analysis.generatedAt <= this.lastAppliedAnalysisTimestamp) return;
 
@@ -126,41 +140,77 @@ export class AnalysisApplier {
             this.lastAppliedAnalysisSectionId = section.sectionId;
             this.lastAppliedAnalysisTimestamp = analysis.generatedAt;
 
-            this.deps.enqueue('analysis.apply', async () => {
-                // Validate current context
-                if (this.deps.getBookId() !== bookId) return;
-                const activeSection = this.deps.getSection(this.deps.queue.currentSectionIndex);
-                if (!activeSection || activeSection.sectionId !== section.sectionId) return;
-
-                const genAISettings = this.deps.ctx.genAI.getSettings();
-                let content = await knownContent;
-
-                // 1. Apply or clear Skip Mask
-                if (genAISettings.isEnabled && genAISettings.isContentAnalysisEnabled && genAISettings.contentFilterSkipTypes.length > 0) {
-                    content ??= await this.readContent(bookId, section.sectionId);
-                    const mask = await this.deps.driver.detectContentSkipMask(bookId, section.sectionId, genAISettings.contentFilterSkipTypes, content);
-                    if (mask.size > 0 && this.deps.getBookId() === bookId && this.deps.queue.currentSectionIndex === sectionIndex) {
-                        this.deps.queue.applySkippedMask(mask, section.sectionId);
-                    }
-                } else {
-                    this.deps.queue.applySkippedMask(new Set(), section.sectionId);
-                }
-
-                // 2. Apply or clear Table Adaptations
-                if (genAISettings.isEnabled && genAISettings.isTableAdaptationEnabled && analysis.tableAdaptations) {
-                    const ttsContent = content ?? await this.deps.ctx.content.getTTSPreparation(bookId, section.sectionId);
-                    if (ttsContent && this.deps.getBookId() === bookId && this.deps.queue.currentSectionIndex === sectionIndex) {
-                        const adaptations = this.deps.driver.tableProcessor.mapSentencesToAdaptations(
-                            ttsContent.sentences,
-                            new Map(analysis.tableAdaptations.map((a: TableAdaptation) => [a.rootCfi, a.text]))
-                        );
-                        this.deps.queue.applyTableAdaptations(adaptations);
-                    }
-                } else {
-                    this.deps.queue.applyTableAdaptations([]);
-                }
-            });
+            void this.reapply(bookId, sectionIndex, section.sectionId, analysis, ++this.generation, knownContent)
+                .catch((e) => logger.warn('Failed to apply content analysis', e));
         }
+    }
+
+    /**
+     * Detection can wait on a model call already in flight, so it is awaited
+     * OUTSIDE the sequencer and only the queue writes are sequenced. A task
+     * that awaited it would leave pause and skip unresponsive meanwhile.
+     */
+    private async reapply(
+        bookId: string,
+        sectionIndex: number,
+        sectionId: string,
+        analysis: SectionAnalysis,
+        generation: number,
+        knownContent?: SectionContent | Promise<SectionContent | undefined>,
+    ): Promise<void> {
+        const genAISettings = this.deps.ctx.genAI.getSettings();
+        let content = await knownContent;
+
+        // 1. Compute the Skip Mask (null = filtering is off: clear it)
+        let mask: Set<number> | null = null;
+        if (genAISettings.isEnabled && genAISettings.isContentAnalysisEnabled && genAISettings.contentFilterSkipTypes.length > 0) {
+            content ??= await this.readContent(bookId, sectionId);
+            mask = await this.deps.driver.detectContentSkipMask(bookId, sectionId, genAISettings.contentFilterSkipTypes, content);
+        }
+
+        // 2. Compute the Table Adaptations
+        let adaptations: TableAdaptations = [];
+        if (genAISettings.isEnabled && genAISettings.isTableAdaptationEnabled && analysis.tableAdaptations) {
+            const ttsContent = content ?? await this.deps.ctx.content.getTTSPreparation(bookId, sectionId);
+            if (ttsContent) {
+                adaptations = this.deps.driver.tableProcessor.mapSentencesToAdaptations(
+                    ttsContent.sentences,
+                    new Map(analysis.tableAdaptations.map((a: TableAdaptation) => [a.rootCfi, a.text]))
+                );
+            }
+        }
+
+        await this.deps.enqueue('analysis.apply', async () => {
+            // A newer update owns the queue now.
+            if (generation !== this.generation) return;
+            // Validate current context
+            if (this.deps.getBookId() !== bookId) return;
+            if (this.deps.queue.currentSectionIndex !== sectionIndex) return;
+
+            const applied = this.appliedFor(bookId, sectionIndex);
+            applied.adaptations = adaptations;
+            if (!mask) {
+                applied.mask = new Set();
+                this.deps.queue.applySkippedMask(applied.mask, sectionId);
+            } else if (mask.size > 0) {
+                applied.mask = mask;
+                this.deps.queue.applySkippedMask(mask, sectionId);
+            }
+            this.writeAdaptations(applied);
+        });
+    }
+
+    private appliedFor(bookId: string, sectionIndex: number) {
+        const key = `${bookId}/${sectionIndex}`;
+        if (this.applied?.key !== key) {
+            this.applied = { key, mask: new Set(), adaptations: [] };
+        }
+        return this.applied;
+    }
+
+    /** A table wholly inside the skipped references stays unread. */
+    private writeAdaptations({ mask, adaptations }: { mask: Set<number>, adaptations: TableAdaptations }) {
+        this.deps.queue.applyTableAdaptations(adaptations.filter(a => !a.indices.every(i => mask.has(i))));
     }
 
     /**
@@ -172,7 +222,15 @@ export class AnalysisApplier {
         return (mask: Set<number>) => {
             void this.deps.enqueue('analysis.maskCallback', async () => {
                 if (this.deps.getBookId() === bookId && this.deps.queue.currentSectionIndex === sectionIndex) {
+                    const applied = this.appliedFor(bookId, sectionIndex);
+                    applied.mask = mask;
                     this.deps.queue.applySkippedMask(mask, sectionId);
+                    // The mask rewrites every skip flag, including the ones
+                    // that hide rows an adaptation already narrates.
+                    const settings = this.deps.ctx.genAI.getSettings();
+                    if (settings.isEnabled && settings.isTableAdaptationEnabled) {
+                        this.writeAdaptations(applied);
+                    }
                 }
             });
         };
@@ -180,10 +238,12 @@ export class AnalysisApplier {
 
     /** Table-adaptation companion of {@link maskCallback}. */
     adaptationsCallback(bookId: string, sectionIndex: number) {
-        return (adaptations: { indices: number[], text: string }[]) => {
+        return (adaptations: TableAdaptations) => {
             void this.deps.enqueue('analysis.adaptationsCallback', async () => {
                 if (this.deps.getBookId() === bookId && this.deps.queue.currentSectionIndex === sectionIndex) {
-                    this.deps.queue.applyTableAdaptations(adaptations);
+                    const applied = this.appliedFor(bookId, sectionIndex);
+                    applied.adaptations = adaptations;
+                    this.writeAdaptations(applied);
                 }
             });
         };

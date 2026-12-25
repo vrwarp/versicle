@@ -11,7 +11,7 @@
  * needs ships in the vendor directory — including the LOCAL onnxruntime build
  * (no third-party egress during synthesis).
  */
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -81,6 +81,53 @@ describe('vendored piper assets (third-party/piper)', () => {
         it('patch 8 — superseded ONNX sessions are released and the model URL is revoked', () => {
             expect(workerSource).toContain('await cachedSession[key].release();');
             expect(workerSource).toContain('URL.revokeObjectURL(modelObjectUrl);');
+        });
+    });
+
+    describe('regression: patch 9 — a failed asset request is not kept as the asset', () => {
+        /** Run the committed worker against a server that gives every URL the same answer. */
+        async function initWorker(status: number, body: string): Promise<Array<Record<string, unknown>>> {
+            const posted: Array<Record<string, unknown>> = [];
+            let onMessage: (event: { data: unknown }) => void = () => {};
+            const self = {
+                postMessage: (message: Record<string, unknown>) => { posted.push(message); },
+                addEventListener: (_type: string, listener: typeof onMessage) => { onMessage = listener; },
+            };
+            class StubXhr {
+                readonly HEADERS_RECEIVED = 2;
+                readonly DONE = 4;
+                readyState = 0;
+                status = 0;
+                response: unknown = null;
+                onreadystatechange: () => void = () => {};
+                open() {}
+                getAllResponseHeaders() { return ''; }
+                send() {
+                    this.readyState = 4;
+                    this.status = status;
+                    this.response = { text: async () => body };
+                    this.onreadystatechange();
+                }
+            }
+            new Function('self', 'XMLHttpRequest', workerSource)(self, StubXhr);
+            onMessage({ data: { kind: 'init', requestId: 7, blobs: {}, modelConfigUrl: '/voice.onnx.json' } });
+            await vi.waitFor(() => expect(posted.some((m) => m.kind === 'error')).toBe(true));
+            return posted;
+        }
+
+        it('reports the HTTP status and hands no blob back for reuse', async () => {
+            const posted = await initWorker(503, '<html>Service Unavailable</html>');
+
+            expect(posted.filter((m) => m.kind === 'fetch' && m.blob)).toEqual([]);
+            expect(posted.at(-1)).toMatchObject({ kind: 'error', requestId: 7 });
+            expect(String(posted.at(-1)?.error)).toContain('503');
+        });
+
+        it('still hands a successful response back for reuse', async () => {
+            // The stub config is not a real voice, so init() fails later; the fetch succeeded.
+            const posted = await initWorker(200, '{}');
+
+            expect(posted.filter((m) => m.blob).map((m) => m.url)).toContain('/voice.onnx.json');
         });
     });
 

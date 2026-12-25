@@ -10,6 +10,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { ChevronsLeft, ChevronsRight, Play, Pause, Loader2, LocateFixed } from 'lucide-react';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
+import { offersPause } from '@lib/tts/engine/TtsEngine';
 import { useReaderUIStore } from '@store/useReaderUIStore';
 import { useBookStore } from '@store/useBookStore';
 import { useSectionDuration } from '@hooks/useSectionDuration';
@@ -58,6 +59,7 @@ export const AudioPill: React.FC<AudioPillProps> = ({
   const progress = overrideProgress !== undefined ? overrideProgress : hookProgress;
 
   const isLoading = status === 'loading';
+  const showPause = offersPause({ isPlaying, status });
 
   // The pill is a pure audio transport: the prev/next arrows skip TTS
   // sections and carry ONE meaning regardless of playback state. They are
@@ -81,7 +83,7 @@ export const AudioPill: React.FC<AudioPillProps> = ({
   const handleTogglePlay = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (isLoading) return;
-    if (isPlaying) {
+    if (showPause) {
       pause();
     } else {
       play();
@@ -167,16 +169,16 @@ export const AudioPill: React.FC<AudioPillProps> = ({
           )}
           onClick={handleTogglePlay}
           aria-disabled={isLoading}
-          aria-pressed={isPlaying}
+          aria-pressed={showPause}
           aria-label={
             isLoading
               ? "Loading..."
-              : `${isPlaying ? "Pause" : "Play"} ${displayTitle}`
+              : `${showPause ? "Pause" : "Play"} ${displayTitle}`
           }
         >
           {isLoading ? (
             <Loader2 size={20} className="animate-spin" aria-hidden="true" />
-          ) : isPlaying ? (
+          ) : showPause ? (
             <Pause size={20} className="fill-current" />
           ) : (
             <Play size={20} className="fill-current ml-0.5" />
@@ -237,17 +239,17 @@ export const AudioPill: React.FC<AudioPillProps> = ({
         tabIndex={0}
         data-testid="compass-active-toggle"
         aria-disabled={isLoading}
-        aria-pressed={isPlaying}
+        aria-pressed={showPause}
         aria-label={
           isLoading
             ? "Loading..."
-            : `${isPlaying ? "Pause" : "Play"} ${sectionTitle}, ${formatTimeAccessible(timeRemaining)}`
+            : `${showPause ? "Pause" : "Play"} ${sectionTitle}, ${formatTimeAccessible(timeRemaining)}`
         }
       >
         <div className="text-sm font-bold tracking-wide uppercase truncate w-full text-center flex items-center justify-center gap-1.5">
           {isLoading ? (
             <Loader2 size={16} className="animate-spin opacity-70" data-testid="active-loader-icon" aria-hidden="true" />
-          ) : isPlaying ? (
+          ) : showPause ? (
             <Pause size={16} className="fill-current opacity-70" data-testid="active-pause-icon" />
           ) : (
             <Play size={16} className="fill-current opacity-70 ml-0.5" data-testid="active-play-icon" />
