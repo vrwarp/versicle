@@ -8,8 +8,9 @@ import type { TTSOptions, SpeechSegment } from './types';
 // the sink and cache go in through the BaseCloudProvider constructor.
 const mockGet = vi.fn();
 const mockPut = vi.fn();
+const mockDelete = vi.fn().mockResolvedValue(undefined);
 const mockGenerateKey = vi.fn((text) => Promise.resolve(`key-${text}`));
-const spyCache = { get: mockGet, put: mockPut, generateKey: mockGenerateKey } as unknown as TTSCache;
+const spyCache = { get: mockGet, put: mockPut, delete: mockDelete, generateKey: mockGenerateKey } as unknown as TTSCache;
 
 // Concrete implementation of BaseCloudProvider for testing
 class TestProvider extends BaseCloudProvider {
@@ -230,5 +231,99 @@ describe('regression: cached alignment survives the cache-read path', () => {
     const result = await provider.getOrFetchPublic('aligned text', { voiceId: 'v1', speed: 1.0 });
     expect(result.alignment).toEqual(timepoints);
     expect(provider.fetchAudioDataMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('regression: a 200 answer that is not audio is never cached', () => {
+  const options: TTSOptions = { voiceId: 'v1', speed: 1.0 };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGet.mockResolvedValue(undefined);
+  });
+
+  it.each([
+    ['an empty body', new Blob([], { type: 'audio/mpeg' }), 'No audio returned from provider'],
+    ['a JSON error', new Blob(['{"error":"busy"}'], { type: 'application/json' }), 'Provider returned application/json instead of audio'],
+    ['an HTML page', new Blob(['<html>'], { type: 'text/html; charset=utf-8' }), 'instead of audio'],
+  ])('rejects %s before the cache write', async (_name, audio, message) => {
+    const sink = new FakeAudioSink();
+    const provider = new TestProvider(sink, spyCache);
+    provider.fetchAudioDataMock.mockResolvedValue({ audio });
+
+    await expect(provider.play('text', options)).rejects.toThrow(message);
+
+    expect(mockPut).not.toHaveBeenCalled();
+    expect(sink.playedBlobs).toEqual([]);
+  });
+
+  it('drops a cached clip the browser cannot decode, and only then', async () => {
+    mockGet.mockResolvedValue({ audio: new ArrayBuffer(4) });
+    const sink = new FakeAudioSink();
+    const provider = new TestProvider(sink, spyCache);
+
+    sink.playBlob = () => Promise.reject(new DOMException('not allowed', 'NotAllowedError'));
+    await expect(provider.play('text', options)).rejects.toMatchObject({ name: 'NotAllowedError' });
+    expect(mockDelete).not.toHaveBeenCalled();
+
+    sink.playBlob = () => Promise.reject(new DOMException('no supported source', 'NotSupportedError'));
+    await expect(provider.play('text', options)).rejects.toMatchObject({ name: 'NotSupportedError' });
+    expect(mockDelete).toHaveBeenCalledExactlyOnceWith('key-text');
+  });
+});
+
+describe('regression: one signal per failure, even from a real media element', () => {
+  const options: TTSOptions = { voiceId: 'v1', speed: 1.0 };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGet.mockResolvedValue({ audio: new ArrayBuffer(4) });
+  });
+
+  it("the element's 'error' for a clip that never started is not reported again", async () => {
+    const sink = new FakeAudioSink();
+    const provider = new TestProvider(sink, spyCache);
+    const errors: unknown[] = [];
+    provider.on((event) => { if (event.type === 'error') errors.push(event.error); });
+    // A media element rejects play() and fires 'error', in either order.
+    sink.playBlob = () => {
+      sink.fireError();
+      return Promise.reject(new DOMException('no supported source', 'NotSupportedError'));
+    };
+
+    await expect(provider.play('text', options)).rejects.toMatchObject({ name: 'NotSupportedError' });
+    sink.fireError();
+
+    expect(errors).toEqual([]);
+  });
+
+  it('an error after the clip started is still reported', async () => {
+    const sink = new FakeAudioSink();
+    const provider = new TestProvider(sink, spyCache);
+    const errors: unknown[] = [];
+    provider.on((event) => { if (event.type === 'error') errors.push(event.error); });
+
+    await provider.play('text', options);
+    sink.fireError();
+
+    expect(errors).toEqual([{ message: 'Media playback error' }]);
+  });
+});
+
+describe('regression: a clip does not start after stop()', () => {
+  it('stop() during the cache read interrupts the play', async () => {
+    vi.clearAllMocks();
+    let answer: (row: { audio: ArrayBuffer }) => void = () => {};
+    mockGet.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const sink = new FakeAudioSink();
+    const provider = new TestProvider(sink, spyCache);
+
+    const play = provider.play('text', { voiceId: 'v1', speed: 1.0 });
+    await vi.waitFor(() => expect(mockGet).toHaveBeenCalled());
+    provider.stop();
+    answer({ audio: new ArrayBuffer(4) });
+
+    await expect(play).rejects.toMatchObject({ name: 'AbortError' });
+    expect(sink.playedBlobs).toEqual([]);
   });
 });

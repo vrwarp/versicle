@@ -44,6 +44,11 @@ export function estTtsTokens(text: string): number {
 export abstract class BaseCloudProvider implements ITTSProvider {
   abstract id: string;
   protected voices: TTSVoice[] = [];
+  /**
+   * The voice used when none is chosen: 'Default' in the picker arrives as an
+   * empty id, which the services refuse. Empty = the subclass handles it itself.
+   */
+  protected readonly defaultVoiceId: string = '';
   protected audioPlayer: AudioSink;
   protected cache: TTSCache;
   protected eventListeners: ((event: TTSEvent) => void)[] = [];
@@ -51,6 +56,10 @@ export abstract class BaseCloudProvider implements ITTSProvider {
   /** Whether the sink was injected (shared, manager-owned) or self-constructed. */
   private readonly ownsSink: boolean;
   private disposed = false;
+  /** Whether the current clip has started — until then a sink error is play()'s to report. */
+  private clipStarted = false;
+  /** Bumped by stop(): a play() begun before it must not start its clip after it. */
+  private stopCount = 0;
   /** Aborts in-flight synthesis fetches on stop()/dispose(). */
   private abortController: AbortController | null = null;
 
@@ -77,7 +86,11 @@ export abstract class BaseCloudProvider implements ITTSProvider {
     });
     // Mid-playback sink errors (after play() resolved) — the one legitimate use of the
     // 'error' EVENT under the single-shot contract (failures to start reject instead).
+    // A media element signals a clip it cannot decode TWICE: play() rejects and
+    // 'error' fires. Forwarding the second one hit the engine after it had already
+    // recovered, and stopped the replacement voice with an error toast.
     this.audioPlayer.setOnError((e) => {
+        if (!this.clipStarted) return;
         this.emit({
             type: 'error',
             error: { message: e ? `Media error ${e.code}${e.message ? `: ${e.message}` : ''}` : 'Media playback error' },
@@ -99,12 +112,30 @@ export abstract class BaseCloudProvider implements ITTSProvider {
    * rethrows as `ProviderPlaybackError`.
    */
   async play(text: string, options: TTSOptions): Promise<void> {
+    const stopCount = this.stopCount;
+    this.clipStarted = false;
     const { audio } = await this.getOrFetch(text, options);
+    // stop() can land while the cache is being read, when there is no request to
+    // abort: without this check the clip would start after the user stopped it.
+    if (stopCount !== this.stopCount) {
+      throw new DOMException('TTS playback stopped', 'AbortError');
+    }
 
     // We need to wait for playback to START. playBlob resolves when it starts.
     if (audio) {
-      await this.audioPlayer.playBlob(audio);
+      try {
+        await this.audioPlayer.playBlob(audio);
+      } catch (e) {
+        // Audio the browser cannot decode must not stay cached: this sentence
+        // would fail on every later play without the service being asked again.
+        if ((e as { name?: unknown } | null)?.name === 'NotSupportedError') {
+          const key = await this.cache.generateKey(text, this.cacheVoiceId(options.voiceId || this.defaultVoiceId));
+          await this.cache.delete(key).catch(() => { /* the play already failed */ });
+        }
+        throw e;
+      }
     }
+    this.clipStarted = true;
     // Speed policy: audio is always synthesized at 1.0; `options.speed` is a
     // playback-time rate applied at the sink AFTER the source is loaded, because the
     // media load algorithm resets `playbackRate` whenever a new src is assigned
@@ -121,10 +152,20 @@ export abstract class BaseCloudProvider implements ITTSProvider {
     }
   }
 
-  protected async getOrFetch(text: string, options: TTSOptions): Promise<SpeechSegment> {
+  /**
+   * The voice part of the audio-cache key. Voice ids are unique only WITHIN a
+   * service: a provider that shares ids with another one must namespace them here,
+   * or switching service replays the other service's cached voice.
+   */
+  protected cacheVoiceId(voiceId: string): string {
+    return voiceId;
+  }
+
+  protected async getOrFetch(text: string, requested: TTSOptions): Promise<SpeechSegment> {
+    const options = { ...requested, voiceId: requested.voiceId || this.defaultVoiceId };
     // The cache key is speed-independent: synthesis always happens at 1.0 and the
     // playback rate is applied at the sink, so one cached blob serves every speed.
-    const cacheKey = await this.cache.generateKey(text, options.voiceId);
+    const cacheKey = await this.cache.generateKey(text, this.cacheVoiceId(options.voiceId));
 
     // 1. Permanent Cache Check
     const cached = await this.cache.get(cacheKey);
@@ -146,8 +187,14 @@ export abstract class BaseCloudProvider implements ITTSProvider {
       const lease = this.synthesisLease();
       try {
         const result = await this.fetchAudioData(text, options, lease.signal);
-        if (!result.audio) {
+        // A 200 is not proof of audio: an empty body or an error document must be
+        // refused BEFORE the cache write, or this sentence fails on every later
+        // play without the service ever being asked again.
+        if (!result.audio || result.audio.size === 0) {
           throw new Error("No audio returned from provider");
+        }
+        if (/^(text\/|application\/(json|xml|problem\+json))/i.test(result.audio.type)) {
+          throw new Error(`Provider returned ${result.audio.type} instead of audio`);
         }
 
         // Write to permanent cache. The cache is an optimization: when the
@@ -217,8 +264,24 @@ export abstract class BaseCloudProvider implements ITTSProvider {
   }
 
   stop(): void {
+      this.stopCount += 1;
       this.audioPlayer.stop();
       this.abortInFlight();
+  }
+
+  /**
+   * Prove the configured API key works, by using it: one very short synthesis,
+   * never cached. Listing voices proves nothing for a service whose list is built
+   * in. Rejects with the service's answer when the key is refused.
+   */
+  async verifyApiKey(): Promise<void> {
+    const [voice] = await this.getVoices();
+    const lease = this.synthesisLease();
+    try {
+      await this.fetchAudioData('Test', { voiceId: voice?.id ?? '', speed: 1 }, lease.signal);
+    } finally {
+      lease.release();
+    }
   }
 
   on(callback: (event: TTSEvent) => void): Unsubscribe {
@@ -304,7 +367,8 @@ export abstract class BaseCloudProvider implements ITTSProvider {
         // default (each caller owns its own constant).
         ttsGovernor?.recordCooldown(retryAfterMs(response, SYNTHESIS_TIMEOUT_MS), destinationId);
       }
-      throw new Error(`TTS API Error: ${response.status} ${response.statusText}`);
+      // HTTP/2 has no reason phrase, so statusText is usually empty.
+      throw new Error(`TTS API Error: ${response.status} ${response.statusText}`.trim());
     }
 
     ttsGovernor?.commit('fg', estimate, destinationId);

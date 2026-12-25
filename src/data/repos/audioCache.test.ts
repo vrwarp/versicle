@@ -70,6 +70,14 @@ describe('data/repos/audioCache', () => {
     it('returns undefined for a miss', async () => {
       expect(await audioCache.getSegment('nope')).toBeUndefined();
     });
+
+    it('deleteSegment drops that segment only', async () => {
+      await audioCache.putSegment('bad', new ArrayBuffer(4));
+      await audioCache.putSegment('good', new ArrayBuffer(4));
+      await audioCache.deleteSegment('bad');
+      expect(await audioCache.getSegment('bad')).toBeUndefined();
+      expect(await audioCache.getSegment('good')).toBeDefined();
+    });
   });
 
   describe('debounced lastAccessed bump (replaces the per-hit gate-bypassing put)', () => {
