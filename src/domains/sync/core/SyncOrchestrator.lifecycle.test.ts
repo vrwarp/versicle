@@ -684,6 +684,34 @@ describe('regression: a repeated sign-in report does not repeat the connect work
     expect(h.events.filter((e) => e.type === 'clean-sync')).toHaveLength(2);
   });
 
+  it('attaches only the active library when it changes while a connect is in flight', async () => {
+    let active = 'ws_1';
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const h = build({
+      deps: {
+        whenLocalSynced: () => (active === 'ws_1' ? held : Promise.resolve()),
+        syncState: {
+          getActiveWorkspaceId: () => active,
+          setActiveWorkspaceId: () => undefined,
+          setFirebaseEnabled: () => undefined,
+        },
+      },
+    });
+    const first = h.orchestrator.connect('uid-1');
+    await new Promise((r) => setTimeout(r, 0));
+
+    active = 'ws_2';
+    await h.orchestrator.connect('uid-1');
+    release();
+    await first;
+
+    expect(h.calls.filter((c) => c.startsWith('connect:'))).toEqual(['connect:ws_2']);
+    expect(h.orchestrator.getStatus()).toBe('connected');
+  });
+
   it('runs again once the earlier sequence has ended without attaching', async () => {
     let schemaVersion = SCHEMA_VERSION + 1;
     const h = build({ backend: { listWorkspaces: async () => [meta({ schemaVersion })] } });

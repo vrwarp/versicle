@@ -503,6 +503,13 @@ export class SyncOrchestrator {
     // From here isAttached() answers a repeated connect, also one made from
     // inside the status fan-out below.
     this.endConnect(sequence);
+    // The active library changed while this sequence was in flight: a provider
+    // for the old one would keep syncing the live doc into it.
+    if (this.getActiveWorkspaceId() !== workspaceId) {
+      logger.info(`Workspace ${workspaceId} is no longer the active one; not attaching.`);
+      if (!this.provider.isAttached() && !this.connecting) this.setStatus('disconnected');
+      return;
+    }
     this.provider.attach(backend, workspaceId, {
       maxWaitTimeMs: maxWaitTime,
       maxUpdatesThreshold: this.config.maxUpdatesThreshold,
