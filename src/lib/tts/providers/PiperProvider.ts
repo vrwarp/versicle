@@ -5,6 +5,7 @@ import type { TTSOptions, TTSVoice, SpeechSegment } from './types';
 import type { AudioSink } from '../engine/AudioSink';
 import type { TTSCache } from '../TTSCache';
 import { PiperRuntime, fetchWithBackoff, stitchWavs } from './PiperRuntime';
+import type { PiperGenerateRequest, PiperGenerateResult } from './PiperRuntime';
 import { TextSegmenter } from '../TextSegmenter';
 
 const HF_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/";
@@ -69,11 +70,30 @@ function splitLongSentence(text: string, maxLen: number): string[] {
     return chunks;
 }
 
+/** Settles like `work`, except that an abort rejects at once instead of waiting for it. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
 export class PiperProvider extends BaseCloudProvider {
   id = 'piper';
   private voiceMap: Map<string, { modelUrl: string; configUrl: string; speakerId?: number }> = new Map();
   private segmenter: TextSegmenter;
   private readonly runtime: PiperRuntime;
+  /**
+   * Aborted by stop() and dispose(). Separate from the base class's request signal, whose
+   * 30 s network timeout would cut off a slow device or a first-use model load.
+   */
+  private stopController = new AbortController();
+  /**
+   * Chunks the worker has not finished, by model and text. The worker cannot be interrupted
+   * mid-chunk, so a skip onto the sentence it was preloading picks that chunk up again.
+   */
+  private readonly inFlightChunks = new Map<string, Promise<PiperGenerateResult>>();
 
   /**
    * @param runtime The Piper WASM runtime (worker + model store). Injectable so the
@@ -283,12 +303,35 @@ export class PiperProvider extends BaseCloudProvider {
     }
   }
 
+  override stop(): void {
+    super.stop();
+    this.interruptSynthesis();
+  }
+
   override dispose(): void {
+    // Interrupt first: the runtime rejects its pending request with a plain error, which the
+    // engine would take for a Piper failure and answer by falling back to the local voice.
+    this.interruptSynthesis();
     this.runtime.dispose();
     super.dispose();
   }
 
+  private interruptSynthesis(): void {
+    this.stopController.abort(new DOMException('TTS playback stopped', 'AbortError'));
+    this.stopController = new AbortController();
+  }
+
+  private generateChunk(req: PiperGenerateRequest): Promise<PiperGenerateResult> {
+    const key = `${req.modelUrl}\n${req.text}`;
+    const existing = this.inFlightChunks.get(key);
+    if (existing) return existing;
+    const chunk = this.runtime.generate(req).finally(() => this.inFlightChunks.delete(key));
+    this.inFlightChunks.set(key, chunk);
+    return chunk;
+  }
+
   protected async fetchAudioData(text: string, options: TTSOptions): Promise<SpeechSegment> {
+    const stopSignal = this.stopController.signal;
     const voiceInfo = this.voiceMap.get(options.voiceId);
     if (!voiceInfo) {
       throw new Error(`Voice ${options.voiceId} not found`);
@@ -334,7 +377,8 @@ export class PiperProvider extends BaseCloudProvider {
          const subSegments = splitLongSentence(segment, MAX_CHARS);
 
          for (const subSegment of subSegments) {
-            const result = await this.runtime.generate({
+            if (stopSignal.aborted) throw stopSignal.reason;
+            const result = await untilAborted(this.generateChunk({
                 text: subSegment,
                 modelUrl,
                 configUrl,
@@ -345,7 +389,7 @@ export class PiperProvider extends BaseCloudProvider {
                     const totalProgress = ((completedSegments + currentSegmentProgress) / totalSegments) * 100;
                     this.emit({ type: 'download-progress', percent: Math.round(totalProgress), status: 'Downloading...', voiceId: options.voiceId });
                 }
-            });
+            }), stopSignal);
             audioBlobs.push(result.file);
          }
          completedSegments++;

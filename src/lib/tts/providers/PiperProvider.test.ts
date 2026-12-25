@@ -208,6 +208,77 @@ describe('PiperProvider', () => {
         });
     });
 
+    describe('regression: stopping while speech is being synthesized', () => {
+        const options = { voiceId: 'piper:en_US-ryan-high', speed: 1.0 };
+        /** 800 characters, over the 500 that go to the worker in one request. */
+        const LONG_TEXT = 'Seven words are in this short sentence. '.repeat(20);
+        let sink: FakeAudioSink;
+        let requested: string[];
+        let finish: Array<() => void>;
+
+        beforeEach(async () => {
+            runtime = new FakePiperRuntime();
+            sink = new FakeAudioSink();
+            provider = new PiperProvider('en', sink, new InMemoryTTSCache(), runtime.asRuntime());
+            await provider.init();
+            requested = [];
+            finish = [];
+            const generate = runtime.generate.bind(runtime);
+            vi.spyOn(runtime, 'generate').mockImplementation(async (req) => {
+                requested.push(req.text);
+                await new Promise<void>((resolve) => { finish.push(resolve); });
+                return generate(req);
+            });
+        });
+
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+        it('rejects as an interruption, plays nothing and skips the remaining chunks', async () => {
+            const playBlob = vi.spyOn(sink, 'playBlob');
+            const outcome = provider.play(LONG_TEXT, options).then(() => 'played', (e: Error) => e.name);
+            await vi.waitFor(() => expect(requested).toHaveLength(1));
+
+            provider.stop();
+            finish[0]();
+            await settle();
+            finish[1]?.();
+
+            expect(await outcome).toBe('AbortError');
+            expect(requested).toHaveLength(1);
+            expect(playBlob).not.toHaveBeenCalled();
+        });
+
+        it('reuses the chunk still in the worker when the same text is wanted after the stop', async () => {
+            // @ts-expect-error - accessing protected
+            const abandoned = provider.fetchAudioData('Next sentence.', options);
+            const interrupted = expect(abandoned).rejects.toMatchObject({ name: 'AbortError' });
+            provider.stop();
+            // @ts-expect-error - accessing protected
+            const wanted = provider.fetchAudioData('Next sentence.', options);
+            finish.forEach((done) => done());
+
+            await interrupted;
+            expect((await wanted).audio).toBeInstanceOf(Blob);
+            expect(requested).toEqual(['Next sentence.']);
+        });
+
+        it('reports a provider swap as an interruption, not as a Piper failure', async () => {
+            // The real runtime rejects its pending request from inside dispose().
+            let failPending: (e: Error) => void = () => {};
+            vi.spyOn(runtime, 'generate').mockImplementation((req) => new Promise((_, reject) => {
+                requested.push(req.text);
+                failPending = reject;
+            }));
+            vi.spyOn(runtime, 'dispose').mockImplementation(() => failPending(new Error('PiperRuntime is disposed')));
+            const outcome = provider.play('Hello.', options).then(() => 'played', (e: Error) => e.name);
+            await vi.waitFor(() => expect(requested).toHaveLength(1));
+
+            provider.dispose();
+
+            expect(await outcome).toBe('AbortError');
+        });
+    });
+
     it('dispose() tears the runtime down with the provider', async () => {
         provider.dispose();
         expect(runtime.disposed).toBe(true);
