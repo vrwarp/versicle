@@ -191,6 +191,10 @@ export function destroyEpubJsBook(book: Book): void {
     : [];
   try {
     book.destroy();
+  } catch (error) {
+    // A reader left before its first page has a view manager epub.js cannot
+    // take down yet. The caller is unmounting: throwing there loses the app.
+    logger.warn('Book closed before it had finished opening', error);
   } finally {
     for (const url of urls) URL.revokeObjectURL(url);
   }

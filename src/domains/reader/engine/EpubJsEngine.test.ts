@@ -1688,6 +1688,18 @@ describe('regression: closing a book releases the blob URLs epub.js made for it'
     expect(() => destroyEpubJsBook({ destroy } as never)).not.toThrow();
     expect(destroy).toHaveBeenCalledTimes(1);
   });
+
+  it('survives epub.js failing to take down a book left while it was opening', () => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const destroy = vi.fn(() => {
+      throw new TypeError("Cannot read properties of undefined (reading 'removeEventListener')");
+    });
+    expect(() =>
+      destroyEpubJsBook({ destroy, resources: { replacementUrls: ['blob:http://x/1'] } } as never),
+    ).not.toThrow();
+    expect(revoke).toHaveBeenCalledWith('blob:http://x/1');
+    revoke.mockRestore();
+  });
 });
 
 describe('regression: percent-encoded Chinese anchors', () => {
