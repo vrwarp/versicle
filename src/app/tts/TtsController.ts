@@ -67,6 +67,8 @@ export class TtsController {
     private initialized = false;
     /** Mirror of the last setBookId — the consent prompt's subject. */
     private currentBookId: string | null = null;
+    /** Bumped by whatever cancels a play still waiting on the consent prompt. */
+    private playIntent = 0;
     /**
      * The provider id `loadVoices` has already applied to the engine. `null` means
      * "must (re-)apply" — the initial state, and what the settings watchers reset it
@@ -263,21 +265,27 @@ export class TtsController {
         void this.withAiConsent(() => void this.engine.play());
     };
 
-    /** Resolve the per-book AI consent prompt, then run; failures never block. */
+    /**
+     * Resolve the per-book AI consent prompt, then run; failures never block. A
+     * pause, stop or book switch issued while the prompt was open wins over it.
+     */
     private async withAiConsent(run: () => void): Promise<void> {
+        const intent = this.playIntent;
         try {
             await ensureAiConsentForBook(this.currentBookId);
         } catch (e) {
             logger.warn('AI consent prompt failed; continuing without an answer', e);
         }
-        run();
+        if (intent === this.playIntent) run();
     }
 
     pause = (): void => {
+        this.playIntent++;
         void this.engine.pause();
     };
 
     stop = (): void => {
+        this.playIntent++;
         void this.engine.stop();
     };
 
@@ -296,6 +304,7 @@ export class TtsController {
     // --- Book / section navigation ---
 
     setBookId = (bookId: string | null): void => {
+        if (bookId !== this.currentBookId) this.playIntent++;
         this.currentBookId = bookId;
         this.engine.setBookId(bookId);
     };

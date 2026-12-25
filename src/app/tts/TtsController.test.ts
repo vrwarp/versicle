@@ -678,6 +678,51 @@ describe('TtsController', () => {
         });
     });
 
+    describe('regression: a play waiting on the consent prompt', () => {
+        const openPrompt = () => {
+            let answer: () => void = () => {};
+            vi.mocked(ensureAiConsentForBook).mockImplementationOnce(
+                () => new Promise<void>((resolve) => { answer = resolve; }),
+            );
+            return () => answer();
+        };
+
+        it.each([
+            ['the user opened another book', (c: TtsController) => c.setBookId('book-2')],
+            ['playback was stopped', (c: TtsController) => c.stop()],
+            ['playback was paused', (c: TtsController) => c.pause()],
+        ])('is dropped once %s', async (_why, interrupt) => {
+            const { engine, raw } = makeFakeEngine();
+            const c = new TtsController(engine);
+            c.setBookId('book-1');
+
+            const answerPlay = openPrompt();
+            c.play();
+            const answerLoad = openPrompt();
+            c.loadSectionBySectionId('sec-1', true);
+            interrupt(c);
+            answerPlay();
+            answerLoad();
+            await new Promise((r) => setTimeout(r, 0));
+
+            expect(raw.play).not.toHaveBeenCalled();
+            expect(raw.loadSectionBySectionId).not.toHaveBeenCalled();
+        });
+
+        it('survives a repeated setBookId for the same book', async () => {
+            const { engine, raw } = makeFakeEngine();
+            const c = new TtsController(engine);
+            c.setBookId('book-1');
+
+            const answer = openPrompt();
+            c.play();
+            c.setBookId('book-1');
+            answer();
+
+            await vi.waitFor(() => expect(raw.play).toHaveBeenCalled());
+        });
+    });
+
     describe('playback + navigation commands route to the engine', () => {
         it('forwards the simple commands', async () => {
             const { engine, raw } = makeFakeEngine();
