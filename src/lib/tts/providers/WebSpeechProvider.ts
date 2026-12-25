@@ -237,6 +237,9 @@ export class WebSpeechProvider implements ITTSProvider {
     speech?.interrupt();
     if (this.synth) {
       this.synth.cancel();
+      // cancel() leaves a paused synthesizer paused (Web Speech spec), and speech
+      // queued on one never starts.
+      if (this.synth.paused) this.synth.resume();
     }
   }
 }

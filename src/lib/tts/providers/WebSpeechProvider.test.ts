@@ -315,6 +315,21 @@ describe('WebSpeechProvider', () => {
               expect(spoken).toEqual([]);
           });
       });
+
+      describe('regression: play() after pause()', () => {
+          it('starts on a synthesizer whose cancel() leaves it paused', async () => {
+              await provider.init();
+              mockSynth.speaking = true;
+              mockSynth.pause.mockImplementation(() => { mockSynth.paused = true; });
+              mockSynth.resume.mockImplementation(() => { mockSynth.paused = false; });
+              mockSynth.speak.mockImplementation((u: SpeechSynthesisUtterance) => {
+                  if (!mockSynth.paused) queueMicrotask(() => fireStart(u));
+              });
+
+              provider.pause();
+              expect(await outcome(provider.play('one', OPTIONS))).toBe('resolved');
+          });
+      });
   });
 
   describe('playback controls', () => {
