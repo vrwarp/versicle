@@ -317,17 +317,20 @@ export class ReferenceSectionDetector {
             // Mark as loading to prevent concurrent attempts from other sources
             contentAnalysis.markAnalysisLoading(bookId, sectionId);
 
+            const leadsWithMarker = new Set<number>();
+            markers.forEach((m, mi) => {
+                if (m.leading) leadsWithMarker.add(markerGroupIndex[mi]);
+            });
             const idToCfiMap = new Map<string, string>();
             const nodesToDetect = groups.map((g, index) => {
                 const id = index.toString();
                 idToCfiMap.set(id, g.rootCfi);
-                const groupMarkers = markers.filter((_, mi) => markerGroupIndex[mi] === index);
                 return {
                     id,
                     sampleText: g.fullText,
                     // A note/endnote entry opens with its reference anchor. This position-aware
                     // flag is a far stronger signal than a position-independent marker count.
-                    leadsWithMarker: groupMarkers.some(m => m.leading),
+                    leadsWithMarker: leadsWithMarker.has(index),
                 };
             });
 
