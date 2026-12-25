@@ -97,7 +97,9 @@ export class SectionAnalysisDriver {
      */
     async prewarmNextSection(bookId: string, currentSectionIndex: number, playlist: SectionMetadata[]): Promise<void> {
         const genAISettings = this.ctx.genAI.getSettings();
-        if (!genAISettings.isEnabled || !genAISettings.isContentAnalysisEnabled) {
+        // The two analyses are toggled independently, as in triggerAnalysis.
+        const detectReferences = genAISettings.isContentAnalysisEnabled && genAISettings.contentFilterSkipTypes.length > 0;
+        if (!genAISettings.isEnabled || !(detectReferences || genAISettings.isTableAdaptationEnabled)) {
             return;
         }
 
@@ -117,7 +119,7 @@ export class SectionAnalysisDriver {
                 const analysisTasks: Promise<unknown>[] = [];
 
                 // 1. Reference Detection Analysis
-                if (genAISettings.contentFilterSkipTypes.length > 0) {
+                if (detectReferences) {
                     const groups = await this.buildGroups(bookId, nextSection.sectionId, content.sentences);
                     analysisTasks.push(
                         this.detector.detect(bookId, nextSection.sectionId, {
