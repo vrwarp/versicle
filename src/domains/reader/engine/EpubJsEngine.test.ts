@@ -19,8 +19,30 @@ import { generateEpubCfi } from '@kernel/cfi';
 import { EpubJsEngine, createEpubJsBook , destroyEpubJsBook } from './EpubJsEngine';
 
 const ePubFactory = vi.fn(() => ({ mocked: true }));
+/** epub.js's own Contents, as far as the paging axis goes: it reads <html> only. */
+const FakeContents = vi.hoisted(
+  () =>
+    class {
+      document: Document;
+      window: Window;
+      constructor(modes: { html: string; body: string }) {
+        const doc = document.implementation.createHTMLDocument('c');
+        const computed = new Map<Element, { writingMode: string }>([
+          [doc.documentElement, { writingMode: modes.html }],
+          [doc.body, { writingMode: modes.body }],
+        ]);
+        this.document = doc;
+        this.window = { getComputedStyle: (el: Element) => computed.get(el) } as unknown as Window;
+      }
+      writingMode(mode?: string): string {
+        const root = this.window.getComputedStyle(this.document.documentElement);
+        if (mode) root.writingMode = mode;
+        return root.writingMode;
+      }
+    },
+);
 vi.mock('epubjs', () => ({
-  default: (...args: unknown[]) => ePubFactory(...(args as [])),
+  default: Object.assign((...args: unknown[]) => ePubFactory(...(args as [])), { Contents: FakeContents }),
 }));
 
 // ── fakes ──────────────────────────────────────────────────────────────────
@@ -1584,5 +1606,25 @@ describe('regression: a Chinese section with no language takes the one of its bo
     expect(langAfterRender('zh-TW', '<html lang="zh-Hans"><body></body></html>')).toBe('zh-Hans');
     expect(langAfterRender('zh-TW', '<html><body lang="ja"></body></html>')).toBeNull();
     expect(langAfterRender('en')).toBeNull();
+  });
+});
+
+describe('regression: a vertical book that sets its writing mode on <body>', () => {
+  const pagedAs = (modes: { html: string; body: string }) => {
+    createEpubJsBook(new ArrayBuffer(8));
+    const contents = new FakeContents(modes);
+    const mode = contents.writingMode();
+    return { mode, root: contents.window.getComputedStyle(contents.document.documentElement).writingMode };
+  };
+
+  it('is paged as vertical text, like one that sets it on <html>', () => {
+    const vertical = { mode: 'vertical-rl', root: 'vertical-rl' };
+    expect(pagedAs({ html: 'horizontal-tb', body: 'vertical-rl' })).toEqual(vertical);
+    expect(pagedAs({ html: 'vertical-rl', body: 'vertical-rl' })).toEqual(vertical);
+  });
+
+  it('leaves horizontal text, and horizontal text inside a vertical root, alone', () => {
+    expect(pagedAs({ html: 'horizontal-tb', body: 'horizontal-tb' }).mode).toBe('horizontal-tb');
+    expect(pagedAs({ html: 'vertical-rl', body: 'horizontal-tb' }).mode).toBe('vertical-rl');
   });
 });

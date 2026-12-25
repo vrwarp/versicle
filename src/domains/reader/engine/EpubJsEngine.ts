@@ -99,11 +99,41 @@ function decodeFragment(target: string): string {
   }
 }
 
+interface WritingModeContents {
+  window: Window;
+  document: Document;
+}
+interface WritingModePrototype {
+  writingMode: ((this: WritingModeContents, mode?: string) => string) & { readsBody?: true };
+}
+
+/**
+ * epub.js pages a vertical book by the writing mode of <html> alone. Many
+ * Taiwanese books set it on <body>, which the browser lays out exactly the
+ * same, and were paged as horizontal text: one page per chapter, with the
+ * columns past it out of reach. Such a section states the mode on its root
+ * as well before epub.js picks the paging axis. Patched once.
+ */
+function installBodyWritingMode(proto: WritingModePrototype | undefined): void {
+  if (!proto || typeof proto.writingMode !== 'function' || proto.writingMode.readsBody) return;
+  const original = proto.writingMode;
+  const patched: WritingModePrototype['writingMode'] = function (mode) {
+    const declared = original.call(this, mode);
+    if (mode || declared.startsWith('vertical') || !this.document.body) return declared;
+    const ofBody = this.window.getComputedStyle(this.document.body).writingMode || '';
+    return ofBody.startsWith('vertical') ? original.call(this, ofBody) : declared;
+  };
+  patched.readsBody = true;
+  proto.writingMode = patched;
+}
+
 /**
  * The ONE runtime entry into epub.js book construction. The reader lifecycle
  * hook calls this instead of importing `epubjs` itself.
  */
 export function createEpubJsBook(data: ArrayBuffer | Blob | File): Book {
+  // A static of the default export at runtime, undeclared upstream.
+  installBodyWritingMode((ePub as unknown as { Contents?: { prototype: WritingModePrototype } }).Contents?.prototype);
   // Upstream types ePub() as (string | ArrayBuffer) but the runtime openEpub
   // path accepts Blob/File equally — one documented widening.
   return tolerateBadFiles(ePub(data as ArrayBuffer));
