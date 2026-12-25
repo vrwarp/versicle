@@ -53,8 +53,13 @@ export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, onOpenSyncPan
   }
 
   return (
-    <header data-testid="reader-header" className="flex items-center justify-between px-2 md:px-8 py-2 bg-surface shadow-sm z-10">
-      <div className="flex items-center gap-1 md:gap-2">
+    <header
+      data-testid="reader-header"
+      // Nine 40px controls only fit a phone with no gaps; below 375px they
+      // narrow so Settings is not pushed off the right edge.
+      className="flex items-center justify-between px-1 sm:px-2 md:px-8 py-2 bg-surface shadow-sm z-10 max-[374px]:[&_button]:w-[34px]"
+    >
+      <div className="flex items-center sm:gap-1 md:gap-2">
         <Button
           variant="ghost"
           size="icon"
@@ -122,7 +127,7 @@ export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, onOpenSyncPan
       <h1 className="text-sm font-medium truncate max-w-xs text-foreground hidden md:block">
         {title}
       </h1>
-      <div className="flex items-center gap-1 md:gap-2">
+      <div className="flex items-center sm:gap-1 md:gap-2">
         <Sheet open={activeSidebar === 'audio-panel'} onOpenChange={(open) => setSidebar(open ? 'audio-panel' : 'none')}>
           <SheetTrigger asChild>
             <Button
@@ -181,7 +186,13 @@ export const ReaderChrome: React.FC<ReaderChromeProps> = ({ title, onOpenSyncPan
           // "This Book" lexicon scope — stays live behind the overlay); back
           // returns here. Falls back to the top-level /settings if the book id
           // is somehow absent.
-          onClick={() => navigate(bookId ? `/read/${bookId}/settings` : '/settings')}
+          onClick={() => {
+            // Close any open panel first: its Back guard would otherwise stay
+            // registered behind the overlay and swallow the Back/Close that
+            // should dismiss settings.
+            setSidebar('none');
+            navigate(bookId ? `/read/${bookId}/settings` : '/settings');
+          }}
           className="rounded-full text-muted-foreground"
         >
           <Settings className="w-5 h-5" />
