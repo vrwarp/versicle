@@ -1041,7 +1041,9 @@ export class PlaybackController implements TtsEngine {
     }
 
     next() {
-        return this.enqueue('next', async () => {
+        return this.enqueue('next', async (ctx) => {
+            ctx.checkpoint();
+            this.sessionRestored = true; // the listener chose the position (see jumpTo)
             flightRecorder.record('APS', 'next', { hasNext: this.stateManager.hasNext() });
             if (this.stateManager.hasNext()) {
                 this.stateManager.next();
@@ -1054,7 +1056,9 @@ export class PlaybackController implements TtsEngine {
     }
 
     prev() {
-        return this.enqueue('prev', async () => {
+        return this.enqueue('prev', async (ctx) => {
+            ctx.checkpoint();
+            this.sessionRestored = true; // the listener chose the position (see jumpTo)
             flightRecorder.record('APS', 'prev', { hasPrev: this.stateManager.hasPrev() });
             if (this.stateManager.hasPrev()) {
                 this.stateManager.prev();

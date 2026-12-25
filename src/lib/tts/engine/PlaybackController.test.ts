@@ -542,9 +542,21 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: a skip queued before a context switch is dropped', () => {
+        it.each(['next', 'prev'] as const)('%s() does not move or play once stop() was called', async (command) => {
+            const { svc, backend } = makeEngine();
+            await svc.setQueue([{ text: 'One', cfi: '1' }, { text: 'Two', cfi: '2' }, { text: 'Three', cfi: '3' }], 1);
+            void svc[command]();
+            await svc.stop();
+            expect(svc.snapshot().index).toBe(1);
+            expect(backend.played).toEqual([]);
+        });
+    });
+
     describe('regression: a sentence picked before the first play is not undone by the restore', () => {
         it.each<[string, (svc: PlaybackController) => unknown]>([
             ['seek(-1)', (svc) => svc.seek(-1)],
+            ['prev()', (svc) => svc.prev()],
             ['jumpTo(0)', (svc) => svc.jumpTo(0)],
             ['a drag to 0', (svc) => { svc.seekTo(0); return svc.play(); }],
         ])('%s plays sentence 1, not the last played one', async (_name, command) => {
