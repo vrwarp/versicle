@@ -551,7 +551,8 @@ function afterInterruptions(
 /** The entry `step` places after (or, negative, before) `from` in the numbering, if it lies close by. */
 function neighbour(heads: ReadonlyArray<NoteHead>, from: NoteHead, step: 1 | -1): NoteHead | undefined {
     const wanted = String(Number(from.label) + step);
-    const i = heads.indexOf(from);
+    // A group opens with one entry at most, so `from` is the last one at its group.
+    const i = countUpTo(heads, from.group) - 1;
     for (let j = i + step; j >= 0 && j < heads.length; j += step) {
         if (Math.abs(heads[j].group - from.group) > MAX_HEAD_GAP) return undefined;
         if (heads[j].label === wanted) return heads[j];
