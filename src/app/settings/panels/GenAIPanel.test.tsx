@@ -11,8 +11,8 @@ import { Profiler } from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderWithStores, storeSeed } from '@test/harness';
 import { useGenAIStore } from '@store/useGenAIStore';
-import { useToastStore } from '@store/useToastStore';
 import { useDeviceStore } from '@store/useDeviceStore';
+import { useToastStore } from '@store/useToastStore';
 import { getDeviceId } from '@lib/device-id';
 import type { DeviceInfo, DeviceProfile } from '~types/device';
 import type { LaneUsage } from '@kernel/quota';
@@ -202,6 +202,29 @@ describe('GenAIPanel quota meters (wired §10.7)', () => {
 
     // Should be reset back to default limits (100)
     expect(defaultRow).toHaveTextContent('100');
+  });
+});
+
+describe('regression: a failed log export is reported', () => {
+  it('shows an error instead of doing nothing', async () => {
+    exportMock.mockRejectedValue(new Error('refused'));
+    useToastStore.setState({ toasts: [] });
+    renderWithStores(<GenAIPanel />, {
+      seeds: [
+        storeSeed(useGenAIStore, {
+          isEnabled: true,
+          logs: [{ id: 'log-1', timestamp: 1, type: 'request', method: 'generateTOCForBatch', payload: {} }],
+        }),
+      ],
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download GenAI debug logs' }));
+
+    await vi.waitFor(() =>
+      expect(useToastStore.getState().toasts).toEqual([
+        expect.objectContaining({ message: 'The AI debug logs were not exported. Try again.', type: 'error' }),
+      ]),
+    );
   });
 });
 

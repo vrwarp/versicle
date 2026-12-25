@@ -83,22 +83,46 @@ describe('createSearchNavigator', () => {
     expect(engine.annotationLog).toHaveLength(0);
   });
 
-  describe('regression: a superseded search jump stops instead of rendering again', () => {
-    it('leaves the reader on the result picked last', async () => {
-      const navigator = createSearchNavigator(() => engine);
-      const display = vi.spyOn(engine, 'display');
+  describe('regression: a navigation that was overtaken does not finish', () => {
+    /** Holds the first display() until released; later ones go straight through. */
+    const holdFirstDisplay = () => {
+      const display = engine.display.bind(engine);
       let release = () => {};
-      display.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      vi.spyOn(engine, 'display').mockImplementationOnce(async (target) => {
+        await held;
+        await display(target);
+      });
+      return () => release();
+    };
 
-      const first = navigator.navigate(result);
+    it('the last result tapped wins, with the only highlight', async () => {
+      const release = holdFirstDisplay();
+      const navigator = createSearchNavigator(() => engine);
+
+      const slow = navigator.navigate(result);
       await navigator.navigate({ ...result, href: 'chapter1.xhtml', charOffset: 0, matchLength: 5 });
-      const displays = display.mock.calls.length;
+      const displayed = vi.mocked(engine.display).mock.calls.length;
       release();
-      await first;
+      await slow;
 
-      expect(display).toHaveBeenCalledTimes(displays);
-      expect(engine.currentLocation()?.sectionHref).toBe('chapter1.xhtml');
+      // The overtaken one neither displays its match nor highlights it.
+      expect(engine.display).toHaveBeenCalledTimes(displayed);
       expect(engine.annotationLog.map((a) => a.cfiRange)).toEqual(['epubcfi(/6/2!/4/2/1:0)']);
+    });
+
+    it('nothing is highlighted after dispose() (another book opened meanwhile)', async () => {
+      const release = holdFirstDisplay();
+      const navigator = createSearchNavigator(() => engine);
+
+      const slow = navigator.navigate(result);
+      navigator.dispose();
+      release();
+      await slow;
+
+      expect(engine.annotationLog).toHaveLength(0);
     });
   });
 

@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, act, screen, fireEvent } from '@testing-library/react';
+import { render, act, waitFor, screen, fireEvent } from '@testing-library/react';
 import { createRef } from 'react';
 import { AnnotationLayer } from './AnnotationLayer';
 import { useAnnotationStore } from '@store/useAnnotationStore';
 import { useReaderUIStore } from '@store/useReaderUIStore';
+import { usePreferencesStore } from '@store/usePreferencesStore';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import type { HighlightLayerManager } from '@domains/reader/engine/HighlightLayerManager';
 import type { UserAnnotation } from '~types/user-data';
@@ -29,6 +30,7 @@ function fakeHighlights() {
     add,
     remove: vi.fn((_layer: string, cfi: string) => attached.delete(cfi)),
     has: (_layer: string, cfi: string) => attached.has(cfi),
+    redraw: vi.fn(),
   } as unknown as HighlightLayerManager;
   return { manager, attached, add };
 }
@@ -139,6 +141,73 @@ describe('AnnotationLayer', () => {
           annotation: expect.objectContaining({ id: 'a1', note: 'one' }),
         }),
       );
+    });
+  });
+
+  describe('regression: a finger landing on a highlight is not a tap yet', () => {
+    const touch = (type: string, x: number, y: number) =>
+      Object.assign(new Event(type), { touches: [{ clientX: x, clientY: y }] });
+
+    function drawHighlight() {
+      const { manager, attached } = fakeHighlights();
+      const dispatchCompass = vi.fn();
+      useReaderUIStore.setState({ dispatchCompass });
+      const viewer = document.createElement('div');
+      const iframe = document.createElement('iframe');
+      viewer.appendChild(iframe);
+      document.body.appendChild(viewer);
+      render(
+        <AnnotationLayer
+          bookId="b1"
+          engine={{} as ReaderEngine}
+          highlights={manager}
+          isReady
+          containerNode={null}
+          viewerRef={{ current: viewer }}
+          measureDeps={[]}
+        />,
+      );
+      return { onClick: attached.get(CFI)!.onClick!, page: iframe.contentDocument!, dispatchCompass };
+    }
+
+    it('does not open the annotation when the finger scrolls away', () => {
+      const { onClick, page, dispatchCompass } = drawHighlight();
+      onClick(new Event('touchstart'));
+      page.dispatchEvent(touch('touchmove', 50, 100));
+      page.dispatchEvent(touch('touchmove', 50, 40));
+      page.dispatchEvent(touch('touchend', 50, 40));
+      expect(dispatchCompass).not.toHaveBeenCalled();
+    });
+
+    it('opens it once the finger comes up in place', () => {
+      const { onClick, page, dispatchCompass } = drawHighlight();
+      onClick(new Event('touchstart'));
+      expect(dispatchCompass).not.toHaveBeenCalled();
+      page.dispatchEvent(touch('touchmove', 50, 100));
+      page.dispatchEvent(touch('touchmove', 51, 102));
+      page.dispatchEvent(touch('touchend', 51, 102));
+      expect(dispatchCompass).toHaveBeenCalledWith(expect.objectContaining({ type: 'ANNOTATION_TAPPED' }));
+    });
+  });
+
+  describe('regression: highlights follow the words when the type changes', () => {
+    it('redraws them after a per-language size or line-height change', async () => {
+      const { manager } = fakeHighlights();
+      render(
+        <AnnotationLayer
+          bookId="b1"
+          engine={{} as ReaderEngine}
+          highlights={manager}
+          isReady
+          containerNode={null}
+          viewerRef={createRef<HTMLDivElement>()}
+          measureDeps={[]}
+        />,
+      );
+      await waitFor(() => expect(manager.redraw).toHaveBeenCalledTimes(1));
+
+      act(() => usePreferencesStore.getState().setFontProfile('en', { lineHeight: 2.2 }));
+      await waitFor(() => expect(manager.redraw).toHaveBeenCalledTimes(2));
     });
   });
 

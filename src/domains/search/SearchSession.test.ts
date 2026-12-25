@@ -159,6 +159,40 @@ describe('SearchSession', () => {
     expect(created).toHaveLength(2);
     expect((await session.search('bk-1', 'world')).results).toHaveLength(1);
   });
+
+  describe('regression: a dead engine settles the calls it never answered', () => {
+    /** A worker that takes calls and never answers `method` — what a crash mid-call leaves behind. */
+    const silentOn = (method: 'initIndex' | 'searchDetailed') => {
+      const { factory, crash } = makeFactory();
+      const silentFactory = (): SearchEngineHandle => {
+        const handle = factory();
+        handle.engine[method] = () => new Promise<never>(() => {});
+        return handle;
+      };
+      return { factory: silentFactory, crash };
+    };
+
+    it('rejects a search that was waiting when the engine crashed', async () => {
+      const { factory, crash } = silentOn('searchDetailed');
+      const session = new SearchSession({ engineFactory: factory });
+      const pending = session.search('bk-1', 'world');
+
+      crash(new Error('worker died'));
+
+      await expect(pending).rejects.toMatchObject({ code: 'SEARCH_SESSION_DISPOSED' });
+    });
+
+    it('rejects indexing that was waiting when the engine crashed', async () => {
+      const { factory, crash } = silentOn('initIndex');
+      const session = new SearchSession({ engineFactory: factory });
+      const pending = session.index('bk-1', [{ id: 's1', href: 'c.xhtml', text: 'hello' }]);
+
+      crash(new Error('worker died'));
+
+      await expect(pending).rejects.toMatchObject({ code: 'SEARCH_SESSION_DISPOSED' });
+      expect(session.isIndexed('bk-1')).toBe(false);
+    });
+  });
 });
 
 // ── Hybrid semantic query path ───────────────────────────────────────────────

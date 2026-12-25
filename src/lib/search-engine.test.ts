@@ -230,6 +230,66 @@ describe('SearchEngine', () => {
         });
     });
 
+    describe('regression: typed queries match typeset text (hyphenation, dashes, accents, ellipses)', () => {
+        const hit = (text: string, query: string) => {
+            engine.indexBook('typeset', [{ id: 's', href: 'c.xhtml', text }]);
+            return engine
+                .searchDetailed('typeset', query)
+                .results.map((r) => text.substr(r.charOffset, r.matchLength));
+        };
+
+        it('finds a word the publisher split with soft hyphens or zero-width characters', () => {
+            expect(hit('an extra\u00ador\u00addi\u00adnary day', 'extraordinary')).toEqual([
+                'extra\u00ador\u00addi\u00adnary',
+            ]);
+            expect(hit('two\u200bwords', 'twowords')).toEqual(['two\u200bwords']);
+            // A copied query can carry them too.
+            expect(hit('an extraordinary day', 'extra\u00adordinary')).toEqual(['extraordinary']);
+            // They are not spaces: the words still have to be apart to match apart.
+            expect(hit('two\u200bwords', 'two words')).toEqual([]);
+        });
+
+        it('a typed hyphen finds non-breaking hyphens and dashes, and vice versa', () => {
+            expect(hit('a well\u2011known date, 1914\u20131918', 'well-known')).toEqual(['well\u2011known']);
+            expect(hit('a well\u2011known date, 1914\u20131918', '1914-1918')).toEqual(['1914\u20131918']);
+            expect(hit('a well-known date', 'well\u2011known')).toEqual(['well-known']);
+        });
+
+        it('an accented letter matches composed or decomposed', () => {
+            const composed = 'caf\u00e9';
+            const decomposed = 'cafe\u0301';
+            expect(hit(`the ${decomposed} door`, composed)).toEqual([decomposed]);
+            expect(hit(`the ${composed} door`, decomposed)).toEqual([composed]);
+            expect(hit(`the ${composed} door`, 'CAF\u00c9')).toEqual([composed]);
+        });
+
+        it('three dots find an ellipsis, and vice versa', () => {
+            expect(hit('Well\u2026 perhaps', 'well... perhaps')).toEqual(['Well\u2026 perhaps']);
+            expect(hit('Well... perhaps', 'well\u2026 perhaps')).toEqual(['Well... perhaps']);
+        });
+
+        it('a query of invisible characters only finds nothing', () => {
+            expect(hit('extra\u00adordinary', '\u00ad')).toEqual([]);
+        });
+    });
+
+    describe('regression: an excerpt never shows half an emoji', () => {
+        it('keeps the surrogate pairs at both edges whole and the match aligned', () => {
+            const faces = '\u{1F600}'.repeat(30);
+            // The 40-unit context edges fall between two pairs, then inside one.
+            for (const [before, after] of [['x ', ' y'], ['xy ', ' yz']]) {
+                engine.indexBook('emoji', [
+                    { id: 's', href: 'c.xhtml', text: `${faces}${before}needle${after}${faces}` },
+                ]);
+                const [result] = engine.searchDetailed('emoji', 'needle').results;
+                expect(result.excerpt).not.toMatch(/\p{Surrogate}/u);
+                expect(
+                    result.excerpt.substr(result.matchStartInExcerpt ?? -1, result.matchLengthInExcerpt),
+                ).toBe('needle');
+            }
+        });
+    });
+
     describe('regression: Chinese typed text matches its typeset form', () => {
         const hit = (text: string, query: string) => {
             engine.indexBook('zh', [{ id: '1', href: 'c.html', text }]);

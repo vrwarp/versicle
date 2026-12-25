@@ -236,6 +236,27 @@ describe('DataPanel', () => {
       expect(screen.getByTestId('backup-busy').textContent).toBe('false');
       restore.mockRestore();
     });
+
+    it.each([
+      [
+        'This backup file is damaged or incomplete. Your library was left as it was.',
+        'Restore failed. This backup file is damaged or incomplete. Your library was left as it was.',
+      ],
+      [
+        'Invalid backup manifest: it was made by a newer version of Versicle (backup format 4). Your library was left as it was.',
+        'Restore failed. It was made by a newer version of Versicle (backup format 4). Your library was left as it was.',
+      ],
+      [
+        'Unsupported file format. Please use .json, .json.gz or .zip files.',
+        'Restore failed. Unsupported file format. Please use .json, .json.gz or .zip files.',
+      ],
+    ])('keeps a reason that was written for the reader: %s', async (thrown, shown) => {
+      const restore = vi.spyOn(backupService, 'restoreBackup').mockRejectedValue(new Error(thrown));
+      renderPanel();
+      fireEvent.click(screen.getByText('restore'));
+      await waitFor(() => expect(screen.getByTestId('backup-status').textContent).toBe(shown));
+      restore.mockRestore();
+    });
   });
 
   describe('regression: regenerating an empty library', () => {

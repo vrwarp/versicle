@@ -94,9 +94,9 @@ export const ReaderControlBar: React.FC = () => {
 
     // Determining if we should show the sync alert
     // 1. Must have remote progress
-    // 2. Must not have been dismissed for this device in this book (another
-    //    book read further on the same device still gets its own offer)
-    const syncAlertKey = `${currentBookId}:${remoteProgress?.deviceId}`;
+    // 2. Must not have been dismissed for this book and device: this bar outlives
+    //    the reader, so a bare device id would silence every other book too
+    const syncAlertKey = remoteProgress ? `${currentBookId}:${remoteProgress.deviceId}` : '';
     const showSyncAlert = remoteProgress && !dismissedSyncAlerts.has(syncAlertKey);
     const dismissSyncAlert = () => setDismissedSyncAlerts(prev => new Set(prev).add(syncAlertKey));
 
@@ -214,7 +214,7 @@ export const ReaderControlBar: React.FC = () => {
                     update(selection.annotationId, { note: '', type: 'highlight' });
                     showToast("Note removed", "success");
                     dispatchCompass({ type: 'ACTION_COMMITTED' });
-                } else if (payload && currentBookId) {
+                } else if (payload?.trim() && currentBookId) {
                     if (selection?.annotationId) {
                         update(selection.annotationId, { note: payload, type: 'note' });
                     } else {

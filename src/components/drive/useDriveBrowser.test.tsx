@@ -160,3 +160,29 @@ describe('regression: useDriveBrowser navigation (ex-DriveLogic.test.ts)', () =>
         expect(result.current.isLoading).toBe(true);
     });
 });
+
+describe('regression: a folder just left offers no rows to click', () => {
+    beforeEach(() => {
+        listFolders.mockReset();
+    });
+
+    it('drops the old rows with the navigation, before the next listing arrives', async () => {
+        const fiction = { id: 'fiction', name: 'Fiction', mimeType: 'application/vnd.google-apps.folder' };
+        listFolders.mockResolvedValueOnce([fiction]);
+        const { result } = renderHook(() => useDriveBrowser());
+        await waitFor(() => expect(result.current.items).toEqual([fiction]));
+
+        listFolders.mockReturnValue(new Promise(() => {}));
+        act(() => {
+            result.current.openFolder('fiction', 'Fiction');
+        });
+        expect(result.current.items).toEqual([]);
+        expect(result.current.isLoading).toBe(true);
+
+        // The folder that is already open is not stacked on top of itself.
+        act(() => {
+            result.current.openFolder('fiction', 'Fiction');
+        });
+        expect(result.current.breadcrumbs.map(c => c.id)).toEqual(['root', 'fiction']);
+    });
+});

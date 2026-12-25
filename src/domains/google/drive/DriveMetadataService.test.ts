@@ -208,6 +208,101 @@ describe('DriveMetadataService', () => {
     void calls;
   });
 
+  describe('regression: callers sharing one fetch', () => {
+    /** A client whose every read waits for `release()`, honouring its abort signal. */
+    async function heldService(ids: string[], concurrency: number) {
+      const buf = await buildEpubBuffer('Shared');
+      const started: string[] = [];
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const downloadFileRange = vi.fn(
+        async (id: string, start: number, end: number, opts?: { signal?: AbortSignal }) => {
+          if (!started.includes(id)) started.push(id);
+          await Promise.race([
+            gate,
+            new Promise((_, reject) => {
+              opts?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+            }),
+          ]);
+          return buf.slice(start, end + 1);
+        },
+      );
+      const svc = new DriveMetadataService({
+        client: { downloadFileRange },
+        cache: makeCache(),
+        index: makeIndex(ids.map((id) => ({ id, size: buf.byteLength, md5Checksum: 'm' }))),
+        concurrency,
+      });
+      return { svc, started, release };
+    }
+
+    it('keeps the fetch alive for the sheet when the tile that started it goes away', async () => {
+      const { svc, started, release } = await heldService(['f1'], 4);
+      const tile = new AbortController();
+      const fromTile = svc.getPreview('f1', { signal: tile.signal });
+      await vi.waitFor(() => expect(started).toEqual(['f1']));
+      const fromSheet = svc.getPreview('f1', { priority: 'interactive' });
+      await new Promise((resolve) => setTimeout(resolve, 0)); // Let the sheet join.
+
+      tile.abort();
+      release();
+      expect((await fromTile).status).toBe('error');
+      expect((await fromSheet).preview?.title).toBe('Shared');
+    });
+
+    it('starts afresh for a file whose queued fetch was abandoned', async () => {
+      const { svc, started, release } = await heldService(['busy', 'f1'], 1);
+      const busy = svc.getPreview('busy');
+      await vi.waitFor(() => expect(started).toEqual(['busy']));
+      const first = new AbortController();
+      const abandoned = svc.getPreview('f1', { signal: first.signal });
+      await new Promise((resolve) => setTimeout(resolve, 0)); // Let it queue.
+      first.abort();
+      const again = svc.getPreview('f1');
+
+      release();
+      expect((await busy).status).toBe('ok');
+      expect((await abandoned).status).toBe('error');
+      expect((await again).status).toBe('ok');
+    });
+
+    it('raises a queued fetch to the priority of the caller that joins it', async () => {
+      const { svc, started, release } = await heldService(['busy', 'next', 'tapped'], 1);
+      const all = [svc.getPreview('busy')];
+      await vi.waitFor(() => expect(started).toEqual(['busy']));
+      all.push(svc.getPreview('next'), svc.getPreview('tapped'));
+      await new Promise((resolve) => setTimeout(resolve, 0)); // Let both queue.
+      all.push(svc.getPreview('tapped', { priority: 'interactive' }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      release();
+      await Promise.all(all);
+      expect(started).toEqual(['busy', 'tapped', 'next']);
+    });
+
+    it('asks for a token when a user gesture joins a silent fetch that has none', async () => {
+      const buf = await buildEpubBuffer('Signed In');
+      const downloadFileRange = vi.fn(
+        async (_id: string, start: number, end: number, opts?: { interactive?: boolean }) => {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          if (!opts?.interactive) throw new GoogleAuthRequiredError('drive', 'no-credential');
+          return buf.slice(start, end + 1);
+        },
+      );
+      const svc = new DriveMetadataService({
+        client: { downloadFileRange },
+        cache: makeCache(),
+        index: makeIndex([{ id: 'f1', size: buf.byteLength, md5Checksum: 'm' }]),
+      });
+      const [tile, sheet] = await Promise.all([
+        svc.getPreview('f1'),
+        svc.getPreview('f1', { priority: 'interactive', interactive: true }),
+      ]);
+      expect(tile.status).toBe('auth');
+      expect(sheet.preview?.title).toBe('Signed In');
+    });
+  });
+
   describe('regression: hydrateBatch orders only uncached entries', () => {
     it('does no comparisons when the whole index is cached', async () => {
       const entries = ['a', 'b', 'c'].map((id) => ({

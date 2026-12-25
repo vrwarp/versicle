@@ -198,7 +198,7 @@ describe('regression: a failed jump is surfaced to the reader, not only logged',
 describe('regression: missing-file redirect and empty-queue Play from here feedback', () => {
   it('redirects Book file not found errors to / with restoreBookId state instead of stranding the user', () => {
     expect(CONTROLLER).toContain("hookError === 'Book file not found'");
-    expect(CONTROLLER).toContain("navigate('/', { state: { restoreBookId: bookId } })");
+    expect(CONTROLLER).toContain("navigate('/', { replace: true, state: { restoreBookId: bookId } })");
   });
 
   it('informs the reader when handlePlayFromSelection runs before the chapter TTS queue is ready', () => {

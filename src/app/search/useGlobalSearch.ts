@@ -14,7 +14,7 @@ import {
 import { queryEmbeddingsRepo } from '@data/repos/queryEmbeddings';
 import { embeddingsRepo } from '@data/repos/embeddings';
 import { searchTextRepo } from '@data/repos/searchText';
-import { getExcerpt, SearchEngine } from '@lib/search-engine';
+import { getExcerpt, getExcerptMatchStart, SearchEngine } from '@lib/search-engine';
 import { AppError } from '~types/errors';
 import type { DetailedSearchResult } from '~types/search';
 import { rederiveChunks } from '@domains/search/semanticRank';
@@ -100,7 +100,10 @@ interface QueryEmbeddingClientPort {
 interface GlobalSearchDeps {
   embeddingsRepo: {
     get(bookId: string): Promise<EmbeddedRowView | undefined>;
+    getJob(bookId: string): Promise<CacheEmbedJobsRow | undefined>;
     getAllJobs(): Promise<CacheEmbedJobsRow[]>;
+    /** Notifies when a book's job row changed, so its badge can follow the indexer. */
+    subscribeToJobs?(listener: (bookId: string) => void): () => void;
   };
   searchTextRepo: { get(bookId: string): Promise<CacheSearchTextRow | undefined> };
   queryEmbeddingsRepo: { get(key: string): Promise<unknown> };
@@ -175,6 +178,40 @@ function badgeFor(
   };
 }
 
+type Badge = ReturnType<typeof badgeFor>;
+
+/**
+ * The resume journal alone answers the badge: it lists the embedded sections
+ * and (since the indexer stamps it) how many sections CAN be embedded. Reading
+ * the whole search text AND the whole packed vector row of every book in the
+ * library just to render a badge is what this avoids. Undefined for a book
+ * whose journal lacks the stamp, or is absent.
+ */
+function journalBadge(job: CacheEmbedJobsRow | undefined): Badge | undefined {
+  return typeof job?.embeddableSections === 'number'
+    ? badgeFor(job.sections.length, job.embeddableSections)
+    : undefined;
+}
+
+/**
+ * The fallback: the embeddings row, then the search text. A never-embedded
+ * book is unindexed whatever its text says, so its text is not loaded.
+ */
+async function storedRowsBadge(
+  { embeddingsRepo, searchTextRepo }: Pick<GlobalSearchDeps, 'embeddingsRepo' | 'searchTextRepo'>,
+  bookId: string,
+): Promise<Badge> {
+  const embed = await embeddingsRepo.get(bookId);
+  const text = embed && embed.sections.length > 0 ? await searchTextRepo.get(bookId) : undefined;
+  if (!embed || !text) return { status: 'unindexed' };
+  // Only text-bearing sections can be embedded: a text-less spine item
+  // (image-only cover page, blank section-break page) yields zero
+  // chunks and never lands in the embeddings row, so counting it in the
+  // total would strand the book at N-1/N — perpetually one section shy.
+  const total = text.sections.filter((s) => sectionHasEmbeddableText(s.text)).length;
+  return badgeFor(embed.sections.length, total);
+}
+
 /** Sort a failed run into the kinds the view can give specific advice for. */
 function classifySearchError(err: unknown): SearchErrorType {
   const message = err instanceof Error ? err.message : String(err);
@@ -186,6 +223,7 @@ function classifySearchError(err: unknown): SearchErrorType {
       return 'unconfigured';
     }
     const httpStatus = err.context?.status;
+    if (httpStatus === 429) return 'quota';
     if (httpStatus === 401 || httpStatus === 403 || (httpStatus === 400 && /api key/i.test(message))) {
       return 'rejected-key';
     }
@@ -293,20 +331,83 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
   // per book; the list catches up when the page returns to idle.
   const badgesVisible = status === 'idle';
   const badgedBooksRef = useRef<LibraryBook[] | null>(null);
+  /** Books whose job row was written while a list loads; null when none is loading. */
+  const writtenWhileLoadingRef = useRef<Set<string> | null>(null);
+
+  const refreshBadge = useCallback(async (bookId: string) => {
+    const ports = depsRef.current;
+    try {
+      const badge =
+        journalBadge(await ports.embeddingsRepo.getJob(bookId)) ?? (await storedRowsBadge(ports, bookId));
+      setIndexingStatuses((prev) =>
+        prev.map((item) =>
+          item.bookId === bookId
+            ? { ...item, progressLabel: undefined, progressPercent: undefined, ...badge }
+            : item,
+        ),
+      );
+    } catch (err) {
+      console.error('Could not refresh the indexing status of a book:', err);
+    }
+  }, []);
+
+  // An indexing pass outlives the reader that started it, so a badge read once
+  // would keep showing the percentage it had when the view opened. Each job
+  // write re-reads THAT book's badge; writes that land while a list is loading
+  // are replayed once it is up. Subscribed for as long as the view is mounted:
+  // the loader below skips while results cover the grid, this must not.
+  useEffect(
+    () =>
+      depsRef.current.embeddingsRepo.subscribeToJobs?.((bookId) => {
+        if (writtenWhileLoadingRef.current) writtenWhileLoadingRef.current.add(bookId);
+        else void refreshBadge(bookId);
+      }),
+    [refreshBadge],
+  );
 
   // Load books indexing status
   useEffect(() => {
     const badged = badgedBooksRef.current;
     if (badged === books || (badged !== null && !badgesVisible)) return;
     let active = true;
-    async function loadStatuses() {
-      const { embeddingsRepo: embeddings, searchTextRepo: searchText } = depsRef.current;
-      const sortedBooks = [...books].sort((a, b) => (b.lastRead || 0) - (a.lastRead || 0));
-      const list: BookIndexingStatus[] = new Array(sortedBooks.length);
+    const written = new Set<string>();
+    writtenWhileLoadingRef.current = written;
 
-      const setBadge = (index: number, badge: ReturnType<typeof badgeFor>) => {
-        const book = sortedBooks[index];
-        list[index] = {
+    async function loadStatuses() {
+      const ports = depsRef.current;
+      const sortedBooks = [...books].sort((a, b) => (b.lastRead || 0) - (a.lastRead || 0));
+      const badges = new Array<Badge>(sortedBooks.length);
+
+      const unstamped: number[] = [];
+      let jobRows: CacheEmbedJobsRow[] = [];
+      try {
+        jobRows = await ports.embeddingsRepo.getAllJobs();
+      } catch (err) {
+        console.error('Could not read the indexing jobs:', err);
+      }
+      if (!active) return;
+      const jobs = new Map(jobRows.map((job) => [job.bookId, job]));
+      sortedBooks.forEach((book, index) => {
+        const badge = journalBadge(jobs.get(book.id));
+        if (badge) badges[index] = badge;
+        else unstamped.push(index);
+      });
+
+      // These rows are megabytes, so only a few are resident at once.
+      await forEachWithConcurrency(unstamped, BOOK_CONCURRENCY, async (index) => {
+        if (!active) return;
+        try {
+          badges[index] = await storedRowsBadge(ports, sortedBooks[index].id);
+        } catch (err) {
+          // One unreadable row must not hide every other book's status.
+          console.error('Could not read the indexing status of a book:', err);
+          badges[index] = { status: 'unindexed' };
+        }
+      });
+      if (!active) return;
+      badgedBooksRef.current = books;
+      setIndexingStatuses(
+        sortedBooks.map((book, index) => ({
           bookId: book.id,
           title: book.title,
           author: book.author || '',
@@ -314,53 +415,12 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
           coverPalette: book.coverPalette,
           coverUrl: book.coverUrl,
           coverBlob: book.coverBlob,
-          ...badge,
-        };
-      };
-
-      // The resume journal alone answers the badge: it lists the embedded
-      // sections and (since the indexer stamps it) how many sections CAN be
-      // embedded. Reading the whole search text AND the whole packed vector
-      // row of every book in the library just to render a badge is what this
-      // avoids.
-      const unstamped: number[] = [];
-      const jobs = new Map((await embeddings.getAllJobs()).map((job) => [job.bookId, job]));
-      if (!active) return;
-      sortedBooks.forEach((book, index) => {
-        const job = jobs.get(book.id);
-        if (job && typeof job.embeddableSections === 'number') {
-          setBadge(index, badgeFor(job.sections.length, job.embeddableSections));
-        } else {
-          unstamped.push(index);
-        }
-      });
-
-      // Fallback for books whose journal lacks the stamp (or is absent): read
-      // the embeddings row, then the search text. These rows are megabytes, so
-      // fewer are resident at once, and a never-embedded book is unindexed
-      // whatever its text says, so its text is not loaded.
-      await forEachWithConcurrency(unstamped, BOOK_CONCURRENCY, async (index) => {
-        if (!active) return;
-        const bookId = sortedBooks[index].id;
-        const embed = await embeddings.get(bookId);
-        if (!active) return;
-        const text = embed && embed.sections.length > 0 ? await searchText.get(bookId) : undefined;
-        if (!embed || !text) {
-          setBadge(index, { status: 'unindexed' });
-          return;
-        }
-        // Only text-bearing sections can be embedded: a text-less spine item
-        // (image-only cover page, blank section-break page) yields zero
-        // chunks and never lands in the embeddings row, so counting it in the
-        // total would strand the book at N-1/N — perpetually one section shy.
-        const total = text.sections.filter((s) => sectionHasEmbeddableText(s.text)).length;
-        setBadge(index, badgeFor(embed.sections.length, total));
-      });
-      if (active) {
-        badgedBooksRef.current = books;
-        setIndexingStatuses(list);
-        setIndexingLoad('ready');
-      }
+          ...badges[index],
+        })),
+      );
+      setIndexingLoad('ready');
+      writtenWhileLoadingRef.current = null;
+      for (const bookId of written) void refreshBadge(bookId);
     }
     loadStatuses().catch((err: unknown) => {
       console.error('Failed to read library search status:', err);
@@ -368,8 +428,9 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
     });
     return () => {
       active = false;
+      if (writtenWhileLoadingRef.current === written) writtenWhileLoadingRef.current = null;
     };
-  }, [books, badgesVisible]);
+  }, [books, badgesVisible, refreshBadge]);
 
   const executeSearch = useCallback(async (queryText: string, options?: { background?: boolean }) => {
     const trimmed = queryText.trim();
@@ -593,12 +654,14 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
           const topCandidates = flatHits.slice(0, 5);
           for (let i = 0; i < topCandidates.length; i++) {
             const hit = topCandidates[i];
+            // Check whether this run is still the current one before sending
+            // the next worker message — and before claiming the card: the set
+            // belongs to the NEWEST run, and a card claimed by a superseded one
+            // would never be highlighted.
+            if (!isCurrent()) break;
+
             const key = `${hit.bookId}|${hit.href}|${hit.charOffset}`;
             requestedCardsRef.current.add(key);
-
-            // Check whether this run is still the current one before sending
-            // the next worker message.
-            if (!isCurrent()) break;
 
             const sentences: Sentence[] = ports.segmentSentences(hit.excerpt, 'en');
             const chunkSentences = [sentences.map((s) => hit.excerpt.slice(s.start, s.end))];
@@ -665,12 +728,15 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
 
     const handle = activeHandleRef.current;
     if (!handle) return;
+    // The scores below answer THIS query; a newer one may list the same passage.
+    const runToken = runTokenRef.current;
 
     try {
       const sentences: Sentence[] = depsRef.current.segmentSentences(excerpt, 'en');
       const chunkSentences = [sentences.map((s) => excerpt.slice(s.start, s.end))];
 
       const bestSentences = await scoreSentences(handle.engine, query, chunkSentences);
+      if (runTokenRef.current !== runToken) return;
       const best = bestSentences[0];
 
       if (best && best.scores && best.scores.length > 0) {
@@ -839,8 +905,7 @@ async function materializeHits(
       if (text === undefined) continue;
       const charOffset = hit.charStart;
       const matchLength = hit.charEnd - hit.charStart;
-      const start = Math.max(0, charOffset - 40);
-      const matchStartInExcerpt = (start > 0 ? 3 : 0) + (charOffset - start);
+      const matchStartInExcerpt = getExcerptMatchStart(text, charOffset, matchLength);
       const excerpt = ports.getExcerpt(text, charOffset, matchLength);
       const sentences: Sentence[] = ports.segmentSentences(excerpt, 'en');
       out[index] = {

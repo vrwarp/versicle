@@ -252,6 +252,42 @@ describe('ProviderConnection.attach — transport event normalization', () => {
     expect(harness.statuses).toEqual([]);
   });
 
+  describe('regression: a recovered connection drops the error status', () => {
+    it('a save that goes through after a rejected one reports connected again', () => {
+      const conn = attach();
+
+      conn.fire('save-rejected', { code: 'max-retries-exceeded' });
+      conn.fire('saved', 1);
+      conn.fire('saved', 2);
+
+      expect(harness.statuses).toEqual(['error', 'connected']);
+    });
+
+    it('a re-sync after a listener failure reports connected again', () => {
+      const conn = attach();
+
+      conn.fire('connection-error', { code: 'unavailable' });
+      conn.fire('synced');
+
+      expect(harness.statuses).toEqual(['error', 'connected']);
+    });
+
+    it('a save says nothing about dead listeners: the error stays until the re-sync', () => {
+      const conn = attach();
+
+      conn.fire('connection-error', { code: 'unavailable' });
+      conn.fire('saved', 1);
+      expect(harness.statuses).toEqual(['error']);
+
+      conn.fire('save-rejected', { code: 'max-retries-exceeded' });
+      conn.fire('synced');
+      expect(harness.statuses).toEqual(['error', 'error']);
+
+      conn.fire('saved', 2);
+      expect(harness.statuses).toEqual(['error', 'error', 'connected']);
+    });
+  });
+
   it('the handshake is a log breadcrumb only — no status, no event', () => {
     const conn = attach();
     harness.infoLogs.length = 0;

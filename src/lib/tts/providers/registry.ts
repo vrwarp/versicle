@@ -255,6 +255,18 @@ export function asVoiceDownloadable(provider: ITTSProvider): (ITTSProvider & Voi
     return provider as ITTSProvider & VoiceDownloadable;
 }
 
+/** Providers that authenticate with a user-supplied key, and can prove it works. */
+interface ApiKeyVerifiable {
+    verifyApiKey(): Promise<void>;
+}
+
+/** Narrow a live provider to its key check (descriptor-driven; see above). */
+export function asApiKeyVerifiable(provider: ITTSProvider): (ITTSProvider & ApiKeyVerifiable) | null {
+    const descriptor = descriptorForInstance(provider);
+    if (!descriptor?.requiresApiKey) return null;
+    return provider as ITTSProvider & ApiKeyVerifiable;
+}
+
 /** Narrow a live provider to its locale capability (descriptor-driven; see above). */
 export function asLocaleAware(provider: ITTSProvider): (ITTSProvider & LocaleAware) | null {
     const descriptor = descriptorForInstance(provider);

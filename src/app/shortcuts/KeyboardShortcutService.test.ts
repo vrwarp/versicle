@@ -221,6 +221,41 @@ describe('KeyboardShortcutService', () => {
     });
   });
 
+  describe('regression: the Escape that closed an overlay does not also stop audio', () => {
+    it('ignores an Escape an overlay already consumed, though the overlay is gone', () => {
+      const stop = vi.fn();
+      service.register({ id: 'esc', key: 'Escape', scope: 'tts-active', handler: stop });
+
+      const event = makeKeyEvent('Escape', { target: document.body });
+      event.preventDefault();
+      service.handleKeyEvent(event);
+
+      expect(stop).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('regression: arrows do not turn the page behind an open dialog', () => {
+    it.each([
+      ['dialog', false, 0],
+      ['alertdialog', false, 0],
+      ['popover', true, 1],
+    ])('%s', (name, inPopper, expected) => {
+      const turn = vi.fn();
+      service.register({ id: 'r', key: 'ArrowRight', scope: 'reader', handler: turn });
+
+      const wrapper = document.createElement('div');
+      if (inPopper) wrapper.setAttribute('data-radix-popper-content-wrapper', '');
+      const dialog = document.createElement('div');
+      dialog.setAttribute('role', name === 'alertdialog' ? 'alertdialog' : 'dialog');
+      dialog.setAttribute('data-state', 'open');
+      wrapper.appendChild(dialog);
+      document.body.appendChild(wrapper);
+
+      service.handleKeyEvent(makeKeyEvent('ArrowRight', { target: document.body }));
+      expect(turn).toHaveBeenCalledTimes(expected);
+    });
+  });
+
   it('help-sheet surface: getRegistrations snapshot is stable and subscription fires on change', () => {
     const listener = vi.fn();
     service.subscribe(listener);

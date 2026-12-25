@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { OpenAIProvider } from './OpenAIProvider';
+import { FakeAudioSink } from '../engine/FakeAudioSink';
+import type { TTSCache } from '../TTSCache';
 import { voicesForLanguage } from './voiceLanguage';
 import type { TTSOptions } from './types';
 
@@ -130,6 +132,45 @@ describe('OpenAIProvider', () => {
       const body = JSON.parse((global.fetch as Mock).mock.calls[0][1].body);
       expect(body.speed).toBeUndefined();
       expect(JSON.stringify(body)).not.toContain('1.5');
+    });
+  });
+
+  describe("regression: 'Default' in the voice picker is an empty id", () => {
+    it('asks for a voice the service has, and caches it as that voice', async () => {
+      (global.fetch as Mock).mockResolvedValue({
+        ok: true,
+        blob: () => Promise.resolve(new Blob(['audio'], { type: 'audio/mpeg' })),
+      });
+      const cached: string[] = [];
+      const cache = {
+        generateKey: (_text: string, voiceId: string) => Promise.resolve(voiceId),
+        get: () => Promise.resolve(undefined),
+        put: (key: string) => { cached.push(key); return Promise.resolve(); },
+      } as unknown as TTSCache;
+
+      await new OpenAIProvider('k', new FakeAudioSink(), cache).play('Hello', { voiceId: '', speed: 1 });
+
+      expect(JSON.parse((global.fetch as Mock).mock.calls[0][1].body).voice).toBe('alloy');
+      expect(cached).toEqual(['alloy']);
+    });
+  });
+
+  describe('regression: verifyApiKey asks the service', () => {
+    it('rejects a refused key, although the voice list is built in', async () => {
+      (global.fetch as Mock).mockResolvedValue({ ok: false, status: 401, statusText: '' });
+
+      await expect(provider.getVoices()).resolves.not.toHaveLength(0);
+      await expect(provider.verifyApiKey()).rejects.toThrow(/^TTS API Error: 401$/);
+    });
+
+    it('resolves once the key has synthesized something', async () => {
+      (global.fetch as Mock).mockResolvedValue({
+        ok: true,
+        blob: () => Promise.resolve(new Blob(['audio'], { type: 'audio/mpeg' })),
+      });
+
+      await expect(provider.verifyApiKey()).resolves.toBeUndefined();
+      expect(global.fetch).toHaveBeenCalledTimes(1);
     });
   });
 });

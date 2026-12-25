@@ -423,6 +423,44 @@ describe('QuotaGovernor', () => {
       expect(snap.fg.limits).toEqual({ rpm: 7, tpm: 70, rpd: 700 });
       expect(snap.bg).toMatchObject({ rpm: 0, tpm: 0 });
     });
+
+    describe('regression: a restart does not zero the daily meter', () => {
+      it('shows the persisted spend of a pool nobody has acquired from yet', async () => {
+        const double = makeStoreDouble({ day: '2026-06-13', rpd: 480 });
+        const load = vi.spyOn(double.store, 'loadDailyUsage');
+        setQuotaStore(double.store);
+        const g = newGovernor();
+
+        g.snapshot(); // synchronous: this poll can only ask for the counter
+        await vi.waitFor(() => expect(g.snapshot().fg.rpd).toBe(480));
+        expect(load).toHaveBeenCalledTimes(1);
+
+        await g.acquire('fg', 1);
+        expect(g.snapshot().fg.rpd).toBe(481);
+      });
+
+      it("ignores yesterday's persisted spend", async () => {
+        setQuotaStore(makeStoreDouble({ day: '2026-06-12', rpd: 480 }).store);
+        const g = newGovernor();
+
+        g.snapshot();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(g.snapshot().fg.rpd).toBe(0);
+      });
+
+      it('asks once, and never throws, when the counter cannot be read', async () => {
+        const load = vi.fn(() => Promise.reject(new Error('no IndexedDB')));
+        setQuotaStore({ loadDailyUsage: load, saveDailyUsage: () => undefined });
+        const g = newGovernor();
+
+        g.snapshot();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(g.snapshot().fg.rpd).toBe(0);
+        expect(load).toHaveBeenCalledTimes(1);
+      });
+    });
   });
 });
 

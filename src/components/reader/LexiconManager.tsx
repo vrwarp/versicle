@@ -159,7 +159,7 @@ function RuleForm({ draft, onChange, onSave, onCancel, cancelLabel, showPriority
                     autoFocus={!!draft.original}
                 />
             </div>
-            {error && <p id="lexicon-rule-error" role="alert" className="text-xs text-destructive">{error}</p>}
+            {error && <p id="lexicon-rule-error" data-testid="lexicon-rule-error" role="alert" className="text-xs text-destructive">{error}</p>}
             <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-x-4 gap-y-2 flex-wrap">
                     <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
@@ -320,6 +320,8 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
 
     const [testInput, setTestInput] = useState('');
     const [testOutput, setTestOutput] = useState('');
+    // Which test button the user pressed last, so Play re-runs the same one.
+    const lastTestUsedAllRef = useRef(true);
     const [testTrace, setTestTrace] = useState<{ rule: LexiconRule, before: string, after: string }[]>([]);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
@@ -639,16 +641,19 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
     const handleReplaceCurrent = async () => {
         const problem = editingRule && draftProblem(editingRule);
         setFormError(problem);
-        if (!problem) await performReplacement(false);
+        if (problem) return;
+        lastTestUsedAllRef.current = false;
+        await performReplacement(false);
     };
-    const handleReplaceAll = async () => { await performReplacement(true); };
+    const handleReplaceAll = async () => {
+        lastTestUsedAllRef.current = true;
+        await performReplacement(true);
+    };
 
     const handlePlay = async () => {
-        let textToPlay = testOutput;
-        // If output is empty, replace using all rules first
-        if (!textToPlay) {
-            textToPlay = await performReplacement(true);
-        }
+        // Always process afresh: the sentence or the rules may have changed
+        // since the output on screen was produced.
+        const textToPlay = await performReplacement(lastTestUsedAllRef.current || !editingRule);
 
         if (textToPlay) {
             audio.preview(textToPlay);
@@ -713,7 +718,7 @@ export const LexiconManager = memo(function LexiconManager({ open, onOpenChange,
             // By its bytes: Excel on a Chinese Windows saves CSV as GBK, not UTF-8.
             const data = evt.target?.result as ArrayBuffer | null | undefined;
             const parsed = LexiconCSV.parse(data ? decodeCsvBytes(data) : '');
-            const newRules = parsed.filter(r => r.original.trim() && (r.matchType !== 'regex' || isValidRegex(r.original)));
+            const newRules = parsed.filter(r => r.original.trim() && r.replacement && (matchTypeOf(r) !== 'regex' || isValidRegex(r.original)));
             const skipped = parsed.length - newRules.length;
             if (newRules.length === 0) {
                 // Going on would delete the current rules and add nothing.

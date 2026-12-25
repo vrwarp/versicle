@@ -54,12 +54,12 @@ export interface LibraryServiceDeps {
 
 export class LibraryService {
   private hydrating = false;
+  /** Books arrived while a pass was reading: it did not see them, so run another. */
+  private arrivedDuringPass = false;
   private unsubscribeInventory: (() => void) | null = null;
   private knownBookIds = new Set<string>();
   /** Books that appeared since the last delta check; non-empty while one is scheduled. */
   private addedBookIds: string[] = [];
-  /** A delta pass was refused because another was running. */
-  private deltaDropped = false;
   /**
    * Projection entries {@link ensureFullMetadata} wrote. Keyed by the entry
    * OBJECT, not the book id: whatever later replaces the entry (a forced
@@ -98,6 +98,10 @@ export class LibraryService {
     return this.unsubscribeInventory;
   }
 
+  private hydrateDelta(): void {
+    void this.hydrate().catch((e) => logger.error('Delta hydration failed:', e));
+  }
+
   /**
    * Hydrate for books that just appeared, once the current synchronous work
    * is over. The import pipeline writes the inventory entry and then the
@@ -115,11 +119,11 @@ export class LibraryService {
       const ids = this.addedBookIds;
       this.addedBookIds = [];
       const staticIds = this.deps.projection.staticIds();
-      if (!this.deltaDropped && ids.every((id) => staticIds.has(id))) return;
+      if (ids.every((id) => staticIds.has(id))) return;
       // A running pass does not cover books added after it started and
-      // refuses a second one; the next delta has to catch up on these.
-      if (this.hydrating) this.deltaDropped = true;
-      void this.hydrate().catch((e) => logger.error('Delta hydration failed:', e));
+      // refuses a second one: it starts the next one itself when it ends.
+      if (this.hydrating) this.arrivedDuringPass = true;
+      else this.hydrateDelta();
     });
   }
 
@@ -140,7 +144,6 @@ export class LibraryService {
     if (this.hydrating && !forceBookIds) return;
 
     this.hydrating = true;
-    this.deltaDropped = false;
     projection.setHydrating(true);
     try {
       // Capture the offloaded snapshot BEFORE any async work to detect
@@ -188,6 +191,13 @@ export class LibraryService {
 
       // Offloaded status — per-key deltas only (I-5).
       try {
+        // Offloaded means this device HAS the book's manifest but not its
+        // file. A book without a local manifest only arrived by sync (a
+        // ghost): nobody offloaded it here, and the shelf and the restore
+        // dialog describe the two differently.
+        // Every book with a manifest is in the projection by now.
+        const withManifest = projection.staticIds();
+
         const offloadedNow = new Set<string>();
         if (persistence.getAvailableResourceIds) {
           const available = await persistence.getAvailableResourceIds();
@@ -209,6 +219,7 @@ export class LibraryService {
           if (offloadedBefore.has(id) && !current.has(id)) continue;
           // I-2 sibling: never mark books that left the inventory.
           if (!inventory.get(id)) continue;
+          if (!withManifest.has(id)) continue;
           if (!current.has(id)) toMark.push(id);
         }
         // One write (see setStaticMany above). `current` is the pre-loop set,
@@ -223,6 +234,10 @@ export class LibraryService {
       this.hydrating = false;
       projection.setHydrating(false);
       projection.setHasHydrated(true);
+      if (this.arrivedDuringPass) {
+        this.arrivedDuringPass = false;
+        this.hydrateDelta();
+      }
     }
   }
 
@@ -309,7 +324,10 @@ export class LibraryService {
     }
   }
 
-  /** Offload the binary, keeping metadata. I-4: failure restores the CAPTURED prior state, then rejects. */
+  /**
+   * Offload the binary, keeping metadata. I-4: failure restores the CAPTURED
+   * prior state, then rejects — the caller tells the user which one happened.
+   */
   async offload(bookId: string): Promise<void> {
     const { projection, persistence } = this.deps;
     await this.deps.mutex.run(bookId, async () => {

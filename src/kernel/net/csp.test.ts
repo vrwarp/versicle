@@ -82,6 +82,13 @@ describe('registry==CSP invariant', () => {
       expect(parseCsp(renderCsp()).get('img-src')).toEqual(["'self'", 'data:', 'blob:']);
     });
 
+    it('media-src lets synthesized audio play from an object URL', () => {
+      // Every cloud and Piper clip is a blob: URL. With no media-src the browser
+      // falls back to default-src 'self', refuses the clip, and the app quietly
+      // reads with the device voice instead.
+      expect(parseCsp(renderCsp()).get('media-src')).toEqual(["'self'", 'blob:']);
+    });
+
     it('connect-src is exactly self + blob: + the registry hosts', () => {
       const connect = parseCsp(renderCsp()).get('connect-src') ?? [];
       const expected = ["'self'", 'blob:', ...allRegistryHosts().map((h) => `https://${h}`)];

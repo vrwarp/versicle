@@ -5,12 +5,13 @@ import { CheckpointService } from '@domains/sync/checkpoints/CheckpointService';
 import { CheckpointInspector, type DiffResult } from '@domains/sync/checkpoints/CheckpointInspector';
 import { stopSyncConnections } from '@app/sync/createSync';
 import { restoreWillUseNewCloudLibrary, runWithRestoreFork } from '@app/sync/restoreFork';
-import { CheckpointDiffView } from './CheckpointDiffView';
+import { CheckpointDiffView, type RecoveryStatus } from './CheckpointDiffView';
 import { backupService } from '@lib/BackupService';
 import type { SyncCheckpointSummary } from '~types/sync';
 import { DataRecoveryView } from './DataRecoveryView';
 import { Modal, ModalContent, ModalHeader, ModalTitle } from '../ui/Modal';
 import { formatBytes, formatDateTime } from '@kernel/locale/format';
+import { cn } from '@lib/utils';
 
 /** Readable names for the automatic triggers; other values show as stored. */
 const TRIGGER_LABELS: Record<string, string> = {
@@ -42,7 +43,7 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
     const [inspectingCheckpoint, setInspectingCheckpoint] = useState<SyncCheckpointSummary | null>(null);
     const [diffData, setDiffData] = useState<Record<string, DiffResult> | null>(null);
     const [isRestoring, setIsRestoring] = useState(false);
-    const [status, setStatus] = useState<string | null>(initialStatus);
+    const [status, setStatus] = useState<RecoveryStatus | null>(initialStatus ? { text: initialStatus } : null);
     const [isRawRecoveryOpen, setIsRawRecoveryOpen] = useState(false);
     const [usesNewCloudLibrary, setUsesNewCloudLibrary] = useState(false);
 
@@ -60,7 +61,7 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
     };
 
     const handleInspect = async (checkpoint: SyncCheckpointSummary) => {
-        setStatus("Analyzing checkpoint...");
+        setStatus({ text: 'Analyzing checkpoint...' });
         try {
             // The list carries no document copies: read the one being inspected.
             const stored = await CheckpointService.getCheckpoint(checkpoint.id);
@@ -75,7 +76,7 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
             setStatus(null);
         } catch (error) {
             console.error(error);
-            setStatus("Failed to inspect checkpoint. It may be damaged; try another one.");
+            setStatus({ text: 'Failed to inspect checkpoint. It may be damaged; try another one.', failed: true });
         }
     };
 
@@ -83,7 +84,7 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
         if (!inspectingCheckpoint) return;
 
         setIsRestoring(true);
-        setStatus("Restoring...");
+        setStatus({ text: 'Restoring...' });
         try {
             // pauseSync: injected handle that severs live cloud sync before the wipe.
             // With sync on, the restored library goes into a new cloud
@@ -94,13 +95,13 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
                     pauseSync: stopSyncConnections,
                 }),
             );
-            setStatus("Restore complete. Reloading...");
+            setStatus({ text: 'Restore complete. Reloading...' });
             setTimeout(() => {
                 window.location.reload();
             }, 1000);
         } catch (error) {
             console.error(error);
-            setStatus("Restore failed. Try again, or choose another checkpoint.");
+            setStatus({ text: 'Restore failed. Try again, or choose another checkpoint.', failed: true });
             setIsRestoring(false);
         }
     };
@@ -113,11 +114,12 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
 
     const handleBackup = async () => {
         try {
-            setStatus(null);
+            setStatus({ text: 'Creating backup...' });
             await backupService.createLightBackup();
+            setStatus({ text: 'Backup created.' });
         } catch (error) {
             console.error('Backup failed:', error);
-            setStatus("Backup failed. Try again before restoring.");
+            setStatus({ text: 'Backup failed. Try again before restoring.', failed: true });
         }
     };
 
@@ -150,8 +152,11 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
                     Restore your library state from local checkpoints. Checkpoints are created automatically before sync.
                 </p>
                 {status && (
-                    <div role="status" className="mb-4 p-2 bg-muted text-sm rounded">
-                        {status}
+                    <div
+                        role={status.failed ? 'alert' : 'status'}
+                        className={cn('mb-4 p-2 text-sm rounded', status.failed ? 'bg-destructive/10 text-destructive' : 'bg-muted')}
+                    >
+                        {status.text}
                     </div>
                 )}
                 <div className="space-y-2">

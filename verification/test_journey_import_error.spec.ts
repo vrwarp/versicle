@@ -20,19 +20,10 @@ test('Import Error Journey Test', async ({ page }) => {
     const fileInput = page.getByTestId('hidden-file-input');
     await fileInput.setInputFiles(dummyFile);
 
-    // 2. Verify Error Message
-    await page.waitForTimeout(1000);
-
-    const errorMsg = page.locator('.text-destructive');
-
-    if (await errorMsg.isVisible()) {
-      console.log('Error message found: ' + (await errorMsg.innerText()));
-      await utils.captureScreenshot(page, 'import_error_visible');
-    } else {
-      console.log('No error message visible. Verifying no book added.');
-      await expect(page.locator("[data-testid^='book-card-']").first()).not.toBeVisible();
-      await utils.captureScreenshot(page, 'import_error_prevented');
-    }
+    // 2. The rejection is reported to the user and nothing lands in the library
+    await expect(page.getByTestId('toast').filter({ hasText: 'Only .epub and .zip files are supported' })).toBeVisible();
+    await expect(page.locator("[data-testid^='book-card-']")).toHaveCount(0);
+    await utils.captureScreenshot(page, 'import_error_visible');
 
     console.log('Import Error Journey Passed!');
   } finally {

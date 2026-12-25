@@ -42,6 +42,8 @@ export class AuthSession {
   private authStatus: FirebaseAuthStatus = 'loading';
   private unsubscribeAuth: (() => void) | null = null;
   private authCallbacks: Set<AuthChangeCallback> = new Set();
+  /** The running mock session's user sink (mock backend only). */
+  private onMockUser: ((user: User | null) => void) | null = null;
 
   constructor(private readonly deps: AuthSessionDeps) {}
 
@@ -60,6 +62,7 @@ export class AuthSession {
     if (mockSession) {
       logger.info('Mock backend selected. Simulating auth and connection.');
       const mockUser = { uid: mockSession.uid, email: mockSession.email } as User;
+      this.onMockUser = onUser;
       void onUser(mockUser);
       return;
     }
@@ -142,6 +145,13 @@ export class AuthSession {
   }
 
   async signIn(): Promise<void> {
+    const mockSession = this.deps.getMockSession();
+    if (mockSession && this.onMockUser) {
+      this.setAuthStatus('loading');
+      this.onMockUser({ uid: mockSession.uid, email: mockSession.email } as User);
+      return;
+    }
+
     try {
       this.setAuthStatus('loading');
       const result = await signInWithGoogle();
@@ -161,6 +171,13 @@ export class AuthSession {
   }
 
   async signOut(): Promise<void> {
+    // Mock backend: there is no Firebase Auth to sign out of, so deliver the
+    // signed-out user the way the auth listener does.
+    if (this.deps.getMockSession() && this.onMockUser) {
+      this.onMockUser(null);
+      return;
+    }
+
     const auth = getFirebaseAuth();
     if (!auth) {
       throw new Error('Firebase Auth not initialized');

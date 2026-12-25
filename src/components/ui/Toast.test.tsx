@@ -185,3 +185,22 @@ describe('ToastHost (queue stack above the router gate)', () => {
         });
     });
 });
+
+describe('regression: the pointer leaving resumed a keyboard-focused toast', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('stays while it holds focus, even after a hover ends', () => {
+        const onClose = vi.fn();
+        render(<Toast message="m" duration={3000} onClose={onClose} />);
+        const dismiss = screen.getByRole('button', { name: 'Dismiss notification' });
+        act(() => { dismiss.focus(); });
+        fireEvent.mouseEnter(screen.getByTestId('toast'));
+        fireEvent.mouseLeave(screen.getByTestId('toast'));
+        act(() => { vi.advanceTimersByTime(10000); });
+        expect(onClose).not.toHaveBeenCalled();
+        act(() => { dismiss.blur(); });
+        act(() => { vi.advanceTimersByTime(3000); });
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+});

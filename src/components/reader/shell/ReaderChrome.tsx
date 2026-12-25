@@ -217,7 +217,13 @@ export const ReaderChrome = memo<ReaderChromeProps>(function ReaderChrome({ titl
           // "This Book" lexicon scope — stays live behind the overlay); back
           // returns here. Falls back to the top-level /settings if the book id
           // is somehow absent.
-          onClick={() => navigate(bookId ? `/read/${bookId}/settings` : '/settings')}
+          onClick={() => {
+            // Close any open panel first: its Back guard would otherwise stay
+            // registered behind the overlay and swallow the Back/Close that
+            // should dismiss settings.
+            setSidebar('none');
+            navigate(bookId ? `/read/${bookId}/settings` : '/settings');
+          }}
         >
           <Settings className="w-5 h-5" />
         </HeaderButton>

@@ -165,6 +165,8 @@ export const messages = {
     'This deletes every book, note and setting from this device. It cannot be undone. If you may want them again, cancel and export a backup first.',
   'data.clearAll.confirm': 'Delete everything',
   'data.clearAll.failed': 'Your data could not be deleted. Close other Versicle tabs, then try again.',
+  'data.clearAll.blocked':
+    'Some data could not be deleted because Versicle is open in another tab or window. Close it, then clear all data again.',
   'data.exportReadingList.empty': 'Reading list is empty.',
   'data.exportReadingList.failed': 'Failed to export reading list.',
   'readingList.deleted.one': 'Deleted “{title}” from your reading list.',
@@ -304,7 +306,6 @@ export const messages = {
   'tts.voices.deleted': 'Voice data deleted.',
   'tts.voices.deleteFailed': 'Could not delete the voice data. Please try again.',
   'tts.key.missing': '{provider}: enter an API key first.',
-  'tts.key.unverified': '{provider}: key saved. It cannot be checked here, so play a sentence to confirm it works.',
   'tts.key.offline': '{provider}: could not check the key because you appear to be offline. Try again when connected.',
   'tts.key.failed': '{provider}: the key check failed. Check that you copied the whole key and that it is allowed to use this service.',
 

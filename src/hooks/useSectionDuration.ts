@@ -13,11 +13,13 @@ export function useSectionDuration() {
   // prefixSums[i] = total spoken length of queue[0...i-1]. It is measured from the
   // text, not the book's language tag: Chinese books quote Latin text, and many are
   // tagged 'en' by the tool that made them.
+  // Items content skipping has masked are never spoken, so they take no time
+  // (the engine's own QueueModel counts them the same way).
   const prefixSums = useMemo(() => {
     if (!queue || queue.length === 0) return [0];
     const sums = new Array(queue.length + 1).fill(0);
     for (let i = 0; i < queue.length; i++) {
-        sums[i + 1] = sums[i] + speechLength(queue[i].text);
+        sums[i + 1] = sums[i] + (queue[i].isSkipped ? 0 : speechLength(queue[i].text));
     }
     return sums;
   }, [queue]);

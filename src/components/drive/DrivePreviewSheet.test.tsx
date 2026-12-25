@@ -180,6 +180,37 @@ describe('DrivePreviewSheet', () => {
     });
   });
 
+  describe('regression: the sheet contradicting itself', () => {
+    it('keeps its verdict while its own import adds the book to the library', () => {
+      setPreview({ title: 'A Heart Aflame for God' });
+      const props = { file: FILE, onClose: vi.fn(), onImport: vi.fn() };
+      const { rerender } = render(<DrivePreviewSheet {...props} importing />);
+      // The importer registers the book before the import promise settles.
+      setLibraryBooks({
+        b1: { bookId: 'b1', title: 'A Heart Aflame for God', sourceFilename: FILE.name },
+      });
+      rerender(<DrivePreviewSheet {...props} importing />);
+
+      expect(screen.queryByTestId('drive-preview-dedup')).not.toBeInTheDocument();
+      expect(screen.getByTestId('drive-preview-import')).toHaveTextContent('Importing...');
+    });
+
+    it('looks at the library again each time it is opened', () => {
+      setPreview({ title: 'A Heart Aflame for God' });
+      const props = { onClose: vi.fn(), onImport: vi.fn() };
+      const { rerender } = render(<DrivePreviewSheet {...props} file={FILE} />);
+      expect(screen.queryByTestId('drive-preview-dedup')).not.toBeInTheDocument();
+      rerender(<DrivePreviewSheet {...props} file={null} />);
+      setLibraryBooks({
+        b1: { bookId: 'b1', title: 'A Heart Aflame for God', sourceFilename: FILE.name },
+      });
+      rerender(<DrivePreviewSheet {...props} file={FILE} />);
+
+      expect(screen.getByTestId('drive-preview-dedup')).toBeInTheDocument();
+      expect(screen.getByTestId('drive-preview-replace')).toBeEnabled();
+    });
+  });
+
   describe('regression: a preview that cannot load says so', () => {
     it('explains a failure and retries on request', () => {
       const retry = vi.fn();

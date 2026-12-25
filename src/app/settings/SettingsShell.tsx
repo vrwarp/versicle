@@ -30,13 +30,17 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@components/ui/Tabs';
 import { ErrorBoundary } from '@components/ErrorBoundary';
 import { cn } from '@lib/utils';
+import { importWithChunkReload } from '@lib/chunkReload';
 import { Loader2 } from 'lucide-react';
 import { SETTINGS_PANELS, resolveSettingsTab, type SettingsTabId } from './registry';
 import { formatMessage } from '@kernel/locale/messages';
 
 /** One React.lazy component per descriptor, created once at module scope. */
 const LAZY_PANELS = new Map(
-  SETTINGS_PANELS.map((panel) => [panel.id, React.lazy(panel.load)] as const),
+  SETTINGS_PANELS.map(
+    (panel) =>
+      [panel.id, React.lazy(importWithChunkReload(panel.load, `settings-panel-${panel.id}`))] as const,
+  ),
 );
 
 function PanelFallback() {

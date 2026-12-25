@@ -76,7 +76,9 @@ export class QueryEmbeddingCache {
         globalDbKey = `${keyParts.model}|${keyParts.dims}|${queryNorm}`;
         try {
           const cached = await queryEmbeddingsRepo.get(globalDbKey);
-          if (cached) {
+          // An empty vector (stored before the client rejected such replies)
+          // can only ever answer "no matches": treat it as a miss and recompute.
+          if (cached && cached.vector.byteLength > 0) {
             return new Float32Array(cached.vector);
           }
         } catch (_err) {

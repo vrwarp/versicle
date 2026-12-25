@@ -103,6 +103,19 @@ describe('useToastStore (queue, Phase 8 §D)', () => {
     });
   });
 
+  describe('regression: an error burst evicted the persistent update prompt', () => {
+    it('drops transient toasts first and keeps the persistent one', () => {
+      useToastStore.getState().showToast('reload to update', 'info', Infinity);
+      for (let i = 0; i < 8; i++) {
+        useToastStore.getState().showToast(`import error ${i}`, 'error');
+      }
+      const messages = useToastStore.getState().toasts.map((t) => t.message);
+      expect(messages).toHaveLength(5);
+      expect(messages[0]).toBe('reload to update');
+      expect(messages.at(-1)).toBe('import error 7');
+    });
+  });
+
   describe('regression: an offer to open a book ends when the book opens', () => {
     it('drops that offer and keeps the other toasts', () => {
       const { showToast, dismissOpenBookOffers } = useToastStore.getState();

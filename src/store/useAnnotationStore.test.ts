@@ -4,7 +4,8 @@ import { useReaderUIStore } from './useReaderUIStore';
 import { getYDoc } from './yjs-provider';
 
 const yDoc = getYDoc();
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { generateSecureId } from '@lib/crypto';
 
 vi.mock('@lib/crypto', () => ({
   generateSecureId: vi.fn(() => 'test-uuid'),
@@ -134,6 +135,52 @@ describe('useAnnotationStore', () => {
     });
 
     expect(result.current.annotations['test-uuid'].note).toBe('new note');
+  });
+
+  describe('regression: marking a passage twice keeps ONE highlight', () => {
+    const passage = { bookId: 'book1', cfiRange: 'epubcfi(/6/4!/4/2,/1:0,/1:9)', text: 'some text' };
+    const all = () => Object.values(useAnnotationStore.getState().annotations);
+
+    beforeEach(() => {
+      let next = 0;
+      vi.mocked(generateSecureId).mockImplementation(() => `id-${++next}`);
+    });
+    afterEach(() => {
+      vi.mocked(generateSecureId).mockImplementation(() => 'test-uuid');
+    });
+
+    it('repaints the highlight that is already there', () => {
+      const { add } = useAnnotationStore.getState();
+      const id = add({ ...passage, type: 'highlight', color: 'yellow' });
+      expect(add({ ...passage, type: 'highlight', color: 'blue' })).toBe(id);
+      expect(all()).toEqual([expect.objectContaining({ id, color: 'blue', type: 'highlight' })]);
+    });
+
+    it('attaches a note to it without changing its colour, and repainting keeps the note', () => {
+      const { add } = useAnnotationStore.getState();
+      const id = add({ ...passage, type: 'highlight', color: 'green' });
+      add({ ...passage, type: 'note', color: 'yellow', note: 'why' });
+      expect(all()).toEqual([expect.objectContaining({ id, color: 'green', type: 'note', note: 'why' })]);
+      add({ ...passage, type: 'highlight', color: 'red' });
+      expect(all()).toEqual([expect.objectContaining({ id, color: 'red', type: 'note', note: 'why' })]);
+    });
+
+    it('never overwrites a note with a second one', () => {
+      const { add } = useAnnotationStore.getState();
+      add({ ...passage, type: 'note', color: 'yellow', note: 'first' });
+      add({ ...passage, type: 'note', color: 'yellow', note: 'second' });
+      expect(all().map((a) => a.note).sort()).toEqual(['first', 'second']);
+    });
+
+    it('leaves audio bookmarks, other books and restored annotations alone', () => {
+      const { add } = useAnnotationStore.getState();
+      add({ ...passage, type: 'audio-bookmark', color: 'orange' });
+      add({ ...passage, type: 'highlight', color: 'yellow' });
+      add({ ...passage, type: 'audio-bookmark', color: 'orange' });
+      add({ ...passage, bookId: 'book2', type: 'highlight', color: 'yellow' });
+      add({ ...passage, type: 'highlight', color: 'red', created: 5 });
+      expect(all()).toHaveLength(5);
+    });
   });
 
   describe('regression: popover-desync — popover state is not synced through the CRDT', () => {

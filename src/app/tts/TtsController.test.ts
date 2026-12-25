@@ -13,6 +13,7 @@
  *   4. the voice-fallback algorithm (the voice-recall regression).
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { captureToasts } from '@test/harness';
 import type { PlaybackSnapshot, SnapshotListener, TtsEngine } from '@lib/tts/engine/TtsEngine';
 import type { TTSVoice } from '@lib/tts/providers/types';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
@@ -634,6 +635,40 @@ describe('TtsController', () => {
             });
         });
 
+        describe('regression: a voice list that cannot be loaded', () => {
+            it("clears the previous provider's voices instead of keeping them on offer", async () => {
+                const { engine, raw, setVoices } = makeFakeEngine();
+                setVoices([VOICE_EN]);
+                const controller = new TtsController(engine);
+                await controller.loadVoices();
+                expect(playback().voices).toEqual([VOICE_EN]);
+
+                useTTSSettingsStore.setState({ providerId: 'google' });
+                raw.getVoices.mockRejectedValueOnce(new Error('Google TTS List Voices Error: 403'));
+                await expect(controller.loadVoices()).resolves.toBeUndefined();
+
+                expect(playback().voices).toEqual([]);
+                expect(playback().voice).toBeNull();
+                // The saved choice survives: the list may load next time.
+                expect(settings().profiles['en'].voiceId).toBe('v-en');
+            });
+
+            it('ignores a list that arrives after the provider changed again', async () => {
+                useTTSSettingsStore.setState({ providerId: 'google' });
+                const { engine, raw } = makeFakeEngine();
+                const controller = new TtsController(engine);
+                raw.getVoices.mockImplementationOnce(async () => {
+                    useTTSSettingsStore.setState({ providerId: 'openai' });
+                    return [VOICE_EN];
+                });
+                useTTSPlaybackStore.setState({ voices: [] });
+
+                await controller.loadVoices();
+
+                expect(playback().voices).toEqual([]);
+            });
+        });
+
         it('an API-key commit still forces the swap a later loadVoices would skip', async () => {
             useTTSSettingsStore.setState({ providerId: 'google' });
             const { engine, raw } = makeFakeEngine();
@@ -721,8 +756,8 @@ describe('TtsController', () => {
 
     describe('regression: overlapping voice loads', () => {
         it('drops the voice list of a provider the user already switched away from', async () => {
-            const googleVoice = { ...VOICE_EN, id: 'g-en' };
-            const openaiVoice = { ...VOICE_EN, id: 'o-en' };
+            const googleVoice: TTSVoice = { ...VOICE_EN, id: 'g-en', provider: 'google' };
+            const openaiVoice: TTSVoice = { ...VOICE_EN, id: 'o-en', provider: 'openai' };
             const { engine, raw } = makeFakeEngine();
             const controller = new TtsController(engine);
             controller.initialize();
@@ -802,12 +837,13 @@ describe('TtsController', () => {
 
     describe('regression: failures of un-awaited engine calls', () => {
         it('loadVoices settles and reports the reason when the voice list cannot be fetched', async () => {
+            const toasts = captureToasts();
             const { engine, raw } = makeFakeEngine();
             raw.getVoices.mockRejectedValueOnce(new Error('Google TTS List Voices Error: Forbidden'));
 
             await expect(new TtsController(engine).loadVoices()).resolves.toBeUndefined();
 
-            expect(playback().lastError).toBe('Google TTS List Voices Error: Forbidden');
+            expect(toasts.messages()).toEqual(['Could not load voices. Google TTS List Voices Error: Forbidden']);
         });
 
         it('an engine that fails to boot is not an unhandled rejection', async () => {
@@ -923,6 +959,37 @@ describe('TtsController', () => {
             await expect(skipToNextSection()).resolves.toBe(true);
             await vi.waitFor(() => expect(raw.play).toHaveBeenCalled());
             expect(raw.skipToNextSection).toHaveBeenCalled();
+        });
+    });
+
+    describe('regression: a voice refresh after a fallback kept the device voice as the cloud one', () => {
+        it('leaves the list and the saved voice alone while the device speaks for the provider', async () => {
+            const cloud = { id: 'alloy', name: 'Alloy', lang: 'en', provider: 'openai' } as TTSVoice;
+            useTTSSettingsStore.setState({
+                providerId: 'openai',
+                profiles: { en: { voiceId: 'alloy', rate: 1, minSentenceLength: 36 } },
+            });
+            const { engine, raw } = makeFakeEngine();
+            raw.getVoices.mockResolvedValue([cloud]);
+            const controller = new TtsController(engine);
+            await controller.loadVoices();
+            raw.setVoice.mockClear();
+
+            // The engine fell back: it now lists the device's voices.
+            raw.getVoices.mockResolvedValue([VOICE_EN]);
+            await controller.loadVoices();
+
+            expect(settings().profiles['en'].voiceId).toBe('alloy');
+            expect(playback().voices).toEqual([cloud]);
+            expect(raw.setVoice).not.toHaveBeenCalled();
+        });
+
+        it.each(['webspeech', 'capacitor'] as const)('still lists device voices for %s', async (providerId) => {
+            useTTSSettingsStore.setState({ providerId });
+            const { engine, setVoices } = makeFakeEngine();
+            setVoices([VOICE_EN]);
+            await new TtsController(engine).loadVoices();
+            expect(playback().voices).toEqual([VOICE_EN]);
         });
     });
 });

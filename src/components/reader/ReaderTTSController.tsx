@@ -3,6 +3,7 @@ import type React from 'react';
 import { useEffect, useRef } from 'react';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useReaderUIStore } from '@store/useReaderUIStore';
+import { usePreferencesStore } from '@store/usePreferencesStore';
 import { useShallow } from 'zustand/react/shallow';
 import { useAudioCommands } from '@app/tts/useAudioCommands';
 import { useReaderEngine } from '@domains/reader/ui/ReaderCommands';
@@ -23,6 +24,7 @@ interface ReaderTTSControllerProps {
  * 2. Keyboard navigation during TTS (KeyboardShortcutService registrations)
  * 3. Visibility reconciliation (syncing visual state when returning to foreground)
  * 4. Resize re-centering (epub.js re-displays a stale page on every resize)
+ * 5. Type re-centering (a new text size, spacing or font moves the sentence)
  */
 export const ReaderTTSController: React.FC<ReaderTTSControllerProps> = ({
   viewMode
@@ -163,6 +165,35 @@ export const ReaderTTSController: React.FC<ReaderTTSControllerProps> = ({
     });
     return () => {
       disposed = true;
+      unsubscribe();
+    };
+  }, [engine]);
+
+  // --- Type Re-centering ---
+  // New type is a pure style change: the page keeps its offset while the words
+  // move under it, so while paused the spoken sentence was left pages away
+  // with nothing to bring it back. A frame later the styles are applied.
+  useEffect(() => {
+    if (!engine) return;
+    let frame = 0;
+    const unsubscribe = usePreferencesStore.subscribe((state, prev) => {
+      if (
+        state.fontSize === prev.fontSize &&
+        state.lineHeight === prev.lineHeight &&
+        state.fontProfiles === prev.fontProfiles &&
+        state.fontFamily === prev.fontFamily &&
+        state.shouldForceFont === prev.shouldForceFont
+      ) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const { activeCfi: freshCfi, status: freshStatus } = useTTSPlaybackStore.getState();
+        if (!freshCfi || freshStatus === 'stopped') return;
+        if (!useReaderUIStore.getState().followingAudio) return;
+        engine.display(freshCfi).catch((err: unknown) => console.warn('[TTS] Type re-center failed', err));
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
       unsubscribe();
     };
   }, [engine]);

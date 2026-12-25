@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { Laptop, Smartphone, Globe, Edit2, Trash2, Copy, Check, X } from 'lucide-react';
+import { Edit2, Trash2, Copy, Check, X } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
+import { DeviceIcon } from './DeviceIcon';
 import type { DeviceInfo, DeviceProfile } from '~types/device';
 import { cn } from '@lib/utils';
 import { formatRelativeTime } from '@kernel/locale/format';
@@ -82,13 +83,6 @@ const DeviceItem = ({ device, isCurrent, onRename, onDelete, onClone }: DeviceIt
         if (e.key === 'Escape') stopEditing();
     };
 
-    const getIcon = () => {
-        const lower = device.name.toLowerCase() + (device.platform || '').toLowerCase();
-        if (lower.includes('mobile') || lower.includes('phone') || lower.includes('android') || lower.includes('ios')) return <Smartphone className="h-5 w-5" />;
-        if (lower.includes('mac') || lower.includes('windows') || lower.includes('desktop')) return <Laptop className="h-5 w-5" />;
-        return <Globe className="h-5 w-5" />;
-    };
-
     const getStatusColor = (lastActive: number) => {
         const diff = now - lastActive;
         if (diff < 10 * 60 * 1000) return 'bg-success'; // < 10 mins
@@ -98,7 +92,9 @@ const DeviceItem = ({ device, isCurrent, onRename, onDelete, onClone }: DeviceIt
 
     // ONE locale-aware formatter renders the whole range (no mixing "5m ago"
     // with a system-locale date).
-    const formatLastActive = (lastActive: number) => formatRelativeTime(lastActive, now);
+    // "Last seen" is never in the future: another device's clock may run ahead,
+    // and this row's `now` can lag a heartbeat by up to a minute.
+    const formatLastActive = (lastActive: number) => formatRelativeTime(Math.min(lastActive, now), now);
 
     return (
         <div className={cn(
@@ -107,7 +103,7 @@ const DeviceItem = ({ device, isCurrent, onRename, onDelete, onClone }: DeviceIt
         )}>
             <div className="flex items-center gap-3 min-w-0">
                 <div className="p-2 bg-muted rounded-full shrink-0">
-                    {getIcon()}
+                    <DeviceIcon platform={device.platform || ''} className="h-5 w-5" />
                 </div>
                 <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
@@ -122,7 +118,11 @@ const DeviceItem = ({ device, isCurrent, onRename, onDelete, onClone }: DeviceIt
                                     enterKeyHint="done"
                                     autoFocus
                                     onKeyDown={(e) => {
-                                        if (e.key === 'Enter') handleSave();
+                                        if (e.key === 'Enter') {
+                                            // Saving moves focus to the rename button, which the same press would click.
+                                            e.preventDefault();
+                                            handleSave();
+                                        }
                                         cancelOnEscape(e);
                                     }}
                                     aria-label="Device name"
@@ -137,7 +137,7 @@ const DeviceItem = ({ device, isCurrent, onRename, onDelete, onClone }: DeviceIt
                         ) : (
                             <h4 className="font-medium flex items-center gap-2 min-w-0">
                                 <span className="truncate" title={device.name}>{device.name}</span>
-                                {isCurrent && <span className="shrink-0 text-xs bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">This Device</span>}
+                                {isCurrent && <span className="shrink-0 text-xs bg-primary/10 text-foreground px-1.5 py-0.5 rounded-full">This Device</span>}
                                 <Button
                                     ref={renameButtonRef}
                                     variant="ghost"

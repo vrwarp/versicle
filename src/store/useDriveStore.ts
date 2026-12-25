@@ -64,7 +64,14 @@ export const useDriveStore = create<DriveConfigState>()(
             isScanning: false,
             trickleEnabled: false,
 
-            setLinkedFolder: (id, name) => set({ linkedFolderId: id, linkedFolderName: name }),
+            // The index and its scan stamp describe ONE folder. Carried over to a
+            // different one they would list (and offer to import) files the new
+            // folder does not hold, and suppress its first scan. Re-picking the
+            // folder already linked keeps them.
+            setLinkedFolder: (id, name) => set((state) =>
+                state.linkedFolderId === id
+                    ? { linkedFolderName: name }
+                    : { linkedFolderId: id, linkedFolderName: name, index: [], lastScanTime: null }),
             clearLinkedFolder: () => set({
                 linkedFolderId: null,
                 linkedFolderName: null,

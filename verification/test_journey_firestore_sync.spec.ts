@@ -241,7 +241,7 @@ test('Firestore Book Sync and Restore', async ({ browser }) => {
   const bookCardAlice = pageB.locator("[data-testid^='book-card-']").filter({ hasText: "Alice's Adventures in Wonderland" }).first();
   await expect(bookCardAlice).toBeVisible();
 
-  const offloadIndicator = bookCardAlice.getByTestId('offloaded-overlay');
+  const offloadIndicator = bookCardAlice.getByTestId('ghost-book-overlay');
   await expect(offloadIndicator).toBeVisible({ timeout: 5000 });
 
   console.log('========== DEVICE B: Restore Book File ==========');
@@ -394,7 +394,7 @@ test('Offload Status Hydration', async ({ browser }) => {
   const bookCardB = pageB.locator("[data-testid^='book-card-']").first();
   await expect(bookCardB).toBeVisible({ timeout: 10000 });
 
-  const offloadIndicator = pageB.getByTestId('offloaded-overlay');
+  const offloadIndicator = pageB.getByTestId('ghost-book-overlay');
   await expect(offloadIndicator).toBeVisible({ timeout: 5000 });
 
   await pageB.close();

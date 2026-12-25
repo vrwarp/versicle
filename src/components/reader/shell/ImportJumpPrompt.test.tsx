@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { useReadingStateStore } from '@store/useReadingStateStore';
 import { useImportJumpPrompt } from './ImportJumpPrompt';
 import type { BookMetadata } from '~types/book';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
@@ -54,6 +55,32 @@ describe('ImportJumpPrompt', () => {
         fireEvent.click(cancelBtn);
       });
       expect(screen.queryByText('Locating...')).not.toBeInTheDocument();
+    });
+  });
+
+  // The prompt withholds the save of the relocation it opened on, so a "No"
+  // that looked for a SAVED place found none, saved nothing, and the same
+  // question came back every time the book was opened.
+  describe('regression: "No, start from beginning" is remembered', () => {
+    beforeEach(() => useReadingStateStore.getState().reset());
+
+    it('saves the page on screen as the place in the book', () => {
+      const engine = {
+        currentLocation: () => ({ startCfi: 'epubcfi(/6/2!/4/2/1:0)', percentage: 0 }),
+      } as unknown as ReaderEngine;
+      // The engine arrives after the first render, as it does in the reader.
+      const { rerender } = render(<Harness areLocationsReady={false} />);
+      rerender(<Harness areLocationsReady engine={engine} />);
+      expect(useReadingStateStore.getState().getProgress('book-1')).toBeNull();
+
+      act(() => {
+        fireEvent.click(screen.getByRole('button', { name: 'No, start from beginning' }));
+      });
+
+      expect(useReadingStateStore.getState().getProgress('book-1')).toMatchObject({
+        currentCfi: 'epubcfi(/6/2!/4/2/1:0)',
+        percentage: 0,
+      });
     });
   });
 

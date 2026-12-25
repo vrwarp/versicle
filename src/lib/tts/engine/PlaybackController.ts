@@ -124,6 +124,11 @@ export class PlaybackController implements TtsEngine {
      * failed sentence is replayed exactly once.
      */
     private currentProviderId: string = 'local';
+    /**
+     * The provider the user chose. It differs from {@link currentProviderId} only
+     * after a fallback; the next explicit play() goes back to it.
+     */
+    private configuredProviderId: string = 'local';
     /** True while the local voice stands in for a provider that failed. */
     private providerFellBack: boolean = false;
     private currentBookId: string | null = null;
@@ -676,10 +681,14 @@ export class PlaybackController implements TtsEngine {
 
     /** Swap the active provider by id — the uniform engine API on both transports. */
     public setProviderById(providerId: string) {
+        // A start still waiting on the outgoing provider must not hold the swap back.
+        this.announceHalt();
         const swap = this.enqueue('setProviderById', async () => {
+            this.pendingHalts--;
             await this.stopInternal();
             this.providerManager.setProviderById(providerId);
             this.currentProviderId = providerId;
+            this.configuredProviderId = providerId;
             this.providerFellBack = false;
             this.publishSnapshot();
         });
@@ -696,6 +705,7 @@ export class PlaybackController implements TtsEngine {
             await this.stopInternal();
             this.providerManager.setProvider?.(provider);
             this.currentProviderId = provider.id;
+            this.configuredProviderId = provider.id;
             this.providerFellBack = false;
         });
     }
@@ -720,6 +730,23 @@ export class PlaybackController implements TtsEngine {
     }
 
     /**
+     * A fallback covers the listening session it happened in, not every later one:
+     * one rate-limited or offline moment used to leave the device voice speaking
+     * until the app was reloaded, while settings still named the chosen provider.
+     * An explicit play() therefore tries the user's provider again (and falls back
+     * again if it still fails). init() because Piper resolves voices from the list
+     * it loads there; providers report an init failure themselves.
+     */
+    private async restoreConfiguredProvider(): Promise<void> {
+        if (this.currentProviderId === this.configuredProviderId) return;
+        logger.info(`Retrying the configured provider '${this.configuredProviderId}' after a fallback`);
+        this.providerManager.setProviderById(this.configuredProviderId);
+        this.currentProviderId = this.configuredProviderId;
+        this.providerFellBack = false;
+        await this.providerManager.init();
+    }
+
+    /**
      * Resolves when the engine is ready to accept commands. The in-process engine is ready
      * at construction; the worker handle resolves once the worker has booted and subscribed.
      */
@@ -727,6 +754,10 @@ export class PlaybackController implements TtsEngine {
         return Promise.resolve();
     }
 
+    // init() and getVoices() are not sequenced, and the main-thread handle fires
+    // setProviderById without waiting for it. Without waiting here, both could
+    // reach the OUTGOING provider: the new one was never initialized and the
+    // voice picker kept the previous provider's voices.
     async init() {
         await this.providerSwap;
         await this.providerManager.init();
@@ -937,6 +968,7 @@ export class PlaybackController implements TtsEngine {
                 return;
             }
             await this.dragnet.maybeCapture();
+            await this.restoreConfiguredProvider();
             return this.playInternal();
         }) as Promise<void>;
     }

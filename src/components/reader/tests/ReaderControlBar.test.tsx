@@ -9,7 +9,7 @@
  * with no key={variant} remount).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { ReaderControlBar } from '../ReaderControlBar';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import { FakeReaderEngine } from '@domains/reader/engine/FakeReaderEngine';
@@ -560,6 +560,68 @@ describe('ReaderControlBar', () => {
       fireEvent.click(screen.getByText('Save'));
 
       expect(mockUpdate).toHaveBeenCalledWith('ann-1', { note: '', type: 'highlight' });
+    });
+  });
+
+  describe('regression: a note of only spaces is not saved', () => {
+    it('adds nothing for a new selection', () => {
+      const add = vi.fn();
+      mockUseAnnotationStore.mockImplementation((selector: any) => selector({ add, update: vi.fn(), remove: vi.fn() }));
+      mockUseToastStore.mockImplementation((selector: any) => selector({ showToast: vi.fn() }));
+      mockUseReaderUIStore.mockImplementation((selector: any) =>
+        selector(readerUIState({ currentBookId: '123', compass: annotationMode() })),
+      );
+
+      render(<ReaderControlBar />);
+      fireEvent.click(screen.getByTestId('popover-add-note-button'));
+      fireEvent.change(screen.getByPlaceholderText('Add a note...'), { target: { value: '   ' } });
+      fireEvent.click(screen.getByText('Save'));
+
+      expect(add).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('regression: the close that follows a copy only closes the toolbar it was made from', () => {
+    const copyThen = async (after: (rerender: () => void, show: (compass: unknown) => void) => void) => {
+      const dispatchCompass = vi.fn();
+      const show = (compass: unknown) =>
+        mockUseReaderUIStore.mockImplementation((selector: any) =>
+          selector(readerUIState({ currentBookId: '123', compass, dispatchCompass })),
+        );
+      mockUseAnnotationStore.mockImplementation((selector: any) => selector({}));
+      mockUseToastStore.mockImplementation((selector: any) => selector({ showToast: vi.fn() }));
+      show(annotationMode());
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
+      vi.useFakeTimers();
+      try {
+        const { rerender } = render(<ReaderControlBar />);
+        fireEvent.click(screen.getByTestId('popover-copy-button'));
+        after(() => rerender(<ReaderControlBar />), show);
+        // The copy settles first, then the timer it started runs out.
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        await act(() => vi.advanceTimersByTimeAsync(1500));
+        return dispatchCompass;
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+      }
+    };
+
+    it('closes it when nothing else happened', async () => {
+      expect(await copyThen(() => {})).toHaveBeenCalledWith({ type: 'ACTION_COMMITTED' });
+    });
+
+    it('leaves a note that was begun meanwhile open', async () => {
+      const dispatchCompass = await copyThen(() => fireEvent.click(screen.getByTestId('popover-add-note-button')));
+      expect(dispatchCompass).not.toHaveBeenCalled();
+    });
+
+    it('leaves the toolbar of a newer selection open', async () => {
+      const dispatchCompass = await copyThen((rerender, show) => {
+        show(annotationMode({ selection: { x: 0, y: 0, cfiRange: 'cfi-2', text: 'other text' } }));
+        rerender();
+      });
+      expect(dispatchCompass).not.toHaveBeenCalled();
     });
   });
 

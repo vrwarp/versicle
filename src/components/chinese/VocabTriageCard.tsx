@@ -4,8 +4,13 @@
  * Dictionary data comes from the async DictionaryService (IDB-backed):
  * the import is triggered HERE, on triage open, not on every selection
  * containing a CJK character. Entries and compound hits load in one
- * batched pass per selection; tiles render immediately (pinyin fills in
- * when the lookup lands).
+ * batched pass per selection; tiles render immediately.
+ *
+ * The reading ON a tile is not the dictionary's: it comes from the engine that
+ * annotates the page (getPinyin), so the tile shows the reading the character
+ * has in the selected text (还 hái, not the surname Huán that CC-CEDICT lists
+ * first), and it is there even when the dictionary is not. The dictionary
+ * supplies the details: every reading, the meaning, the compound.
  *
  * Lives under src/components (not domains/chinese/ui): it reads/writes the
  * vocabulary + readerUI stores, which domains-no-store forbids inside
@@ -21,7 +26,7 @@ import {
 } from '@domains/chinese/dictionary/DictionaryService';
 import type { CompoundHit } from '@domains/chinese/dictionary/compoundLookup';
 import { canonicalizeChar, canonicalKnownChars } from '@domains/chinese/vocabulary/canonicalize';
-import { HAN_RE } from '@domains/chinese';
+import { HAN_RE, ensurePinyin, getPinyin } from '@domains/chinese';
 import { chineseLang, readingInCompound } from './tileReading';
 import { GraduationCap, X, Check } from 'lucide-react';
 import { Button } from '../ui/Button';
@@ -32,8 +37,8 @@ import { createLogger } from '@lib/logger';
 const logger = createLogger('VocabTriageCard');
 
 interface TileData {
-  /** The one reading on the tile face: in context when a compound settles it. */
-  reading: string;
+  /** The reading a compound settles; null when none does. */
+  reading: string | null;
   /** Every standalone reading, for the details popover. */
   pinyin: string;
   definition: string;
@@ -46,7 +51,9 @@ interface TileData {
  */
 const VocabTile = React.memo<{
   char: string;
+  /** The one reading on the tile face, in context. */
   reading: string;
+  /** Every reading the dictionary has; empty until (or unless) it answers. */
   pinyin: string;
   definition: string;
   compound: CompoundHit | null;
@@ -70,7 +77,7 @@ const VocabTile = React.memo<{
         // Touch also fires enter events just before its click, which would
         // open the meaning on every tap — only a real mouse can hover.
         onPointerEnter={(e) => {
-          if (e.pointerType !== 'mouse' || meaning !== 'closed' || !(pinyin || definition)) return;
+          if (e.pointerType !== 'mouse' || meaning !== 'closed' || !(reading || definition)) return;
           pinnedRef.current = false;
           setMeaning('hover');
         }}
@@ -125,6 +132,7 @@ const VocabTile = React.memo<{
         align="center"
         sideOffset={8}
         aria-label={`Meaning of ${char}`}
+        data-testid="vocab-tile-details"
         onOpenAutoFocus={(e) => { if (!pinnedRef.current) e.preventDefault(); }}
         onCloseAutoFocus={(e) => { if (!pinnedRef.current) e.preventDefault(); }}
         onInteractOutside={(e) => {
@@ -137,7 +145,7 @@ const VocabTile = React.memo<{
         <div className="font-semibold border-b border-border/40 pb-1 mb-1.5 flex items-center justify-between">
           {/* The popover is portalled out of the card's `lang` subtree. */}
           <span lang={lang} className="text-base">{char}</span>
-          {pinyin && <span className="text-muted-foreground font-normal">[{pinyin}]</span>}
+          {(pinyin || reading) && <span className="text-muted-foreground font-normal">[{pinyin || reading}]</span>}
         </div>
         <p className="text-muted-foreground break-words mb-1.5">{definition || emptyText}</p>
         {compound && (
@@ -166,6 +174,23 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const tiles = lookup?.text === text ? lookup.tiles : null;
+  const chars = useMemo(() => Array.from(text), [text]);
+  const [contextual, setContextual] = useState<{ text: string; readings: string[] } | null>(null);
+  const contextReadings = contextual?.text === text ? contextual.readings : null;
+
+  // The tile readings, from the simplified form like the overlay's.
+  useEffect(() => {
+    let cancelled = false;
+    ensurePinyin().then(
+      () => {
+        if (!cancelled) setContextual({ text, readings: getPinyin(chars.map(canonicalizeChar).join('')) });
+      },
+      (error) => logger.warn('Pinyin unavailable for triage', error),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [text, chars]);
 
   // Dictionary load is gated on TRIAGE OPEN (this mount): import on first
   // use, then one batched entry lookup + per-character compound resolution.
@@ -179,7 +204,6 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
     (async () => {
       try {
         await service.ensureReady();
-        const chars = Array.from(text);
         const hanIndices: number[] = [];
         for (let index = 0; index < chars.length; index++) {
           if (HAN_RE.test(chars[index])) hanIndices.push(index);
@@ -195,8 +219,7 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
           const entry = entries.get(chars[index]);
           const compound = compounds.get(index) ?? null;
           next.set(index, {
-            reading: (compound && readingInCompound(chars, index, compound))
-              ?? (entry ? entry[0].split(' / ')[0] : ''),
+            reading: compound && readingInCompound(chars, index, compound),
             pinyin: entry ? entry[0] : '',
             definition: entry ? entry[1] : '',
             compound,
@@ -217,7 +240,7 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
       cancelled = true;
       unsubscribe();
     };
-  }, [text, attempt]);
+  }, [text, chars, attempt]);
 
   const titleId = useId();
   const importPercent = progress?.status === 'importing' && progress.total > 0
@@ -305,7 +328,7 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
           book text + dictionary entries (i18n ADR §3: content language for
           Han-unification glyph selection + SR voice choice) */}
       <div lang={lang} className="flex flex-wrap items-center gap-2 mb-4 justify-center max-h-[min(300px,40vh)] overflow-y-auto p-1.5 custom-scrollbar">
-        {Array.from(text).map((char, index) => {
+        {chars.map((char, index) => {
           if (!HAN_RE.test(char)) {
             return (
               <span
@@ -322,12 +345,17 @@ export const VocabTriageCard: React.FC<{ text: string }> = ({ text }) => {
           // display script; the store action canonicalizes the write.
           const isKnown = known.has(canonicalizeChar(char));
           const tile = tiles?.get(index);
+          // The engine answers a character it cannot read with the character
+          // itself; then the dictionary's first reading is the best there is.
+          const inContext = contextReadings?.[index];
+          const reading = tile?.reading
+            || (inContext && !HAN_RE.test(inContext) ? inContext : (tile?.pinyin.split(' / ')[0] ?? ''));
 
           return (
             <VocabTile
               key={`${char}-${index}`}
               char={char}
-              reading={tile?.reading || ''}
+              reading={reading}
               pinyin={tile?.pinyin || ''}
               definition={tile?.definition || ''}
               compound={tile?.compound ?? null}

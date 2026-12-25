@@ -214,6 +214,16 @@ describe('AnnotationList', () => {
       expect(onNavigate).toHaveBeenCalledWith('cfi2');
       expect(noteOf('a1')).toBe('half-written');
     });
+
+    it('removes the note instead of storing only spaces', () => {
+      seed({ note: 'one' });
+      render(<AnnotationList onNavigate={vi.fn()} />);
+      fireEvent.click(screen.getByTitle('Edit note'));
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: '   ' } });
+      fireEvent.click(screen.getByTestId('annotation-save-button'));
+      expect(noteOf('a1')).toBe('');
+      expect(screen.queryByTestId('annotation-note-text')).not.toBeInTheDocument();
+    });
   });
 
   describe('regression: deleting from the list', () => {

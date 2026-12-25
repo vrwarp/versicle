@@ -784,7 +784,7 @@ describe('ImportOrchestrator — ZIP expansion', () => {
 
   it('matches extensions case-insensitively', async () => {
     const h = build();
-    h.listZipEpubs.mockResolvedValue([]);
+    h.listZipEpubs.mockResolvedValue([entry('inner.epub')]);
 
     const summary = await h.orchestrator.importFiles(
       [new File(['x'], 'A.EPUB'), new File(['x'], 'B.ZIP')],
@@ -826,6 +826,100 @@ describe('ImportOrchestrator — ZIP expansion', () => {
     await h.orchestrator.importFiles([zipFile('empty.zip', 0)], { adoptGhosts: false });
 
     expect(h.uploads[0][0]).toBe(100);
+  });
+});
+
+describe('regression: a batch import has one progress bar and one report', () => {
+  it('moves the bar through each file\'s share, and keeps naming the file', async () => {
+    const h = build();
+    let n = 0;
+    h.extract.mockImplementation(async (_file: File, opts: { onProgress?: (p: number, m: string) => void }) => {
+      opts.onProgress?.(50, 'Processing chapter 1 of 2');
+      opts.onProgress?.(100, 'Ingestion complete');
+      return extraction({ bookId: `book-${n++}` });
+    });
+
+    await h.orchestrator.importFiles([epubFile('a.epub'), epubFile('b.epub')], { adoptGhosts: false });
+
+    expect(h.progress).toEqual([
+      [0, 'Importing 1 of 2: a.epub'],
+      [25, 'Importing 1 of 2: a.epub'],
+      [50, 'Importing 1 of 2: a.epub'],
+      [50, 'Importing 2 of 2: b.epub'],
+      [75, 'Importing 2 of 2: b.epub'],
+      [100, 'Importing 2 of 2: b.epub'],
+    ]);
+  });
+
+  it('leaves a failed file to the summary, without the error banner of a single import', async () => {
+    const h = build();
+    h.extract.mockRejectedValue(new Error('corrupt'));
+
+    const summary = await h.orchestrator.importFiles([epubFile('a.epub')], { adoptGhosts: false });
+
+    expect(summary.failed).toEqual([{ filename: 'a.epub', reason: 'Import failed.' }]);
+    expect(h.errors).toEqual([]);
+  });
+
+  it('retires the summary when a single import starts', async () => {
+    const h = build();
+    await h.orchestrator.importFiles([epubFile('a.epub')], { adoptGhosts: false });
+    expect(h.summaries.at(-1)).not.toBeNull();
+
+    await h.orchestrator.importFile(epubFile('b.epub'), { adoptGhosts: false });
+
+    expect(h.summaries.at(-1)).toBeNull();
+  });
+});
+
+describe('regression: an archive or folder is judged by its books', () => {
+  /** A file as a folder picker hands it over. */
+  const inFolder = (relativePath: string): File => {
+    const file = epubFile(relativePath.split('/').pop());
+    Object.defineProperty(file, 'webkitRelativePath', { value: relativePath });
+    return file;
+  };
+
+  it('names an archive that holds no books instead of reporting nothing', async () => {
+    const h = build();
+    h.listZipEpubs.mockResolvedValue([]);
+
+    const summary = await h.orchestrator.importFiles([new File(['x'], 'photos.zip')], { adoptGhosts: false });
+
+    expect(summary).toEqual({
+      imported: 0,
+      skipped: [],
+      failed: [{ filename: 'photos.zip', reason: 'No EPUB files found in this archive.' }],
+    });
+  });
+
+  it('passes over the other files of a picked folder', async () => {
+    const h = build();
+    let n = 0;
+    h.extract.mockImplementation(async () => extraction({ bookId: `book-${n++}` }));
+
+    const summary = await h.orchestrator.importFiles(
+      [
+        inFolder('Books/One/one.epub'),
+        inFolder('Books/One/._one.epub'),
+        inFolder('Books/One/cover.jpg'),
+        inFolder('Books/Two/TWO.EPUB'),
+        inFolder('Books/.DS_Store'),
+      ],
+      { adoptGhosts: false },
+    );
+
+    expect(summary).toEqual({ imported: 2, skipped: [], failed: [] });
+  });
+
+  it('names a picked folder that holds no books', async () => {
+    const h = build();
+
+    const summary = await h.orchestrator.importFiles([inFolder('Papers/letter.txt'), inFolder('Papers/bill.pdf')], {
+      adoptGhosts: false,
+    });
+
+    expect(summary.failed).toEqual([{ filename: 'Papers', reason: 'No EPUB files found in this folder.' }]);
   });
 });
 
@@ -971,6 +1065,26 @@ describe('ImportOrchestrator.restore — acceptance and registration', () => {
       'content hash mismatch'
     );
     expect(h.errors).toEqual(['The file does not match the expected book.']);
+  });
+
+  describe('regression: a mismatched restore replaces the text, so analysis of the old text is dropped', () => {
+    it('fires onContentReplaced for the override only', async () => {
+      const replaced: string[] = [];
+      const file = fileWith(new Uint8Array([7, 7, 7]));
+      const h = build({ onContentReplaced: (id: string) => replaced.push(id) });
+      h.inventory['b1'] = item({ bookId: 'b1' });
+      h.manifests.set('b1', { contentHash: await computeContentHash(file) } as StaticManifestRow);
+
+      // The book's own file: nothing derived from its text went stale.
+      await h.orchestrator.restore('b1', file);
+      // A synced book's first download: there was no local text before it.
+      h.inventory['synced'] = item({ bookId: 'synced' });
+      await h.orchestrator.restore('synced', file);
+      expect(replaced).toEqual([]);
+
+      await h.orchestrator.restore('b1', epubFile(), { allowContentMismatch: true });
+      expect(replaced).toEqual(['b1']);
+    });
   });
 
   it('accepts a RENAMED file against a pre-P7 fingerprint and upgrades the manifest', async () => {

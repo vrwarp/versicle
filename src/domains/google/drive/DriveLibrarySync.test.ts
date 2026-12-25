@@ -84,6 +84,17 @@ describe('DriveLibrarySync', () => {
       expect(setScanning).toHaveBeenLastCalledWith(false);
     });
 
+    it('regression: discards a scan whose folder was unlinked or changed meanwhile', async () => {
+      const { sync, client, setScannedFiles, setScanning, state } = makeHarness();
+      client.listFilesRecursive.mockImplementation(async () => {
+        state.linkedFolderId = 'another-folder';
+        return [{ id: '1', name: 'Book 1.epub', mimeType: 'application/epub+zip' }];
+      });
+      await sync.scanAndIndex();
+      expect(setScannedFiles).not.toHaveBeenCalled();
+      expect(setScanning).toHaveBeenLastCalledWith(false);
+    });
+
     it('regression: does nothing without a linked folder', async () => {
       const { sync, client } = makeHarness({ linkedFolderId: null });
       await sync.scanAndIndex();
@@ -119,6 +130,20 @@ describe('DriveLibrarySync', () => {
       ]);
       const newFiles = await sync.checkForNewFiles();
       expect(client.listFilesRecursive).toHaveBeenCalled();
+      expect(newFiles.map((f) => f.name)).toEqual(['Fresh.epub']);
+    });
+
+    it('regression: rescan asks Drive again although an index is held', async () => {
+      const { sync, client } = makeHarness({
+        index: [{ id: '2', name: 'Book 2.epub', size: 2000, modifiedTime: '', mimeType: '' }],
+      });
+      client.listFilesRecursive.mockResolvedValue([
+        { id: '9', name: 'Fresh.epub', size: '1', modifiedTime: '', mimeType: 'application/epub+zip' },
+      ]);
+      const newFiles = await sync.checkForNewFiles({ interactive: true, rescan: true });
+      expect(client.listFilesRecursive).toHaveBeenCalledWith('folder-123', 'application/epub+zip', {
+        interactive: true,
+      });
       expect(newFiles.map((f) => f.name)).toEqual(['Fresh.epub']);
     });
   });

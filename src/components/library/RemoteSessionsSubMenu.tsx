@@ -30,11 +30,12 @@ export const RemoteSessionsSubMenu: React.FC<RemoteSessionsSubMenuProps> = React
   // Isolate expensive store updates to this component only
   const devices = useDeviceStore((state) => state.devices);
 
-  // Get list of all remote sessions for the context menu
+  // Every other device that has a place to resume from, latest first. One that
+  // only opened the book has none yet, so choosing it could lead nowhere.
   const remoteSessions = useMemo(() => {
     if (!allProgress) return [];
     return Object.entries(allProgress)
-      .filter(([deviceId]) => deviceId !== currentDeviceId)
+      .filter(([deviceId, progress]) => deviceId !== currentDeviceId && !!progress.currentCfi)
       .map(([deviceId, progress]) => {
         const p = progress as { percentage?: number; lastRead?: number; currentCfi?: string };
         const device = devices[deviceId];

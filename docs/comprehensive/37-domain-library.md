@@ -387,11 +387,11 @@ Titles that identify no book (`Untitled`, `Unknown`, `Title`, or none) never mat
 
 `importFiles(files, policy)` wraps a single `enqueue('import', ...)` call. Inside that job:
 
-1. `expandToEpubs(files, summary)` iterates the input, calling `extractEpubsFromZip` for `.zip` entries (up to 5 entries decompressed in parallel per chunk with a main-thread yield between chunks) and passing `.epub` files through directly. Unsupported types and ZIP extraction failures land in `summary.failed`.
+1. `expandToSources(files, summary)` lists the EPUB entries of each `.zip` with `listZipEpubEntries`, which inflates an entry only when its turn comes, and passes `.epub` files through directly. Unsupported types, unreadable archives and archives without an EPUB land in `summary.failed`. A folder pick (its files carry a `webkitRelativePath`) also contains covers and metadata nobody chose: those are passed over, and only a folder without any book is reported.
 2. A `seen` set deduplicates same-filename entries within the batch.
 3. Each EPUB is processed via `runImport(epub, { onDuplicate: 'skip', adoptGhosts: true })` — duplicate files skip rather than surface the Replace dialog (which would block a batch).
-4. Progress is emitted via `projection.importProgress(i/n * 100, message)` on each iteration.
-5. The accumulated `BatchImportSummary` (`{ imported, skipped, failed }`) is written to the projection via `projection.setBatchSummary(summary)`.
+4. The batch has one progress bar: each file moves it through its own `1/n` share under the status `Importing i of n: name`, whatever stage the file is at.
+5. The accumulated `BatchImportSummary` (`{ imported, skipped, failed }`) is written to the projection via `projection.setBatchSummary(summary)`. It is the only report of a failed file; the error banner (`projection.setError`) belongs to single imports, and starting one clears the summary.
 
 This is a direct fix for debt D1: the old batch path bypassed duplicate detection, never wrote reading-list entries, and silently swallowed failures.
 

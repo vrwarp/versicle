@@ -131,9 +131,10 @@ describe('TTSPanel', () => {
         });
     });
 
-    describe('regression: Test Key on a provider that cannot check keys', () => {
-        it('does not claim the key is OK', async () => {
+    describe('regression: Test Key on a provider whose voice list is built in', () => {
+        it('asks the service instead of claiming the key is OK', async () => {
             const toasts = captureToasts();
+            const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 401 }));
             seedStore(useTTSSettingsStore, {
                 providerId: 'openai',
                 apiKeys: { google: '', openai: 'not-a-real-key', lemonfox: '' },
@@ -144,7 +145,8 @@ describe('TTSPanel', () => {
                 fireEvent.click(screen.getByTestId('tts-openai-test-key'));
             });
 
-            expect(toasts.messages()).toContainEqual(expect.stringContaining('cannot be checked here'));
+            await vi.waitFor(() => expect(toasts.messages()).toContainEqual(expect.stringContaining('the key check failed')));
+            fetchMock.mockRestore();
             expect(toasts.messages()).not.toContainEqual(expect.stringContaining('key OK'));
         });
     });

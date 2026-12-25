@@ -18,6 +18,11 @@ export const ReplaceBookDialog: React.FC<ReplaceBookDialogProps> = ({
 }) => {
     const [isReplacing, setIsReplacing] = useState(false);
 
+    // Callers clear the file as they close the dialog, which is still on screen
+    // while it animates out: keep naming the file it asked about.
+    const [askedAbout, setAskedAbout] = useState(fileName);
+    if (isOpen && askedAbout !== fileName) setAskedAbout(fileName);
+
     const handleConfirm = async (e: React.MouseEvent) => {
         e.stopPropagation();
 
@@ -43,7 +48,7 @@ export const ReplaceBookDialog: React.FC<ReplaceBookDialogProps> = ({
             }}
             hideCloseButton={isReplacing}
             title="Replace Book?"
-            description={`"${fileName}" already exists in your library. Do you want to replace it?`}
+            description={`"${isOpen ? fileName : askedAbout}" already exists in your library. Do you want to replace it?`}
             footer={
                 <>
                     <Button

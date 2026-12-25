@@ -6,10 +6,11 @@ import { useDriveStore } from '@store/useDriveStore';
 import { useBookStore } from '@store/useBookStore';
 import { useToastStore } from '@store/useToastStore';
 import { GoogleAuthRequiredError } from '@domains/google/auth/errors';
+import { GoogleAuthClient } from '@domains/google/auth/GoogleAuthClient';
+import { setGoogleAuthClient } from '@domains/google/auth/holder';
 import { AppError, DuplicateBookError } from '~types/errors';
 import { useBackNavigationStore, BackButtonPriority } from '@store/useBackNavigationStore';
 import type { DriveFileIndex } from '@store/useDriveStore';
-import { setGoogleAuthClient, type GoogleAuthClient } from '@domains/google';
 
 const { driveSync, metadataService } = vi.hoisted(() => ({
   driveSync: { scanAndIndex: vi.fn(), importFile: vi.fn() },
@@ -649,6 +650,55 @@ describe('DriveLibraryView', () => {
       });
       // Desktop grid wrapper stays visible (opacity-100) while importing without hover.
       expect(importBtn.parentElement).toHaveClass('opacity-100');
+    });
+  });
+
+  // A tile stays mounted for as long as the shelf is open, so the preview it
+  // shows has to follow what changes underneath it.
+  describe('regression: tiles kept an outdated preview', () => {
+    const previewOf = (title: string) => ({
+      status: 'ok',
+      preview: { fileId: 'file-0', status: 'ok', title },
+    });
+
+    it('fetches again when a rescan finds new bytes for the file', async () => {
+      const [file] = makeFiles(1);
+      metadataService.getPreview.mockResolvedValue(previewOf('First Edition'));
+      setDriveState({ index: [{ ...file, md5Checksum: 'v1' }] });
+      const { rerender } = renderShelf();
+      act(() => scrollIntoView((el) => !isSentinel(el)));
+      expect(await screen.findByText('First Edition')).toBeInTheDocument();
+
+      metadataService.getPreview.mockResolvedValue(previewOf('Second Edition'));
+      setDriveState({ index: [{ ...file, md5Checksum: 'v2' }] });
+      rerender(<DriveLibraryView viewMode="grid" />);
+
+      expect(await screen.findByText('Second Edition')).toBeInTheDocument();
+      expect(screen.queryByText('First Edition')).not.toBeInTheDocument();
+    });
+
+    it('tries again once a Google sign-in succeeds', async () => {
+      const login = vi.fn().mockResolvedValue({
+        provider: 'google',
+        result: { responseType: 'online', accessToken: { token: 'token' } },
+      });
+      const auth = new GoogleAuthClient({ socialLogin: { login, logout: vi.fn() } });
+      setGoogleAuthClient(auth);
+      metadataService.getPreview.mockResolvedValue({ status: 'auth' });
+      const [file] = makeFiles(1);
+      setDriveState({ index: [file] });
+      renderShelf();
+      act(() => scrollIntoView((el) => !isSentinel(el)));
+      await waitFor(() => expect(metadataService.getPreview).toHaveBeenCalledTimes(1));
+      expect(screen.getByText(file.name)).toBeInTheDocument();
+      await act(async () => {}); // Let the refusal land.
+
+      metadataService.getPreview.mockResolvedValue(previewOf('Signed In'));
+      await act(async () => {
+        await auth.connect('drive');
+      });
+
+      expect(await screen.findByText('Signed In')).toBeInTheDocument();
     });
   });
 

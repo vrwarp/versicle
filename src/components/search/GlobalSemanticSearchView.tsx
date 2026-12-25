@@ -657,7 +657,8 @@ export const GlobalSemanticSearchView: React.FC = () => {
   const readyCount = indexingStatuses.filter((book) => book.status === 'indexed').length;
 
   return (
-    <div className="flex-1 flex flex-col gap-6" data-testid="global-semantic-search-view">
+    // The bottom padding lets the last result scroll clear of the resume pill.
+    <div className="flex-1 flex flex-col gap-6 pb-24" data-testid="global-semantic-search-view">
       <div className="w-full max-w-2xl mx-auto text-center">
         <p className="text-sm text-muted-foreground leading-relaxed">
           Search inside every book in your library by meaning. Type an idea, a question or a theme to find matching passages, even when the words are different.

@@ -57,6 +57,41 @@ describe('Modal', () => {
       fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
       await waitFor(() => expect(trigger).toHaveFocus());
     });
+
+    it.each([false, true])('returns focus past a dialog that opened it and closed at the same moment (button blurred: %s)', async (blurs) => {
+      function TwoStep() {
+        const [step, setStep] = useState<'none' | 'preview' | 'replace'>('none');
+        return (
+          <>
+            <button onClick={() => setStep('preview')}>Card</button>
+            <Dialog isOpen={step === 'preview'} onClose={() => setStep('none')} title="Preview">
+              <button
+                onClick={(e) => {
+                  // Some browsers drop focus as the button is disabled on the way out.
+                  if (blurs) e.currentTarget.blur();
+                  setStep('replace');
+                }}
+              >
+                Replace
+              </button>
+            </Dialog>
+            <Dialog isOpen={step === 'replace'} onClose={() => setStep('none')} title="Replace Book?" />
+          </>
+        );
+      }
+      render(<TwoStep />);
+      const card = screen.getByRole('button', { name: 'Card' });
+      card.focus();
+      fireEvent.click(card);
+      const replace = await screen.findByRole('button', { name: 'Replace' });
+      replace.focus();
+      fireEvent.click(replace);
+      const dialog = await screen.findByRole('dialog', { name: 'Replace Book?' });
+      await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      await waitFor(() => expect(card).toHaveFocus());
+    });
   });
 });
 

@@ -43,12 +43,28 @@ export function isChunkLoadError(error: unknown): boolean {
 }
 
 /**
+ * Offline with no service worker in control, a reload replaces the running app
+ * with the browser's "no internet" page. The native app (localhost, no port)
+ * reads its files from the device, so it can always reload.
+ */
+function reloadWouldLoseThePage(): boolean {
+  if (typeof navigator === 'undefined' || navigator.onLine !== false) return false;
+  if (navigator.serviceWorker?.controller) return false;
+  return !(window.location.hostname === 'localhost' && window.location.port === '');
+}
+
+/**
  * Reload the page to heal a poisoned module map, at most once per
  * RELOAD_WINDOW_MS. Returns true when a reload was initiated (callers should
- * render nothing / stay pending); false when the guard says we already tried
- * (callers should surface the error normally).
+ * render nothing / stay pending); false when the guard says we already tried,
+ * or a reload could not load the page at all (callers should surface the error
+ * normally).
  */
 export function reloadOnceForChunkError(scope: string): boolean {
+  if (reloadWouldLoseThePage()) {
+    logger.warn(`chunk '${scope}' failed while offline with nothing to serve a reload; surfacing the error`);
+    return false;
+  }
   let lastAt = 0;
   try {
     lastAt = Number(sessionStorage.getItem(RELOAD_AT_KEY) ?? 0);

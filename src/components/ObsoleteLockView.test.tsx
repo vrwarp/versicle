@@ -78,4 +78,18 @@ describe('ObsoleteLockView', () => {
       expect(await screen.findByRole('status')).toHaveTextContent(/install the latest version/i);
     });
   });
+
+  describe('regression: the app behind the lock is out of reach for the keyboard', () => {
+    it('hides the rest of the page and takes the focus', () => {
+      const { container, unmount } = render(<ObsoleteLockView />);
+
+      const lock = screen.getByRole('alertdialog');
+      expect(container.contains(lock)).toBe(false);
+      expect(container).toHaveAttribute('aria-hidden', 'true');
+      expect(lock.contains(document.activeElement)).toBe(true);
+
+      unmount();
+      expect(container).not.toHaveAttribute('aria-hidden');
+    });
+  });
 });

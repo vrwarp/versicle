@@ -56,4 +56,13 @@ export class TTSCache {
   async put(key: string, audio: ArrayBuffer, alignment?: Timepoint[]): Promise<void> {
     await audioCache.putSegment(key, audio, alignment);
   }
+
+  /**
+   * Forgets a cached segment, so the next request for it is synthesized again.
+   *
+   * @param key - The cache key.
+   */
+  async delete(key: string): Promise<void> {
+    await audioCache.deleteSegment(key);
+  }
 }

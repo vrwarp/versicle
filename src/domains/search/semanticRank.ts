@@ -33,7 +33,7 @@
  * store/kernel-state edge.
  */
 import type { DetailedSearchResult } from '~types/search';
-import { getExcerpt } from '@lib/search-engine';
+import { getExcerpt, getExcerptMatchStart } from '@lib/search-engine';
 import { chunkSection, LEGACY_CHARS_PER_TOKEN, segmentSentences, type SectionChunk, type Sentence } from './chunker';
 import { scoreSentences } from './sentenceScores';
 import type { SearchEngineProtocol, SearchTextSource } from './protocol';
@@ -47,16 +47,6 @@ import {
 
 /** The query profile — MUST match the indexer's 'document' profile asymmetry. */
 const QUERY_PROFILE = 'query' as const;
-
-/**
- * Where the match starts inside `getExcerpt`'s output: the excerpt window opens
- * up to 40 chars before the match and carries a 3-char leading ellipsis when it
- * was clipped from the left.
- */
-function matchStartInExcerpt(charOffset: number): number {
-  const start = Math.max(0, charOffset - 40);
-  return (start > 0 ? 3 : 0) + (charOffset - start);
-}
 
 /**
  * The offsets of a section's `rowCount` vectors when the row carries none: it
@@ -229,7 +219,7 @@ export async function semanticRank(args: SemanticRankArgs): Promise<DetailedSear
         excerpt: getExcerpt(source.text, charOffset, matchLength),
         charOffset,
         matchLength,
-        matchStartInExcerpt: matchStartInExcerpt(charOffset),
+        matchStartInExcerpt: getExcerptMatchStart(source.text, charOffset, matchLength),
         matchLengthInExcerpt: matchLength,
         // 1-based ordinal within the section (chunk row + 1); CFI stays unset.
         occurrence: row + 1,
@@ -270,7 +260,11 @@ export async function semanticRank(args: SemanticRankArgs): Promise<DetailedSear
             c.result.charOffset = sentenceCharOffset;
             c.result.matchLength = sentenceMatchLength;
             c.result.excerpt = getExcerpt(c.sectionText, sentenceCharOffset, sentenceMatchLength);
-            c.result.matchStartInExcerpt = matchStartInExcerpt(sentenceCharOffset);
+            c.result.matchStartInExcerpt = getExcerptMatchStart(
+              c.sectionText,
+              sentenceCharOffset,
+              sentenceMatchLength,
+            );
             c.result.matchLengthInExcerpt = sentenceMatchLength;
           }
         }

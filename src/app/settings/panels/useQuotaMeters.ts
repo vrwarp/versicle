@@ -17,13 +17,18 @@ import { useGenAIStore, DEFAULT_QUOTA_LIMITS } from '@store/useGenAIStore';
 import { useDeviceStore } from '@store/useDeviceStore';
 import { getDeviceId } from '@lib/device-id';
 import { sumActiveDeviceSpend } from '@app/quota/embedSpendReconciler';
-import { msUntilNextPtDay } from '@kernel/quota';
+import { msSincePtDayStart, msUntilNextPtDay } from '@kernel/quota';
 import type { QuotaMeters } from '@components/settings';
 
 /** How often the live meters re-poll the injected snapshot. */
 const METER_POLL_MS = 1000;
 /** A rolling minute, for the RPM/TPM fill-rate ETA. */
 const WINDOW_MS = 60_000;
+/**
+ * The one pool whose daily spend the other devices publish (wireGoogle's
+ * `setQuotaStore` hook), so the only one their spend can be counted against.
+ */
+const SHARED_SPEND_POOL = 'gemini-embedding-2';
 const HOUR_MS = 3_600_000;
 
 /**
@@ -120,11 +125,12 @@ export function useQuotaMeters(): QuotaMeters {
       const activeDevices = useDeviceStore.getState().devices;
       const deviceId = getDeviceId();
       const nowMs = Date.now();
+      const siblingSpend = sumActiveDeviceSpend(activeDevices, deviceId, nowMs);
       // Daily counters start again at midnight Pacific, so a daily fill rate is
-      // measured over the part of that day already gone. The reset time comes
-      // in whole hours, rounded up; half an hour is the middle of that error.
+      // measured over the part of that day already gone — at least half an
+      // hour, so the first requests of a day do not read as a rush.
       const msToReset = msUntilNextPtDay(nowMs);
-      const dayElapsedMs = Math.max(HOUR_MS / 2, 24.5 * HOUR_MS - msToReset);
+      const dayElapsedMs = Math.max(HOUR_MS / 2, msSincePtDayStart(nowMs));
 
       for (const poolKey of keys) {
         const snapshot = getQuotaSnapshot(poolKey);
@@ -154,7 +160,7 @@ export function useQuotaMeters(): QuotaMeters {
           activePools.push(poolKey);
         }
 
-        const rpmEta = fillEta(fgRpm, fg.limits.rpm);
+        const rpmEta = fillEta(fgRpm, fg.limits.rpm, WINDOW_MS);
         if (rpmEta !== null) {
           if (minRpmMs === null || rpmEta < minRpmMs) {
             minRpmMs = rpmEta;
@@ -162,7 +168,7 @@ export function useQuotaMeters(): QuotaMeters {
           }
         }
 
-        const tpmEta = fillEta(fgTpm, fg.limits.tpm);
+        const tpmEta = fillEta(fgTpm, fg.limits.tpm, WINDOW_MS);
         if (tpmEta !== null) {
           if (minTpmMs === null || tpmEta < minTpmMs) {
             minTpmMs = tpmEta;
@@ -170,7 +176,7 @@ export function useQuotaMeters(): QuotaMeters {
           }
         }
 
-        const poolProjectRpd = bg.rpd + sumActiveDeviceSpend(activeDevices, deviceId, nowMs);
+        const poolProjectRpd = bg.rpd + (poolKey === SHARED_SPEND_POOL ? siblingSpend : 0);
         const rpdEta = fillEta(poolProjectRpd, fg.limits.rpd, dayElapsedMs);
         // At this rate the counter resets first: the limit will not be reached.
         if (rpdEta !== null && rpdEta < msToReset) {
@@ -182,7 +188,7 @@ export function useQuotaMeters(): QuotaMeters {
       }
 
       // Add the other active devices' spend EXACTLY once
-      totalProjectRpd += sumActiveDeviceSpend(activeDevices, deviceId, nowMs);
+      totalProjectRpd += siblingSpend;
 
       const next: QuotaMeters = {
         fg: { rpm: totalFgRpm, tpm: totalFgTpm, rpd: totalFgRpd, limits: { rpd: totalFgRpdLimit } },

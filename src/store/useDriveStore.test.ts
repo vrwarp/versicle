@@ -24,6 +24,37 @@ describe('useDriveStore', () => {
     });
 });
 
+describe('regression: linking another folder does not keep the previous index', () => {
+    const scanned = {
+        id: 'f1', name: 'Old.epub', size: 1, modifiedTime: '2024-01-01T00:00:00Z', mimeType: 'application/epub+zip',
+    };
+
+    beforeEach(() => {
+        useDriveStore.getState().clearLinkedFolder();
+        useDriveStore.getState().setLinkedFolder('old', 'Old Shelf');
+        useDriveStore.getState().setScannedFiles([scanned]);
+    });
+
+    it('drops the index and the scan stamp with the folder they describe', () => {
+        useDriveStore.getState().setLinkedFolder('new', 'New Shelf');
+
+        const state = useDriveStore.getState();
+        expect(state.linkedFolderId).toBe('new');
+        expect(state.index).toEqual([]);
+        expect(state.lastScanTime).toBeNull();
+    });
+
+    it('keeps both when the same folder is picked again', () => {
+        const { lastScanTime } = useDriveStore.getState();
+        useDriveStore.getState().setLinkedFolder('old', 'Renamed Shelf');
+
+        const state = useDriveStore.getState();
+        expect(state.linkedFolderName).toBe('Renamed Shelf');
+        expect(state.index).toEqual([scanned]);
+        expect(state.lastScanTime).toBe(lastScanTime);
+    });
+});
+
 describe('regression: findFile does not match arbitrary files for an empty title', () => {
     const file = (id: string, name: string) => ({
         id, name, size: 1, modifiedTime: '2024-01-01T00:00:00Z', mimeType: 'application/epub+zip',

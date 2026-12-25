@@ -171,6 +171,26 @@ describe('BookCard', () => {
     expect(screen.getByTestId('book-context-menu-trigger')).toHaveAccessibleName('Options for Test Title');
   });
 
+  describe('regression: the menu of a book with no file on this device offers a restore', () => {
+    it('shows Restore, not Remove Download, for a ghost book', () => {
+      renderWithRouter(
+        <BookCard
+          book={mockBook}
+          isGhostBook
+          onOpen={mockOnOpen}
+          onDelete={mockOnDelete}
+          onOffload={mockOnOffload}
+          onRestore={mockOnRestore}
+        />
+      );
+
+      expect(screen.queryByTestId('menu-offload')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('menu-restore'));
+      expect(mockOnRestore).toHaveBeenCalledWith(mockBook);
+      expect(mockOnOpen).not.toHaveBeenCalled();
+    });
+  });
+
   it('should trigger onDelete when delete menu item is clicked', async () => {
     renderCard();
 

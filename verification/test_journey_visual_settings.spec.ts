@@ -4,15 +4,10 @@ import { resetApp, ensureLibraryWithBook, captureScreenshot, navigateToChapter, 
 import type { Frame } from "@playwright/test";
 
 async function waitForReaderFrame(page: Page): Promise<Frame> {
-  for (let i = 0; i < 20; i++) {
-    const frame = getReaderFrame(page);
-    if (frame) {
-      await frame.locator("body").waitFor({ timeout: 5000 }).catch(() => {});
-      return frame;
-    }
-    await page.waitForTimeout(500);
-  }
-  throw new Error("Timeout waiting for reader iframe");
+  await expect.poll(() => getReaderFrame(page) !== null).toBe(true);
+  const frame = getReaderFrame(page)!;
+  await frame.locator("body").waitFor();
+  return frame;
 }
 
 test("visual settings journey", async ({ page }) => {
@@ -58,8 +53,8 @@ test("visual settings journey", async ({ page }) => {
   await sepiaBtn.click();
   // Wait for the theme to land (the reads below are one-shot): the same
   // commit rings the button and re-themes the reader iframe.
-  await expect(page.locator("html")).toHaveClass(/sepia/, { timeout: 5000 }).catch(() => {});
-  await expect(sepiaBtn).toHaveClass(/(^|\s)ring-2(\s|$)/, { timeout: 5000 }).catch(() => {});
+  await expect(page.locator("html")).toHaveClass(/sepia/, { timeout: 5000 });
+  await expect(sepiaBtn).toHaveClass(/(^|\s)ring-2(\s|$)/, { timeout: 5000 });
   await captureScreenshot(page, "visual_settings_02_sepia");
 
   // Verify Outer UI Theme (ThemeSynchronizer)
@@ -76,8 +71,8 @@ test("visual settings journey", async ({ page }) => {
   console.log("Testing Theme Switching (Dark)...");
   const darkBtn = page.locator('button[aria-label="Select Dark theme"]');
   await darkBtn.click();
-  await expect(page.locator("html")).toHaveClass(/dark/, { timeout: 5000 }).catch(() => {});
-  await expect(darkBtn).toHaveClass(/(^|\s)ring-2(\s|$)/, { timeout: 5000 }).catch(() => {});
+  await expect(page.locator("html")).toHaveClass(/dark/, { timeout: 5000 });
+  await expect(darkBtn).toHaveClass(/(^|\s)ring-2(\s|$)/, { timeout: 5000 });
   await captureScreenshot(page, "visual_settings_03_dark");
 
   // Verify Outer UI Theme (Dark)
@@ -90,20 +85,18 @@ test("visual settings journey", async ({ page }) => {
   expect(mainHtmlClassDark).toContain("dark");
   expect(isDarkActive).toBe(true);
 
-  // 2. Test Font Size
+  // 2. Test Font Size: the rendered book text must actually grow
   console.log("Testing Font Size...");
+  const textFontSize = async () =>
+    (await waitForReaderFrame(page))
+      .locator("p")
+      .first()
+      .evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
+  const sizeBefore = await textFontSize();
   const increaseFontBtn = page.locator('button[aria-label="Increase font size"]');
   await increaseFontBtn.click();
   await increaseFontBtn.click();
-
-  // Check font size in iframe
-  const frame = await waitForReaderFrame(page);
-
-  // Wait for body
-  await frame.locator("body").waitFor({ timeout: 2000 });
-
-  const fontSize = await frame.locator("body").evaluate((element) => getComputedStyle(element).fontSize);
-  console.log(`Font Size Style: ${fontSize}`);
+  await expect.poll(textFontSize).toBeGreaterThan(sizeBefore);
 
   // 3. Test Layout (Scrolled)
   console.log("Testing Layout Switching (Scrolled)...");
@@ -122,7 +115,7 @@ test("visual settings journey", async ({ page }) => {
 
   // Close the popover to see the content clearly
   await page.mouse.click(10, 10);
-  await expect(page.getByText("Ambience")).toBeHidden({ timeout: 5000 }).catch(() => {});
+  await expect(page.getByText("Ambience")).toBeHidden({ timeout: 5000 });
 
   // Verify Compass Pill is visible (Audio HUD)
   await expect(page.getByTestId("compass-pill-active")).toBeVisible();

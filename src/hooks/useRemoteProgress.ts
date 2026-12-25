@@ -1,5 +1,5 @@
 import React from 'react';
-import { useReadingStateStore } from '@store/useReadingStateStore';
+import { getMostRecentProgress, useReadingStateStore } from '@store/useReadingStateStore';
 import { useDeviceStore } from '@store/useDeviceStore';
 import { getDeviceId } from '@lib/device-id';
 
@@ -15,6 +15,11 @@ export interface RemoteProgressInfo {
 /**
  * Hook to check if there is a remote device with further progress for the given book.
  * Returns the "best" remote progress (furthest + most recent) if it exceeds local progress.
+ *
+ * A device with no place of its own in the book is not at 0%: the reader opens
+ * it at the most recent remote place (getProgress() falls back to it), so that
+ * place is what the others are measured against. Offering it back would ask the
+ * reader to jump to the page already on screen.
  */
 export function useRemoteProgress(bookId: string | null): RemoteProgressInfo | null {
     const currentDeviceId = getDeviceId();
@@ -30,7 +35,10 @@ export function useRemoteProgress(bookId: string | null): RemoteProgressInfo | n
     return React.useMemo(() => {
         if (!bookId || !allProgress) return null;
 
-        const localProgress = allProgress[currentDeviceId];
+        const own = allProgress[currentDeviceId];
+        // A reading-list import leaves a percentage and no CFI: that is a place too.
+        const localProgress =
+            own?.currentCfi || own?.percentage ? own : (getMostRecentProgress(allProgress) ?? own);
         const localPercentage = localProgress?.percentage || 0;
         const localLastRead = localProgress?.lastRead || 0;
 

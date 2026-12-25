@@ -5,6 +5,12 @@ import { Button } from '../ui/Button';
 import { Modal, ModalContent, ModalHeader, ModalTitle, ModalDescription } from '../ui/Modal';
 import { JsonDiffViewer } from './JsonDiffViewer';
 
+/** What a backup or restore is doing, or how it ended. */
+export interface RecoveryStatus {
+  text: string;
+  failed?: boolean;
+}
+
 interface CheckpointDiffViewProps {
   diffData: Record<string, DiffResult>;
   onConfirm: () => void;
@@ -13,8 +19,8 @@ interface CheckpointDiffViewProps {
   isRestoring: boolean;
   /** Sync is on: the restore goes into a new cloud library — say so. */
   usesNewCloudLibrary?: boolean;
-  /** Progress or failure of the restore or backup started from this view. */
-  status?: string | null;
+  /** The restore or backup started from this view. */
+  status?: RecoveryStatus | null;
 }
 
 /** "readingState" -> "Reading state" */
@@ -26,6 +32,20 @@ const storeLabel = (name: string) => {
 const preview = (value: unknown) => {
   const text = typeof value === 'object' ? JSON.stringify(value) : String(value);
   return text.length > 50 ? `${text.substring(0, 50)}…` : text;
+};
+
+/**
+ * What a person would call this record: a book's or list entry's title, a
+ * device's name, the highlighted words. Record keys are mostly generated ids.
+ */
+const recordName = (value: unknown): string | null => {
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  for (const field of ['title', 'name', 'text', 'original']) {
+    const name = record[field];
+    if (typeof name === 'string' && name.trim() !== '') return name.trim();
+  }
+  return null;
 };
 
 type SelectedDiff = { title: string; old: unknown; new: unknown };
@@ -42,11 +62,22 @@ const renderDiffSection = (title: string, data: Record<string, unknown>, colorCl
         {icon} {title} ({Object.keys(data).length})
       </div>
       <div className="pl-6 space-y-1">
-        {Object.entries(data).map(([key, value]) => (
-          <div key={key} className="truncate">
-            <span className="font-mono opacity-70">{key}:</span> {preview(value)}
-          </div>
-        ))}
+        {Object.entries(data).map(([key, value]) => {
+          const name = recordName(value);
+          return (
+            <div key={key} className="truncate">
+              {name !== null ? (
+                <>
+                  <span className="font-medium">{name}</span> <span className="font-mono opacity-70">{key}</span>
+                </>
+              ) : (
+                <>
+                  <span className="font-mono opacity-70">{key}:</span> {preview(value)}
+                </>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -63,24 +94,27 @@ const renderModifiedSection = (
         <RefreshCw className="w-3 h-3" /> Modified ({Object.keys(data).length})
       </div>
       <div className="pl-6 space-y-2">
-        {Object.entries(data).map(([key, value]) => (
+        {Object.entries(data).map(([key, value]) => {
+          const name = recordName(value.new) ?? recordName(value.old) ?? key;
+          const openDetails = () => setSelectedDiff({ title: name, old: value.old, new: value.new });
+          return (
           <div key={key} className="group relative">
             <div className="font-mono opacity-70 mb-0.5 flex items-center gap-2">
-              <span className="min-w-0 break-all">{key}:</span>
+              <span className="min-w-0 break-all">{name}:</span>
               <Button
                 variant="ghost"
                 size="icon"
                 className="h-5 w-5 shrink-0 [@media(hover:none)]:h-11 [@media(hover:none)]:w-11 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none transition-opacity hover:bg-primary/20 rounded"
-                onClick={() => setSelectedDiff({ title: key, old: value.old, new: value.new })}
+                onClick={openDetails}
                 title="View detailed diff"
-                aria-label={`View detailed diff for ${key}`}
+                aria-label={`View detailed diff for ${name}`}
               >
                 <Maximize2 className="w-3 h-3 text-primary" />
               </Button>
             </div>
             <div
               className="grid grid-cols-2 gap-2 text-[10px] cursor-pointer hover:opacity-80 transition-opacity"
-              onClick={() => setSelectedDiff({ title: key, old: value.old, new: value.new })}
+              onClick={openDetails}
             >
               <div className="bg-destructive/10 p-1 rounded text-destructive truncate">
                 - {previewJson(value.old)}
@@ -90,7 +124,8 @@ const renderModifiedSection = (
               </div>
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
@@ -200,8 +235,8 @@ export const CheckpointDiffView: React.FC<CheckpointDiffViewProps> = ({
         </div>
 
         {status && (
-          <p role={isRestoring ? 'status' : 'alert'} className={`px-4 py-2 border-t text-sm ${isRestoring ? '' : 'text-destructive'}`}>
-            {status}
+          <p role={status.failed ? 'alert' : 'status'} className={`px-4 py-2 border-t text-sm ${status.failed ? 'text-destructive' : ''}`}>
+            {status.text}
           </p>
         )}
 

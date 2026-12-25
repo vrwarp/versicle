@@ -12,7 +12,7 @@ import { useReadingStateStore } from '@store/useReadingStateStore';
 import { useBookStore } from '@store/useLibraryStore';
 import { maintenanceService } from '@lib/MaintenanceService';
 import { backupService } from '@lib/BackupService';
-import { wipeAllData } from '@data/wipe';
+import { WipeBlockedError, wipeAllData } from '@data/wipe';
 import { restoreWillUseNewCloudLibrary, runWithRestoreFork } from '@app/sync/restoreFork';
 import { exportReadingListToCSV, parseReadingListCSV } from '@lib/csv';
 import { decodeCsvBytes } from '@lib/tts/CsvUtils';
@@ -52,7 +52,12 @@ const UNIDENTIFIED_ROW = 'unknown_title_unknown_author';
  */
 function describeRestoreFailure(error: unknown): string {
   const message = error instanceof Error ? error.message : '';
-  if (/^(Restore (failed|aborted)|Unsupported file format)/.test(message)) return message;
+  if (/^Restore (failed|aborted)/.test(message)) return message;
+  if (message.startsWith('Unsupported file format')) return `Restore failed. ${message}`;
+  // BackupService says this of every file it turned down for a stated reason.
+  if (message.includes('Your library was left as it was.')) {
+    return `Restore failed. ${message.replace(/^Invalid backup manifest: it/, 'It')}`;
+  }
   if (error instanceof SyntaxError || /yjsSnapshot|^Invalid backup|zip/i.test(message)) {
     return 'Restore failed. This file is damaged or is not a Versicle backup. Your library was not changed.';
   }
@@ -247,7 +252,8 @@ const DataPanel: React.FC = () => {
       } catch (e) {
         logger.error('Failed to clear data', e);
         setIsClearing(false);
-        showToast('data.clearAll.failed', 'error');
+        if (e instanceof WipeBlockedError) showToast('data.clearAll.blocked', 'error', 10000);
+        else showToast('data.clearAll.failed', 'error');
       }
     }
   };
@@ -318,12 +324,15 @@ const DataPanel: React.FC = () => {
     setIsRescanningCovers(true);
     setCoverRescanResult(null);
     try {
-      const { scanned, found } = await rescanCovers();
-      setCoverRescanResult(
-        scanned === 0
-          ? 'Every book on this device already has a cover.'
-          : `Found ${found} cover${found === 1 ? '' : 's'} for ${scanned} book${scanned === 1 ? '' : 's'} without one.`,
-      );
+      const { scanned, found, failed } = await rescanCovers();
+      const summary =
+        scanned > 0
+          ? `Found ${found} cover${found === 1 ? '' : 's'} for ${scanned} book${scanned === 1 ? '' : 's'} without one.`
+          : failed > 0
+            ? ''
+            : 'Every book on this device already has a cover.';
+      const problem = failed > 0 ? `${countOf(failed, 'book', 'books')} could not be checked.` : '';
+      setCoverRescanResult([summary, problem].filter(Boolean).join(' '));
     } catch (e) {
       logger.error('Cover re-scan failed', e);
       setCoverRescanResult('The cover scan could not finish. Try again.');

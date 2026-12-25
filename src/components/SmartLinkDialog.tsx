@@ -147,7 +147,8 @@ export const SmartLinkDialog: React.FC<SmartLinkDialogProps> = ({ open, onOpenCh
                     // Add new entry with updated filename
                     store.addEntry({
                         ...oldEntry,
-                        filename: libraryBook.sourceFilename
+                        filename: libraryBook.sourceFilename,
+                        bookId: mapping.libraryBookId
                     });
                     // Remove old entry
                     store.removeEntry(oldEntry.filename);

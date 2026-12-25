@@ -137,8 +137,14 @@ export const useToastStore = create<ToastState>((set) => ({
           action: resolvedAction,
         },
       ];
-      // Cap: drop the oldest beyond the limit.
-      return { toasts: next.slice(-MAX_TOASTS) };
+      // Cap: drop the oldest beyond the limit — transient ones first. A
+      // persistent toast (the update "Reload" prompt) is never shown again, so
+      // a burst of errors must not push it out.
+      while (next.length > MAX_TOASTS) {
+        const oldestTransient = next.findIndex((t) => t.duration > 0 && Number.isFinite(t.duration));
+        next.splice(Math.max(oldestTransient, 0), 1);
+      }
+      return { toasts: next };
     });
   },
   dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),

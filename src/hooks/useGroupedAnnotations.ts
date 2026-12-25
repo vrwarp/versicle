@@ -9,12 +9,31 @@ export interface BookAnnotationGroup {
     latestActivity: number;
 }
 
+/**
+ * Folds text for search matching: case, accents, typographic punctuation and
+ * whitespace. A highlight is the book's RAW text, so it carries the source
+ * file's line wraps, curly quotes and soft hyphens, none of which anyone types
+ * into a search box. Only the Latin/Greek/Cyrillic combining accents are
+ * dropped: in other scripts the marks are letters (Devanagari vowel signs,
+ * Japanese voicing).
+ */
+const foldForSearch = (text: string): string =>
+    text
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f\u00ad\u200b-\u200d\u2060\ufeff]/g, '')
+        .replace(/[\u2018-\u201b\u2032]/g, "'")
+        .replace(/[\u201c-\u201f\u2033]/g, '"')
+        .replace(/[\u2010-\u2015\u2212]/g, '-')
+        .replace(/\s+/g, ' ')
+        .toLowerCase()
+        .trim();
+
 export const useGroupedAnnotations = (searchQuery: string): BookAnnotationGroup[] => {
     const annotations = useAnnotationStore(state => state.annotations);
     const books = useBookStore(state => state.books);
 
     return useMemo(() => {
-        const query = searchQuery.toLowerCase().trim();
+        const query = foldForSearch(searchQuery);
         const grouped = new Map<string, UserAnnotation[]>();
 
         // Searching for a book by its title or author finds every note made in it.
@@ -30,8 +49,8 @@ export const useGroupedAnnotations = (searchQuery: string): BookAnnotationGroup[
             // 1. Filter
             if (query &&
                 !matchedBooks.has(ann.bookId) &&
-                !ann.text.toLowerCase().includes(query) &&
-                !(ann.note?.toLowerCase().includes(query))) {
+                !foldForSearch(ann.text).includes(query) &&
+                !(ann.note && foldForSearch(ann.note).includes(query))) {
                 return;
             }
 

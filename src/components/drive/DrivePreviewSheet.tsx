@@ -3,7 +3,7 @@
  * verified title/author/description/language and size for a Drive file before
  * the user commits to a full download+import. Metadata comes from the
  * partial-fetch preview service (a few ranged reads); a fetch failure degrades
- * to filename + size (never blocks import).
+ * to filename + size and says so (never blocks import).
  *
  * The detected language is shown as an editable-looking suggestion, never a
  * silent config change. The dedup line is informational — it never blocks an
@@ -12,7 +12,7 @@
  * the one signal the import pipeline itself acts on (Replace), while a
  * title-only match still adds a separate entry.
  */
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Modal, ModalContent, ModalHeader, ModalTitle, ModalDescription } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Book, BookOpen, Download, Loader2 } from 'lucide-react';
@@ -22,6 +22,9 @@ import { useBookStore } from '@store/useBookStore';
 import { formatBytes, formatDate } from '@kernel/locale/format';
 import { foldForSearch } from '../library/librarySearch';
 import { useDrivePreview, type UseDrivePreviewResult } from './useDrivePreview';
+
+type LibraryBooks = ReturnType<typeof useBookStore.getState>['books'];
+
 
 interface DrivePreviewSheetProps {
   file: DriveFileIndex | null;
@@ -59,10 +62,11 @@ interface LibraryMatch {
  * happen, so it never promises "import anyway?" when the pipeline is about to
  * refuse a plain add.
  */
-function useLibraryMatch(filename?: string, title?: string): LibraryMatch | undefined {
-  // The sheet stays mounted on the shelf: with nothing to match, it ignores
-  // library writes.
-  const books = useBookStore((s) => (filename || title ? s.books : null));
+function useLibraryMatch(
+  books: LibraryBooks | null,
+  filename?: string,
+  title?: string,
+): LibraryMatch | undefined {
   return useMemo(() => {
     if (!books) return undefined;
     const describe = (bookTitle?: string, bookAuthor?: string) =>
@@ -121,14 +125,36 @@ export const DrivePreviewSheet: React.FC<DrivePreviewSheetProps> = ({
   importing = false,
   busy = false,
 }) => {
-  const preview = useDrivePreview(file?.id, { priority: 'interactive', interactive: true });
-  const match = useLibraryMatch(file?.name, preview.title);
+  const livePreview = useDrivePreview(file?.id, {
+    md5Checksum: file?.md5Checksum,
+    priority: 'interactive',
+    interactive: true,
+  });
+
+  // The sheet describes a file against the library AS IT WAS when it opened. An
+  // import adds its book before it finishes, and against the live library the
+  // file would then match itself: "already in your library", "Replacing...".
+  // (The import gate itself always consults the live library.)
+  // The sheet stays mounted on the shelf: closed, it ignores library writes.
+  const books = useBookStore((s) => (file ? s.books : null));
+  const [opened, setOpened] = useState({ file, books, isOpen: !!file });
+  if (file && (!opened.isOpen || opened.file !== file)) setOpened({ file, books, isOpen: true });
+  else if (!file && opened.isOpen) setOpened({ ...opened, isOpen: false });
+
+  // `file` is cleared the moment the sheet closes, but the dialog stays on
+  // screen while it animates out: keep showing what it was showing.
+  const [lastPreview, setLastPreview] = useState(livePreview);
+  if (file && lastPreview !== livePreview) setLastPreview(livePreview);
+  const preview = file ? livePreview : lastPreview;
+  const shownFile = file ?? opened.file;
+
+  const match = useLibraryMatch(opened.books, shownFile?.name, preview.title);
 
   const problem = PREVIEW_PROBLEMS[preview.status];
   const retryLabel = RETRY_LABELS[preview.status];
   const cannotImport = importing || busy || !file || preview.status === 'gone';
 
-  const displayTitle = preview.title || file?.name || 'Untitled';
+  const displayTitle = preview.title || shownFile?.name || 'Untitled';
 
   return (
     <Modal open={!!file} onOpenChange={(open) => { if (!open && !importing) onClose(); }}>
@@ -168,7 +194,7 @@ export const DrivePreviewSheet: React.FC<DrivePreviewSheetProps> = ({
               <div className="h-5 w-2/3 rounded bg-muted animate-pulse" aria-hidden="true" />
             ) : null}
             <p className="text-xs text-muted-foreground">
-              {file ? formatBytes(file.size) : ''} {file ? `• ${formatDate(file.modifiedTime)}` : ''}
+              {shownFile ? `${formatBytes(shownFile.size)} • ${formatDate(shownFile.modifiedTime)}` : ''}
             </p>
             {preview.language && (
               <p className="text-xs text-muted-foreground">Language: {languageLabel(preview.language)}</p>
@@ -180,7 +206,7 @@ export const DrivePreviewSheet: React.FC<DrivePreviewSheetProps> = ({
         <div role="status" className={problem ? 'flex flex-wrap items-center gap-2 border-t pt-3' : 'sr-only'}>
           {problem && (
             <>
-              <p className="flex-1 basis-48 text-sm text-foreground">{problem}</p>
+              <p data-testid="drive-preview-note" className="flex-1 basis-48 text-sm text-foreground">{problem}</p>
               {retryLabel && (
                 <Button variant="outline" size="sm" className="pointer-coarse:h-11" onClick={preview.retry}>
                   {retryLabel}

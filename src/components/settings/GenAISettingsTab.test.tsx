@@ -445,6 +445,87 @@ describe('GenAISettingsTab', () => {
         expect(rowElements[1]).toHaveTextContent('Gemini 1.5 Pro');
     });
 
+    describe('regression: a number field never saves a number the user did not type', () => {
+        const openDefaultPool = (onQuotaLimitsForPoolChange = vi.fn()) => {
+            render(
+                <GenAISettingsTab
+                    {...defaultProps}
+                    isEnabled={true}
+                    onQuotaLimitsForPoolChange={onQuotaLimitsForPoolChange}
+                />
+            );
+            fireEvent.click(screen.getByText('Default / General'));
+            return onQuotaLimitsForPoolChange;
+        };
+
+        it.each(['', '-5', '2.5', '1e3'])('does not save a pool limit of "%s"', (text) => {
+            const onQuotaLimitsForPoolChange = openDefaultPool();
+
+            const rpm = screen.getByLabelText('Requests / min');
+            fireEvent.change(rpm, { target: { value: text } });
+
+            expect(rpm).toHaveAttribute('aria-invalid', 'true');
+            expect(rpm).toHaveAccessibleDescription(/Enter a whole number/);
+            const save = screen.getByRole('button', { name: 'Save Changes' });
+            expect(save).toBeDisabled();
+            fireEvent.click(save);
+            expect(onQuotaLimitsForPoolChange).not.toHaveBeenCalled();
+        });
+
+        it('still saves a deliberate limit of 0', () => {
+            const onQuotaLimitsForPoolChange = openDefaultPool();
+
+            fireEvent.change(screen.getByLabelText('Requests / day'), { target: { value: '0' } });
+            fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+            expect(onQuotaLimitsForPoolChange).toHaveBeenCalledWith('default', { rpm: 100, tpm: 30000, rpd: 0 });
+        });
+
+        it.each([
+            ['Max GenAI debug logs', 'onMaxLogsChange', ['', '0', '-5', '1001'], '250', 250],
+            ['Background Indexing Speed (%)', 'onBgThrottlePercentChange', ['', '-5', '101'], '75', 75],
+            ['Daily Requests Kept for Search', 'onFgRpdHeadroomChange', ['', '-5'], '20', 20],
+        ] as const)('%s applies only values in range', (label, callback, unusable, usable, applied) => {
+            const onChange = vi.fn();
+            render(<GenAISettingsTab {...defaultProps} isEnabled={true} {...{ [callback]: onChange }} />);
+            const field = screen.getByLabelText(label);
+
+            for (const text of unusable) {
+                fireEvent.change(field, { target: { value: text } });
+                expect(field).toHaveValue(text === '' ? null : Number(text));
+            }
+            expect(onChange).not.toHaveBeenCalled();
+
+            fireEvent.change(field, { target: { value: usable } });
+            expect(onChange).toHaveBeenCalledExactlyOnceWith(applied);
+        });
+    });
+
+    describe('regression: embedding the book being read shows in its pool row', () => {
+        it('adds the fgd lane to the per-minute usage', () => {
+            const limits = { rpm: 100, tpm: 30000, rpd: 1000 };
+            render(
+                <GenAISettingsTab
+                    {...defaultProps}
+                    isEnabled={true}
+                    getQuotaSnapshot={(poolKey) => {
+                        const n = poolKey === 'gemini-embedding-2' ? 1 : 0;
+                        return {
+                            fg: { rpm: n, tpm: 100 * n, rpd: 14 * n, limits },
+                            fgd: { rpm: 12 * n, tpm: 8000 * n, rpd: 14 * n, limits },
+                            bg: { rpm: n, tpm: 100 * n, rpd: 14 * n, limits },
+                        };
+                    }}
+                />
+            );
+
+            const cells = screen.getByText('gemini-embedding-2').closest('tr')!.querySelectorAll('td');
+            expect(cells[1]).toHaveTextContent('14/100');
+            expect(cells[2]).toHaveTextContent('8,200/30,000');
+            expect(cells[3]).toHaveTextContent('14/1,000');
+        });
+    });
+
     it('every rate pool with a default limit is labelled, so none is invisible in settings', () => {
         // The Quota & Usage list iterates RATE_POOL_LABELS, not the defaults
         // table: a pool seeded in DEFAULT_QUOTA_LIMITS but never labelled has a

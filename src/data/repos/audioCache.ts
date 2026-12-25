@@ -209,6 +209,21 @@ class AudioCacheRepo {
   }
 
   /**
+   * Drop one segment: audio the browser could not decode, which would otherwise
+   * fail its sentence on every later play. The tracked total keeps the row's
+   * bytes — it reads high, the safe direction (one extra scan, which corrects it).
+   */
+  async deleteSegment(key: string): Promise<void> {
+    try {
+      await write(['cache_audio_blobs'], (tx) => {
+        tx.objectStore('cache_audio_blobs').delete(key);
+      });
+    } catch (error) {
+      handleDbError(error);
+    }
+  }
+
+  /**
    * v25 post-open idle backfill: stamp the additive `size` field on rows
    * written before it existed, so the eviction scan never has to touch the
    * audio blob. Runs once — a completion flag in `app_metadata` short-circuits

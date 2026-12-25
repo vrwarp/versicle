@@ -208,6 +208,37 @@ describe('LibraryService.start — the inventory delta subscription', () => {
     expect(f.calls.some((c) => c.startsWith('getBookMetadata'))).toBe(true);
   });
 
+  describe('regression: a book that arrives while a pass is running is hydrated too', () => {
+    it('runs another pass for what the running one could not have read', async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      const f = build({
+        inventory: { a: item('a') },
+        persistence: {
+          getBookMetadata: async (id) => {
+            await gate;
+            return meta(id);
+          },
+        },
+      });
+      f.service.start();
+
+      // Sync delivers the library in two steps, the second one mid-read.
+      f.inventory.b = item('b');
+      f.notifyInventory({ ...f.inventory });
+      await vi.waitFor(() => expect(f.hydratingFlags).toEqual([true]));
+      f.inventory.c = item('c');
+      f.notifyInventory({ ...f.inventory });
+      await Promise.resolve(); // The delta check runs once the writes are over.
+      release();
+
+      await vi.waitFor(() => expect([...f.statics.keys()].sort()).toEqual(['a', 'b', 'c']));
+      expect(f.hydratingFlags).toEqual([true, false, true, false]);
+    });
+  });
+
   it('is idempotent — a second start reuses the first subscription', () => {
     const f = build();
 
@@ -520,6 +551,22 @@ describe('LibraryService.hydrate — the offloaded projection', () => {
 
     expect(f.calls).toContain('addOffloadedMany:b|c');
     expect([...f.offloadedSet]).toEqual(['b', 'c']);
+  });
+
+  describe('regression: a book that only arrived by sync is a ghost, not an offloaded book', () => {
+    it('does not mark a book without a local manifest', async () => {
+      const f = build({
+        inventory: { offloaded: item('offloaded'), ghost: item('ghost') },
+        persistence: {
+          getBookMetadataBulk: async (ids) => ids.map((id) => (id === 'ghost' ? undefined : meta(id))),
+          getAvailableResourceIds: async () => new Set<string>(),
+        },
+      });
+
+      await f.service.hydrate();
+
+      expect([...f.offloadedSet]).toEqual(['offloaded']);
+    });
   });
 
   it('falls back to the per-book status map, keeping only the true entries', async () => {
@@ -892,6 +939,9 @@ describe('LibraryService.offload', () => {
       },
     });
 
+    // The rejection is what lets the dialog say "Failed to offload book":
+    // resolving here made it announce `Offloaded "…"` with the file still on
+    // the device.
     await expect(f.service.offload('a')).rejects.toThrow('no space');
 
     expect(f.offloadedSet.has('a')).toBe(false);

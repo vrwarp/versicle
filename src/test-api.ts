@@ -19,6 +19,7 @@
 import type { IndexeddbPersistence } from 'y-idb';
 import { getYjsPersistence, flushYjsPersistence, disconnectYjs } from './store/yjs-provider';
 import { playbackCache } from './data/repos/playbackCache';
+import { genaiLogsRepo } from './data/repos/genaiLogs';
 import { closeConnection } from './data/connection';
 import { wipeAllData } from './data/wipe';
 import { MockGenAIClient, setGenAIClient, type MockGenAIFixture } from './domains/google';
@@ -39,6 +40,7 @@ export interface VersicleTestApi {
    *    per-relocation CRDT commit), and
    *  - playbackCache `cache_session_state` writes (500ms debounce — the TTS
    *    playback queue / lastPauseTime mirror), and
+   *  - the AI debug log's own IndexedDB write queue, and
    *  - the y-idb Yjs update queue (`writeDebounceMs: 200` — reading
    *    progress, annotations, the whole CRDT).
    *
@@ -176,6 +178,8 @@ export async function flushPersistence(): Promise<void> {
   // (src/data/write-gate.ts), so flushing them sequentially is also the
   // ordering the app itself guarantees.
   await playbackCache.flushPending();
+  // The AI log has its own database and write queue.
+  await genaiLogsRepo.flush();
   await flushYjsPersistenceWithinDeadline();
 }
 

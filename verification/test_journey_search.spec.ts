@@ -27,13 +27,8 @@ test("search journey", async ({ page }) => {
 
   if ((await title.count()) > 0 && (await title.isVisible())) {
     const titleBox = await title.boundingBox();
-    if (searchBox && annotationsBox && titleBox) {
-      if (searchBox.x >= titleBox.x) {
-        console.log("WARNING: Search button is not to the left of the title (or title logic changed)");
-      } else {
-        expect(searchBox.x).toBeLessThan(titleBox.x);
-      }
-    }
+    expect(searchBox!.x).toBeLessThan(titleBox!.x);
+    expect(annotationsBox).not.toBeNull();
   } else {
     console.log("Title not found, skipping relative title position check.");
   }
@@ -48,32 +43,13 @@ test("search journey", async ({ page }) => {
   const searchInput = page.getByTestId("search-input");
   await expect(searchInput).toBeVisible();
 
-  // Retry search until results found (indexing might take time)
-  let found = false;
-  for (let i = 0; i < 20; i++) {
-    console.log(`Search attempt ${i + 1}...`);
+  // Retry search until results land (indexing might take time)
+  const results = page.getByTestId("reader-search-sidebar").locator("button[data-testid^='search-result-']");
+  await expect(async () => {
     await searchInput.fill("Alice");
     await searchInput.press("Enter");
-
-    await page.waitForTimeout(500);
-
-    const results = page.getByTestId("reader-search-sidebar").locator("button[data-testid^='search-result-']");
-    const count = await results.count();
-    console.log(`List items count: ${count}`);
-
-    if (count > 0) {
-      console.log("Results found.");
-      found = true;
-      break;
-    } else {
-      console.log("No results yet, waiting...");
-      await page.waitForTimeout(1000);
-    }
-  }
-
-  if (!found) {
-    throw new Error("Search failed to return results after attempts.");
-  }
+    await expect(results).not.toHaveCount(0, { timeout: 2000 });
+  }).toPass({ timeout: 30000 });
 
   await captureScreenshot(page, "search_results");
 

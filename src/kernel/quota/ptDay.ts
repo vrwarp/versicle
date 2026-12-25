@@ -45,6 +45,22 @@ export function ptDayString(epochMs: number): string {
 }
 
 /**
+ * Milliseconds the PT day containing `epochMs` has been running, to the minute —
+ * how long a daily counter has been filling. Read off the Pacific wall clock, so
+ * on the two days a year the clocks change it is an hour out.
+ */
+export function msSincePtDayStart(epochMs: number): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles',
+    hourCycle: 'h23',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).formatToParts(new Date(epochMs));
+  const get = (type: string): number => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  return (get('hour') * 60 + get('minute')) * 60_000;
+}
+
+/**
  * Milliseconds from `epochMs` to the next midnight-Pacific day boundary — the
  * moment a spent daily budget becomes usable again. Probes forward one hour at
  * a time until the PT day key flips (DST-safe through `ptDayString`), so the

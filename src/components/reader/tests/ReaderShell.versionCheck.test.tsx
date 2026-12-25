@@ -48,6 +48,7 @@ vi.mock('@store/useReaderUIStore', () => ({
 }));
 
 const MOCK_PREFERENCES_STATE = {
+    aiConsent: {},
     currentTheme: 'light',
     customTheme: null,
     fontFamily: 'serif',
@@ -65,8 +66,11 @@ const MOCK_PREFERENCES_STATE = {
 };
 
 vi.mock('@store/usePreferencesStore', () => ({
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    usePreferencesStore: (selector: any) => selector(MOCK_PREFERENCES_STATE)
+    usePreferencesStore: Object.assign(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (selector: any) => selector(MOCK_PREFERENCES_STATE),
+        { getState: () => MOCK_PREFERENCES_STATE },
+    )
 }));
 const MOCK_PROGRESS = { completedRanges: [] };
 vi.mock('@store/useReadingStateStore', () => {
@@ -212,6 +216,7 @@ describe('ReaderShell version check (renamed from ReaderView_VersionCheck — D1
 
         await waitFor(() => {
             expect(mockNavigate).toHaveBeenCalledWith('/', {
+                replace: true,
                 state: { reprocessBookId: 'book-123' }
             });
         });
@@ -295,6 +300,7 @@ describe('ReaderShell version check (renamed from ReaderView_VersionCheck — D1
 
         await waitFor(() => {
             expect(mockNavigate).toHaveBeenCalledWith('/', {
+                replace: true,
                 state: { reprocessBookId: 'book-123' }
             });
         });

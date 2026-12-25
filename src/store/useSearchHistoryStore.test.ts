@@ -130,4 +130,35 @@ describe('useSearchHistoryStore', () => {
     expect(result.current.recentQueries).toHaveLength(0);
     expect(result.current.savedQueries).toHaveLength(1);
   });
+
+  describe('regression: a search is the same search in any case', () => {
+    const store = () => useSearchHistoryStore.getState();
+
+    it('keeps one recent entry, spelled as last typed', () => {
+      act(() => {
+        store().addQuery('Rose Petals');
+        store().addQuery('compost');
+        store().addQuery('rose petals');
+      });
+      expect(store().recentQueries.map((q) => q.query)).toEqual(['rose petals', 'compost']);
+    });
+
+    it('unstars a saved query typed in another case instead of saving it twice', () => {
+      act(() => {
+        store().toggleSaved('Rose Petals');
+        store().toggleSaved('rose petals');
+      });
+      expect(store().savedQueries).toEqual([]);
+      expect(store().recentQueries.map((q) => q.query)).toEqual(['Rose Petals']);
+    });
+
+    it('does not list a saved query under recents as well', () => {
+      act(() => {
+        store().toggleSaved('Rose Petals');
+        store().addQuery('ROSE PETALS');
+      });
+      expect(store().savedQueries.map((q) => q.query)).toEqual(['Rose Petals']);
+      expect(store().recentQueries).toEqual([]);
+    });
+  });
 });

@@ -88,54 +88,16 @@ export const FileUploader: React.FC = () => {
     if (files.length === 1) {
       await processSingleFile(files[0]);
     } else {
-      // Validate files in chunks to balance performance and memory usage
-      const validFiles: File[] = [];
-      const rejected: string[] = [];
-      const CONCURRENCY_LIMIT = 10;
-
-      for (let i = 0; i < files.length; i += CONCURRENCY_LIMIT) {
-        const chunk = files.slice(i, i + CONCURRENCY_LIMIT);
-        const chunkResults = await Promise.all(chunk.map(async (file) => {
-          const lowerName = file.name.toLowerCase();
-          const isSupported = lowerName.endsWith('.epub') || lowerName.endsWith('.zip');
-
-          if (!isSupported) {
-            rejected.push(file.name);
-            return null;
-          }
-
-          const isValid = await validateZipSignature(file);
-          if (isValid) {
-            return file;
-          } else {
-            rejected.push(file.name);
-            return null;
-          }
-        }));
-
-        validFiles.push(...chunkResults.filter((f): f is File => f !== null));
-      }
-
-      // One message for all of them: the toast stack only holds a few, so a
-      // toast per file would push most of the names (and other messages) out.
-      if (rejected.length > 0) {
-        const shown = rejected.slice(0, 3).join(', ');
-        const more = rejected.length > 3 ? ` and ${rejected.length - 3} more` : '';
-        showToast(
-          `Skipped ${rejected.length} ${rejected.length === 1 ? 'file' : 'files'} that can't be imported: ${shown}${more}`,
-          'error',
-        );
-      }
-
-      if (validFiles.length > 0) {
-        try {
-          await controller.importFiles(validFiles);
-        } catch (error) {
-          showToast(`Import failed: ${presentError(error)}`, 'error');
-        }
+      // The batch checks each file and names the ones it cannot import, with
+      // the reason, in its summary. A file turned away here instead would be
+      // missing from that summary: a few seconds of toast, then "0 failed".
+      try {
+        await controller.importFiles(files);
+      } catch (error) {
+        showToast(`Import failed: ${presentError(error)}`, 'error');
       }
     }
-  }, [controller, processSingleFile, showToast]);
+  }, [controller, processSingleFile]);
 
   /**
    * Handles drag events.

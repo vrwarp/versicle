@@ -676,6 +676,67 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
       expectLocalDataUntouched();
     });
 
+    describe('regression: a file that cannot be restored is named for what it is', () => {
+      const snapshotAtVersion = (schemaVersion: number): string => {
+        const doc = new Y.Doc();
+        doc.getMap('library').set('__schemaVersion', schemaVersion);
+        return btoa(String.fromCharCode(...Y.encodeStateAsUpdate(doc)));
+      };
+
+      it('truncated JSON', async () => {
+        const text = JSON.stringify({ version: 3, timestamp: '2023-01-01', yjsSnapshot: makeSnapshotBase64() });
+        const file = new File([text.slice(0, -20)], 'backup.json');
+
+        await expect(service.restoreBackup(file)).rejects.toThrow(/damaged or incomplete/);
+        expectLocalDataUntouched();
+      });
+
+      it.each(['null', '[]', '{"name":"package"}'])('JSON that is not a backup: %s', async (text) => {
+        await expect(service.restoreBackup(new File([text], 'other.json'))).rejects.toThrow(/not a Versicle backup/);
+        expectLocalDataUntouched();
+      });
+
+      it('a backup format from a newer app', async () => {
+        const file = new File(
+          [JSON.stringify({ version: 4, timestamp: '2023-01-01', yjsSnapshot: makeSnapshotBase64() })],
+          'backup.json',
+        );
+        await expect(service.restoreBackup(file)).rejects.toThrow(/newer version of Versicle/);
+        expectLocalDataUntouched();
+      });
+
+      it('a library format from a newer app, which this one could not open again', async () => {
+        const file = new File(
+          [JSON.stringify({ version: 3, timestamp: '2023-01-01', yjsSnapshot: snapshotAtVersion(9999) })],
+          'backup.json',
+        );
+        await expect(service.restoreBackup(file)).rejects.toThrow(/newer version of Versicle \(library format 9999\)/);
+        expectLocalDataUntouched();
+        expect(mocks.checkpointMock.createCheckpoint).not.toHaveBeenCalled();
+      });
+
+      it('a zip with one damaged (stored) book file, found before anything is replaced', async () => {
+        const zip = new JSZip();
+        zip.file('manifest.json', JSON.stringify({ version: 3, timestamp: '2023-01-01', yjsSnapshot: makeSnapshotBase64() }));
+        zip.file('files/b1.epub', 'BOOKBYTES-BOOKBYTES');
+        const bytes = await zip.generateAsync({ type: 'uint8array' });
+        const at = new TextDecoder('latin1').decode(bytes).indexOf('BOOKBYTES');
+        bytes[at] ^= 0xff;
+
+        await expect(service.restoreBackup(new File([bytes as BlobPart], 'backup.zip'))).rejects.toThrow(/damaged or incomplete/);
+        expectLocalDataUntouched();
+      });
+
+      it('accepts an upper-case extension', async () => {
+        const file = new File(
+          [JSON.stringify({ version: 3, timestamp: '2023-01-01', yjsSnapshot: makeSnapshotBase64() })],
+          'BACKUP.JSON',
+        );
+        await service.restoreBackup(file);
+        expect(mocks.persistenceMock.clearData).toHaveBeenCalled();
+      });
+    });
+
     it('rejects a snapshot that is not valid base64 and leaves local data untouched', async () => {
       const file = new File(
         [JSON.stringify({ version: 2, timestamp: '2023-01-01', yjsSnapshot: '%%%not-base64%%%', staticManifests: [], locations: [] })],
@@ -742,6 +803,8 @@ describe('BackupService (v2 - Yjs Snapshots)', () => {
         expect(mocks.checkpointMock.restoreCheckpoint).toHaveBeenCalledWith(42);
         // The rollback reloads the page: the explanation is left for after it.
         expect(sessionStorage.getItem('versicle-post-reload-notice')).toMatch(/previous library was put back/);
+        // It is shown in a two-line toast: the outcome must not come after a long reason.
+        expect(sessionStorage.getItem('versicle-post-reload-notice')).toMatch(/^Restore failed\. Your previous library was put back\./);
         sessionStorage.clear();
       });
 

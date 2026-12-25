@@ -4,11 +4,13 @@
  * deleted ui/CompassPill.test.tsx and ui/CompassPill_Accessibility.test.tsx.
  */
 import { render, screen, fireEvent } from '@testing-library/react';
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { AudioPill } from './AudioPill';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { usePreferencesStore } from '@store/usePreferencesStore';
 import { registerReaderCommands } from '@domains/reader/ui/ReaderCommands';
+import { setActiveReaderEngine } from '@domains/reader/engine/activeEngineRegistry';
+import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 
 // Mock the ephemeral playback store (the component's only TTS store read)
 vi.mock('@store/useTTSPlaybackStore', () => ({
@@ -16,16 +18,20 @@ vi.mock('@store/useTTSPlaybackStore', () => ({
 }));
 
 // Mock the command facade (engine commands live on the TtsController facade, not the store)
-const { mockJumpTo, mockPlay, mockPause } = vi.hoisted(() => ({
+const { mockJumpTo, mockPlay, mockPause, mockSkipNext, mockSkipPrevious } = vi.hoisted(() => ({
     mockJumpTo: vi.fn(),
     mockPlay: vi.fn(),
     mockPause: vi.fn(),
+    mockSkipNext: vi.fn(() => Promise.resolve(true)),
+    mockSkipPrevious: vi.fn(() => Promise.resolve(true)),
 }));
 vi.mock('@app/tts/useAudioCommands', () => ({
     useAudioCommands: () => ({
         jumpTo: mockJumpTo,
         play: mockPlay,
         pause: mockPause,
+        skipToNextSection: mockSkipNext,
+        skipToPreviousSection: mockSkipPrevious,
     }),
 }));
 
@@ -140,9 +146,9 @@ describe('AudioPill', () => {
             }
         });
 
-        it('nav arrows are no-ops when no reader is open (empty registry)', () => {
-            // Audio active so the arrows are enabled, but no reader registered:
-            // the click must be a safe no-op.
+        it('nav arrows skip the audio directly when no reader is open (empty registry)', () => {
+            // Audio outlives the reader: over the library the arrows are
+            // enabled, so with no reader registered they must still work.
             vi.mocked(useTTSPlaybackStore).mockImplementation(((selector: any) =>
                 selector(playbackState({ isPlaying: true, status: 'playing' }))) as any);
 
@@ -150,6 +156,11 @@ describe('AudioPill', () => {
             expect(() =>
                 fireEvent.click(screen.getByRole('button', { name: 'Next chapter' })),
             ).not.toThrow();
+            expect(mockSkipNext).toHaveBeenCalledTimes(1);
+            expect(mockSkipPrevious).not.toHaveBeenCalled();
+
+            fireEvent.click(screen.getByRole('button', { name: 'Previous chapter' }));
+            expect(mockSkipPrevious).toHaveBeenCalledTimes(1);
         });
     });
 
@@ -229,6 +240,36 @@ describe('AudioPill', () => {
         expect(mockPause).toHaveBeenCalled();
     });
 
+    describe('regression: the pill names the chapter being read, not the one on screen', () => {
+        const showing = (startCfi: string) =>
+            setActiveReaderEngine({ currentLocation: () => ({ startCfi }) } as unknown as ReaderEngine);
+        const reading = playbackState({
+            status: 'playing',
+            isPlaying: true,
+            queue: [{ title: 'Chapter V', cfi: 'epubcfi(/6/14[ch5]!/4/2,/1:0,/1:20)' }],
+        });
+        const label = () => screen.getByTestId('compass-active-toggle').getAttribute('aria-label');
+
+        beforeEach(() => {
+            vi.mocked(useTTSPlaybackStore).mockImplementation(((selector: any) => selector(reading)) as any);
+        });
+        afterEach(() => setActiveReaderEngine(null));
+
+        it('while the user looks at another chapter', () => {
+            readerUIState.followingAudio = false;
+            showing('epubcfi(/6/8!/4/2/1:0)');
+            render(<AudioPill subtitle="Chapter II" />);
+            expect(label()).toMatch(/^Pause Chapter V,/);
+        });
+
+        it('and keeps the contents label within the chapter being read', () => {
+            readerUIState.followingAudio = false;
+            showing('epubcfi(/6/14!/4/96/1:0)');
+            render(<AudioPill subtitle="V. Advice from a Caterpillar" />);
+            expect(label()).toMatch(/^Pause V\. Advice from a Caterpillar,/);
+        });
+    });
+
     describe('audio-follow re-center button', () => {
         it('is hidden while following the audio', () => {
             readerUIState.followingAudio = true;
@@ -295,12 +336,13 @@ describe('AudioPill', () => {
             vi.mocked(useTTSPlaybackStore).mockImplementation(((selector: any) =>
                 selector(playbackState(overrides))) as any);
 
-        it('disables chapter skipping when audio plays with no book open', () => {
+        it('keeps chapter skipping when audio plays with no book open', () => {
             readerUIState.currentBookId = null;
             mockPlayback({ isPlaying: true, status: 'playing' });
             render(<AudioPill />);
-            expect(screen.getByRole('button', { name: 'Previous chapter' })).toBeDisabled();
-            expect(screen.getByRole('button', { name: 'Next chapter' })).toBeDisabled();
+            // Audio outlives the reader; without its commands the arrows skip the audio itself.
+            expect(screen.getByRole('button', { name: 'Previous chapter' })).toBeEnabled();
+            expect(screen.getByRole('button', { name: 'Next chapter' })).toBeEnabled();
         });
 
         it('shows book progress instead of "0:00 remaining" before sentences load', () => {

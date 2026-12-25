@@ -1,4 +1,4 @@
-import { test, expect } from './utils';
+import { test, expect, waitForReaderReady } from './utils';
 
 test('Reading History Journey Test', async ({ page }) => {
   // 1. Load the app (using the demo book since library might be empty)
@@ -24,6 +24,8 @@ test('Reading History Journey Test', async ({ page }) => {
 
   // Wait for reader to load
   await page.waitForSelector("[data-testid='reader-view']", { timeout: 15000 });
+  // A history entry shows its position in the book only once the book is indexed.
+  await waitForReaderReady(page, { locations: true });
 
   // DWELL TIME CHECK: We must stay on the initial page for > 2 seconds for history to track it
   await page.waitForTimeout(3000);

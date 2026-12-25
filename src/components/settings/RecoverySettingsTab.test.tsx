@@ -1,7 +1,9 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import * as Y from 'yjs';
 import { CheckpointInspector } from '@domains/sync/checkpoints/CheckpointInspector';
 import { CheckpointService } from '@domains/sync/checkpoints/CheckpointService';
+import { backupService } from '@lib/BackupService';
 import { RecoverySettingsTab, type RecoverySettingsTabProps } from './RecoverySettingsTab';
 
 describe('RecoverySettingsTab', () => {
@@ -86,6 +88,61 @@ describe('RecoverySettingsTab', () => {
 
         fireEvent.click(screen.getByText('Create Snapshot'));
         expect(onCreateCheckpoint).toHaveBeenCalled();
+    });
+
+    describe('regression: the restore preview says how a restore or backup went', () => {
+        afterEach(() => vi.restoreAllMocks());
+
+        const inspectSnapshot = async () => {
+            const saved = new Y.Doc();
+            saved.getMap('library').set('books', new Y.Map([['b1', new Y.Map([['title', 'Emma']])]]));
+            const checkpoint = { id: 1, timestamp: 1706900000000, trigger: 'manual', size: 1 };
+            vi.spyOn(CheckpointService, 'getCheckpoint').mockResolvedValue({
+                ...checkpoint,
+                blob: Y.encodeStateAsUpdate(saved),
+            });
+            render(
+                <RecoverySettingsTab
+                    {...defaultProps}
+                    checkpoints={[checkpoint]}
+                />,
+            );
+            fireEvent.click(screen.getByText('Inspect'));
+            await screen.findByRole('button', { name: 'Confirm Restore' });
+        };
+
+        it('names the book a restore would bring back', async () => {
+            await inspectSnapshot();
+
+            fireEvent.click(screen.getByRole('button', { name: /^Library:/ }));
+
+            expect(screen.getByText('Emma')).toBeInTheDocument();
+        });
+
+        it('reports a failed restore and lets the user try again', async () => {
+            vi.spyOn(console, 'error').mockImplementation(() => {});
+            vi.spyOn(CheckpointService, 'restoreCheckpoint').mockRejectedValue(new Error('Checkpoint corrupted'));
+            await inspectSnapshot();
+
+            fireEvent.click(screen.getByRole('button', { name: 'Confirm Restore' }));
+
+            expect(await screen.findByRole('alert')).toHaveTextContent('Restore failed.');
+            expect(screen.getByRole('button', { name: 'Confirm Restore' })).toBeEnabled();
+        });
+
+        it('reports how the backup of the current state ended', async () => {
+            vi.spyOn(console, 'error').mockImplementation(() => {});
+            const backup = vi.spyOn(backupService, 'createLightBackup').mockRejectedValueOnce(new Error('disk full'));
+            await inspectSnapshot();
+
+            fireEvent.click(screen.getByRole('button', { name: 'Backup Current State' }));
+            expect(await screen.findByRole('alert')).toHaveTextContent('Backup failed.');
+
+            backup.mockResolvedValueOnce(undefined);
+            fireEvent.click(screen.getByRole('button', { name: 'Backup Current State' }));
+            expect(await screen.findByText('Backup created.')).toBeInTheDocument();
+            expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        });
     });
 
     describe('regression: list states and double creation', () => {

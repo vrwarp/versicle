@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useCallback, useMemo, Suspense } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo, Suspense } from 'react';
 import { useLibraryStore } from '@store/useLibraryStore';
 import { useBookStore } from '@store/useBookStore';
 import { usePreferencesStore } from '@store/usePreferencesStore';
@@ -40,8 +40,10 @@ import {
   LIBRARY_PAGE_SIZE,
   recallLibraryPager,
   recallLibraryQuery,
+  recallLibraryScroll,
   rememberLibraryPager,
   rememberLibraryQuery,
+  rememberLibraryScroll,
 } from './libraryPaging';
 
 const logger = createLogger('LibraryView');
@@ -143,6 +145,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
   const showToast = useToastStore(state => state.showToast);
   const searchBarRef = useRef<LibrarySearchBarRef>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const allBooksFilterRef = useRef<HTMLButtonElement>(null);
   const [dragActive, setDragActive] = useState(false);
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState(recallLibraryQuery);
   const navigate = useNavigate();
@@ -218,8 +221,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
   }, [books]);
   const handleNotesContentMissing = useCallback((bookId: string) => {
     const book = booksRef.current.find((b) => b.id === bookId);
+    // Notes outlive their book. A deleted one has no row to restore, so
+    // say why nothing opens instead of ignoring the click.
     if (book) handleRestore(book);
-  }, [handleRestore]);
+    else showToast('This book is no longer in your library. Reassign its notes to another book to open them.', 'info');
+  }, [handleRestore, showToast]);
 
   // The other contexts take nothing from the library rows. Their elements are
   // held so that a library delta (one progress write per spoken sentence while
@@ -304,7 +310,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
 
   // Reads the maps at click time: as dependencies they would hand every
   // mounted card a new callback, and so a re-render, on each metadata write.
-  const handleBookOpen = useCallback((book: BookMetadata) => {
+  const handleBookOpen = useCallback((book: BookMetadata, cfi?: string) => {
     const { staticMetadata, offloadedBookIds } = useLibraryStore.getState();
     // Check if file is missing (Ghost or Offloaded)
     const isGhost = !staticMetadata[book.id] && !offloadedBookIds.has(book.id);
@@ -319,15 +325,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
     if (effectiveVersion < CURRENT_BOOK_VERSION) {
       setReprocessingBookId(book.id);
     } else {
-      navigate(`/read/${book.id}`);
+      navigate(cfi ? `/read/${book.id}?cfi=${encodeURIComponent(cfi)}` : `/read/${book.id}`);
     }
   }, [navigate, handleRestore]);
 
   // Missing-file (ghost / offloaded) books are routed to the restore flow by
   // handleBookOpen itself.
-  // Do NOT auto-update location. Let the Reader View's Smart Resume Toast handle the prompt.
-  const handleResumeReading = useCallback((book: BookMetadata) => {
-    handleBookOpen(book);
+  // Resume badge (no cfi): do NOT auto-update location. Let the Reader View's Smart Resume Toast handle the prompt.
+  // A device picked by name in "Resume from..." has already been chosen, and
+  // that prompt only offers one that is ahead: open the book at its place.
+  const handleResumeReading = useCallback((book: BookMetadata, _deviceId: string, cfi?: string) => {
+    handleBookOpen(book, cfi);
   }, [handleBookOpen]);
 
   /** Imports files from the picker or a drop: one book, several, or ZIP archives. */
@@ -536,6 +544,22 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
     rememberLibraryQuery(debouncedSearchQuery);
   }, [debouncedSearchQuery]);
 
+  // Scroll offset across a trip to the reader. The reader's back button PUSHES
+  // `/` instead of stepping back in history, so the browser restores nothing;
+  // without this the shelf reopens at the top however deep it was left. Layout
+  // effects, so the offset is read while the shelf is still in the document
+  // and written before the first paint.
+  const listKeyRef = useRef(listKey);
+  useLayoutEffect(() => {
+    listKeyRef.current = listKey;
+  }, [listKey]);
+  useLayoutEffect(() => {
+    if (context !== 'library') return;
+    const top = recallLibraryScroll(listKeyRef.current);
+    if (top > 0) window.scrollTo({ top, behavior: 'instant' });
+    return () => rememberLibraryScroll(listKeyRef.current, window.scrollY);
+  }, [context]);
+
   const visibleBooks = useMemo(
     () => (visibleCount >= total ? filteredAndSortedBooks : filteredAndSortedBooks.slice(0, visibleCount)),
     [filteredAndSortedBooks, visibleCount, total],
@@ -742,6 +766,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
                 onClick={() => setIsImportSourceOpen(true)}
                 disabled={isImporting}
                 className="gap-2 shadow-sm max-sm:px-3"
+                // The text label is hidden below `sm`, leaving only a decorative icon.
+                aria-label={isImporting ? 'Importing...' : 'Import Book'}
                 data-testid="header-add-button"
               >
                 {isImporting && books.length > 0 && !currentDuplicate ? (
@@ -786,20 +812,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
               {/* Filter Toggle */}
               <div role="group" aria-label="Filter books" className="flex items-center bg-muted/50 p-1 rounded-lg border shrink-0">
                 <Button
+                  ref={allBooksFilterRef}
+                  aria-pressed={!libraryFilterMode || libraryFilterMode === 'all'}
                   variant={(!libraryFilterMode || libraryFilterMode === 'all') ? 'secondary' : 'ghost'}
                   size="sm"
                   onClick={() => setLibraryFilterMode('all')}
-                  aria-pressed={!libraryFilterMode || libraryFilterMode === 'all'}
                   className="h-9 md:h-7 px-2 sm:px-3 text-xs"
                   data-testid="filter-all-books"
                 >
                   All Books
                 </Button>
                 <Button
+                  aria-pressed={libraryFilterMode === 'downloaded'}
                   variant={libraryFilterMode === 'downloaded' ? 'secondary' : 'ghost'}
                   size="sm"
                   onClick={() => setLibraryFilterMode('downloaded')}
-                  aria-pressed={libraryFilterMode === 'downloaded'}
                   className="h-9 md:h-7 px-2 sm:px-3 text-xs"
                   data-testid="filter-downloaded-books"
                 >
@@ -900,7 +927,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
                 <ImportProgressUI />
               </div>
               {filteredAndSortedBooks.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-12 text-center text-muted-foreground">
+                <div
+                  className="flex flex-col items-center justify-center py-12 text-center text-muted-foreground"
+                  data-testid="library-no-matches"
+                >
                   <p className="text-lg max-w-full break-words">
                     {isSearching ? `No books found matching "${debouncedSearchQuery}"` : 'No books on this device'}
                   </p>
@@ -911,7 +941,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ context = 'library' })
                           ? 'Only books on this device were searched.'
                           : 'The files for your books are not stored here.'}
                       </p>
-                      <Button variant="link" onClick={() => setLibraryFilterMode('all')} className="mt-2">
+                      <Button
+                        variant="link"
+                        onClick={() => {
+                          setLibraryFilterMode('all');
+                          // This button is about to unmount; keep keyboard focus on the
+                          // control that now says what is shown.
+                          allBooksFilterRef.current?.focus();
+                        }}
+                        className="mt-2"
+                      >
                         {isSearching ? 'Search all books' : 'Show all books'}
                       </Button>
                     </>

@@ -52,8 +52,14 @@ const APP_DATABASES: readonly string[] = [
   'versicle-genai-logs',
 ];
 
-/** Exact localStorage keys owned by the app (persisted zustand stores). */
+/**
+ * Exact localStorage keys owned by the app (persisted zustand stores).
+ * `tts-settings` holds the speech provider API keys; `tts-storage` is the
+ * pre-split key it was migrated from, which is never deleted by the app — a
+ * wipe has to drop both, or the next boot migrates the old one back in.
+ */
 const APP_LOCAL_STORAGE_KEYS: readonly string[] = [
+  'tts-settings',
   'tts-storage',
   'sync-storage',
   'genai-storage',
@@ -153,6 +159,20 @@ const runWipeHooks = async (): Promise<void> => {
     }
   }
 };
+
+/**
+ * The wipe is incomplete because another tab holds a database open. Only the
+ * user can fix that, so callers must tell them rather than report a failure.
+ */
+export class WipeBlockedError extends Error {
+  constructor(databases: readonly string[]) {
+    super(
+      `Could not delete: ${databases.join(', ')}. Another Versicle tab is holding ` +
+      'the database open — close all other Versicle tabs and try again.'
+    );
+    this.name = 'WipeBlockedError';
+  }
+}
 
 type DeleteOutcome = 'deleted' | 'blocked';
 
@@ -269,10 +289,7 @@ export async function wipeAllData(options: WipeOptions = {}): Promise<void> {
   await clearAppCaches();
 
   if (blocked.length > 0) {
-    throw new Error(
-      `Could not delete: ${blocked.join(', ')}. Another Versicle tab is holding ` +
-      'the database open — close all other Versicle tabs and try again.'
-    );
+    throw new WipeBlockedError(blocked);
   }
 
   logger.info('All local data wiped. Reloading...');

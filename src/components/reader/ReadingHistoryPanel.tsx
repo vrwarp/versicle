@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useBookProgress } from '@store/useReadingStateStore';
 import { parseCfiRange } from '@kernel/cfi';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
@@ -36,6 +36,16 @@ interface HistorySource {
     label?: string;
 }
 
+/**
+ * Where an entry goes back to. A session keeps one range per stretch of text,
+ * in book order, and every page that ends between two paragraphs starts a new
+ * stretch, so the last one is where the reader left off. (`cfiRange` is only
+ * the first: following it went back to the first page of the visit.)
+ */
+function lastStretch(session: ReadingSession): string {
+    return session.cfiRanges?.[session.cfiRanges.length - 1] ?? session.cfiRange;
+}
+
 const NO_SESSIONS: ReadingSession[] = [];
 const NO_RANGES: string[] = [];
 
@@ -58,13 +68,20 @@ export const ReadingHistoryPanel: React.FC<Props> = ({ bookId, engine, onNavigat
     const legacyRanges = readingSessions.length > 0 ? NO_RANGES : progress?.completedRanges ?? NO_RANGES;
 
     // Positions are computed in the background after a book opens. Until then
-    // there is no percentage to show; the count is a dependency so the list
-    // picks the percentages up once they exist.
-    const locationCount = engine?.locations.length() ?? 0;
+    // there is no percentage to show; the subscription lets an open list pick
+    // the percentages up once they exist.
+    const subscribeToLocations = useCallback(
+        (onChange: () => void) =>
+            engine?.subscribe((event) => {
+                if (event.type === 'locationsReady') onChange();
+            }) ?? (() => {}),
+        [engine],
+    );
+    const locationCount = useSyncExternalStore(subscribeToLocations, () => engine?.locations.length() ?? 0);
 
     const items = useMemo(() => {
         const sources: HistorySource[] = readingSessions.length > 0
-            ? readingSessions.map(s => ({ cfi: s.cfiRange, startTime: s.startTime, type: s.type, label: s.label }))
+            ? readingSessions.map(s => ({ cfi: lastStretch(s), startTime: s.startTime, type: s.type, label: s.label }))
             : legacyRanges.map(range => ({ cfi: range, startTime: 0, type: 'page' }));
 
         // Locating a CFI walks the location registry, so it runs only for an

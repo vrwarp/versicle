@@ -22,6 +22,8 @@
  *  - Escape resolves the TOP-MOST OPEN OVERLAY first: while a Radix
  *    dialog/sheet/menu/popover is open, Escape is left entirely to it —
  *    `tts-active` may only stop playback when no overlay is open;
+ *  - 'reader' keys are inert while a dialog or sheet is open ('tts-active'
+ *    audio keys keep working over it);
  *  - DEV-mode collision error on a duplicate `(key, scope)` registration.
  *
  * ONE window keydown listener feeds {@link handleKeyEvent}
@@ -82,6 +84,17 @@ const OPEN_OVERLAY_SELECTOR = [
   '[role="alertdialog"][data-state="open"]',
   '[data-radix-popper-content-wrapper] [data-state="open"]',
 ].join(', ');
+
+/**
+ * A dialog or sheet (not an anchored popover) covers the reading surface,
+ * so 'reader' keys must not act on the page hidden behind it.
+ */
+function hasOpenDialog(): boolean {
+  if (typeof document === 'undefined') return false;
+  return Array.from(
+    document.querySelectorAll('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'),
+  ).some((element) => !element.closest('[data-radix-popper-content-wrapper]'));
+}
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
@@ -179,8 +192,11 @@ export class KeyboardShortcutService {
 
     // Escape resolves the TOP-MOST overlay before any scope below
     // 'overlay' may see it (the overlay closes itself — Radix owns that).
+    // Radix dismisses from a document capture listener, so by the time the
+    // event gets here the overlay may already be gone from the DOM; the
+    // preventDefault() it leaves behind is what says the key was used up.
     if (event.key === 'Escape' && typeof document !== 'undefined') {
-      if (document.querySelector(OPEN_OVERLAY_SELECTOR)) {
+      if (event.defaultPrevented || document.querySelector(OPEN_OVERLAY_SELECTOR)) {
         // overlay-scope registrations are optional, so the result is unused.
         this.dispatchIn('overlay', event);
         return;
@@ -188,6 +204,7 @@ export class KeyboardShortcutService {
     }
 
     for (const scope of SCOPE_PRIORITY) {
+      if (scope === 'reader' && hasOpenDialog()) continue;
       if (this.dispatchIn(scope, event)) return;
     }
   }

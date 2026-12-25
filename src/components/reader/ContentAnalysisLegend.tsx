@@ -314,7 +314,7 @@ export const ContentAnalysisLegend: React.FC<ContentAnalysisLegendProps> = ({ en
                                     placeholder="epubcfi(...)"
                                     className="flex-1 min-w-0 bg-muted p-1 rounded border border-input text-[10px] font-mono"
                                 />
-                                <button onClick={copyCfi} className="p-1 hover:bg-accent rounded" title="Copy CFI" aria-label="Copy CFI">
+                                <button onClick={copyCfi} disabled={!cfiInput} className="p-1 hover:bg-accent rounded disabled:opacity-50" title="Copy CFI" aria-label="Copy CFI">
                                     <Copy className="h-3 w-3" aria-hidden="true" />
                                 </button>
                             </div>
@@ -331,6 +331,7 @@ export const ContentAnalysisLegend: React.FC<ContentAnalysisLegendProps> = ({ en
                                 />
                                 <button
                                     onClick={copyContent}
+                                    disabled={!mergedContent}
                                     className="absolute top-1 right-1 p-1 bg-background/80 hover:bg-accent rounded shadow-sm"
                                     title="Copy Content"
                                     aria-label="Copy Content"

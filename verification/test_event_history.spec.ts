@@ -1,4 +1,4 @@
-import { test, waitForReaderLocated } from './utils';
+import { test, expect, waitForReaderLocated } from './utils';
 
 test('verify event history', async ({ page }) => {
   console.log('Navigating to app...');
@@ -46,27 +46,8 @@ test('verify event history', async ({ page }) => {
   await page.click("[data-testid='reader-toc-button']");
   await page.click("[data-testid='tab-history']");
 
-  // Verify Items
-  try {
-    await page.waitForSelector('ul.divide-y li', { timeout: 5000 });
-    const items = page.locator('ul.divide-y li');
-    const count = await items.count();
-    console.log(`Found ${count} history items.`);
-
-    if (count > 0) {
-      const firstItem = items.first();
-      const label = await firstItem.locator('span').innerText();
-      console.log(`First item label: ${label}`);
-
-      // Check for icons (SVG)
-      const svg = firstItem.locator('svg');
-      if ((await svg.count()) > 0) {
-        console.log('Icon found.');
-      } else {
-        console.log('ERROR: No icon found.');
-      }
-    }
-  } catch {
-    console.log('No history items found or timeout.');
-  }
+  // Verify Items: the page turn left a history entry, rendered with its icon
+  const items = page.getByTestId('reader-toc-sidebar').locator('ul.divide-y li');
+  await expect(items).not.toHaveCount(0);
+  await expect(items.first().locator('svg').first()).toBeVisible();
 });

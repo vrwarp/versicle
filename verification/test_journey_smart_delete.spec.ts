@@ -50,7 +50,7 @@ test("smart delete journey", async ({ page }) => {
 
   // Wait a moment for state update: the offload dialog closes once the offload
   // resolves, after the overlay shows
-  await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 5000 }).catch(() => {});
+  await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 5000 });
   await captureScreenshot(page, "library_smart_delete_offloaded");
 
   // 5. Restore Book (Success Case)
@@ -93,16 +93,9 @@ test("smart delete journey", async ({ page }) => {
   const freshBookCard = page.locator("[data-testid^='book-card-']").first();
   await freshBookCard.click();
 
-  const reprocessingModal = page.getByText("Upgrading Book...");
-  await page.waitForTimeout(500);
-
-  if (await reprocessingModal.isVisible()) {
-    console.log("Reprocessing modal appeared - waiting for completion...");
-    await expect(reprocessingModal).not.toBeVisible({ timeout: 30000 });
-  }
-
-  // Should navigate to reader (either directly or after reprocessing)
-  await expect(page).toHaveURL(/.*\/read\/.*/, { timeout: 15000 });
+  // Should navigate to reader, either directly or after the "Upgrading Book..."
+  // reprocessing pass
+  await expect(page).toHaveURL(/.*\/read\/.*/, { timeout: 30000 });
   await expect(page.getByTestId("reader-back-button")).toBeVisible({ timeout: 15000 });
 
   await captureScreenshot(page, "reader_smart_delete_success");

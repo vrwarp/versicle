@@ -63,6 +63,9 @@ vi.mock('../../store/useReaderUIStore', () => ({
 const mockConfirm = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 vi.mock('../../ui/ConfirmDialog', () => ({ useConfirm: () => mockConfirm }));
 
+const mockPreview = vi.hoisted(() => vi.fn());
+vi.mock('@app/tts/useAudioCommands', () => ({ useAudioCommands: () => ({ preview: mockPreview }) }));
+
 // Mock export
 vi.mock('@lib/export', async (importOriginal) => ({
   ...await importOriginal<typeof import('@lib/export')>(),
@@ -201,7 +204,7 @@ describe('LexiconManager', () => {
   });
 
   describe('regression: a regex that cannot compile must not be saved silently', () => {
-    it('keeps the form open and says why the rule was not saved', async () => {
+    it('keeps the form open and says why the rule cannot be saved', async () => {
       render(<LexiconManager open={true} onOpenChange={vi.fn()} />);
       fireEvent.click(screen.getByTestId('lexicon-add-rule-btn'));
       fireEvent.change(screen.getByTestId('lexicon-input-original'), { target: { value: '(unclosed' } });

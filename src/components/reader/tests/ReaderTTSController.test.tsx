@@ -4,6 +4,7 @@ import { ReaderTTSController } from '../ReaderTTSController';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { useReaderUIStore } from '@store/useReaderUIStore';
+import { usePreferencesStore } from '@store/usePreferencesStore';
 import { arrivedByJump, markNavigationJump, resetNavigationIntentForTests } from '@domains/reader/session/navigationIntent';
 import { autoResetStores, makeTTSQueue, seedStore } from '@test/harness';
 import { HighlightLayerManager, type AnnotatingRendition } from '@domains/reader/engine/HighlightLayerManager';
@@ -448,6 +449,32 @@ describe('ReaderTTSController', () => {
             act(() => { useTTSPlaybackStore.setState({ status: 'playing', isPlaying: true }); });
 
             expect(useReaderUIStore.getState().followingAudio).toBe(true);
+        });
+    });
+
+    describe('regression: larger text pushed the paused sentence off the page', () => {
+        const nextFrame = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+        const renderPaused = (followingAudio: boolean) => {
+            useReaderUIStore.setState({ followingAudio });
+            seedStore(useTTSPlaybackStore, { activeCfi: 'cfi-A', currentIndex: 0, status: 'paused', isPlaying: false, queue: makeTTSQueue(3) });
+            const engine = makeEngineStub(mockRendition);
+            render(withEngine(engine, <ReaderTTSController viewMode="paginated" />));
+            mockRendition.display.mockClear();
+        };
+        const enlarge = () => act(() => usePreferencesStore.setState((s) => ({ fontSize: s.fontSize + 10 })));
+
+        it('goes back to it once the new type is applied', async () => {
+            renderPaused(true);
+            enlarge();
+            await nextFrame();
+            expect(mockRendition.display).toHaveBeenCalledExactlyOnceWith('cfi-A');
+        });
+
+        it('leaves a reader who moved away where they are', async () => {
+            renderPaused(false);
+            enlarge();
+            await nextFrame();
+            expect(mockRendition.display).not.toHaveBeenCalled();
         });
     });
 

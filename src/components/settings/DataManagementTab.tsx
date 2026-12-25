@@ -236,7 +236,7 @@ export const DataManagementTab: React.FC<DataManagementTabProps> = ({
                 <p id="clear-all-data-desc" className="text-sm text-muted-foreground">
                     Removes every book, note and setting from this device. Export a backup first if you may want them again.
                 </p>
-                <Button variant="destructive" aria-describedby="clear-all-data-desc" onClick={onClearAllData} disabled={isClearing} className="gap-2">
+                <Button variant="destructive" aria-describedby="clear-all-data-desc" onClick={onClearAllData} disabled={isClearing || isBackupBusy} className="gap-2">
                     {isClearing && (
                         <>
                             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

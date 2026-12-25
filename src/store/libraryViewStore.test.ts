@@ -3,7 +3,7 @@
  * harness philosophy.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, act } from '@testing-library/react';
+import { renderHook, act, waitFor } from '@testing-library/react';
 import { useAllBooks, useLastReadBookId, useLastReadBook, useBook } from './libraryViewStore';
 import { useLibraryStore } from './useLibraryStore';
 import { useBookStore } from './useBookStore';
@@ -13,6 +13,7 @@ import { useLocalHistoryStore } from './useLocalHistoryStore';
 import type { UserInventoryItem, UserProgress, ReadingListEntry } from '~types/user-data';
 import { makeBookMetadata, makeInventoryItem } from '@test/harness';
 import { getDeviceId } from '@lib/device-id';
+import { parseCoverPath } from '@data/covers';
 import { generateMatchKey, generateWorkKey } from '@lib/entity-resolution';
 
 // Mock device ID (deterministic resolution)
@@ -429,6 +430,34 @@ describe('selectors', () => {
       // The single-book join (the reader + the control bar) agrees.
       const single = renderHook(() => useBook('b1'));
       expect(single.result.current?.coverUrl).toBe('/__versicle__/covers/b1');
+    });
+
+    describe("regression: a replaced file's cover replaces the one on screen", () => {
+      it('gives the new file a new cover URL on the same route', async () => {
+        seedBooks({ b1: makeInventoryItem({ bookId: 'b1' }) });
+        const hold = (fileHash: string) =>
+          act(() => {
+            useLibraryStore
+              .getState()
+              .setStaticMetadata('b1', makeBookMetadata({ id: 'b1', hasCover: true, fileHash }));
+          });
+
+        hold('book.epub-A Title-An Author-1a2b3c4d-5e6f7a8b');
+        const shelf = renderHook(() => useAllBooks());
+        const single = renderHook(() => useBook('b1'));
+        const before = shelf.result.current[0].coverUrl;
+        expect(single.result.current?.coverUrl).toBe(before);
+
+        hold('book.epub-A Title-An Author-99887766-5e6f7a8b');
+        await waitFor(() => expect(shelf.result.current[0].coverUrl).not.toBe(before));
+        const after = shelf.result.current[0].coverUrl;
+        expect(single.result.current?.coverUrl).toBe(after);
+
+        // The service worker routes on the pathname: both name the same book.
+        for (const url of [before, after]) {
+          expect(parseCoverPath(new URL(url ?? '', 'https://app.test').pathname)).toBe('b1');
+        }
+      });
     });
 
     it('still derives the route from a materialized blob (no-controller lane)', () => {

@@ -24,6 +24,11 @@ vi.mock('@store/useLibraryStore', () => ({
     }
 }));
 
+// The merged library row (inventory + metadata) the inbox takes its titles from.
+vi.mock('@store/libraryViewStore', () => ({
+    useBook: vi.fn(),
+}));
+
 vi.mock('@store/useAnnotationStore', () => ({
     useAnnotationStore: Object.assign(vi.fn(), {
         getState: vi.fn(),
@@ -38,15 +43,12 @@ vi.mock('@hooks/useGroupedAnnotations', () => ({
     useGroupedAnnotations: vi.fn(),
 }));
 
-vi.mock('@store/libraryViewStore', () => ({
-    useBook: (id: string) => (id === 'book-1' ? { title: 'Book One', language: 'zh' } : null),
-}));
-
 vi.mock('@hooks/useDebounce', () => ({
     useDebounce: (val: string) => val,
 }));
 
 import { useGroupedAnnotations } from '@hooks/useGroupedAnnotations';
+import { useBook } from '@store/libraryViewStore';
 
 // Mock sub-components
 vi.mock('../NotesSearchBar', () => ({
@@ -164,12 +166,7 @@ describe('GlobalNotesView', () => {
             return selector({ annotations: mockBookmarks });
         });
 
-        (useLibraryStore.getState as Mock).mockReturnValue({
-            staticMetadata: {
-                'book-1': { title: 'Book One' }
-            },
-            offloadedBookIds: new Set()
-        });
+        (useBook as Mock).mockReturnValue({ title: 'Book One' });
 
         renderComponent();
 
@@ -195,6 +192,72 @@ describe('GlobalNotesView', () => {
             type: 'highlight',
             created: 123456789,
         }));
+    });
+
+    describe('regression: the audio bookmark inbox', () => {
+        beforeEach(() => {
+            (useAnnotationStore as unknown as Mock).mockImplementation((selector) => selector({
+                annotations: {
+                    'bookmark-1': { id: 'bookmark-1', bookId: 'book-1', type: 'audio-bookmark', text: 'Test bookmark', cfiRange: 'epubcfi(/6/4!/2)', created: 1 },
+                },
+            }));
+        });
+
+        it('names a book that has no metadata on this device (synced from another one)', () => {
+            // staticMetadata is empty here (see the outer beforeEach): the title
+            // can only come from the library row.
+            (useBook as Mock).mockReturnValue({ title: 'Synced Book' });
+            renderComponent();
+            expect(screen.getByText('Synced Book')).toBeDefined();
+            expect(screen.queryByText('Unknown Book')).toBeNull();
+        });
+
+        it('opens the bookmarked passage and does not claim there are no annotations', () => {
+            (useLibraryStore.getState as Mock).mockReturnValue({
+                staticMetadata: { 'book-1': { title: 'Book One' } },
+                offloadedBookIds: new Set(),
+            });
+            (useBook as Mock).mockReturnValue({ title: 'Book One' });
+            renderComponent();
+            expect(screen.queryByText('No annotations yet')).toBeNull();
+            act(() => {
+                fireEvent.click(screen.getByText(/"Test bookmark"/));
+            });
+            expect(mockNavigate).toHaveBeenCalledWith('/read/book-1?cfi=epubcfi(%2F6%2F4!%2F2)');
+        });
+    });
+
+    describe('regression: search feedback', () => {
+        const announce = (groups: { bookId: string; annotations: { id: string }[] }[]) => {
+            (useGroupedAnnotations as Mock).mockReturnValue(
+                groups.map(g => ({ ...g, annotations: g.annotations.map(a => ({ ...a, text: 'the query' })) })),
+            );
+            renderComponent();
+            act(() => {
+                fireEvent.change(screen.getByTestId('notes-search-bar'), { target: { value: 'query' } });
+            });
+            return screen.getByRole('status').textContent;
+        };
+
+        it('announces one result in the singular', () => {
+            expect(announce([{ bookId: 'book-1', annotations: [{ id: 'a' }] }])).toBe('1 annotation found in 1 book');
+        });
+
+        it('announces several results in the plural', () => {
+            expect(announce([
+                { bookId: 'book-1', annotations: [{ id: 'a' }, { id: 'b' }] },
+                { bookId: 'book-2', annotations: [{ id: 'c' }] },
+            ])).toBe('3 annotations found in 2 books');
+        });
+
+        it('does not treat a box of spaces as a search', () => {
+            renderComponent();
+            act(() => {
+                fireEvent.change(screen.getByTestId('notes-search-bar'), { target: { value: '   ' } });
+            });
+            expect(screen.getByText('No annotations yet')).toBeDefined();
+            expect(screen.queryByText('No results found')).toBeNull();
+        });
     });
 
     describe('regression: audio bookmark inbox', () => {
@@ -336,6 +399,7 @@ describe('GlobalNotesView', () => {
     });
 
     it('regression: tags inbox bookmarks with the book language so Han glyphs match it', () => {
+        (useBook as Mock).mockReturnValue({ title: 'Book One', language: 'zh' });
         useBookStore.setState({
             books: { 'book-1': { bookId: 'book-1', title: '紅樓夢', author: '曹雪芹', language: 'zh' } as UserInventoryItem },
         });

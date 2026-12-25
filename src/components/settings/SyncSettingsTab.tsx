@@ -51,6 +51,8 @@ import { useSyncStore } from '@store/useSyncStore';
 import { CURRENT_SCHEMA_VERSION } from '@store/yjs-provider';
 import type { WorkspaceMetadata } from '~types/workspace';
 import { useConfirm } from '../ui/ConfirmDialog';
+import { useOnlineStatus } from '@hooks/useOnlineStatus';
+import { parseFirebaseConfigSnippet } from './firebaseConfigSnippet';
 import { cn } from '@lib/utils';
 
 /** Sync cannot start until every one of these is filled in. */
@@ -115,40 +117,12 @@ export const SyncSettingsTab: React.FC<SyncSettingsTabProps> = ({
     };
 
     const parseFirebaseConfig = (text: string) => {
-        const extractValue = (key: string): string => {
-            const patterns = [
-                new RegExp(`${key}\\s*:\\s*["']([^"']+)["']`),
-                new RegExp(`"${key}"\\s*:\\s*["']([^"']+)["']`),
-            ];
-            for (const pattern of patterns) {
-                const match = text.match(pattern);
-                if (match) return match[1];
-            }
-            return '';
-        };
-
-        const apiKey = extractValue('apiKey');
-        const authDomain = extractValue('authDomain');
-        const projectId = extractValue('projectId');
-        const storageBucket = extractValue('storageBucket');
-        const messagingSenderId = extractValue('messagingSenderId');
-        const appId = extractValue('appId');
-        const measurementId = extractValue('measurementId');
-
-        const isRecognized = Boolean(apiKey || authDomain || projectId || appId);
+        const parsed = parseFirebaseConfigSnippet(text);
+        const isRecognized = Object.keys(parsed).length > 0;
         setIsPasteUnrecognized(text.trim() !== '' && !isRecognized);
         if (isRecognized) {
             setConfigDraft({});
-            onFirebaseConfigChange({
-                ...configDraft,
-                ...(apiKey && { apiKey }),
-                ...(authDomain && { authDomain }),
-                ...(projectId && { projectId }),
-                ...(storageBucket && { storageBucket }),
-                ...(messagingSenderId && { messagingSenderId }),
-                ...(appId && { appId }),
-                ...(measurementId && { measurementId }),
-            });
+            onFirebaseConfigChange({ ...configDraft, ...parsed });
         }
     };
 
@@ -215,10 +189,12 @@ export const SyncSettingsTab: React.FC<SyncSettingsTabProps> = ({
         setIsLoadingWorkspaces(false);
     }, [loadWorkspaces]);
 
-    // Load workspaces when signed in
+    // Load workspaces when signed in — and again when the active one changes:
+    // a first sign-in from this tab lists the account while "My Library" is
+    // still being made for it, and the list would stay empty afterwards.
     React.useEffect(() => {
         if (firebaseAuthStatus === 'signed-in') void showWorkspaces();
-    }, [firebaseAuthStatus, showWorkspaces]);
+    }, [firebaseAuthStatus, activeWorkspaceId, showWorkspaces]);
 
     const activeWorkspace = workspaces.find(w => w.workspaceId === activeWorkspaceId);
     // The backend answers an unreachable server with an empty list. A device
@@ -227,8 +203,12 @@ export const SyncSettingsTab: React.FC<SyncSettingsTabProps> = ({
     const isWorkspaceListUnavailable =
         workspaces.length === 0 && (hasWorkspaceLoadFailed || activeWorkspaceId !== null);
 
+    // Two key presses can arrive before `isCreatingWorkspace` renders; the ref
+    // holds off the second, which would make a second workspace.
+    const createInFlight = React.useRef(false);
     const handleCreateWorkspace = async () => {
-        if (!newWorkspaceName.trim() || isCreatingWorkspace) return;
+        if (!newWorkspaceName.trim() || createInFlight.current) return;
+        createInFlight.current = true;
         setIsCreatingWorkspace(true);
         try {
             await (await getSyncOrchestratorAsync()).createWorkspace(newWorkspaceName.trim());
@@ -239,6 +219,7 @@ export const SyncSettingsTab: React.FC<SyncSettingsTabProps> = ({
             console.error('Failed to create workspace:', err);
             showToast('Could not create the workspace. Check your connection and try again.', 'error');
         } finally {
+            createInFlight.current = false;
             setIsCreatingWorkspace(false);
         }
     };
@@ -306,7 +287,10 @@ export const SyncSettingsTab: React.FC<SyncSettingsTabProps> = ({
 
         setIsScanning(true);
         try {
-            const newFiles = await getDriveLibrarySync().checkForNewFiles({ interactive: true });
+            // `rescan`: the button promises to look in Drive. Without it every
+            // press after the first scan would only re-read the saved index and
+            // report "No new books" for books added since.
+            const newFiles = await getDriveLibrarySync().checkForNewFiles({ interactive: true, rescan: true });
             if (newFiles.length > 0) {
                 showToast(`Found ${formatNumber(newFiles.length)} new ${newFiles.length === 1 ? 'book' : 'books'} in "${linkedFolderName}".`, 'success');
             } else {
@@ -406,6 +390,12 @@ export const SyncSettingsTab: React.FC<SyncSettingsTabProps> = ({
 
     const isDriveConnected = isServiceConnected('drive');
 
+    // The transport reports "connected" for as long as it is attached, so being
+    // offline is read from the browser.
+    const isOnline = useOnlineStatus();
+    const isSyncing = isOnline && firestoreStatus === 'connected';
+    const hasSyncError = isOnline && firestoreStatus === 'error';
+
     // Device Name State
     const [localDeviceName, setLocalDeviceName] = React.useState(currentDeviceName);
     React.useEffect(() => {
@@ -491,7 +481,7 @@ export const SyncSettingsTab: React.FC<SyncSettingsTabProps> = ({
                                     {...CODE_INPUT_PROPS}
                                 />
                                 {isPasteUnrecognized && (
-                                    <p id="firebase-config-paste-error" role="alert" className="text-xs text-destructive">
+                                    <p id="firebase-config-paste-error" role="alert" data-testid="firebase-config-paste-feedback" className="text-xs text-destructive">
                                         No Firebase settings found in that text. Copy the whole firebaseConfig block and paste it again.
                                     </p>
                                 )}
@@ -548,7 +538,7 @@ export const SyncSettingsTab: React.FC<SyncSettingsTabProps> = ({
                                     Continue
                                 </Button>
                                 {missingConfigLabels.length > 0 && (
-                                    <p className="text-xs text-muted-foreground">
+                                    <p className="text-xs text-muted-foreground" data-testid="firebase-config-missing">
                                         Still needed: {missingConfigLabels.join(', ')}
                                     </p>
                                 )}
@@ -557,10 +547,10 @@ export const SyncSettingsTab: React.FC<SyncSettingsTabProps> = ({
                     ) : firebaseAuthStatus === 'signed-in' ? (
                         /* Connected State */
                         <div className="space-y-3">
-                            <div className={cn(
+                            <div data-testid="sync-connection-card" className={cn(
                                 "flex items-center justify-between gap-3 p-3 border rounded-md",
-                                firestoreStatus === 'connected' ? "bg-success/10 border-success/20"
-                                    : firestoreStatus === 'error' ? "bg-destructive/10 border-destructive/20"
+                                isSyncing ? "bg-success/10 border-success/20"
+                                    : hasSyncError ? "bg-destructive/10 border-destructive/20"
                                         : "bg-muted border-border"
                             )}>
                                 <div className="space-y-0.5 min-w-0">
@@ -568,11 +558,12 @@ export const SyncSettingsTab: React.FC<SyncSettingsTabProps> = ({
                                         role="status"
                                         className={cn(
                                             "text-sm font-medium",
-                                            firestoreStatus === 'connected' && "text-success",
-                                            firestoreStatus === 'error' && "text-destructive"
+                                            isSyncing && "text-success",
+                                            hasSyncError && "text-destructive"
                                         )}
                                     >
-                                        {firestoreStatus === 'connected' ? '✓ Connected'
+                                        {!isOnline ? 'Offline'
+                                            : firestoreStatus === 'connected' ? '✓ Connected'
                                             : firestoreStatus === 'error' ? 'Sync error'
                                                 : activeWorkspaceId === null ? 'Not syncing yet'
                                                     : firestoreStatus === 'connecting' ? 'Connecting...'
@@ -586,8 +577,10 @@ export const SyncSettingsTab: React.FC<SyncSettingsTabProps> = ({
                                     {isSigningOut ? 'Signing out...' : 'Sign Out'}
                                 </Button>
                             </div>
-                            <p className="text-xs text-muted-foreground">
-                                {firestoreStatus === 'connected'
+                            <p className="text-xs text-muted-foreground" data-testid="sync-connection-detail">
+                                {!isOnline
+                                    ? 'Changes are saved on this device and will sync when you are back online.'
+                                    : firestoreStatus === 'connected'
                                     ? 'Your data is syncing automatically in real-time.'
                                     : activeWorkspaceId === null
                                         ? 'Choose a workspace below to start syncing.'
@@ -627,7 +620,7 @@ export const SyncSettingsTab: React.FC<SyncSettingsTabProps> = ({
                                         Loading workspaces...
                                     </div>
                                 ) : isWorkspaceListUnavailable ? (
-                                    <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+                                    <div role="alert" data-testid="workspace-list-error" className="flex flex-wrap items-center gap-2 text-xs text-destructive">
                                         Could not load your workspaces. Check your connection.
                                         <Button variant="outline" size="sm" className="text-foreground" onClick={showWorkspaces}>
                                             Try again

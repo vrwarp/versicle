@@ -399,6 +399,22 @@ export function buildForcedStylesCss(spec: ReaderThemeSpec, finalFSScalePct: num
   return css;
 }
 
+const THEME_NAMES = ['light', 'dark', 'sepia', 'custom'];
+
+/**
+ * epub.js never removes the stylesheet of a theme that was deselected, and
+ * its rules are not scoped to the theme. Re-selecting an earlier theme
+ * appends to that theme's original (earlier) sheet, so the later sheet kept
+ * winning: dark -> light left the open chapter dark. Drop the others.
+ */
+function removeStaleThemeSheets(rendition: Rendition, current: string): void {
+  internals(rendition).getContents().forEach((content) => {
+    THEME_NAMES.filter((name) => name !== current).forEach((name) => {
+      content.document?.getElementById(`epubjs-inserted-css-${name}`)?.remove();
+    });
+  });
+}
+
 /**
  * Applies the whole presentation spec to a live rendition — the body of the
  * reader's settings effect. `flow()` (plus the location-restoring
@@ -428,6 +444,7 @@ export function applyReaderTheme(
   themes.default(iframeHighlightThemeCss(spec.currentTheme));
 
   themes.select(spec.currentTheme);
+  removeStaleThemeSheets(rendition, spec.currentTheme);
 
   const { finalFSScalePct, finalLH } = computeFontScale(spec);
 
@@ -605,6 +622,9 @@ export function applyNeutralPresentation(doc: Document): void {
   safeInjectStyles(doc, rootFontScaleCss(100), FORCED_STYLE_ID);
 }
 
+/** Blank space under every section in the scrolled layout: its last lines can scroll clear of the audio pill. */
+export const BOTTOM_SPACER_PX = 150;
+
 /**
  * Per-content-load CSS normalization: absolute→rem rewrite of stylesheet +
  * inline styles, forced styles re-application, static styles, and the
@@ -638,8 +658,8 @@ export function injectContentExtras(
     // The space goes where the text continues: below, or in vertical writing
     // to the side, where a 100% width would be a blank page.
     const vertical = (doc.defaultView?.getComputedStyle(doc.documentElement).writingMode || '').startsWith('vertical');
-    spacer.style.height = vertical ? '100%' : '150px';
-    spacer.style.width = vertical ? '150px' : '100%';
+    spacer.style.height = vertical ? '100%' : `${BOTTOM_SPACER_PX}px`;
+    spacer.style.width = vertical ? `${BOTTOM_SPACER_PX}px` : '100%';
     spacer.style.clear = 'both'; // Ensure it sits below floated content
     doc.body.appendChild(spacer);
   }

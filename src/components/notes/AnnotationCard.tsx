@@ -84,6 +84,8 @@ export const AnnotationCard: React.FC<AnnotationCardProps> = React.memo(({ annot
 
     const handleEditClick = (e: React.MouseEvent) => {
         e.stopPropagation();
+        // Already editing: starting over would discard what was typed.
+        if (isEditing) return;
         setIsEditing(true);
         setEditNoteText(annotation.note || '');
     };
@@ -134,6 +136,8 @@ export const AnnotationCard: React.FC<AnnotationCardProps> = React.memo(({ annot
                             onChange={(e) => setEditNoteText(e.target.value)}
                             className="w-full text-base sm:text-sm p-2 border rounded bg-background text-foreground border-input mb-2"
                             autoFocus
+                            // Carry on after the existing text, not in front of it.
+                            onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)}
                             placeholder="Add a note..."
                             aria-label="Edit note"
                             onKeyDown={(e) => {

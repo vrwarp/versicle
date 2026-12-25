@@ -21,19 +21,22 @@ import { ConfirmHost } from '@components/ui/ConfirmDialog';
 import { useTTSSettingsStore } from '@store/useTTSSettingsStore';
 import { useTTSPlaybackStore } from '@store/useTTSPlaybackStore';
 import { CheckpointService } from '@domains/sync/checkpoints/CheckpointService';
-import { wipeAllData } from '@data/wipe';
+import { WipeBlockedError, wipeAllData } from '@data/wipe';
+import { useToastStore } from '@store/useToastStore';
 import { renderWithStores, storeSeed, makeTTSVoice } from '@test/harness';
 
 // The data wipe must only be reachable through wipeAllData (see the
 // absorbed regression below) — never let the real wipe run in jsdom.
 vi.mock('@data/wipe', () => ({
   wipeAllData: vi.fn().mockResolvedValue(undefined),
+  WipeBlockedError: class extends Error {},
   registerWipeHook: vi.fn(),
 }));
 
 // Per the useAudioCommands contract, component tests mock the facade module.
 const { audioCommands } = vi.hoisted(() => ({
   audioCommands: {
+    loadVoices: vi.fn().mockResolvedValue(undefined),
     downloadVoice: vi.fn(),
     deleteVoice: vi.fn().mockResolvedValue(undefined),
     checkVoiceDownloaded: vi.fn().mockResolvedValue(false),
@@ -259,6 +262,40 @@ describe('TTSPanel (absorbed: GlobalSettingsDialog Piper wiring)', () => {
 
     expect(audioCommands.downloadVoice).toHaveBeenCalledWith('piper:v1');
   });
+
+  describe('regression: the voice card reported the active voice whatever profile was shown', () => {
+    it('checks the voice whose card is on screen', async () => {
+      audioCommands.checkVoiceDownloaded.mockImplementation(async (id: string) => id === 'piper:en');
+      const english = makeTTSVoice({ id: 'piper:en', name: 'English', lang: 'en-US', provider: 'piper' });
+      const chinese = makeTTSVoice({ id: 'piper:zh', name: 'Chinese', lang: 'zh-CN', provider: 'piper' });
+      renderWithStores(<TTSPanel />, {
+        seeds: [
+          storeSeed(useTTSSettingsStore, {
+            providerId: 'piper' as const,
+            // The profile on screen names another voice than the one speaking.
+            activeLanguage: 'zh',
+            profiles: { zh: { voiceId: 'piper:zh', rate: 1, minSentenceLength: 36 } },
+          }),
+          storeSeed(useTTSPlaybackStore, { voice: english, voices: [english, chinese] }),
+        ],
+      });
+      await waitFor(() => expect(audioCommands.checkVoiceDownloaded).toHaveBeenCalledWith('piper:zh'));
+      expect(await screen.findByText('Not Downloaded')).toBeInTheDocument();
+      audioCommands.checkVoiceDownloaded.mockResolvedValue(false);
+    });
+  });
+
+  describe('regression: opened from the library, the panel had no voices to offer', () => {
+    it('loads the list when there is none, and leaves a loaded one alone', async () => {
+      audioCommands.loadVoices.mockReset().mockResolvedValue(undefined);
+      const { unmount } = renderWithStores(<TTSPanel />, { seeds: piperSeeds() });
+      expect(audioCommands.loadVoices).not.toHaveBeenCalled();
+      unmount();
+
+      renderWithStores(<TTSPanel />, { seeds: [storeSeed(useTTSPlaybackStore, { voice: null, voices: [] })] });
+      await waitFor(() => expect(audioCommands.loadVoices).toHaveBeenCalledTimes(1));
+    });
+  });
 });
 
 describe('regression: settings panels are unmount-safe (absorbed: GlobalSettingsDialog predictability)', () => {
@@ -355,5 +392,15 @@ describe('regression: wipe-all-data — Clear All Data must route through wipeAl
       expect(screen.queryByTestId('confirm-dialog')).toBeNull();
     });
     expect(wipeAllData).not.toHaveBeenCalled();
+  });
+
+  it('says that another tab is in the way when that is why the wipe is incomplete', async () => {
+    vi.mocked(wipeAllData).mockRejectedValueOnce(new WipeBlockedError(['versicle-yjs']));
+    renderDataPanel();
+
+    fireEvent.click(screen.getByText('Clear All Data'));
+    fireEvent.click(await screen.findByTestId('confirm-dialog-confirm'));
+
+    await waitFor(() => expect(useToastStore.getState().toasts.at(-1)?.message).toMatch(/open in another tab/));
   });
 });

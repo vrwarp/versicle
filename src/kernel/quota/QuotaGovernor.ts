@@ -191,6 +191,8 @@ interface PoolState {
   events: Record<Lane, WindowEvent[]>;
   fgClaims: number;
   daily: DailyUsage | null;
+  /** Set once {@link QuotaGovernor.snapshot} has asked for the persisted counter. */
+  dailyRequested: boolean;
   cooldownUntil: number;
 }
 
@@ -204,6 +206,7 @@ export class QuotaGovernor {
         events: { fg: [], fgd: [], bg: [] },
         fgClaims: 0,
         daily: null,
+        dailyRequested: false,
         cooldownUntil: 0,
       };
       this.pools.set(ratePool, p);
@@ -447,11 +450,23 @@ export class QuotaGovernor {
     return msUntilNextPtDay(at);
   }
 
-  /** Current per-lane usage (the shared {@link LaneUsage} shape) for a pool. */
+  /**
+   * Current per-lane usage (the shared {@link LaneUsage} shape) for a pool.
+   *
+   * After a restart the daily counter is not in memory until something loads it,
+   * and a pool nobody has acquired from yet would read zero however much of its
+   * budget is spent. So the first snapshot of a pool asks for the persisted
+   * counter, once; this call is synchronous, so the NEXT poll shows it. A failed
+   * load is not retried here ({@link acquire} does its own).
+   */
   snapshot(ratePool: string = 'default'): Record<Lane, LaneUsage> {
     const at = this.now();
     const limits = this.getLimits(ratePool);
     const p = this.getPool(ratePool);
+    if (p.daily === null && !p.dailyRequested) {
+      p.dailyRequested = true;
+      void this.loadDaily(ratePool, at).catch(() => undefined);
+    }
     const today = ptDayString(at);
     const rpd = p.daily && p.daily.day === today ? p.daily.rpd : 0;
     const lane = (l: Lane): LaneUsage => {

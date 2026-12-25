@@ -61,9 +61,15 @@ export interface ZipEpubEntry {
   read(): Promise<File>;
 }
 
-/** An EPUB to import; macOS adds AppleDouble resource-fork stubs (`__MACOSX/._book.epub`) that are not. */
-const isEpubEntry = (path: string): boolean =>
-  path.toLowerCase().endsWith('.epub') && !path.startsWith('__MACOSX/');
+type JunkTest = (path: string) => boolean;
+
+/**
+ * An EPUB to import. macOS adds AppleDouble resource-fork stubs that carry the
+ * suffix but are not EPUBs: Archive Utility under `__MACOSX/`, other tools next
+ * to the book (`books/._book.epub`).
+ */
+const isEpubEntry = (path: string, isArchiveJunk: JunkTest): boolean =>
+  path.toLowerCase().endsWith('.epub') && !isArchiveJunk(path);
 
 /** The path is flattened to its basename (collisions surface as duplicates downstream). */
 const entryBasename = (path: string): string => path.split('/').pop() || path;
@@ -80,7 +86,11 @@ const ATTRIBUTE_DIRECTORY = 1 << 4;
  * another compression method, names that are not UTF-8, a repeated path) or
  * damaged: jszip decides what those are.
  */
-async function listByDirectory(file: File, signal: AbortSignal | undefined): Promise<ZipEpubEntry[] | undefined> {
+async function listByDirectory(
+  file: File,
+  isArchiveJunk: JunkTest,
+  signal: AbortSignal | undefined,
+): Promise<ZipEpubEntry[] | undefined> {
   const { blobRangeReader, readZipDirectory, readZipEntry } = await import('@lib/epub/remoteEpub');
   try {
     const port = blobRangeReader(file);
@@ -92,7 +102,7 @@ async function listByDirectory(file: File, signal: AbortSignal | undefined): Pro
           !(flags & FLAG_ENCRYPTED) && (method === 0 || method === 8) && !storedName.includes('\uFFFD'),
       );
     if (!isOrdinary) return undefined;
-    const books = entries.filter((entry) => isEpubEntry(entry.storedName));
+    const books = entries.filter((entry) => isEpubEntry(entry.storedName, isArchiveJunk));
     if (books.some((entry) => entry.externalAttributes & ATTRIBUTE_DIRECTORY)) return undefined;
     // Throws where the platform cannot inflate raw deflate data.
     if (books.some((entry) => entry.method === 8)) new DecompressionStream('deflate-raw');
@@ -138,7 +148,9 @@ export async function listZipEpubEntries(
   try {
     throwIfAborted(signal);
 
-    const listed = await listByDirectory(file, signal);
+    // The junk filter comes with the package parser, so it loads lazily too.
+    const { isArchiveJunk } = await import('@lib/epub/structure/packageModel');
+    const listed = await listByDirectory(file, isArchiveJunk, signal);
     if (listed) {
       onProgress?.(100);
       return listed;
@@ -157,7 +169,7 @@ export async function listZipEpubEntries(
 
     zipContent.forEach((_, zipEntry) => {
       if (zipEntry.dir) return; // Skip directories
-      if (!isEpubEntry(zipEntry.name)) return;
+      if (!isEpubEntry(zipEntry.name, isArchiveJunk)) return;
 
       const name = entryBasename(zipEntry.name);
       entries.push({

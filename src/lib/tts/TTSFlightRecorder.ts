@@ -160,7 +160,8 @@ class TTSFlightRecorder {
         if (!snapshot) return;
 
         const { exportGzipped } = await import('../exportGzipped');
-        const filename = `flight_${snapshot.trigger}_${new Date(snapshot.createdAt)
+        // Anomaly triggers contain ':', which is not a legal filename character.
+        const filename = `flight_${snapshot.trigger.replace(/[^\w-]+/g, '-')}_${new Date(snapshot.createdAt)
             .toISOString().slice(0, 16).replace(/:/g, '-')}.json`;
 
         await exportGzipped({

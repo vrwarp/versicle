@@ -54,14 +54,20 @@ export const useDriveBrowser = (initialFolderId = 'root'): UseDriveBrowserReturn
         fetchItems(currentFolderId);
     }, [currentFolderId, fetchItems]);
 
-    // Moving drops the old rows straight away. Left on screen while the new
-    // folder loads, they would still take taps and nest a sibling folder under
-    // the one just opened.
-    const openFolder = (id: string, name: string) => {
+    // Drop the outgoing folder's rows together with the navigation. Left on
+    // screen until the next listing arrives they stay clickable, so the second
+    // half of a double-click would open the same folder again and stack a
+    // duplicate breadcrumb.
+    const goToFolder = (id: string) => {
         setItems([]);
         setIsLoading(true);
-        setBreadcrumbs(prev => [...prev, { id, name }]);
         setCurrentFolderId(id);
+    };
+
+    const openFolder = (id: string, name: string) => {
+        if (id === currentFolderId) return;
+        setBreadcrumbs(prev => [...prev, { id, name }]);
+        goToFolder(id);
     };
 
     const navigateToCrumb = (index: number) => {
@@ -72,7 +78,7 @@ export const useDriveBrowser = (initialFolderId = 'root'): UseDriveBrowserReturn
         setItems([]);
         setIsLoading(true);
         setBreadcrumbs(newBreadcrumbs);
-        setCurrentFolderId(newBreadcrumbs[index].id);
+        goToFolder(newBreadcrumbs[index].id);
     };
 
     const navigateUp = () => navigateToCrumb(breadcrumbs.length - 2);

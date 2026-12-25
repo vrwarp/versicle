@@ -117,6 +117,20 @@ describe('characterization: PinyinOverlay (P6 entry gate)', () => {
     rerender(<PinyinOverlay positions={[]} pinyinSize={100} containerNode={container} />);
     expect(container.querySelectorAll('span').length).toBe(0);
   });
+
+  it('regression: draws nothing above a character the engine could not read', () => {
+    // pinyin-pro returns the character itself when it has no reading for it.
+    render(
+      <PinyinOverlay
+        positions={[pos('\u{20BB7}', '\u{20BB7}', 55), pos('野', 'yě', 65)]}
+        pinyinSize={100}
+        containerNode={container}
+      />,
+    );
+
+    const spans = container.querySelectorAll('span');
+    expect(Array.from(spans, (span) => span.textContent)).toEqual(['yě']);
+  });
 });
 
 describe('regression: marking a character known keeps the other spans mounted', () => {

@@ -221,7 +221,18 @@ describe('FileUploader', () => {
     );
   });
 
-  describe('regression: rejected and failed files are reported', () => {
+  describe('regression: every picked file is accounted for', () => {
+    it('hands a multi-file pick to the batch whole, so its summary can name the bad files', async () => {
+      (validateZipSignature as Mock).mockImplementation(async (file: File) => file.name === 'good.epub');
+      mockAddBooks.mockResolvedValue({ imported: 1, skipped: [], failed: [] });
+      const { container } = render(<FileUploader />, { wrapper: MemoryRouter });
+      const files = ['good.epub', 'corrupt.epub', 'notes.txt'].map((name) => new File(['dummy'], name));
+
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files } });
+
+      await waitFor(() => expect(mockAddBooks).toHaveBeenCalledWith(files));
+    });
+
     it('shows why a single import failed', async () => {
       mockAddBook.mockRejectedValueOnce(new AppError('raw parser text', { code: 'INGEST_PROTECTED_FILE' }));
       render(<FileUploader />, { wrapper: MemoryRouter });
@@ -236,23 +247,6 @@ describe('FileUploader', () => {
           'error',
         );
       });
-    });
-
-    it('reports all skipped files of a batch in one toast', async () => {
-      const { container } = render(<FileUploader />, { wrapper: MemoryRouter });
-      const good = new File(['x'], 'good.epub');
-      const bad = ['a.pdf', 'b.txt', 'c.doc', 'd.mobi'].map((name) => new File(['x'], name));
-
-      fireEvent.drop(container.querySelector('.group.relative') as HTMLElement, {
-        dataTransfer: { files: [...bad, good] },
-      });
-
-      await waitFor(() => expect(mockAddBooks).toHaveBeenCalledWith([good]));
-      expect(mockShowToast).toHaveBeenCalledTimes(1);
-      expect(mockShowToast).toHaveBeenCalledWith(
-        "Skipped 4 files that can't be imported: a.pdf, b.txt, c.doc and 1 more",
-        'error',
-      );
     });
   });
 

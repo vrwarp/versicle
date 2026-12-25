@@ -573,6 +573,78 @@ describe('regression: the On Device filter hides offloaded books', () => {
     });
 });
 
+describe('regression: the empty On Device shelf blames a search nobody made', () => {
+    const item = (id: string, title: string, author: string, lastInteraction = 1): UserInventoryItem => ({
+        bookId: id, title, author, addedAt: 1, lastInteraction, tags: [], status: 'unread' as const,
+    });
+    const renderShelf = () =>
+        render(
+            <MemoryRouter>
+                <LibraryView />
+            </MemoryRouter>,
+        );
+
+    beforeEach(() => {
+        useBookStore.setState({ books: { gone: item('gone', 'Offloaded Book', 'A') } });
+        useLibraryStore.setState({
+            staticMetadata: { gone: { id: 'gone', title: 'Offloaded Book', author: 'A', addedAt: 1 } },
+            offloadedBookIds: new Set(['gone']),
+            isLoading: false,
+            error: null,
+        });
+        usePreferencesStore.setState({ libraryFilterMode: 'downloaded', librarySortOrder: 'title', libraryLayout: 'grid' });
+    });
+    afterEach(() => {
+        resetLibraryPagingForTests();
+        usePreferencesStore.setState({ libraryFilterMode: 'all' });
+        useLibraryStore.setState({ staticMetadata: {}, offloadedBookIds: new Set<string>() });
+    });
+
+    it('names the filter as the reason and turns it off, without a dead "Clear search"', () => {
+        renderShelf();
+
+        const empty = screen.getByTestId('library-no-matches');
+        expect(empty).toHaveTextContent('No books on this device');
+        expect(empty).not.toHaveTextContent('matching');
+        expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Show all books' }));
+
+        expect(screen.getByTestId('book-card')).toHaveTextContent('Offloaded Book');
+        expect(screen.getByTestId('filter-all-books')).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByTestId('filter-all-books')).toHaveFocus();
+    });
+
+    it('says the filter is on when a search matches only books it hides', async () => {
+        renderShelf();
+        fireEvent.change(screen.getByTestId('library-search-input'), { target: { value: 'offloaded' } });
+
+        expect(await screen.findByText('Only books on this device were searched.')).toBeInTheDocument();
+        // The empty state's own link, next to the field's clear button.
+        expect(screen.getAllByRole('button', { name: 'Clear search' })).toHaveLength(2);
+        expect(screen.getByRole('button', { name: 'Search all books' })).toBeInTheDocument();
+    });
+});
+
+describe('regression: one author\'s books reshuffle when one of them is opened', () => {
+    it('orders them by title, whichever was touched last', () => {
+        const item = (id: string, title: string, lastInteraction: number): UserInventoryItem => ({
+            bookId: id, title, author: 'Same Author', addedAt: 1, lastInteraction, tags: [], status: 'unread' as const,
+        });
+        useBookStore.setState({ books: { a: item('a', 'Part 10', 300), b: item('b', 'Part 2', 200), c: item('c', 'Part 1', 100) } });
+        useLibraryStore.setState({ staticMetadata: {}, offloadedBookIds: new Set<string>(), isLoading: false, error: null });
+        usePreferencesStore.setState({ libraryFilterMode: 'all', librarySortOrder: 'author', libraryLayout: 'grid' });
+
+        render(
+            <MemoryRouter>
+                <LibraryView />
+            </MemoryRouter>,
+        );
+
+        expect(screen.getAllByTestId('book-card').map((card) => card.textContent)).toEqual(['Part 1', 'Part 2', 'Part 10']);
+    });
+});
+
 describe('regression: does not build book items outside the library context', () => {
     const BOOK_COUNT = 50;
 
@@ -864,10 +936,9 @@ describe('regression: the shelf mounts one page of books, not the whole library'
         observers.length = 0;
         resetLibraryPagingForTests();
         vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
+        const toasts = { showToast: vi.fn() };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (useToastStore as unknown as Mock).mockImplementation((selector: any) =>
-            selector ? selector({ showToast: vi.fn() }) : { showToast: vi.fn() },
-        );
+        (useToastStore as unknown as Mock).mockImplementation((selector: any) => (selector ? selector(toasts) : toasts));
     });
 
     afterEach(() => {
@@ -946,6 +1017,47 @@ describe('regression: the shelf mounts one page of books, not the whole library'
         renderShelf();
 
         expect(cards()).toHaveLength(LIBRARY_PAGE_SIZE * 3);
+    });
+
+    describe('regression: the shelf reopened at the top after the reader\'s back button', () => {
+        const scrollTo = vi.fn();
+        const leaveShelfAt = (scrollY: number, renderAt: () => ReturnType<typeof render>) => {
+            const shelf = renderAt();
+            vi.stubGlobal('scrollY', scrollY);
+            shelf.unmount();
+            vi.stubGlobal('scrollY', 0);
+        };
+
+        beforeEach(() => {
+            scrollTo.mockClear();
+            vi.stubGlobal('scrollTo', scrollTo);
+            seedBooks(100);
+        });
+
+        it('returns to the offset it was left at', () => {
+            leaveShelfAt(1234, renderShelf);
+            expect(scrollTo).not.toHaveBeenCalled();
+
+            renderShelf();
+            expect(scrollTo).toHaveBeenCalledTimes(1);
+            expect(scrollTo).toHaveBeenCalledWith({ top: 1234, behavior: 'instant' });
+        });
+
+        it('starts at the top when the list is a different one, or the offset is another view\'s', () => {
+            leaveShelfAt(1234, renderShelf);
+            act(() => usePreferencesStore.setState({ librarySortOrder: 'recent' }));
+            leaveShelfAt(0, renderShelf);
+            leaveShelfAt(777, () =>
+                render(
+                    <MemoryRouter>
+                        <LibraryView context="notes" />
+                    </MemoryRouter>,
+                ),
+            );
+
+            renderShelf();
+            expect(scrollTo).not.toHaveBeenCalled();
+        });
     });
 
     it('pages the list layout too', () => {

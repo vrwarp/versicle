@@ -27,9 +27,11 @@ export interface AnnotationState {
 
   // === ACTIONS (not synced to Yjs) ===
   /**
-   * Adds a new annotation.
+   * Adds a new annotation. Marking a passage that already carries a highlight
+   * updates that highlight instead (see {@link findHighlightToUpdate}); a
+   * restored annotation — one that brings its `created` — is always added as is.
    * @param annotation - Annotation data without id and created timestamp.
-   * @returns The generated UUID for the annotation.
+   * @returns The UUID of the annotation that was added or updated.
    */
   add: (annotation: Omit<UserAnnotation, 'id' | 'created'> & { created?: number }) => string;
   /**
@@ -72,6 +74,30 @@ export const ANNOTATIONS_STORE_DEF: SyncedStoreDef<'annotations'> = {
 };
 
 /**
+ * The highlight a new mark on the same passage should update, if any.
+ *
+ * The page can show one drawing per passage, so a second entry for the same
+ * words is invisible: picking another colour kept the first one on screen and
+ * listed the passage twice. A passage whose highlight already HAS a note does
+ * not take a second note — that would overwrite the first — so it is only
+ * matched when the new mark brings none. Audio bookmarks are a queue to review,
+ * not highlights, and never match.
+ */
+function findHighlightToUpdate(
+  annotations: Record<string, UserAnnotation>,
+  mark: Omit<UserAnnotation, 'id' | 'created'>,
+): UserAnnotation | undefined {
+  if (mark.type === 'audio-bookmark' || !mark.cfiRange) return undefined;
+  return Object.values(annotations).find(
+    a =>
+      a.bookId === mark.bookId &&
+      a.cfiRange === mark.cfiRange &&
+      a.type !== 'audio-bookmark' &&
+      !(a.note && mark.note),
+  );
+}
+
+/**
  * Factory to create the Annotation store. Persistence is handled by the Yjs
  * middleware, so no database provider is injected.
  */
@@ -84,8 +110,21 @@ export const createAnnotationStore = () => create<AnnotationState>()(
 
       // Actions
       add: (partialAnnotation) => {
-        const id = generateSecureId();
         const { created, ...rest } = partialAnnotation;
+
+        const existing =
+          created === undefined ? findHighlightToUpdate(get().annotations, rest) : undefined;
+        if (existing) {
+          // A note joins the highlight and keeps its colour; a colour repaints
+          // it and keeps its note.
+          get().update(
+            existing.id,
+            rest.note ? { note: rest.note, type: rest.type } : { color: rest.color },
+          );
+          return existing.id;
+        }
+
+        const id = generateSecureId();
         const newAnnotation: UserAnnotation = {
           ...rest,
           id,

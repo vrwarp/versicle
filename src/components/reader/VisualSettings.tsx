@@ -6,7 +6,7 @@ import { PopoverContent, PopoverClose } from "../ui/Popover"
 import { Button } from "../ui/Button"
 import { Slider } from "../ui/Slider"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select"
-import { Tabs, TabsList, TabsTrigger } from "../ui/Tabs"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/Tabs"
 import { Label } from "../ui/Label"
 import { Switch } from "../ui/Switch"
 import { normalizeLanguageCode } from "@lib/language-utils"
@@ -82,7 +82,7 @@ export const VisualSettings = () => {
   };
 
   return (
-    <PopoverContent className="w-80 p-5 relative" onOpenAutoFocus={(e) => e.preventDefault()}>
+    <PopoverContent aria-label="Visual settings" className="w-80 p-5 relative" onOpenAutoFocus={(e) => e.preventDefault()}>
       <PopoverClose className="absolute right-2 top-2 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground" asChild>
         <Button variant="ghost" size="icon" className="h-6 w-6 pointer-coarse:h-11 pointer-coarse:w-11" data-testid="visual-settings-close-button" aria-label="Close visual settings">
           <X className="h-4 w-4" />
@@ -151,7 +151,7 @@ export const VisualSettings = () => {
                   step={10}
                   value={[pinyinSize]}
                   onValueChange={([val]) => setPinyinSize(val)}
-                  aria-label="Pinyin size"
+                  aria-label="Pinyin size percentage"
                   aria-valuetext={`${pinyinSize}%`}
                   className="flex-1"
                 />
@@ -264,6 +264,10 @@ export const VisualSettings = () => {
             <TabsTrigger value="paginated" className="pointer-coarse:h-10">Paginated</TabsTrigger>
             <TabsTrigger value="scrolled" className="pointer-coarse:h-10">Scrolled</TabsTrigger>
           </TabsList>
+          {/* Empty panels: without them each tab's aria-controls points nowhere.
+              Not a Tab stop, there is nothing in them to reach. */}
+          <TabsContent value="paginated" className="mt-0" tabIndex={-1} />
+          <TabsContent value="scrolled" className="mt-0" tabIndex={-1} />
         </Tabs>
 
         <div className="flex items-center justify-between pt-1">

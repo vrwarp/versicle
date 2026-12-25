@@ -98,6 +98,12 @@ export const AnnotationPill: React.FC<AnnotationPillProps> = ({ onAction, availa
     setIsCopied(false);
   }
 
+  // The live state, for a copy that finishes after the reader moved on.
+  const copyTarget = useRef<string | null>(null);
+  useEffect(() => {
+    copyTarget.current = isEditingNote ? null : passageKey;
+  }, [isEditingNote, passageKey]);
+
   // Focus the textarea (caret after any existing text) on entering edit mode;
   // hand focus back to the note button when the editor closes in place.
   useEffect(() => {
@@ -291,7 +297,8 @@ export const AnnotationPill: React.FC<AnnotationPillProps> = ({ onAction, availa
           size="icon"
           className={ACTION_BUTTON}
           onClick={async () => {
-            if (await onAction?.('copy')) setIsCopied(true);
+            const copied = await onAction?.('copy');
+            if (copied && copyTarget.current === passageKey) setIsCopied(true);
           }}
           data-testid="popover-copy-button"
           aria-label={isCopied ? "Copied" : "Copy text"}

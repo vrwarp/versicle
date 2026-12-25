@@ -108,7 +108,15 @@ const SearchResultList = memo(function SearchResultList({ results, truncated, op
     );
 });
 
-export const SearchPanel: React.FC<SearchPanelProps> = ({
+/**
+ * One panel per book: `/read/A` -> `/read/B` reuses the reader's elements, and
+ * book A's query and matches must not stay up over book B.
+ */
+export const SearchPanel: React.FC<SearchPanelProps> = (props) => (
+    <BookSearchPanel key={props.bookId} {...props} />
+);
+
+const BookSearchPanel: React.FC<SearchPanelProps> = ({
     bookId,
     session,
     onNavigate
@@ -254,23 +262,31 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
 
     // A search submitted while the book is still being indexed runs against
     // an empty index and reports nothing; remember it so it is repeated once
-    // indexing settles instead of leaving "no results" on screen.
-    const searchedWhileIndexing = useRef(false);
+    // indexing settles instead of leaving "no results" on screen. The query
+    // itself, because the field may have been typed in since.
+    const searchedWhileIndexing = useRef<string | null>(null);
 
-    const handleSearch = useCallback(async () => {
-        const capturedQuery = searchQuery.trim();
+    // A search that outlives the panel (closed, or the reader left) has nobody
+    // to answer, and nothing to report when the session goes away under it.
+    useEffect(() => () => {
+        requestCounter.current += 1;
+    }, []);
+
+    const runSearch = useCallback(async (query: string) => {
+        const capturedQuery = query.trim();
         if (!capturedQuery || !bookId || indexProblem === 'no-text') return;
         // Without an index every query would report "no results": build it
-        // first; the search is repeated once that settles.
-        if (indexProblem === 'failed') {
-            searchedWhileIndexing.current = true;
+        // first; the search is repeated once that settles. The session also
+        // drops the index when its engine crashes.
+        if (indexProblem === 'failed' || (!isIndexing && !session.isIndexed(bookId))) {
+            searchedWhileIndexing.current = capturedQuery;
             retryIndexing();
             return;
         }
-        if (isIndexing) searchedWhileIndexing.current = true;
+        searchedWhileIndexing.current = isIndexing ? capturedQuery : null;
 
         // Always increment to invalidate any currently pending request
-        const currentReq = ++requestCounter.current;
+        const currentReq = (requestCounter.current += 1);
 
         setIsSearching(true);
         // Clear previous results while searching to prevent stale data from showing
@@ -307,20 +323,22 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                 setIsSearching(false);
             }
         }
-    }, [searchQuery, bookId, session, showToast, isIndexing, indexProblem, retryIndexing]);
+    }, [bookId, session, showToast, isIndexing, indexProblem, retryIndexing]);
+    const handleSearch = () => runSearch(searchQuery);
 
     useEffect(() => {
-        if (isIndexing || !searchedWhileIndexing.current) return;
-        searchedWhileIndexing.current = false;
+        const waiting = searchedWhileIndexing.current;
+        if (isIndexing || waiting === null) return;
+        searchedWhileIndexing.current = null;
         if (indexProblem) return;
-        void handleSearch();
-    }, [isIndexing, indexProblem, handleSearch]);
+        void runSearch(waiting);
+    }, [isIndexing, indexProblem, runSearch]);
 
     const clearSearch = () => {
         // Drop a search still in flight too, so its results cannot land in
         // the emptied panel.
-        requestCounter.current++;
-        searchedWhileIndexing.current = false;
+        requestCounter.current += 1;
+        searchedWhileIndexing.current = null;
         lastSearches.delete(session);
         setSearchQuery('');
         setActiveSearchQuery('');
@@ -363,9 +381,15 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                             autoComplete="off"
                             spellCheck={false}
                             value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
+                            onChange={(e) => {
+                                // An emptied field is a cleared search.
+                                if (e.target.value) setSearchQuery(e.target.value);
+                                else clearSearch();
+                            }}
                             onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
+                                // Enter that commits an IME composition
+                                // (pinyin, kana) is not a submit.
+                                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                                     void handleSearch();
                                     // Put the on-screen keyboard away: it covers the results.
                                     if (window.matchMedia?.('(pointer: coarse)')?.matches) e.currentTarget.blur();

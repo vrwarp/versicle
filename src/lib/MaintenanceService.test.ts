@@ -79,6 +79,15 @@ describe('MaintenanceService', () => {
     }
 
     describe('regenerateAllMetadata', () => {
+        describe('regression: failures are reported, not swallowed', () => {
+            it('returns the number of books that could not be regenerated', async () => {
+                setupBookStore('book-1', { title: 'Old Title', author: 'Old Author' });
+                mockGetBookFile.mockRejectedValue(new Error('unreadable'));
+
+                await expect(service.regenerateAllMetadata(onProgress)).resolves.toEqual({ failed: 1, missing: 0 });
+            });
+        });
+
         it('should use File.name from the stored blob as sourceFilename', async () => {
             setupBookStore('book-1', {
                 title: 'Old Title',

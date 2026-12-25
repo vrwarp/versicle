@@ -37,25 +37,51 @@ function findFocusOrigin(): Element | null {
   return origin
 }
 
+/** Where each dialog on the page goes back to, most specific first. */
+const focusOrigins = new WeakMap<Element, Element[]>()
+/** Those of the last dialog removed, for one that opens in its place. */
+let closingOrigins: Element[] = []
+
+/**
+ * A dialog opened from another one ("Replace Book?" from the preview) also
+ * takes over that one's origins: the button that opened it closes with it.
+ */
+function findFocusOrigins(): Element[] {
+  const origin = findFocusOrigin()
+  if (!origin || origin === document.body) {
+    // The button that asked for this dialog lost focus as its own one closed.
+    const closing = document.querySelector('[role="dialog"][data-state="closed"]')
+    return (closing && focusOrigins.get(closing)) ?? closingOrigins
+  }
+  const parent = origin.closest('[role="dialog"]')
+  return [origin, ...((parent && focusOrigins.get(parent)) || [])]
+}
+
 /**
  * Radix returns focus only to a Dialog.Trigger. Most dialogs here are opened
  * through state and have none, which would drop focus on the page body.
  */
 const RestoreFocusOnClose = () => {
-  const [origin] = React.useState(findFocusOrigin)
+  const [origins] = React.useState(findFocusOrigins)
+  const markerRef = React.useRef<HTMLSpanElement>(null)
+  React.useEffect(() => {
+    const dialog = markerRef.current?.closest('[role="dialog"]')
+    if (dialog) focusOrigins.set(dialog, origins)
+  }, [origins])
   React.useEffect(() => () => {
-    if (!(origin instanceof HTMLElement)) return
-    const doc = origin.ownerDocument
-    if (origin === doc.body) return
+    closingOrigins = origins
     // Deferred so that anything else moving focus on close takes precedence:
     // focus is claimed only while it still rests on an ancestor of the origin.
     setTimeout(() => {
-      const active = doc.activeElement
-      if (!origin.isConnected || (active && !active.contains(origin))) return
+      if (closingOrigins === origins) closingOrigins = []
+      const origin = origins.find((el) => el.isConnected)
+      if (!(origin instanceof HTMLElement)) return
+      const active = origin.ownerDocument.activeElement
+      if (active && !active.contains(origin)) return
       origin.focus({ preventScroll: true })
     }, 0)
-  }, [origin])
-  return null
+  }, [origins])
+  return <span ref={markerRef} hidden />
 }
 
 interface ModalContentProps

@@ -237,6 +237,27 @@ describe('regression: stopping TTS erased the reading-history highlight on the s
   });
 });
 
+describe('regression: highlights stayed where the words were before a typography change', () => {
+  it('redraw() re-measures the pane of every view that has one', () => {
+    const render = vi.fn();
+    const manager = new HighlightLayerManager({
+      annotations: { add: vi.fn(), remove: vi.fn() },
+      views: () => [{ pane: { render } }, {}, { pane: { render } }],
+    });
+    manager.redraw();
+    expect(render).toHaveBeenCalledTimes(2);
+  });
+
+  it('is harmless while no view is mounted, or while one is being torn down', () => {
+    const annotations = { add: vi.fn(), remove: vi.fn() };
+    expect(() => new HighlightLayerManager({ annotations, views: () => undefined }).redraw()).not.toThrow();
+    const render = () => {
+      throw new Error('detached');
+    };
+    expect(() => new HighlightLayerManager({ annotations, views: () => [{ pane: { render } }] }).redraw()).not.toThrow();
+  });
+});
+
 describe('regression: every remove searched the highlights of the whole book', () => {
   it('looks only at the section the annotation belongs to', () => {
     const cfiIn = (section: number) => `epubcfi(/6/${(section + 1) * 2}!/4/2,/1:0,/1:9)`;

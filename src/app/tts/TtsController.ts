@@ -50,6 +50,10 @@ import { createLogger } from '@lib/logger';
 
 const logger = createLogger('TtsController');
 
+/** Ids under which the platform's own speech is configured. */
+const isDeviceProvider = (id: string): boolean =>
+    id === 'local' || id === 'webspeech' || id === 'capacitor';
+
 /**
  * Statuses the provider reports at 0% once a download is over. Their snapshot can
  * arrive after the command itself settled, so the mirror cannot rely on the
@@ -90,7 +94,8 @@ export class TtsController {
      *
      * The engine can move off this provider on its own: a failing cloud voice is
      * replaced by the local one. The snapshot says so (`providerFellBack`), and the
-     * next `loadVoices()` that finds playback at rest puts the user's provider back.
+     * user's provider is put back by the next `loadVoices()` that finds playback at
+     * rest, or by the engine itself on the next explicit play().
      */
     private appliedProviderId: string | null = null;
     /**
@@ -163,6 +168,8 @@ export class TtsController {
                     downloadProgress: snap.download.percent,
                     downloadStatus: snap.download.status,
                     downloadingVoiceId: snap.download.voiceId,
+                    // 'Failed' and 'Not Downloaded' (delete) arrive as 0%:
+                    // terminal states, not a download in flight.
                     isDownloading: snap.download.percent < 100
                         && !ENDED_DOWNLOAD_STATUSES.has(snap.download.status)
                 } : {})
@@ -325,6 +332,14 @@ export class TtsController {
         this.engine.setBookId(bookId);
     };
 
+    /**
+     * Stop and unload the audio session if it belongs to `bookId` (the book is
+     * going away). Audio for any other book is left alone.
+     */
+    releaseBook = (bookId: string): void => {
+        if (this.currentBookId === bookId) this.setBookId(null);
+    };
+
     loadSectionBySectionId = (sectionId: string, autoPlay = true, title?: string): void => {
         if (autoPlay) {
             // Autoplay is a play: same consent pre-flight as play().
@@ -404,14 +419,17 @@ export class TtsController {
      * requested provider is already the applied one (see {@link appliedProviderId}).
      *
      * Never rejects: most callers do not await it, so a failure (a rejected API
-     * key, no network) is reported through `lastError` instead.
+     * key, no network) is reported as a toast. Not through `lastError`: only the
+     * reader shows that, and the provider can be changed from the library.
      */
     loadVoices = async (): Promise<void> => {
         try {
             await this.applyProviderAndLoadVoices();
         } catch (e) {
             logger.warn('Loading voices failed', e);
-            useTTSPlaybackStore.setState({ lastError: e instanceof Error ? e.message : 'Loading voices failed' });
+            const reason = e instanceof Error ? e.message : String(e);
+            const { useToastStore } = await import('@store/useToastStore');
+            useToastStore.getState().showToast(`Could not load voices. ${reason}`, 'error');
         }
     };
 
@@ -452,10 +470,23 @@ export class TtsController {
         } catch (e) {
             // The provider this load was for is gone; its failure is not news.
             if (swap !== this.providerSwaps) return;
+            // The previous provider's voices must not stay on offer under the new
+            // provider's name. The saved profile id is kept for a later load.
+            if (swapNeeded) useTTSPlaybackStore.setState({ voices: [], voice: null });
             throw e;
         }
-        if (swap !== this.providerSwaps) return;
-        useTTSPlaybackStore.setState({ voices });
+        if (swap !== this.providerSwaps || useTTSSettingsStore.getState().providerId !== providerId) return;
+
+        // After a fallback the engine answers with the device's voices. They are not
+        // the configured provider's: resolving against them would overwrite the
+        // voice the user saved for it.
+        if (!isDeviceProvider(providerId) && voices.some((v) => v.provider === 'local')) return;
+
+        useTTSPlaybackStore.setState({
+            voices,
+            // With nothing listed, a voice still resolved here is the previous provider's.
+            ...(voices.length === 0 ? { voice: null } : {}),
+        });
 
         const settings = useTTSSettingsStore.getState();
         const currentVoice = useTTSPlaybackStore.getState().voice;

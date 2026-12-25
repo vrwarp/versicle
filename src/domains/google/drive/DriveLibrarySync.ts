@@ -148,6 +148,12 @@ export class DriveLibrarySync {
         'application/epub+zip',
         opts,
       );
+      // The user can link another folder while a long scan is still running;
+      // committing these rows then would file them under the new folder's name.
+      if (this.ports.driveIndex.getLinkedFolderId() !== linkedFolderId) {
+        this.log.info('Linked folder changed mid-scan; discarding the outdated results.');
+        return;
+      }
       const index = rawFiles.map(DriveLibrarySync.mapToDriveFileIndex);
       this.log.info(`Scan complete. Indexed ${index.length} files.`);
       this.ports.driveIndex.setScannedFiles(index);
@@ -165,11 +171,15 @@ export class DriveLibrarySync {
 
   /**
    * Diff the cloud index against the local library; scans first when the
-   * index is empty.
+   * index is empty, or when the caller asks with `rescan` — an explicit "look
+   * for new books" gesture, which a persisted index can only answer with
+   * whatever the folder held at the last scan.
    */
-  async checkForNewFiles(opts: DriveRequestOptions = {}): Promise<DriveFileIndex[]> {
+  async checkForNewFiles(
+    { rescan = false, ...opts }: DriveRequestOptions & { rescan?: boolean } = {},
+  ): Promise<DriveFileIndex[]> {
     let index = this.ports.driveIndex.getIndex();
-    if (index.length === 0) {
+    if (rescan || index.length === 0) {
       await this.scanAndIndex(opts);
       index = this.ports.driveIndex.getIndex();
     }

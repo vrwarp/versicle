@@ -257,7 +257,7 @@ function recomputeLibraryView(): void {
         version: meta?.version || undefined,
         // SW cover route via the shared coverUrl() helper — never
         // re-inline the endpoint string.
-        coverUrl: hasCover ? buildCoverUrl(book.bookId) : undefined,
+        coverUrl: hasCover ? buildCoverUrl(book.bookId, meta?.fileHash) : undefined,
         fileHash: meta?.fileHash,
         fileSize: meta?.fileSize,
         totalChars: meta?.totalChars,
@@ -528,7 +528,7 @@ export const useBook = (id: string | null) => {
       author: book.customAuthor || staticMeta?.author || book.author,
       coverBlob: staticMeta?.coverBlob || null,
       // OPTIMIZATION: Use Service Worker route
-      coverUrl: hasCover ? buildCoverUrl(book.bookId) : undefined,
+      coverUrl: hasCover ? buildCoverUrl(book.bookId, staticMeta?.fileHash) : undefined,
       fileHash: staticMeta?.fileHash,
       fileSize: staticMeta?.fileSize,
       totalChars: staticMeta?.totalChars,

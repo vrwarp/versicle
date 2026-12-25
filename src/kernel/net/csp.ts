@@ -42,6 +42,10 @@ const STATIC_DIRECTIVES: readonly (readonly [string, string])[] = [
   // stripped by the sanitizer (no tracking pixels).
   ['img-src', "'self' data: blob:"],
   ['font-src', "'self' data:"],
+  // blob: is every synthesized voice (cloud and Piper): the audio element plays
+  // the clip from an object URL. Without this directive default-src refuses it,
+  // and playback silently falls back to the device voice.
+  ['media-src', "'self' blob:"],
 ];
 
 /** The registry-derived connect-src source list (hosts sorted for stability). */
