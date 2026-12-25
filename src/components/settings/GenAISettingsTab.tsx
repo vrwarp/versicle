@@ -190,6 +190,8 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
 
     const [searchQuery, setSearchQuery] = React.useState('');
     const [, setTick] = React.useState(0);
+    // What the pool table shows: the keys and usage of the last commit.
+    const shownUsageRef = React.useRef<{ keys: string[]; signature: string }>({ keys: [], signature: '' });
 
     // The component re-renders every second (the 1 s tick below, which exists
     // for the live quota snapshots read straight from the governor further
@@ -214,14 +216,6 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
     }, [logs]);
     const [showPreEmbedDetails, setShowPreEmbedDetails] = React.useState(false);
     const [showShareCachesDetails, setShowShareCachesDetails] = React.useState(false);
-
-    // Setup 1s interval to poll the live usage snapshots from the governor
-    React.useEffect(() => {
-        const timer = setInterval(() => {
-            setTick((t) => t + 1);
-        }, 1000);
-        return () => clearInterval(timer);
-    }, []);
 
     // Modal state for editing a specific rate limit pool
     const [editingPoolKey, setEditingPoolKey] = React.useState<string | null>(null);
@@ -302,6 +296,37 @@ export const GenAISettingsTab: React.FC<GenAISettingsTabProps> = ({
             if (!a.hasUsage && b.hasUsage) return 1;
             return 0; // preserve original relative order
         });
+
+    const readUsageSignature = (keys: string[]) =>
+        keys.map((key) => {
+            const { usage } = getPoolUsageAndLimits(key);
+            return `${usage.rpm},${usage.tpm},${usage.rpd}`;
+        }).join(';');
+    const shownKeys = filteredPools.map((pool) => pool.key);
+    const shownSignature = filteredPools
+        .map(({ usage }) => `${usage.rpm},${usage.tpm},${usage.rpd}`)
+        .join(';');
+    React.useLayoutEffect(() => {
+        shownUsageRef.current = { keys: shownKeys, signature: shownSignature };
+    });
+
+    // Poll the governor's live snapshots once a second, committing only when a
+    // figure in the pool table differs from what is on screen. The table is not
+    // rendered while AI features are off.
+    const readUsageSignatureRef = React.useRef(readUsageSignature);
+    React.useLayoutEffect(() => {
+        readUsageSignatureRef.current = readUsageSignature;
+    });
+    React.useEffect(() => {
+        if (!isEnabled) return;
+        const timer = setInterval(() => {
+            const { keys, signature } = shownUsageRef.current;
+            if (readUsageSignatureRef.current(keys) !== signature) {
+                setTick((t) => t + 1);
+            }
+        }, 1000);
+        return () => clearInterval(timer);
+    }, [isEnabled]);
 
     return (
         <div className="space-y-6">
