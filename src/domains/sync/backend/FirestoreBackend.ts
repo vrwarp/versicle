@@ -76,6 +76,9 @@ const PURGE_SUBCOLLECTIONS = [
   'embedCache',
 ] as const;
 
+/** Firestore's cap on the writes in one batch; also the purge page size. */
+const PURGE_PAGE_SIZE = 500;
+
 /** Cloud Storage has no bulk delete, so blob deletes overlap up to this many. */
 const DELETE_CONCURRENCY = 8;
 
@@ -264,7 +267,7 @@ export class FirestoreBackend implements SyncBackend {
     const subRef = collection(db, path);
     let deleted = 0;
     for (;;) {
-      const snapshot = await getDocs(query(subRef, limit(500)));
+      const snapshot = await getDocs(query(subRef, limit(PURGE_PAGE_SIZE)));
       if (snapshot.size === 0) break;
       const batch = writeBatch(db);
       snapshot.docs.forEach((docSnap) => {
@@ -272,6 +275,9 @@ export class FirestoreBackend implements SyncBackend {
       });
       await batch.commit();
       deleted += snapshot.size;
+      // A short page from the server is the last one. A short page from the
+      // local cache proves nothing, so the drain loop reads again.
+      if (snapshot.size < PURGE_PAGE_SIZE && !snapshot.metadata.fromCache) break;
     }
     return deleted;
   }
@@ -305,12 +311,17 @@ export class FirestoreBackend implements SyncBackend {
     // 1. Sweep the residual subcollection docs (rules permit deletes in a
     // tombstoned workspace — cleanup must stay possible).
     let docsDeleted = 0;
-    for (const sub of PURGE_SUBCOLLECTIONS) {
-      docsDeleted += await this.purgeSubcollection(
-        db,
-        `${this.docPath(workspaceId)}/${sub}`
-      );
-    }
+    await forEachConcurrently(
+      PURGE_SUBCOLLECTIONS,
+      PURGE_SUBCOLLECTIONS.length,
+      async (sub) => {
+        const deleted = await this.purgeSubcollection(
+          db,
+          `${this.docPath(workspaceId)}/${sub}`
+        );
+        docsDeleted += deleted;
+      }
+    );
 
     // 2. Sweep the Cloud Storage blobs under exactly this workspace's
     // prefix (never broader: a BYO project's bucket may hold unrelated files).

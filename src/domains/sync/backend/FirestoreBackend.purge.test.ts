@@ -34,6 +34,9 @@ const h = vi.hoisted(() => {
     batchCommits: [] as number[],
     setDocCalls: [] as Array<{ path: string; data: Record<string, unknown> }>,
     storageBroken: false,
+    /** Collection path of every getDocs, in call order. */
+    pageReads: [] as string[],
+    fromCache: false,
   };
 });
 
@@ -67,10 +70,12 @@ vi.mock('firebase/firestore', () => ({
   query: vi.fn((ref: { path: string }, lim: { n: number }) => ({ path: ref.path, limit: lim.n })),
   limit: vi.fn((n: number) => ({ n })),
   getDocs: vi.fn(async (q: { path: string; limit?: number }) => {
+    h.pageReads.push(q.path);
     const docs = h.docsByPath.get(q.path) ?? [];
     const page = typeof q.limit === 'number' ? docs.slice(0, q.limit) : docs;
     return {
       size: page.length,
+      metadata: { fromCache: h.fromCache },
       empty: page.length === 0,
       docs: page.map((d) => ({
         id: d.id,
@@ -413,5 +418,43 @@ describe('regression: blob deletes overlap instead of running one round trip at 
     h.deniedBlobs.add(`${root}/embeddings/k0.bin`);
     await expect(backend.sweepArtifacts(WS, { ttlMs: 1, now: 100 })).rejects.toThrow('denied');
     expect(h.deletedDocs.length).toBeLessThan(40);
+  });
+});
+
+describe('regression: the Firestore sweep spends no needless round trips', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    h.docsByPath.clear();
+    h.storageTree.clear();
+    h.storageBroken = false;
+    h.pageReads.length = 0;
+    h.fromCache = false;
+  });
+
+  it('reads the subcollections side by side and stops at a short server page', async () => {
+    seedDocs(`${root}/updates`, 700);
+    seedDocs(`${root}/history`, 3);
+
+    const report = await new FirestoreBackend(UID).purgeWorkspace(WS);
+
+    expect(report.docsDeleted).toBe(703);
+    // Every subcollection's first page is requested before any second page.
+    expect(h.pageReads.slice(0, 5).map((p) => p.split('/').pop())).toEqual([
+      'updates',
+      'history',
+      'maintenance',
+      'metadata',
+      'embedCache',
+    ]);
+    expect(h.pageReads.slice(5)).toEqual([`${root}/updates`]);
+  });
+
+  it('reads again after a short page served from the local cache', async () => {
+    h.fromCache = true;
+    seedDocs(`${root}/history`, 3);
+
+    await new FirestoreBackend(UID).purgeWorkspace(WS);
+
+    expect(h.pageReads.filter((p) => p === `${root}/history`)).toHaveLength(2);
   });
 });
