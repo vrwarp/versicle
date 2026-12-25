@@ -1089,6 +1089,7 @@ export class PlaybackController implements TtsEngine {
             this.sessionRestored = true; // the listener chose the position (see jumpTo)
             flightRecorder.record('APS', 'next', { hasNext: this.stateManager.hasNext() });
             if (this.stateManager.hasNext()) {
+                this.sessionRestored = true; // the listener chose the position (see jumpTo)
                 this.stateManager.next();
                 if (this.status === 'paused') this.setStatus('stopped');
                 await this.playInternal();
@@ -1104,6 +1105,7 @@ export class PlaybackController implements TtsEngine {
             this.sessionRestored = true; // the listener chose the position (see jumpTo)
             flightRecorder.record('APS', 'prev', { hasPrev: this.stateManager.hasPrev() });
             if (this.stateManager.hasPrev()) {
+                this.sessionRestored = true; // the listener chose the position (see jumpTo)
                 this.stateManager.prev();
                 if (this.status === 'paused') this.setStatus('stopped');
                 await this.playInternal();

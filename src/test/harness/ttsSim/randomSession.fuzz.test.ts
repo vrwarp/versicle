@@ -36,6 +36,13 @@ describe('random listening sessions', () => {
 const SOLVED: Record<string, Session> = {
     'pressing play without an open book kept a voice preview talking while the player said stopped':
         { speech: 'silent', steps: [{ do: 'preview' }, { do: 'play' }, { do: 'wait', ms: 1_000 }] },
+    'skipping back to the first sentence from pause returned to the paused sentence': {
+        speech: 'polite',
+        steps: [
+            { do: 'open', book: 'A' }, { do: 'loadChapter', to: 0, autoPlay: true }, { do: 'wait', ms: 100 },
+            { do: 'next' }, { do: 'wait', ms: 100 }, { do: 'pause' }, { do: 'wait', ms: 100 }, { do: 'prev' },
+        ],
+    },
 };
 
 describe('regression: sessions that once failed', () => {
