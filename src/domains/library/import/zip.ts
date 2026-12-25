@@ -7,6 +7,7 @@
 // jszip (~96KB min) otherwise rides the eager LibraryView graph (via the
 // ImportOrchestrator) into the entry chunk and is parsed on every boot.
 import { CancellationError } from '@lib/cancellable-task-runner';
+import { decodeEntryNames } from '@lib/epub/structure/textEncoding';
 import { createLogger } from '@lib/logger';
 
 const logger = createLogger('Ingestion');
@@ -87,7 +88,11 @@ export async function listZipEpubEntries(
     throwIfAborted(signal);
 
     const source = onProgress ? await readArchiveWithProgress(file, onProgress) : file;
-    const zipContent = await zip.loadAsync(source);
+    const zipContent = await zip.loadAsync(source, {
+      // Asked only for names the archive does not mark as UTF-8. JSZip's own
+      // reading swallows the dot after a GBK name, and with it the extension.
+      decodeFileName: (bytes) => decodeEntryNames([bytes as Uint8Array])[0],
+    });
     const entries: ZipEpubEntry[] = [];
 
     zipContent.forEach((_, zipEntry) => {
