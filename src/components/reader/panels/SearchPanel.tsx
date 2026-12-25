@@ -20,6 +20,8 @@ import type { SearchSession } from '@domains/search';
 import type { DetailedSearchResult, EmbeddingStatus } from '~types/search';
 import { useImportController } from '@app/library/useImportController';
 import { useToastStore } from '@store/useToastStore';
+import { useBook } from '@store/libraryViewStore';
+import { useTraditionalDisplay } from '../useTraditionalDisplay';
 import { createLogger } from '@lib/logger';
 
 const logger = createLogger('SearchPanel');
@@ -53,6 +55,15 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
 
     const { showToast } = useToastStore();
     const importController = useImportController();
+
+    // Excerpts and section titles follow the page into Traditional. Each part is
+    // converted on its own, so the highlight keeps its place.
+    const contentLang = useBook(bookId ?? null)?.language;
+    const toDisplay = useTraditionalDisplay(contentLang);
+    const show = (text: string) => (toDisplay ? toDisplay(text) : text);
+    const displayLang = toDisplay && !/^zh[-_](tw|hk|mo|hant)/i.test(contentLang ?? '')
+        ? 'zh-Hant'
+        : contentLang;
 
     useEffect(() => {
         if (!bookId || session.isIndexed(bookId)) return;
@@ -245,6 +256,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                 ) : searchResults.length > 0 ? (
                     <ul className="space-y-4">
                         {searchResults.map((result, idx) => {
+                            const sectionTitle = result.sectionTitle && show(result.sectionTitle);
                             return (
                                 <li key={`${result.href}-${result.charOffset}-${idx}`} className="border-b border-border pb-2 last:border-0">
                                     <Button
@@ -253,20 +265,20 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                                         className="text-left w-full h-auto p-2 block items-start justify-start font-normal overflow-hidden"
                                         onClick={() => onNavigate(result)}
                                     >
-                                        <p className="text-xs text-muted-foreground mb-1 truncate" title={result.sectionTitle ? `${result.sectionTitle} · Result ${idx + 1}` : `Result ${idx + 1}`}>
-                                            {result.sectionTitle ? `${result.sectionTitle} · ` : ''}Result {idx + 1}
+                                        <p className="text-xs text-muted-foreground mb-1 truncate" title={sectionTitle ? `${sectionTitle} · Result ${idx + 1}` : `Result ${idx + 1}`}>
+                                            {sectionTitle ? `${sectionTitle} · ` : ''}Result {idx + 1}
                                         </p>
-                                        <p className="text-sm text-foreground line-clamp-3 whitespace-normal break-words">
+                                        <p lang={displayLang} className="text-sm text-foreground line-clamp-3 whitespace-normal break-words">
                                             {result.matchStartInExcerpt !== undefined && result.matchLengthInExcerpt !== undefined ? (
                                                 <>
-                                                    {result.excerpt.substring(0, result.matchStartInExcerpt)}
+                                                    {show(result.excerpt.substring(0, result.matchStartInExcerpt))}
                                                     <strong className="font-semibold text-foreground bg-primary/5 px-0.5 rounded">
-                                                        {result.excerpt.substring(result.matchStartInExcerpt, result.matchStartInExcerpt + result.matchLengthInExcerpt)}
+                                                        {show(result.excerpt.substring(result.matchStartInExcerpt, result.matchStartInExcerpt + result.matchLengthInExcerpt))}
                                                     </strong>
-                                                    {result.excerpt.substring(result.matchStartInExcerpt + result.matchLengthInExcerpt)}
+                                                    {show(result.excerpt.substring(result.matchStartInExcerpt + result.matchLengthInExcerpt))}
                                                 </>
                                             ) : (
-                                                result.excerpt
+                                                show(result.excerpt)
                                             )}
                                         </p>
                                     </Button>
