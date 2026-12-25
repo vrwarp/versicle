@@ -506,3 +506,12 @@ describe('hasNoteTraces', () => {
         expect(traces([...body(8), '1. First.', '2. Second.'])).toBe(true);
     });
 });
+
+describe('regression: numbered Chinese study questions are not references', () => {
+    it('reads the fullwidth question mark', () => {
+        const rows = (tail: string[]) => section([...body(6), ...tail]).groups;
+        expect(findNumberedTail(rows([
+            '1．《红楼梦》的作者是谁？', '2．《西游记》写于哪个朝代？', '3．你最喜欢《水浒传》中的哪个人物？',
+        ]))).toBe(-1);
+    });
+});

@@ -794,7 +794,7 @@ export function findNumberedTail(joined: ReadonlyArray<NoteGroup>): number {
         && (start === groups.length || Number(labels[start]) === Number(labels[start - 1]) + 1)) start--;
     const run = groups.slice(start);
     if (run.length < 2 || start < groups.length * 0.6) return -1;
-    if (share(run, g => g.fullText.includes('?')) >= 0.5) return -1;
+    if (share(run, g => /[?？]/.test(g.fullText)) >= 0.5) return -1;
     const bracketed = run.every(g => /^\s*\[/.test(g.fullText));
     return bracketed || share(run, g => namesSource(g.fullText)) >= MIN_UNLINKED_SOURCES ? start : -1;
 }
