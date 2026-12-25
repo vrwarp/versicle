@@ -36,6 +36,22 @@ function latestAnnotation(captured: UserAnnotation): UserAnnotation {
   return useAnnotationStore.getState().annotations[captured.id] ?? captured;
 }
 
+/**
+ * Selects one book's annotations, scanning the library-wide map once per map
+ * identity (every store write that touches an annotation replaces the map).
+ */
+function createBookAnnotationsSelector(bookId: string | undefined) {
+  let scanned: Record<string, UserAnnotation> | null = null;
+  let list: UserAnnotation[] = [];
+  return ({ annotations }: { annotations: Record<string, UserAnnotation> }): UserAnnotation[] => {
+    if (annotations !== scanned) {
+      scanned = annotations;
+      list = Object.values(annotations).filter(a => a.bookId === bookId);
+    }
+    return list;
+  };
+}
+
 export interface AnnotationLayerProps {
   bookId: string | undefined;
   engine: ReaderEngine | null;
@@ -61,19 +77,11 @@ export const AnnotationLayer: React.FC<AnnotationLayerProps> = ({
   const loadAnnotations = useAnnotationStore(state => state.loadAnnotations);
   const dispatchCompass = useReaderUIStore(state => state.dispatchCompass);
 
-  // BOLT OPTIMIZATION: Fine-grained selector for annotations
-  // Only re-render when annotations for THIS specific book change, not when any annotation in the library changes.
-  const annotationList = useAnnotationStore(useShallow(state => {
-    const list = [];
-    for (const key in state.annotations) {
-      if (Object.prototype.hasOwnProperty.call(state.annotations, key)) {
-        if (state.annotations[key].bookId === bookId) {
-          list.push(state.annotations[key]);
-        }
-      }
-    }
-    return list;
-  }));
+  // Re-renders only when an annotation of THIS book changes. The selector is
+  // memoized per book, so a render or a store write that leaves the library's
+  // annotation map alone does not scan it.
+  const selectBookAnnotations = useMemo(() => createBookAnnotationsSelector(bookId), [bookId]);
+  const annotationList = useAnnotationStore(useShallow(selectBookAnnotations));
 
   // Load Annotations from DB
   useEffect(() => {

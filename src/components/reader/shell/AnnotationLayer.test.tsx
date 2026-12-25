@@ -101,4 +101,35 @@ describe('AnnotationLayer', () => {
       );
     });
   });
+
+  describe('regression: a page turn does not scan the whole annotation library', () => {
+    it('reads the library map once however often the reader re-renders', () => {
+      let scans = 0;
+      const annotations = new Proxy({ a1: base } as Record<string, UserAnnotation>, {
+        ownKeys: (target) => {
+          scans += 1;
+          return Reflect.ownKeys(target);
+        },
+      });
+      useAnnotationStore.setState({ annotations });
+      const { manager } = fakeHighlights();
+      const viewerRef = createRef<HTMLDivElement>();
+      const layer = (fontSize: number) => (
+        <AnnotationLayer
+          bookId="b1"
+          engine={{} as ReaderEngine}
+          highlights={manager}
+          isReady
+          containerNode={null}
+          viewerRef={viewerRef}
+          measureDeps={[fontSize]}
+        />
+      );
+      const { rerender } = render(layer(1));
+      const afterMount = scans;
+      expect(afterMount).toBeGreaterThan(0);
+      for (let i = 2; i < 6; i++) rerender(layer(i));
+      expect(scans).toBe(afterMount);
+    });
+  });
 });
