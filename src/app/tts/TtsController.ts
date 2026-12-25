@@ -49,6 +49,10 @@ import { createLogger } from '@lib/logger';
 
 const logger = createLogger('TtsController');
 
+/** Ids under which the platform's own speech is configured. */
+const isDeviceProvider = (id: string): boolean =>
+    id === 'local' || id === 'webspeech' || id === 'capacitor';
+
 export class TtsController {
     private readonly engine: TtsEngine;
     private initialized = false;
@@ -378,6 +382,11 @@ export class TtsController {
         // The provider changed while the list was loading: that switch runs its own
         // loadVoices(), and this answer belongs to the one the user left.
         if (useTTSSettingsStore.getState().providerId !== providerId) return;
+
+        // After a fallback (see appliedProviderId) the engine answers with the
+        // device's voices. They are not the configured provider's: resolving
+        // against them would overwrite the voice the user saved for it.
+        if (!isDeviceProvider(providerId) && voices.some((v) => v.provider === 'local')) return;
 
         useTTSPlaybackStore.setState({
             voices,

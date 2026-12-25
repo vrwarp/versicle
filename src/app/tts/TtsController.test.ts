@@ -604,4 +604,35 @@ describe('TtsController', () => {
             expect(raw.skipToNextSection).toHaveBeenCalled();
         });
     });
+
+    describe('regression: a voice refresh after a fallback kept the device voice as the cloud one', () => {
+        it('leaves the list and the saved voice alone while the device speaks for the provider', async () => {
+            const cloud = { id: 'alloy', name: 'Alloy', lang: 'en', provider: 'openai' } as TTSVoice;
+            useTTSSettingsStore.setState({
+                providerId: 'openai',
+                profiles: { en: { voiceId: 'alloy', rate: 1, minSentenceLength: 36 } },
+            });
+            const { engine, raw } = makeFakeEngine();
+            raw.getVoices.mockResolvedValue([cloud]);
+            const controller = new TtsController(engine);
+            await controller.loadVoices();
+            raw.setVoice.mockClear();
+
+            // The engine fell back: it now lists the device's voices.
+            raw.getVoices.mockResolvedValue([VOICE_EN]);
+            await controller.loadVoices();
+
+            expect(settings().profiles['en'].voiceId).toBe('alloy');
+            expect(playback().voices).toEqual([cloud]);
+            expect(raw.setVoice).not.toHaveBeenCalled();
+        });
+
+        it.each(['webspeech', 'capacitor'] as const)('still lists device voices for %s', async (providerId) => {
+            useTTSSettingsStore.setState({ providerId });
+            const { engine, setVoices } = makeFakeEngine();
+            setVoices([VOICE_EN]);
+            await new TtsController(engine).loadVoices();
+            expect(playback().voices).toEqual([VOICE_EN]);
+        });
+    });
 });
