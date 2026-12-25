@@ -7,6 +7,7 @@ import { TextSegmenter } from '../tts/TextSegmenter';
 import { Sanitizer } from '../tts/processors/Sanitizer';
 import { createLogger } from '../logger';
 import { linksWithinSection } from '../epub/structure/paths';
+import { withLookbehind } from '../lookbehind';
 import type { SentenceNode, ExtractionResult, CitationMarker } from '~types/tts-content';
 
 const logger = createLogger('TTS-Utils');
@@ -105,7 +106,10 @@ function pointerPattern(words: string, abbreviations: string, cjkWords: string):
     const listed = String.raw`\d{1,4}(?:\s?[–—-]\s?|[,;]\s+(?:and |or )?|\s+(?:and|or|to|through|und|bis|et|ou|y|o|e|и|&)\s+)`;
     return new RegExp(String.raw`(?:(?:(?:^|[^\p{L}\p{N}])(?:(?:${words})|(?:${abbreviations})\.?)\s+|[§¶]\s*)(?:${listed}){0,40}|(?:${cjkWords})\s*(?:\d{1,4}\s?[、，和及至与與到–—-]\s?){0,40})[(\[（]?$`, 'iu');
 }
-const PLACE_POINTER_RE = pointerPattern(PLACE_WORDS, PLACE_ABBREVIATIONS, CJK_PLACE_WORDS);
+const placePointer = withLookbehind(
+    () => pointerPattern(PLACE_WORDS, PLACE_ABBREVIATIONS, CJK_PLACE_WORDS),
+    pointerPattern(PLACE_WORDS, PLACE_ABBREVIATIONS, `第|${CJK_NOTE_WORDS}`),
+);
 const NOTE_POINTER_RE = pointerPattern(NOTE_WORDS, NOTE_ABBREVIATIONS, `第|${CJK_NOTE_WORDS}`);
 
 /** Nothing but the word itself, as where the number names the paragraph: "Exercise 4." */
@@ -242,7 +246,7 @@ function namesPlace(el: Element, href: string, label: string, lookup: TargetLook
     if (NOTE_POINTER_RE.test(before)) return true;
     const id = href.slice(href.lastIndexOf('#') + 1);
     if (NOTE_ID_RE.test(id) || FOOTNOTE_ID_RE.test(id)) return false;
-    if (!PLACE_POINTER_RE.test(before) && !CHAPTER_AND_VERSE_RE.test(before)) return false;
+    if (!placePointer().test(before) && !CHAPTER_AND_VERSE_RE.test(before)) return false;
     return ONE_WORD_RE.test(before) || !isAnswered(href, label, el, lookup);
 }
 
@@ -251,7 +255,7 @@ function isGluedToSentence(el: Element): boolean {
     const before = textBefore(el, POINTER_CONTEXT);
     const isInSentence = before.length >= MIN_SENTENCE_LENGTH && SENTENCE_WORD_RE.test(before)
         && (before.match(/\d+/g) ?? []).length <= MAX_SENTENCE_NUMBERS;
-    return (isInSentence || ENDED_SENTENCE_RE.test(before)) && !PLACE_POINTER_RE.test(`${before} `);
+    return (isInSentence || ENDED_SENTENCE_RE.test(before)) && !placePointer().test(`${before} `);
 }
 
 /** A link into a notes file ("notes.xhtml#x"), or to an id that names a note ("app2.xhtml#fn12"). */

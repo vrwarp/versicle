@@ -49,6 +49,6 @@ export function textWithoutRuby(range: Range, plain: string): string {
   if (annotations.length === 0) return plain;
   annotations.forEach((annotation) => annotation.remove());
   // The markup around ruby is often indented, one character to a line.
-  const text = (covered.textContent ?? '').replace(/(?<=\p{Script=Han})\s*\n\s*(?=\p{Script=Han})/gu, '');
+  const text = (covered.textContent ?? '').replace(/(\p{Script=Han})\s*\n\s*(?=\p{Script=Han})/gu, '$1');
   return text.trim() ? text : plain;
 }

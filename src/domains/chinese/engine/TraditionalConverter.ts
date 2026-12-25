@@ -13,6 +13,7 @@
  */
 import { RingRecorder } from '@kernel/diagnostics/ringRecorder';
 import { createLogger } from '@lib/logger';
+import { withLookbehind } from '@lib/lookbehind';
 
 const logger = createLogger('TraditionalConverter');
 
@@ -70,20 +71,20 @@ const SCRIPT_NEUTRAL = new Set(
  */
 const TITLE =
   '(?=先生|老师|小姐|太太|女士|夫人|师傅|教授|医生|大夫|经理|队长|局长|校长|主任|警官|大人|姑娘|总(?![额数量值和体共是部统计理会])|某(?![种些个一天年日月时地处次类方刻点层])|[伯叔]|哥(?!哥)|姐(?!姐))';
-const SURNAME = new RegExp(
+const surnames = withLookbehind(() => new RegExp(
   '(?<=(?<!百)姓)[余范于郁云游]' +
     '|(?<=老)[余范](?=$|[^\\p{Script=Han}]|[说道笑问也就的和])' +
     `|(?<=^|[^\\p{Script=Han}]|[是和的跟与叫找给请见让说问被把])[余范郁]${TITLE}` +
     `|(?<=^|[^\\p{Script=Han}]|[是和跟叫找请问])于${TITLE}` +
     '|余(?=秋雨)|(?<![其业剩多残课节])余(?=华(?![人侨语文裔]))',
   'gu',
-);
+), /(?!)/gu);
 
 /**
  * Common words OpenCC's longest-match segmentation cuts in the wrong place
  * (有面|包 for 有|面包) or has no phrase for (衣服干了): character → form.
  */
-const PHRASE_REPAIRS: ReadonlyArray<readonly [RegExp, string]> = [
+const phraseRepairs = withLookbehind<ReadonlyArray<readonly [RegExp, string]>>(() => [
   [/(?<=有)面(?=包(?![含括围裹容抄])|[条粉馆])/g, '麵'],
   [/(?<=好几)只/g, '隻'],
   [
@@ -92,22 +93,22 @@ const PHRASE_REPAIRS: ReadonlyArray<readonly [RegExp, string]> = [
   ],
   // The second earthly branch, not 醜.
   [/(?<=子)丑(?=寅)/g, '丑'],
-];
+], []);
 
 /**
  * Correct what the phrase table gets wrong in context: surnames mistaken for
- * the merged word go back to the source character, {@link PHRASE_REPAIRS}
+ * the merged word go back to the source character, {@link phraseRepairs}
  * get the form the word needs. Every repair is one code unit for one.
  */
 function repairPhrases(source: string, translated: string): string {
   if (translated.length !== source.length) return translated;
   let result = translated;
-  for (const [pattern, form] of PHRASE_REPAIRS) {
+  for (const [pattern, form] of phraseRepairs()) {
     for (const { index } of source.matchAll(pattern)) {
       result = result.slice(0, index) + form + result.slice(index + 1);
     }
   }
-  for (const { index } of source.matchAll(SURNAME)) {
+  for (const { index } of source.matchAll(surnames())) {
     result = result.slice(0, index) + source[index] + result.slice(index + 1);
   }
   return result;
@@ -234,12 +235,12 @@ function sourceText(node: CachedTextNode): string {
  * character for one character, so readings stay aligned. 祇 keeps its own
  * reading qí in 神祇 and in names (祇园, 祇洹).
  */
-const PINYIN_SPELLINGS: ReadonlyArray<readonly [RegExp, string]> = [
+const pinyinSpellings = withLookbehind<ReadonlyArray<readonly [RegExp, string]>>(() => [
   [/妳/g, '你'],
   [/砲/g, '炮'],
   [/甚(?=[么麼麽])/g, '什'],
   [/衹|(?<![神地灵靈])祇(?![园園洹陀树樹])/g, '只'],
-];
+], []);
 
 /**
  * The Simplified pinyin source for a node. pinyin-pro's dictionary is
@@ -263,7 +264,7 @@ export function getPinyinSourceText(textNode: Text): string {
   const original = sourceText(textNode);
   if (!simplifier) return original;
   let simplified = alignCodeUnits(original, simplifier(original));
-  for (const [spelling, standard] of PINYIN_SPELLINGS) {
+  for (const [spelling, standard] of pinyinSpellings()) {
     simplified = simplified.replace(spelling, standard);
   }
   return simplified.length === original.length ? simplified : original;

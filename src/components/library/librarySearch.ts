@@ -12,7 +12,7 @@ import { canonicalizeChar } from '@domains/chinese/vocabulary/canonicalize';
 
 const TITLE_BRACKETS = /[《》〈〉「」『』]/g;
 const NAME_DOTS = /[・‧•]/g;
-const HAN_ADJACENT_SPACE = /(?<=\p{Script=Han})\s+|\s+(?=\p{Script=Han})/gu;
+const HAN_ADJACENT_SPACE = /(\p{Script=Han})\s+|\s+(?=\p{Script=Han})/gu;
 
 export function foldForSearch(text: string): string {
   const lower = text.normalize('NFKC').toLowerCase();
@@ -20,6 +20,6 @@ export function foldForSearch(text: string): string {
     .join('')
     .replace(TITLE_BRACKETS, '')
     .replace(NAME_DOTS, '·')
-    .replace(HAN_ADJACENT_SPACE, '')
+    .replace(HAN_ADJACENT_SPACE, '$1')
     .trim();
 }

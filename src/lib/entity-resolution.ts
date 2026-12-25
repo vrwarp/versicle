@@ -67,7 +67,7 @@ export function normalizeMetadata(text: string): string {
     return closeUpHan(normalizeSpaced(text));
 }
 
-const closeUpHan = (text: string): string => text.replace(/(?<=\p{Script=Han}) | (?=\p{Script=Han})/gu, "");
+const closeUpHan = (text: string): string => text.replace(/(\p{Script=Han}) | (?=\p{Script=Han})/gu, "$1");
 
 /** {@link normalizeMetadata} before its last step: the spaces still show where punctuation stood. */
 function normalizeSpaced(text: string): string {
@@ -112,7 +112,7 @@ function normalizeSpaced(text: string): string {
 /** `作者：`, and the word for what somebody did behind the name: with a space, or 著 written onto a name of two characters or more. */
 const HAN_AUTHOR_LABEL = /^\s*(?:作者|著者|原著)\s*:\s*/;
 const HAN_AUTHOR_ROLE =
-    /(?:\s*[([]\s*(?:作者|著|编著|編著|主编|主編|编|編)\s*[)\]]|\s+(?:原著|编著|編著|合著|著|撰|作者|主编|主編|编|編|译|譯)|(?<=\p{Script=Han}{2})(?:原著|编著|編著|合著|著))\s*$/u;
+    /(?:\s*[([]\s*(?:作者|著|编著|編著|主编|主編|编|編)\s*[)\]]|\s+(?:原著|编著|編著|合著|著|撰|作者|主编|主編|编|編|译|譯)|(\p{Script=Han}{2})(?:原著|编著|編著|合著|著))\s*$/u;
 const HAN_UNKNOWN_AUTHOR = /^(?:未知|未知作者|作者未知|作者不[详詳]|不[详詳])$/;
 
 /** A Chinese author line without its label, role word, `[美]` and `等`; a placeholder for nobody is empty. Other lines are returned as they are. */
@@ -120,10 +120,10 @@ function plainHanAuthor(author: string): string {
     if (!HAN.test(author)) return author;
     const line = toHalfwidth(author)
         .replace(HAN_AUTHOR_LABEL, "")
-        .replace(HAN_AUTHOR_ROLE, "")
+        .replace(HAN_AUTHOR_ROLE, "$1")
         .replace(/\([^()]*\)|\[[^[\]]*\]/g, " ")
         .trim()
-        .replace(/(?<=\p{Script=Han}{2})\s*等$/u, "");
+        .replace(/(\p{Script=Han}{2})\s*等$/u, "$1");
     return HAN_UNKNOWN_AUTHOR.test(line) ? "" : line;
 }
 

@@ -149,13 +149,13 @@ const HAN_INITIAL_RE = /^\p{Script=Han}/u;
 /** 《三体》 files under 三: the bracket is not part of the name. */
 const LEADING_BRACKETS_RE = /^[\s《〈「『【]+/;
 const NUMERAL = '[零〇一二两兩三四五六七八九十百千]+';
-/** 第十卷, 卷二 (at a word end), （三）. */
+/** 第十卷, 卷二 (at a word end), （三） — with the one character before the numeral. */
 const HAN_ORDINAL_RE = new RegExp(
-  `(?<=第)${NUMERAL}|(?<=卷)${NUMERAL}(?![\\p{L}\\p{N}])|(?<=[（(【〔［\\[])${NUMERAL}(?=[）)】〕］\\]])`,
+  `第${NUMERAL}|卷${NUMERAL}(?![\\p{L}\\p{N}])|[（(【〔［\\[]${NUMERAL}(?=[）)】〕］\\]])`,
   'gu',
 );
 /** （上）, 上册, or a lone 上 after a space at the end — not 天下 or 空中. */
-const VOLUME_PART_RE = /(?<=[（(【〔［[])[上中下](?=[）)】〕］\]])|[上中下](?=[册冊卷])|(?<=\s)[上中下]$/gu;
+const VOLUME_PART_RE = /[（(【〔［[][上中下](?=[）)】〕］\]])|[上中下](?=[册冊卷])|\s[上中下]$/gu;
 
 function hanNumeralValue(numeral: string): number {
   const chars = Array.from(numeral);
@@ -182,8 +182,8 @@ function hanNumeralValue(numeral: string): number {
 function titleSortKey(title: string): string {
   return title
     .replace(LEADING_BRACKETS_RE, '')
-    .replace(HAN_ORDINAL_RE, (numeral) => String(hanNumeralValue(numeral)))
-    .replace(VOLUME_PART_RE, (part) => String(VOLUME_PARTS[part]));
+    .replace(HAN_ORDINAL_RE, (match) => match[0] + hanNumeralValue(match.slice(1)))
+    .replace(VOLUME_PART_RE, (match) => match.slice(0, -1) + VOLUME_PARTS[match.slice(-1)]);
 }
 
 /**

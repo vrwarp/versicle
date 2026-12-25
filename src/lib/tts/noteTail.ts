@@ -143,7 +143,7 @@ const MAX_HEADING_LENGTH = 120;
 function headingText(fullText: string): string | null {
     if (fullText.length > MAX_HEADING_LENGTH * 3) return null;
     // Chinese headings are often spaced out for looks: "注 释", "参 考 文 献".
-    const text = fullText.replace(/\s+/g, ' ').replace(/(?<=\p{Script=Han}) (?=\p{Script=Han})/gu, '').trim();
+    const text = fullText.replace(/\s+/g, ' ').replace(/(\p{Script=Han}) (?=\p{Script=Han})/gu, '$1').trim();
     return text.length <= MAX_HEADING_LENGTH ? text : null;
 }
 
