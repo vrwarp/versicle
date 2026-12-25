@@ -120,6 +120,13 @@ export class PlaybackController implements TtsEngine {
     private prerollEnabled: boolean = false;
     private isPreviewing: boolean = false;
     /**
+     * True from the moment a new utterance is chosen until the provider reports
+     * it audible. Anything the provider says in between is about older audio.
+     */
+    private startPending: boolean = false;
+    /** Counts utterances, so a queued provider event can tell whether its audio was superseded. */
+    private utterance: number = 0;
+    /**
      * Coalesces a BURST of scrubber `seekto` actions into one settled apply, so
      * the lock-screen scrubber stops lagging (see {@link SeekCoalescer}). The
      * FSM mechanism of applying a settled seek stays here ({@link applySettledSeek});
@@ -157,6 +164,7 @@ export class PlaybackController implements TtsEngine {
         // would queue them behind synthesis tasks for no benefit.
         const providerEvents: TTSProviderEvents = {
             onStart: () => {
+                this.startPending = false;
                 void this.enqueue('provider.start', async () => {
                     // Only a start the engine is waiting for flips to 'playing'. A
                     // start that was in flight when playback paused or stopped (native
@@ -166,7 +174,14 @@ export class PlaybackController implements TtsEngine {
                 });
             },
             onEnd: () => {
-                void this.enqueue('provider.end', () => this.handlePlaybackEnded());
+                // Judged on arrival: the audio still sounding while the next
+                // sentence is synthesised can end, and so can audio that a
+                // command queued ahead of this task is about to replace.
+                if (this.startPending) return;
+                const ended = this.utterance;
+                void this.enqueue('provider.end', async () => {
+                    if (ended === this.utterance) await this.handlePlaybackEnded();
+                });
             },
             onError: (error) => {
                 void this.enqueue('provider.error', async () => {
@@ -763,6 +778,7 @@ export class PlaybackController implements TtsEngine {
             await this.stopInternal();
             this.isPreviewing = true;
             this.setStatus('playing');
+            this.beginUtterance();
 
             try {
                 const voiceId = this.voiceId || '';
@@ -770,7 +786,7 @@ export class PlaybackController implements TtsEngine {
                     voiceId,
                     speed: this.speed
                 });
-
+                this.startPending = false;
             } catch (e) {
                 logger.error("Preview error", e);
                 this.setStatus('stopped');
@@ -871,6 +887,8 @@ export class PlaybackController implements TtsEngine {
             this.setStatus('loading');
         }
 
+        this.beginUtterance();
+
         // Ensure persistence before play (deduped on queueId — a no-op unless
         // the queue content changed since the last persist).
         this.persistQueueNow();
@@ -891,6 +909,7 @@ export class PlaybackController implements TtsEngine {
                 voiceId,
                 speed: this.speed
             });
+            this.startPending = false;
 
             if (this.stateManager.hasNext()) {
                 const nextItem = this.stateManager.queue[this.stateManager.currentIndex + 1];
@@ -922,6 +941,12 @@ export class PlaybackController implements TtsEngine {
             this.setStatus('stopped');
             this.notifyError(e instanceof Error ? e.message : "Playback error");
         }
+    }
+
+    /** Everything the provider reports from here on, until the start, concerns older audio. */
+    private beginUtterance(): void {
+        this.utterance++;
+        this.startPending = true;
     }
 
     private async resumeInternal(): Promise<void> {

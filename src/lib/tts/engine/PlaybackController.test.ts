@@ -233,6 +233,42 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: the end of superseded audio does not skip a sentence', () => {
+        const THREE = [{ text: 'One', cfi: '1' }, { text: 'Two', cfi: '2' }, { text: 'Three', cfi: '3' }];
+
+        async function startPlaying() {
+            const eng = makeEngine();
+            await eng.svc.setQueue(THREE);
+            await eng.svc.play();
+            eng.backend.fireStart();
+            await vi.waitFor(() => expect(eng.svc.snapshot().status).toBe('playing'));
+            return eng;
+        }
+
+        it('ignores an end that lands just behind a next()', async () => {
+            const { svc, backend } = await startPlaying();
+            void svc.next();
+            backend.fireEnd();
+            await sequenced(svc, () => {});
+            expect(svc.snapshot().index).toBe(1);
+            expect(backend.played.map((p) => p.text)).toEqual(['One', 'Two']);
+        });
+
+        it('ignores the old sentence ending while the next one is synthesised', async () => {
+            const { svc, backend } = await startPlaying();
+            let started: () => void = () => {};
+            const play = vi.spyOn(backend, 'play').mockImplementationOnce(() =>
+                new Promise<void>((resolve) => { started = resolve; }));
+            void svc.next();
+            await vi.waitFor(() => expect(play).toHaveBeenCalled());
+            backend.fireEnd();
+            backend.fireStart();
+            started();
+            await sequenced(svc, () => {});
+            expect(svc.snapshot().index).toBe(1);
+        });
+    });
+
     describe('regression: a paused position survives browsing to another chapter and back', () => {
         it('reloads the chapter at the sentence it was paused on, not sentence 1', async () => {
             const ctx = new FakeEngineContext();
