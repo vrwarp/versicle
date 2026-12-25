@@ -8,7 +8,9 @@ export const RegexPatterns = {
 
     // Matches URLs, capturing the domain.
     // Group 1: Domain (the only capture group; protocol, "www." and path/query are non-capturing)
-    URL: /https?:\/\/(?:www\.)?([-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z0-9]{1,63})\b(?:[-a-zA-Z0-9()@:%_+.~#?&//=]*[^.,?!:;"'\s])?/,
+    // Chinese puts no space after a URL, so its last character may not be Han, kana, CJK
+    // punctuation or a surrogate half (rare Han): that would eat the start of the next words.
+    URL: /https?:\/\/(?:www\.)?([-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z0-9]{1,63})\b(?:[-a-zA-Z0-9()@:%_+.~#?&//=]*[^.,?!:;"'\s\u2014\u2018-\u201d\u2026\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef\ud800-\udfff])?/,
 
     // Matches academic citations like [1], [12], (Author, 2020)
     // Simple numeric citations: \[ \d+ \]

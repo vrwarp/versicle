@@ -71,3 +71,17 @@ describe('Sanitizer', () => {
     expect(Sanitizer.sanitize('(Check https://site.com/foo(bar))')).toBe('(Check site.com)');
   });
 });
+
+describe('regression: a URL followed by Chinese text with no space', () => {
+  it('keeps the character right after the URL', () => {
+    expect(Sanitizer.sanitize('见https://example.com/abc。然后继续')).toBe('见example.com。然后继续');
+    expect(Sanitizer.sanitize('访问https://example.com，后面还有')).toBe('访问example.com，后面还有');
+    expect(Sanitizer.sanitize('打開https://www.example.com/abc然後點擊')).toBe('打開example.com然後點擊');
+    expect(Sanitizer.sanitize('网址（https://example.com/a）在此')).toBe('网址（example.com）在此');
+    expect(Sanitizer.sanitize('“https://example.com/a”很有用')).toBe('“example.com”很有用');
+  });
+
+  it('does not split a rare Han character into half a surrogate pair', () => {
+    expect(Sanitizer.sanitize('见https://example.com/a𠮷野家')).toBe('见example.com𠮷野家');
+  });
+});
