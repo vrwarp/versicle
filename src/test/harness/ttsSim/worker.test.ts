@@ -184,4 +184,21 @@ describe('across the worker boundary', () => {
         expect(rig.heard).toEqual(chapter(2).slice(2));
         await rig.close();
     });
+
+    it('does not blame the next sentence for an error that crossed a skip on the way', async () => {
+        rig = await createWorkerRig({ hopMs: 15 });
+        rig.speech.inject({ kind: 'die', code: 'synthesis-failed', afterWords: 3 });
+        await rig.open('A');
+        await rig.loadChapter(0);
+        await rig.until('sentence 1', () => rig.audible === chapter(1)[0]);
+        const startedAt = rig.speech.records.at(-1)?.startedAt ?? 0;
+        // The skip is on its way when the device fails, so the news of the
+        // failure reaches the engine once sentence 2 has been asked for.
+        await rig.advance(startedAt + 3 * 300 - 10 - rig.clock.now);
+        void rig.engine.seek(1);
+        await rig.until('sentence 3', () => rig.audible === chapter(1)[2]);
+        expect(rig.heard).toEqual([chapter(1)[1]]);
+        expect(rig.errors).toEqual([]);
+        await rig.close();
+    });
 });
