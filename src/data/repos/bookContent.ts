@@ -798,6 +798,40 @@ class BookContentRepo {
   // ── Maintenance (orphan scan/prune over the book-content stores) ───────
 
   /**
+   * Keys of the `[files, locations, TTS prep]` rows whose parent book is not
+   * in `validBookIds`. Key-only: a preparation row holds a whole section's
+   * sentences, so its owner comes from the `by_bookId` index — one unique-key
+   * step per book, then the row keys of the orphaned books alone.
+   */
+  private async listOrphanKeys(
+    db: Awaited<ReturnType<typeof getConnection>>,
+    validBookIds: Set<string>,
+  ): Promise<[files: string[], locations: string[], ttsPrep: string[]]> {
+    const isOrphan = (bookId: string) => !validBookIds.has(bookId);
+
+    const listOrphanPrepKeys = async (): Promise<string[]> => {
+      const tx = db.transaction('cache_tts_preparation');
+      const index = tx.store.index('by_bookId');
+      const orphanIds: string[] = [];
+      let cursor = await index.openKeyCursor(null, 'nextunique');
+      while (cursor) {
+        if (isOrphan(cursor.key)) orphanIds.push(cursor.key);
+        cursor = await cursor.continue();
+      }
+      const keys = await Promise.all(orphanIds.map((bookId) => index.getAllKeys(bookId)));
+      await tx.done;
+      return keys.flat();
+    };
+
+    const [files, locations, ttsPrep] = await Promise.all([
+      db.getAllKeys('static_resources'),
+      db.getAllKeys('cache_render_metrics'),
+      listOrphanPrepKeys(),
+    ]);
+    return [files.filter(isOrphan), locations.filter(isOrphan), ttsPrep];
+  }
+
+  /**
    * Counts records whose parent book is not in `validBookIds`
    * (files, locations, TTS prep). Read-only.
    */
@@ -805,26 +839,12 @@ class BookContentRepo {
     try {
       const db = await getConnection();
 
-      const resourceKeys = await db.getAllKeys('static_resources');
-      const orphanedFiles = resourceKeys.filter((k) => !validBookIds.has(k.toString()));
-
-      const metricKeys = await db.getAllKeys('cache_render_metrics');
-      const orphanedLocations = metricKeys.filter((k) => !validBookIds.has(k.toString()));
-
-      let orphanedPrep = 0;
-      const prepStore = db.transaction('cache_tts_preparation').objectStore('cache_tts_preparation');
-      let prepCursor = await prepStore.openCursor();
-      while (prepCursor) {
-        if (!validBookIds.has(prepCursor.value.bookId)) {
-          orphanedPrep++;
-        }
-        prepCursor = await prepCursor.continue();
-      }
+      const [fileKeys, locationKeys, prepKeys] = await this.listOrphanKeys(db, validBookIds);
 
       return {
-        files: orphanedFiles.length,
-        locations: orphanedLocations.length,
-        tts_prep: orphanedPrep
+        files: fileKeys.length,
+        locations: locationKeys.length,
+        tts_prep: prepKeys.length
       };
     } catch (error) {
       handleDbError(error);
@@ -932,22 +952,7 @@ class BookContentRepo {
     try {
       const db = await getConnection();
 
-      const fileKeys = (await db.getAllKeys('static_resources'))
-        .filter((k) => !validBookIds.has(k.toString()));
-      const locationKeys = (await db.getAllKeys('cache_render_metrics'))
-        .filter((k) => !validBookIds.has(k.toString()));
-
-      const prepKeys: string[] = [];
-      {
-        const prepStore = db.transaction('cache_tts_preparation').objectStore('cache_tts_preparation');
-        let cursor = await prepStore.openCursor();
-        while (cursor) {
-          if (!validBookIds.has(cursor.value.bookId)) {
-            prepKeys.push(cursor.primaryKey as string);
-          }
-          cursor = await cursor.continue();
-        }
-      }
+      const [fileKeys, locationKeys, prepKeys] = await this.listOrphanKeys(db, validBookIds);
 
       await write(['static_resources', 'cache_render_metrics', 'cache_tts_preparation'], (tx) => {
         const filesStore = tx.objectStore('static_resources');

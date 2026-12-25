@@ -204,6 +204,36 @@ describe('data/repos/bookContent', () => {
     });
   });
 
+  describe('regression: the orphan scan reads keys, not sentence rows', () => {
+    it('finds every orphaned preparation row without opening a value cursor', async () => {
+      const orphan = makeIngestData('scan-orphan');
+      orphan.ttsContentBatches.push({
+        id: 'scan-orphan-ch2.html',
+        bookId: 'scan-orphan',
+        sectionId: 'ch2.html',
+        sentences: [{ text: 'More.', cfi: 'epubcfi(/6/4!/4/2/1:0)' }],
+      });
+      await bookContent.ingest(makeIngestData('scan-keep'), 'add');
+      await bookContent.ingest(orphan, 'add');
+
+      const storeCursor = vi.spyOn(IDBObjectStore.prototype, 'openCursor');
+      const indexCursor = vi.spyOn(IDBIndex.prototype, 'openCursor');
+      try {
+        const valid = new Set(['scan-keep']);
+        expect(await bookContent.scanOrphans(valid)).toEqual({ files: 1, locations: 0, tts_prep: 2 });
+        await bookContent.pruneOrphans(valid);
+        expect(storeCursor).not.toHaveBeenCalled();
+        expect(indexCursor).not.toHaveBeenCalled();
+      } finally {
+        storeCursor.mockRestore();
+        indexCursor.mockRestore();
+      }
+
+      const db = await getConnection();
+      expect(await db.getAllKeys('cache_tts_preparation')).toEqual(['scan-keep-ch1.html']);
+    });
+  });
+
   // Characterization of the ingest→read round-trip through the repo's public
   // surface.
   describe('characterization: ingest→read round-trip (absorbed from db/DBService.test.ts, P3-1 entry gate)', () => {
