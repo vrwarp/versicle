@@ -698,6 +698,24 @@ describe('PlaybackController', () => {
             expect(svc.snapshot().index).toBe(0);
             expect(backend.played.at(-1)!.text).toBe('A'.repeat(30));
         });
+
+        it('regression: dragging to the end while paused does not start the next chapter', async () => {
+            const ctx = new FakeEngineContext();
+            ctx.sections['book1'] = ['s0', 's1'].map((id) => ({ sectionId: id, title: id, characterCount: 100 }));
+            ctx.ttsContent['book1/s0'] = { sentences: [{ text: 'Text of one.', cfi: 'a' }] };
+            ctx.ttsContent['book1/s1'] = { sentences: [{ text: 'Text of two.', cfi: 'b' }] };
+            const { svc, backend } = makeEngine(ctx);
+            void svc.setBookId('book1');
+            await svc.loadSection(0);
+            await svc.pause();
+
+            svc.seekTo(9999);
+            await new Promise((r) => setTimeout(r, SEEK_SETTLE_MS + 60));
+            await sequenced(svc, () => {});
+
+            expect(svc.snapshot()).toMatchObject({ status: 'paused', sectionIndex: 0 });
+            expect(backend.played.map((p) => p.text)).toEqual(['Text of one.']);
+        });
     });
 
     describe('regression: the reader moves on while a section is still loading', () => {

@@ -1050,7 +1050,9 @@ export class PlaybackController implements TtsEngine {
     private async applySettledSeek(time: number): Promise<void> {
         const wasPlaying = (this.status === 'playing' || this.status === 'loading');
         if (!this.seekIndexTo(time)) {
-            await this.advanceToNextChapter();
+            // Loading the next chapter also plays it, so a scrub made while
+            // paused or stopped stays on the last sentence instead.
+            if (wasPlaying) await this.advanceToNextChapter();
             return;
         }
         if (wasPlaying) {
