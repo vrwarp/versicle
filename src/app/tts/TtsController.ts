@@ -50,6 +50,13 @@ import { createLogger } from '@lib/logger';
 const logger = createLogger('TtsController');
 
 /**
+ * Statuses the provider reports at 0% once a download is over. Their snapshot can
+ * arrive after the command itself settled, so the mirror cannot rely on the
+ * command to clear the progress bar.
+ */
+const ENDED_DOWNLOAD_STATUSES: ReadonlySet<string> = new Set(['Failed', 'Not Downloaded']);
+
+/**
  * The voice to speak with when the provider has none for the active language:
  * the saved one if it is offered, then English, then the first. It must never be
  * written to the profile: that would replace the user's choice for the language
@@ -161,6 +168,7 @@ export class TtsController {
                     downloadStatus: snap.download.status,
                     downloadingVoiceId: snap.download.voiceId,
                     isDownloading: snap.download.percent < 100
+                        && !ENDED_DOWNLOAD_STATUSES.has(snap.download.status)
                 } : {})
             });
         });

@@ -222,6 +222,19 @@ describe('TtsController', () => {
             expect(playback().isDownloading).toBe(false);
         });
 
+        describe('regression: a failed or deleted voice download is not "downloading"', () => {
+            it.each(['Failed', 'Not Downloaded'])('treats "%s" as finished', (status) => {
+                const { engine, fire } = makeFakeEngine();
+                new TtsController(engine).initialize();
+                fire({ download: { voiceId: 'v1', percent: 0, status: 'Starting download...' } });
+                expect(playback().isDownloading).toBe(true);
+
+                fire({ download: { voiceId: 'v1', percent: 0, status } });
+
+                expect(playback()).toMatchObject({ isDownloading: false, downloadStatus: status });
+            });
+        });
+
         it('the mirror never touches the persisted settings store (echo-loop guard)', () => {
             const { engine, fire } = makeFakeEngine();
             new TtsController(engine).initialize();
