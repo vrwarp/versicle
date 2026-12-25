@@ -1143,6 +1143,9 @@ export class PlaybackController implements TtsEngine {
         this.speed = speed;
         return this.enqueue('setSpeed', async () => {
             if (this.isPreviewing) return; // applies to the next utterance
+            // The sentence does not change, so nothing else tells the lock
+            // screen: it would keep moving its scrubber at the old rate.
+            this.metadata.updatePosition(0);
             if (this.isAlreadySpoken()) return;
             if (this.status === 'playing' || this.status === 'loading') {
                 this.providerManager.stop();

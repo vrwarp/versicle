@@ -129,4 +129,12 @@ describe('the real media session', () => {
         expect(lockScreen.playbackState).toBe('playing');
         await rig.close();
     });
+
+    it.each(['playing', 'paused'] as const)('shows a new speed at once while %s', async (state) => {
+        const lockScreen = await onARealMediaSession();
+        await STATES[state]();
+        await rig.setSpeed(2);
+        expect(lockScreen.position).toMatchObject({ playbackRate: 2, duration: (4 * sentence(1).length) / 15 });
+        await rig.close();
+    });
 });
