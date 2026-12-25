@@ -208,6 +208,102 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: pause while a cloud voice is still synthesizing', () => {
+        /** A backend whose `nth` play() only settles when stop() aborts it. */
+        function holdSynthesis(backend: FakePlaybackBackend, nth = 1) {
+            const play = backend.play.bind(backend);
+            const stop = backend.stop.bind(backend);
+            let abort: (() => void) | null = null;
+            backend.play = async (text, options) => {
+                await play(text, options);
+                if (backend.played.length !== nth) return;
+                await new Promise<void>((_, reject) => {
+                    abort = () => reject(new DOMException('TTS playback stopped', 'AbortError'));
+                });
+            };
+            backend.stop = () => { stop(); abort?.(); };
+        }
+
+        it.each(['pause', 'stop'] as const)('%s does not wait for the request', async (command) => {
+            const { svc, backend } = makeEngine();
+            await svc.setProviderById('openai');
+            await svc.setQueue([{ text: 'One', cfi: '1' }, { text: 'Two', cfi: '2' }]);
+            holdSynthesis(backend);
+            void svc.play();
+            await vi.waitFor(() => expect(backend.played.length).toBe(1));
+            expect(svc.snapshot().status).toBe('loading');
+
+            await svc[command]();
+
+            expect(svc.snapshot().status).toBe(command === 'pause' ? 'paused' : 'stopped');
+            // Not a provider failure: no fallback, no error, and Play resumes there.
+            expect(backend.currentProviderId).toBe('openai');
+            expect(svc.snapshot().error).toBeNull();
+            await svc.play();
+            expect(backend.played.map((p) => p.text)).toEqual(['One', 'One']);
+        });
+
+        it('also between sentences, where the status stays playing', async () => {
+            const { svc, backend } = makeEngine();
+            await svc.setProviderById('openai');
+            await svc.setQueue([{ text: 'One', cfi: '1' }, { text: 'Two', cfi: '2' }]);
+            await svc.play();
+            backend.fireStart();
+            await vi.waitFor(() => expect(svc.snapshot().status).toBe('playing'));
+
+            holdSynthesis(backend, 2);
+            backend.fireEnd();
+            await vi.waitFor(() => expect(backend.played.length).toBe(2));
+            expect(svc.snapshot().status).toBe('playing');
+
+            await svc.pause();
+
+            expect(svc.snapshot()).toMatchObject({ status: 'paused', index: 1 });
+        });
+    });
+
+    describe('regression: a fallback lasts until the next Play, not until a reload', () => {
+        it('play() retries the configured provider', async () => {
+            const { svc, backend } = makeEngine();
+            await svc.setProviderById('openai');
+            await svc.setQueue([{ text: 'One', cfi: '1' }, { text: 'Two', cfi: '2' }]);
+            backend.failNextPlay({ message: 'TTS API Error: 429' });
+            await svc.play();
+            expect(backend.currentProviderId).toBe('local');
+            backend.fireStart();
+
+            // Reading on stays with the device voice …
+            backend.fireEnd();
+            await vi.waitFor(() => expect(svc.snapshot().index).toBe(1));
+            await sequenced(svc, () => {});
+            expect(backend.currentProviderId).toBe('local');
+
+            // … and the user's own Play goes back to the voice they chose.
+            await svc.pause();
+            const initsBefore = backend.initCount;
+            await svc.play();
+            expect(backend.providerIds).toEqual(['openai', 'local', 'openai']);
+            expect(backend.initCount).toBe(initsBefore + 1);
+            expect(backend.played.at(-1)?.text).toBe('Two');
+        });
+    });
+
+    describe('regression: voices are read from the provider just switched to', () => {
+        it('init() and getVoices() wait for a swap that is still queued', async () => {
+            const { svc, backend } = makeEngine();
+            const asked: string[] = [];
+            const init = backend.init.bind(backend);
+            backend.init = () => { asked.push(`init:${backend.currentProviderId}`); return init(); };
+            backend.getVoices = async () => { asked.push(`voices:${backend.currentProviderId}`); return []; };
+
+            // The worker handle fires the swap without awaiting it.
+            void svc.setProviderById('google');
+            await Promise.all([svc.init(), svc.getVoices()]);
+
+            expect(asked).toEqual(['init:google', 'voices:google']);
+        });
+    });
+
     describe('regression: jumpTo while playing stays in the session', () => {
         // The 'tts-active' shortcut scope is live only while playing|paused. A
         // jump that flashed 'stopped' handed a quick second ArrowRight to the

@@ -35,6 +35,9 @@ import { coverUrl } from '@data/covers';
 
 const logger = createLogger('PlaybackController');
 
+/** Provider ids that speak through the device: they start at once, with no synthesis to wait for. */
+const DEVICE_PROVIDER_IDS: ReadonlySet<string> = new Set(['local', 'webspeech', 'capacitor']);
+
 /**
  * PlaybackController — the TTS engine's orchestration core.
  *
@@ -104,6 +107,15 @@ export class PlaybackController implements TtsEngine {
      * failed sentence is replayed exactly once.
      */
     private currentProviderId: string = 'local';
+    /**
+     * The provider the user chose. It differs from {@link currentProviderId} only
+     * after a fallback; the next explicit play() goes back to it.
+     */
+    private configuredProviderId: string = 'local';
+    /** A sentence was handed to the provider and has not started (or failed) yet. */
+    private awaitingStart: boolean = false;
+    /** The latest provider swap; voice-list reads wait for it (see {@link getVoices}). */
+    private providerSwap: Promise<unknown> = Promise.resolve();
     private currentBookId: string | null = null;
     private currentCoverUrl: string | null = null;
     private playlist: SectionMetadata[] = [];
@@ -555,11 +567,15 @@ export class PlaybackController implements TtsEngine {
 
     /** Swap the active provider by id — the uniform engine API on both transports. */
     public setProviderById(providerId: string) {
-        return this.enqueue('setProviderById', async () => {
+        this.abortPendingSynthesis();
+        const swap = this.enqueue('setProviderById', async () => {
             await this.stopInternal();
             this.providerManager.setProviderById(providerId);
             this.currentProviderId = providerId;
+            this.configuredProviderId = providerId;
         });
+        this.providerSwap = swap;
+        return swap;
     }
 
     /**
@@ -571,6 +587,7 @@ export class PlaybackController implements TtsEngine {
             await this.stopInternal();
             this.providerManager.setProvider?.(provider);
             this.currentProviderId = provider.id;
+            this.configuredProviderId = provider.id;
         });
     }
 
@@ -593,6 +610,34 @@ export class PlaybackController implements TtsEngine {
     }
 
     /**
+     * A fallback covers the listening session it happened in, not every later one:
+     * one rate-limited or offline moment used to leave the device voice speaking
+     * until the app was reloaded, while settings still named the chosen provider.
+     * An explicit play() therefore tries the user's provider again (and falls back
+     * again if it still fails). init() because Piper resolves voices from the list
+     * it loads there; providers report an init failure themselves.
+     */
+    private async restoreConfiguredProvider(): Promise<void> {
+        if (this.currentProviderId === this.configuredProviderId) return;
+        logger.info(`Retrying the configured provider '${this.configuredProviderId}' after a fallback`);
+        this.providerManager.setProviderById(this.configuredProviderId);
+        this.currentProviderId = this.configuredProviderId;
+        await this.providerManager.init();
+    }
+
+    /**
+     * A play waiting for its sentence to be synthesized holds the sequencer, so a
+     * queued pause or stop only ran once the audio arrived (up to 30 s on a stalled
+     * request) — after the sentence had started. Drop the request: that play
+     * rejects as an interruption and the queued command runs straight away.
+     */
+    private abortPendingSynthesis(): void {
+        if (this.awaitingStart && !DEVICE_PROVIDER_IDS.has(this.currentProviderId)) {
+            this.providerManager.stop();
+        }
+    }
+
+    /**
      * Resolves when the engine is ready to accept commands. The in-process engine is ready
      * at construction; the worker handle resolves once the worker has booted and subscribed.
      */
@@ -600,11 +645,17 @@ export class PlaybackController implements TtsEngine {
         return Promise.resolve();
     }
 
+    // init() and getVoices() are not sequenced, and the main-thread handle fires
+    // setProviderById without waiting for it. Without waiting here, both could
+    // reach the OUTGOING provider: the new one was never initialized and the
+    // voice picker kept the previous provider's voices.
     async init() {
+        await this.providerSwap;
         await this.providerManager.init();
     }
 
     async getVoices(): Promise<TTSVoice[]> {
+        await this.providerSwap;
         return this.providerManager.getVoices();
     }
 
@@ -781,6 +832,7 @@ export class PlaybackController implements TtsEngine {
                 this.seekIndexTo(dropped.time);
             }
             await this.dragnet.maybeCapture();
+            await this.restoreConfiguredProvider();
             return this.playInternal();
         }) as Promise<void>;
     }
@@ -852,10 +904,15 @@ export class PlaybackController implements TtsEngine {
 
             const processedText = lexiconApplier.applyLexicon(item.text, rules);
 
-            await this.providerManager.play(processedText, {
-                voiceId,
-                speed: this.speed
-            });
+            this.awaitingStart = true;
+            try {
+                await this.providerManager.play(processedText, {
+                    voiceId,
+                    speed: this.speed
+                });
+            } finally {
+                this.awaitingStart = false;
+            }
 
             if (this.stateManager.hasNext()) {
                 const nextItem = this.stateManager.queue[this.stateManager.currentIndex + 1];
@@ -896,6 +953,7 @@ export class PlaybackController implements TtsEngine {
 
     pause() {
         this.dragnet.armPause();
+        this.abortPendingSynthesis();
         return this.enqueue('pause', async () => {
             flightRecorder.record('APS', 'pause', { index: this.stateManager.currentIndex });
             this.providerManager.pause();
@@ -916,6 +974,7 @@ export class PlaybackController implements TtsEngine {
         // checkpoints instead of racing the stop.
         this.taskSequencer.bumpEpoch('stop');
         this.seekCoalescer.cancel();
+        this.abortPendingSynthesis();
         return this.enqueue('stop', async () => {
             await this.stopInternal();
         });
