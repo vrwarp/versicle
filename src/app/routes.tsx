@@ -26,7 +26,7 @@
  *                      the "This Book" lexicon scope stays reachable).
  */
 import { Suspense, lazy } from 'react';
-import { createBrowserRouter } from 'react-router-dom';
+import { createBrowserRouter, Link } from 'react-router-dom';
 import { RootLayout } from '../layouts/RootLayout';
 import { LibraryView } from '@components/library/LibraryView';
 import { ErrorBoundary } from '@components/ErrorBoundary';
@@ -80,6 +80,22 @@ function RouteFallback() {
         aria-label="Loading"
       />
     </div>
+  );
+}
+
+/**
+ * Any address outside the route map. Without this catch-all an unknown URL
+ * falls to `errorElement`, which reports a critical application failure.
+ */
+function NotFound() {
+  return (
+    <main className="min-h-screen flex flex-col items-center justify-center gap-4 p-8 text-center">
+      <h1 className="text-xl font-bold">Page not found</h1>
+      <p className="text-muted-foreground">There is nothing at this address.</p>
+      <Link to="/" replace className="px-4 py-2 rounded bg-primary text-primary-foreground">
+        Back to Library
+      </Link>
+    </main>
   );
 }
 
@@ -183,6 +199,7 @@ export const router = createBrowserRouter([
           </ErrorBoundary>
         ),
       },
+      { path: "*", element: <NotFound /> },
     ],
   },
 ]);
