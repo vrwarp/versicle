@@ -866,6 +866,23 @@ describe('cfi-utils', () => {
           });
       });
 
+      describe('regression: a line break that is not a Chinese hard wrap still ends the sentence', () => {
+          it.each([
+              ['English after a dash', 'She began to say\u2014\nThen the door opened.', 25, 18],
+              ['English after an ellipsis', 'He trailed off\u2026\nNobody spoke again.', 23, 16],
+              ['a Chinese paragraph ending in an ellipsis', '他低声说我想\u2026\u2026\n第二天他就走了。', 12, 9],
+              ['a blank line after a heading', '第一章\n\n他走了很远的路。', 8, 5],
+              ['an indented next paragraph', '第一章\n\u3000\u3000他走了很远的路。', 9, 4],
+          ])('%s', async (_label, textContent, startOffset, expected) => {
+              const textNode = { nodeType: 3, textContent };
+              mockBook.getRange.mockResolvedValue({ startContainer: textNode, startOffset });
+
+              await snapCfiToSentence(mockBook, 'epubcfi(/6/2!/4/2:10)', 'zh');
+
+              expect(mockSetStart).toHaveBeenCalledWith(textNode, expected);
+          });
+      });
+
       describe('regression: non-BCP-47 Chinese book languages still snap', () => {
           it.each(['zh_TW', ' zh_Hant_HK ', '繁體中文'])('snaps a mid-sentence start for %j', async (language) => {
               const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});

@@ -35,10 +35,14 @@ function looksLikeBook(source: Book | CfiRangeResolver): source is Book {
  * A source file that hard-wraps its Chinese puts line feeds mid-sentence, and
  * the segmenter ends a sentence at every line feed. HTML renders them as
  * plain white space, so read them as such after a Han character or a
- * mid-sentence mark. Length-preserving: segment offsets index the DOM text.
+ * mid-sentence mark. A blank or indented line starts a new paragraph, and
+ * Latin prose shares the dash and quote marks, so those need a Han character
+ * before them. Length-preserving: segment offsets index the DOM text.
  */
+const HAN_HARD_WRAP = /(?<=[\p{scx=Han}，；：（]|\p{scx=Han}[—“]+)(?:\r\n|\r|\n)(?![\r\n\u3000])/gu;
+
 function joinWrappedHanLines(text: string): string {
-    return text.replace(/(?<=[\p{scx=Han}，；：…—“（])[\r\n]+/gu, run => ' '.repeat(run.length));
+    return text.replace(HAN_HARD_WRAP, run => ' '.repeat(run.length));
 }
 
 /**
