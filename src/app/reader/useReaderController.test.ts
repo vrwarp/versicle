@@ -144,18 +144,22 @@ describe('regression: backgrounding drains the recorder window all the way to di
     );
   });
 
-  it('flushes the recorder AND then the y-idb queue on both backgrounding signals', () => {
+  it('flushes the recorder AND then the y-idb queue on every signal that the page may go', () => {
     const effect = recorderLifecycleEffect();
     const bodies = arrowConsts(effect);
     const registered = new Map(
       [
         ...effect.matchAll(
-          /(?:document|window)\.addEventListener\(\s*'(visibilitychange|pagehide)'\s*,\s*(\w+)\s*\)/g,
+          /(?:document|window)\.addEventListener\(\s*'(visibilitychange|pagehide|beforeunload)'\s*,\s*(\w+)\s*\)/g,
         ),
       ].map((m) => [m[1], m[2]] as const),
     );
 
-    expect([...registered.keys()].sort()).toEqual(['pagehide', 'visibilitychange']);
+    expect([...registered.keys()].sort()).toEqual([
+      'beforeunload',
+      'pagehide',
+      'visibilitychange',
+    ]);
 
     for (const [event, handler] of registered) {
       const body = inlinedHandler(handler, bodies);
