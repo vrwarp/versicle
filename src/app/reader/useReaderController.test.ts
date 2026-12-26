@@ -150,7 +150,7 @@ describe('regression: backgrounding drains the recorder window all the way to di
     const registered = new Map(
       [
         ...effect.matchAll(
-          /(?:document|window)\.addEventListener\(\s*'(visibilitychange|pagehide|beforeunload)'\s*,\s*(\w+)\s*\)/g,
+          /(?:document|window)\.addEventListener\(\s*'(visibilitychange|pagehide|beforeunload)'\s*,\s*(\w+)\s*(?:,\s*true\s*)?\)/g,
         ),
       ].map((m) => [m[1], m[2]] as const),
     );
@@ -160,6 +160,11 @@ describe('regression: backgrounding drains the recorder window all the way to di
       'pagehide',
       'visibilitychange',
     ]);
+
+    // y-idb writes its queue in its own beforeunload listener, registered at
+    // boot: only a capturing one gets the page turn into that write.
+    expect(effect).toMatch(/addEventListener\('beforeunload', \w+, true\)/);
+    expect(effect).toMatch(/removeEventListener\('beforeunload', \w+, true\)/);
 
     for (const [event, handler] of registered) {
       const body = inlinedHandler(handler, bodies);
