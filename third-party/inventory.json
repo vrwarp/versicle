@@ -101,10 +101,10 @@
     },
     {
       "name": "y-idb (fork of yjs/y-indexeddb)",
-      "version": "9.1.0, git dependency pinned to cde20bc3fc70d2fc9deabeceed601abb14e0757a",
+      "version": "9.1.0, git dependency pinned to 4b507e35dad42a65593275937566fead11575d33",
       "source": "https://github.com/vrwarp/y-idb (upstream: https://github.com/yjs/y-indexeddb)",
       "license": "MIT",
-      "provenance": "Personal fork consumed as a git dependency (git+https://github.com/vrwarp/y-idb.git#cde20bc), upstreamed from the formerly-vendored copy: the snapshot/durability fork surgery lives in the fork repo, which builds its dist (incl. the tsc-emitted declarations) on install via a `prepare` hook. The app resolves the ES source via the package's `import` condition. Retains the upstream MIT LICENSE (Kevin Jahns / RWTH Aachen) verbatim; full lineage and the fork modification log live in the fork repo's PROVENANCE.md.",
+      "provenance": "Personal fork consumed as a git dependency (git+https://github.com/vrwarp/y-idb.git#4b507e3), upstreamed from the formerly-vendored copy: the snapshot/durability fork surgery lives in the fork repo, which builds its dist (incl. the tsc-emitted declarations) on install via a `prepare` hook. The app resolves the ES source via the package's `import` condition. Retains the upstream MIT LICENSE (Kevin Jahns / RWTH Aachen) verbatim; full lineage and the fork modification log live in the fork repo's PROVENANCE.md.",
       "path": "node_modules/y-idb (git dependency; ES source via the import condition, declarations built on install)",
       "distribution": [
         "web",
