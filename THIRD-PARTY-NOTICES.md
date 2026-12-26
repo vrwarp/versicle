@@ -87,11 +87,11 @@ From `third-party/inventory.json` (authoritative for provenance and modification
 
 ### y-idb (fork of yjs/y-indexeddb)
 
-- **Version:** 9.1.0, git dependency pinned to 4b507e35dad42a65593275937566fead11575d33
+- **Version:** 9.1.0, git dependency pinned to ac8796a5b043ba4129cc7495270de60575e49496
 - **License:** MIT
 - **Source:** https://github.com/vrwarp/y-idb (upstream: https://github.com/yjs/y-indexeddb)
 - **Path:** node_modules/y-idb (git dependency; ES source via the import condition, declarations built on install)
-- **Provenance:** Personal fork consumed as a git dependency (git+https://github.com/vrwarp/y-idb.git#4b507e3), upstreamed from the formerly-vendored copy: the snapshot/durability fork surgery lives in the fork repo, which builds its dist (incl. the tsc-emitted declarations) on install via a `prepare` hook. The app resolves the ES source via the package's `import` condition. Retains the upstream MIT LICENSE (Kevin Jahns / RWTH Aachen) verbatim; full lineage and the fork modification log live in the fork repo's PROVENANCE.md.
+- **Provenance:** Personal fork consumed as a git dependency (git+https://github.com/vrwarp/y-idb.git#ac8796a), upstreamed from the formerly-vendored copy: the snapshot/durability fork surgery lives in the fork repo, which builds its dist (incl. the tsc-emitted declarations) on install via a `prepare` hook. The app resolves the ES source via the package's `import` condition. Retains the upstream MIT LICENSE (Kevin Jahns / RWTH Aachen) verbatim; full lineage and the fork modification log live in the fork repo's PROVENANCE.md.
 - **Modifications:** None in-repo — the fork now lives entirely upstream. Behavior is pinned by the relocated contract suite in test/vendor-contracts/y-idb/ and the fork's own CI.
 - **Notes:** MIT fork; covered by the license allowlist as a normal production dependency. The in-tree LICENSE record is retained upstream in the fork repo.
 

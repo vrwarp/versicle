@@ -85,7 +85,7 @@
     "uuid": "^13.0.0",
     "vite-plugin-pwa": "^1.2.0",
     "y-cinder": "github:vrwarp/y-cinder#e1ad26bb531d0ac6970a5c37267f039818d39064",
-    "y-idb": "github:vrwarp/y-idb#4b507e35dad42a65593275937566fead11575d33",
+    "y-idb": "github:vrwarp/y-idb#ac8796a5b043ba4129cc7495270de60575e49496",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.20",
     "zod": "^4.3.5",
