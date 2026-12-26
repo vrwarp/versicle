@@ -810,15 +810,16 @@ export function useReaderController(
     document.addEventListener('visibilitychange', flushOnHidden);
     window.addEventListener('pagehide', flushOnPageHide);
     // A reload or navigation: by `pagehide` the write lock is out of reach
-    // (its callback never runs) and WebKit drops new transactions, so step 2
-    // has to start here. Where this does not fire (iOS), the listeners above
-    // are all there is.
-    window.addEventListener('beforeunload', flushOnPageHide);
+    // (its callback never runs) and WebKit drops new transactions. y-idb
+    // writes its queue on `beforeunload` without the lock, so step 1 must be
+    // done by then: capture runs this ahead of y-idb's listener. Where the
+    // event does not fire (iOS), the listeners above are all there is.
+    window.addEventListener('beforeunload', flushOnPageHide, true);
 
     return () => {
       document.removeEventListener('visibilitychange', flushOnHidden);
       window.removeEventListener('pagehide', flushOnPageHide);
-      window.removeEventListener('beforeunload', flushOnPageHide);
+      window.removeEventListener('beforeunload', flushOnPageHide, true);
       recorder.flushSync();
       recorder.dispose();
       setActiveReadingSessionRecorder(null);
