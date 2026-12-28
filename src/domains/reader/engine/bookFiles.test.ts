@@ -1,5 +1,5 @@
 /** bookFiles unit suite: files epub.js would parse wrongly, or wait for without end. */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { requireReadablePages, tolerateBadFiles } from './bookFiles';
 
 const NEVER = new Promise<never>(() => {});
@@ -286,5 +286,54 @@ describe('tolerateBadFiles', () => {
     expect(requireReadablePages(await open({ '1.xhtml': sound }, ['/1.xhtml', '/2.xhtml']))).toBeUndefined();
     const lost = await open({}, ['/1.xhtml', '/2.xhtml']);
     expect(() => requireReadablePages(lost)).toThrow(expect.objectContaining({ code: 'INGEST_INVALID_FILE' }));
+  });
+
+  it('needs every part of the archive it corrects, and otherwise leaves the book alone', () => {
+    const parts = { getText: () => undefined, getBlob: () => undefined, handleResponse: () => undefined, request: () => Promise.resolve() };
+    for (const missing of Object.keys(parts)) {
+      const archive = { ...parts, [missing]: undefined };
+      const before = { ...archive };
+      expect(tolerateBadFiles({ archive }).archive, missing).toEqual(before);
+    }
+  });
+
+  it('gives epub.js a page of its own for a picture: titled, with a body, and no words', async () => {
+    const picture = await load('/art/plate.png', '');
+    expect([...picture.documentElement.children].map((child) => child.localName)).toEqual(['head', 'body']);
+    expect(picture.querySelector('head > title')).not.toBeNull();
+    expect(picture.querySelector('img')?.getAttribute('alt')).toBe('');
+    // Only the ending counts: this one is a page.
+    expect((await load('/plate.png.xhtml', page('<title>t</title>'))).body.textContent).toBe('The harbor lamp.');
+  });
+
+  it('drops only the charset rule that opens a stylesheet', async () => {
+    const sheets = {
+      '/spaced.css': '@charset  "gb2312"  ;p {}',
+      '/late.css': 'p {} @charset "gb2312";',
+      '/notes.css.txt': '@charset "gb2312";p {}',
+    };
+    const book = openBook(sheets, []);
+    expect(await book.getText('/spaced.css')).toBe('p {}');
+    expect(await book.getText('/late.css')).toBe(sheets['/late.css']);
+    expect(await book.getText('/notes.css.txt')).toBe(sheets['/notes.css.txt']);
+  });
+
+  it('says in words why a book cannot be opened', async () => {
+    const scrambled = openZip({ '1.xhtml': Uint8Array.from({ length: 2000 }, (_, i) => (i * 7919 + (i >> 3) * 104729) % 251) }, ['/1.xhtml']);
+    await read(scrambled, '/1.xhtml');
+    expect(() => requireReadablePages(scrambled)).toThrow('This book is copy-protected: its pages are encrypted.');
+    const lost = openZip({}, ['/1.xhtml']);
+    await read(lost, '/1.xhtml');
+    expect(() => requireReadablePages(lost)).toThrow('This file could not be opened as an EPUB: its pages are missing or damaged.');
+    expect(() => requireReadablePages(undefined)).not.toThrow();
+    expect(() => requireReadablePages({})).not.toThrow();
+  });
+
+  it('hands a picture over without reading it as text', async () => {
+    const { archive } = openZip({ 'a.png': 'pixels' });
+    const asText = vi.spyOn(archive, 'getText');
+    await (archive.request as (url: string, type?: string) => Promise<unknown>)('/a.png', 'blob');
+    // Once by the stand-in for epub.js itself, never ahead of it.
+    expect(asText).toHaveBeenCalledTimes(1);
   });
 });

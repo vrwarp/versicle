@@ -91,6 +91,21 @@ describe('regression: a restore with sync on goes into a new cloud library', () 
     expect(fork.abandon).not.toHaveBeenCalled();
   });
 
+  it('names the new library after the day of the restore, in local time', async () => {
+    mocks.prepareRestoreFork.mockResolvedValue(null);
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 2, 7, 23, 30));
+      await runWithRestoreFork(async () => undefined);
+      vi.setSystemTime(new Date(2026, 11, 23, 0, 30));
+      await runWithRestoreFork(async () => undefined);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(mocks.prepareRestoreFork.mock.calls).toEqual([['Restored 2026-03-07'], ['Restored 2026-12-23']]);
+  });
+
   it('does NOT restore when the new library cannot be made (offline)', async () => {
     mocks.prepareRestoreFork.mockRejectedValue(new Error('offline'));
     const restore = vi.fn();

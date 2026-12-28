@@ -30,6 +30,36 @@ describe('regression: a saved position opens on the page that contains it', () =
     expect(r.next).not.toHaveBeenCalled();
   });
 
+  it('stays put when the page shown ends exactly at the position', async () => {
+    const r = fakeRendition(PAGE_2_END);
+    await displayExact(r, PAGE_2_END);
+    expect(r.next).not.toHaveBeenCalled();
+  });
+
+  it('stays put when there is no position, or none that can be read, or none to compare it with', async () => {
+    const start = fakeRendition(PAGE_2_END);
+    await displayExact(start);
+    expect(start.display).toHaveBeenCalledWith(undefined);
+    expect(start.currentLocation).not.toHaveBeenCalled();
+
+    const link = fakeRendition(PAGE_2_END);
+    await displayExact(link, 'chapter3.xhtml');
+    expect(link.currentLocation).not.toHaveBeenCalled();
+
+    const broken = fakeRendition(PAGE_2_END);
+    await displayExact(broken, 'epubcfi(');
+    expect(broken.next).not.toHaveBeenCalled();
+
+    const measuring = fakeRendition(undefined);
+    measuring.currentLocation.mockReturnValue({ start: { cfi: 'x' } } as never);
+    await expect(displayExact(measuring, PAGE_3_START)).resolves.toBeUndefined();
+    measuring.currentLocation.mockImplementation(() => {
+      throw new Error('the view is gone');
+    });
+    await expect(displayExact(measuring, PAGE_3_START)).resolves.toBeUndefined();
+    expect(measuring.next).not.toHaveBeenCalled();
+  });
+
   it('leaves chapter links, scrolled layouts and unmeasurable pages alone', async () => {
     const href = fakeRendition(PAGE_2_END);
     await displayExact(href, 'chapter3.xhtml');

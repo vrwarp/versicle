@@ -375,3 +375,212 @@ describe('regression: an archive is not read whole to import its books', () => {
     await expect(listZipEpubEntries(new File([bytes], 'locked.zip'))).rejects.toThrow('Failed to process ZIP file');
   });
 });
+
+/**
+ * Which archives are listed from their directory, and which are left to jszip.
+ * Taking one the lister cannot read loses books or imports broken ones; leaving
+ * it an ordinary one puts the whole archive in memory again.
+ */
+describe('listZipEpubEntries — by its directory, or read whole', () => {
+  type Compression = 'STORE' | 'DEFLATE';
+
+  const pack = async (entries: [name: string, content: string, compression?: Compression][]) => {
+    const zip = new JSZip();
+    for (const [name, content, compression = 'STORE'] of entries) zip.file(name, content, { compression });
+    return new Uint8Array(await zip.generateAsync({ type: 'arraybuffer' }));
+  };
+
+  /** The archive with the directory record of `name` changed by `edit`. */
+  const edited = (bytes: Uint8Array, name: string, edit: (record: DataView) => void): Uint8Array => {
+    const copy = bytes.slice();
+    const view = new DataView(copy.buffer);
+    let at = view.getUint32(copy.length - 22 + 16, true);
+    while (view.getUint32(at, true) === 0x02014b50) {
+      const nameLength = view.getUint16(at + 28, true);
+      if (new TextDecoder().decode(copy.subarray(at + 46, at + 46 + nameLength)) === name) {
+        edit(new DataView(copy.buffer, at));
+        return copy;
+      }
+      at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+    }
+    throw new Error(`No directory record for ${name}`);
+  };
+
+  const asFile = (bytes: Uint8Array) => new File([bytes as BlobPart], 'batch.zip');
+
+  /** An archive with one path twice, as the directory lister does not take: jszip keeps the later one. */
+  const repeatedPath = async () => {
+    const bytes = await pack([['a.epub', 'first'], ['b.epub', 'second'], ['notes.txt', 'x']]);
+    // The name stands before the content and again in the directory; the content has no `b.epub` in it.
+    const latin = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('').replaceAll('b.epub', 'a.epub');
+    return asFile(Uint8Array.from(latin, (character) => character.charCodeAt(0)));
+  };
+
+  const listed = async (file: File) => {
+    const read = vi.spyOn(FileReader.prototype, 'readAsArrayBuffer');
+    const entries = await listZipEpubEntries(file);
+    const whole = read.mock.calls.some(([blob]) => blob === file);
+    read.mockRestore();
+    return { whole, names: entries.map((entry) => entry.name), entries };
+  };
+
+  it('lists stored and compressed books without reading the archive', async () => {
+    const archives: [string, string, Compression?][][] = [
+      [['a.epub', 'one'], ['b.epub', 'two']],
+      [['a.epub', 'one', 'DEFLATE'], ['b.epub', 'two', 'DEFLATE']],
+      [['a.epub', 'one'], ['b.epub', 'two', 'DEFLATE']],
+    ];
+    for (const entries of archives) {
+      const { whole, names } = await listed(asFile(await pack(entries)));
+      expect(whole).toBe(false);
+      expect(names).toEqual(['a.epub', 'b.epub']);
+    }
+  });
+
+  it('reads the archive whole where the platform cannot inflate, but only when a book needs it', async () => {
+    vi.stubGlobal('DecompressionStream', class {
+      constructor() {
+        throw new TypeError('Unsupported compression format');
+      }
+    });
+    try {
+      const mixed = await listed(asFile(await pack([['a.epub', 'one'], ['b.epub', 'two', 'DEFLATE']])));
+      expect(mixed.whole).toBe(true);
+      expect(await (await mixed.entries[1].read()).text()).toBe('two');
+
+      const stored = await listed(asFile(await pack([['a.epub', 'one'], ['notes.txt', 'x', 'DEFLATE']])));
+      expect(stored.whole).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('takes one book, and nothing but books, from an archive that repeats a path', async () => {
+    const { whole, names, entries } = await listed(await repeatedPath());
+
+    expect(whole).toBe(true);
+    expect(names).toEqual(['a.epub']);
+    const book = await entries[0].read();
+    expect(await book.text()).toBe('second');
+    expect(book.type).toBe('application/epub+zip');
+  });
+
+  it('does not take a folder named like a book for one', async () => {
+    const bytes = await pack([['a.epub', 'one'], ['Shelf.epub', '']]);
+    const file = asFile(edited(bytes, 'Shelf.epub', (record) => record.setUint32(38, 1 << 4, true)));
+
+    expect((await listed(file)).names).toEqual(['a.epub']);
+  });
+
+  it('refuses a compression method neither reader knows', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const bytes = await pack([['a.epub', 'one'], ['b.epub', 'two']]);
+    const file = asFile(edited(bytes, 'b.epub', (record) => record.setUint16(10, 12, true)));
+
+    await expect(listZipEpubEntries(file)).rejects.toThrow('Failed to process ZIP file');
+  });
+
+  it('cancels the read of a book from an archive that was read whole', async () => {
+    const controller = new AbortController();
+    const [entry] = await listZipEpubEntries(await repeatedPath(), undefined, controller.signal);
+    controller.abort();
+
+    await expect(entry.read()).rejects.toThrow(new CancellationError('ZIP extraction cancelled'));
+  });
+
+  describe('a book shorter than its directory says', () => {
+    const cutShort = async () =>
+      asFile(edited(await pack([['a.epub', 'one'], ['b.epub', 'two']]), 'b.epub', (record) => record.setUint32(24, 999, true)));
+
+    it('is reported by name, and leaves the others readable', async () => {
+      const entries = await listZipEpubEntries(await cutShort());
+
+      expect(await (await entries[0].read()).text()).toBe('one');
+      await expect(entries[1].read()).rejects.toThrow('"b.epub" is damaged inside the ZIP file.');
+    });
+
+    it('fails the eager extraction with the readable error', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      await expect(extractEpubsFromZip(await cutShort()))
+        .rejects.toThrow('Failed to process ZIP file. It might be corrupted or not a valid ZIP.');
+    });
+  });
+
+  describe('read progress of an archive that is read whole', () => {
+    type Step = Partial<ProgressEvent>;
+
+    /** FileReader with the progress events a large file has; jsdom sends none worth checking. */
+    const stubReader = (steps: Step[], outcome: 'load' | 'error' | 'empty') => {
+      const Real = FileReader;
+      vi.stubGlobal('FileReader', class {
+        onload?: (event: unknown) => void;
+        onerror?: () => void;
+        onprogress?: (event: Step) => void;
+        error = new Error('The disk went away');
+        readAsArrayBuffer(blob: Blob) {
+          const real = new Real();
+          real.onload = () => {
+            if (!this.onprogress) return this.onload?.({ target: real });
+            steps.forEach((step) => this.onprogress?.(step));
+            if (outcome === 'error') this.onerror?.();
+            else this.onload?.({ target: outcome === 'empty' ? { result: null } : real });
+          };
+          real.readAsArrayBuffer(blob);
+        }
+      });
+    };
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('is a percentage of the archive, never above 100, and ends there', async () => {
+      const file = await repeatedPath();
+      stubReader([
+        { lengthComputable: true, loaded: 1, total: 4 },
+        { lengthComputable: false, loaded: 3, total: 4 },
+        { lengthComputable: true, loaded: 0, total: 0 },
+        { lengthComputable: true, loaded: 5, total: 4 },
+      ], 'load');
+      const onProgress = vi.fn();
+
+      await listZipEpubEntries(file, onProgress);
+
+      expect(onProgress.mock.calls).toEqual([[25], [100], [100]]);
+    });
+
+    it('turns a read that fails, or brings nothing, into the readable error', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const file = await repeatedPath();
+
+      for (const outcome of ['error', 'empty'] as const) {
+        stubReader([], outcome);
+        const onProgress = vi.fn();
+        await expect(listZipEpubEntries(file, onProgress)).rejects.toThrow('Failed to process ZIP file');
+        expect(onProgress).not.toHaveBeenCalled();
+      }
+    });
+  });
+
+  it('counts the eager extraction by books', async () => {
+    const onProgress = vi.fn();
+
+    await extractEpubsFromZip(asFile(await pack([['a.epub', 'one'], ['b.epub', 'two']])), onProgress);
+
+    expect(onProgress.mock.calls).toEqual([[50], [100]]);
+  });
+
+  it('stops the eager extraction between books, and after the last', async () => {
+    const file = asFile(await pack([['a.epub', 'one'], ['b.epub', 'two']]));
+
+    for (const stopAt of [50, 100]) {
+      const controller = new AbortController();
+      const onProgress = vi.fn((percent: number) => {
+        if (percent === stopAt) controller.abort();
+      });
+      await expect(extractEpubsFromZip(file, onProgress, controller.signal)).rejects.toBeInstanceOf(CancellationError);
+      expect(onProgress).toHaveBeenLastCalledWith(stopAt);
+    }
+  });
+});

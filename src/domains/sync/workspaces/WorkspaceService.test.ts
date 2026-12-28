@@ -263,7 +263,66 @@ describe('regression: a restore goes into a NEW workspace (the old one would und
     expect(h.calls.at(-1)).toBe('reconnect:uid-42');
   });
 
+  it('abandon() finishes, and logs why, when the cloud answers neither request', async () => {
+    const h = makeHarness({
+      reconnect: async () => {
+        throw new Error('still offline');
+      },
+    });
+    const backend = makeBackend({
+      tombstoneWorkspace: async () => {
+        throw new Error('unavailable');
+      },
+    });
+    const warn = vi.spyOn(console, 'warn');
+    const fork = await h.service.prepareRestoreFork(backend, 'uid-42', 'Restored');
+    fork.activate();
+
+    await expect(fork.abandon()).resolves.toBeUndefined();
+
+    expect(h.activeWorkspaceId()).toBe('ws_before');
+    const warnings = warn.mock.calls.map((args) => args.map(String).join(' '));
+    expect(warnings).toEqual([
+      expect.stringContaining(`Could not retire the unused restore workspace ${fork.workspaceId}`),
+      expect.stringContaining('Could not reconnect after an abandoned restore'),
+    ]);
+  });
+
+  it('leaves no time limit running once the cloud has answered', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = makeHarness();
+      await h.service.prepareRestoreFork(makeBackend(), 'uid-42', 'Restored');
+      expect(vi.getTimerCount()).toBe(0);
+
+      const refused = makeBackend({
+        listWorkspaces: async () => {
+          throw new Error('unavailable');
+        },
+      });
+      await expect(h.service.prepareRestoreFork(refused, 'uid-42', 'Restored')).rejects.toThrow('unavailable');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   describe('regression: an offline restore is refused, not left waiting', () => {
+    it('says so when the server read never comes back', async () => {
+      vi.useFakeTimers();
+      try {
+        const h = makeHarness();
+        const backend = makeBackend({ listWorkspaces: () => new Promise(() => undefined) });
+
+        const outcome = expect(h.service.prepareRestoreFork(backend, 'uid-42', 'Restored'))
+          .rejects.toThrow('The cloud could not be reached, so the restore was not started.');
+        await vi.advanceTimersByTimeAsync(16_000);
+        await outcome;
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('does not even try to create a workspace when the server cannot be read', async () => {
       const h = makeHarness();
       const createWorkspace = vi.fn();

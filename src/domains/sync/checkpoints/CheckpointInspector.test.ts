@@ -314,6 +314,42 @@ describe('CheckpointInspector', () => {
       expect(library.modified).toEqual({});
     });
 
+    it.each([
+      ['library', 'books'],
+      ['progress', 'progress'],
+      ['annotations', 'annotations'],
+      ['reading-list', 'entries'],
+      ['vocabulary', 'knownCharacters'],
+      ['lexicon', 'rules'],
+      ['contentAnalysis', 'sections'],
+      ['devices', 'devices'],
+    ])('names the single records of %s that a restore would lose', (store, recordsKey) => {
+      const records = new Y.Map();
+      yDoc.getMap(store).set(recordsKey, records);
+      records.set('kept', 'same');
+      const blob = Y.encodeStateAsUpdate(yDoc);
+      records.set('newer', 'added since');
+
+      expect(CheckpointInspector.diffCheckpoint(blob)[store]).toEqual({
+        added: {},
+        removed: { newer: 'added since' },
+        modified: {},
+        unchangedCount: 1,
+      });
+    });
+
+    it('shows a records key that holds no records as it is, and does not list one that is absent', () => {
+      const checkpoint = new Y.Doc();
+      checkpoint.getMap('library').set('books', 'unreadable');
+      checkpoint.getMap('lexicon').set('order', 'by name');
+
+      const { library, lexicon } = CheckpointInspector.diffCheckpoint(Y.encodeStateAsUpdate(checkpoint));
+
+      expect(library.added).toEqual({ books: 'unreadable' });
+      expect(Object.keys(lexicon.added)).toEqual(['order']);
+      expect(lexicon.unchangedCount).toBe(0);
+    });
+
     it('still lists every book when the checkpoint predates the first one', () => {
       seedLibrary(yDoc, { b1: { title: 'Emma' } });
       yDoc.getMap('library').set('__schemaVersion', 10); // the app's own marker, not user data
