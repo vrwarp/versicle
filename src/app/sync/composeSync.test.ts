@@ -188,6 +188,32 @@ describe('composeSyncOrchestrator — the injected adapters', () => {
     expect(deps.syncState.getActiveWorkspaceId()).toBeNull();
   });
 
+  it('keeps the account that owns the active workspace across a reload, and forgets it on demand', () => {
+    const key = 'versicle-active-workspace-owner';
+    localStorage.removeItem(key);
+    const { syncState } = compose();
+    expect(syncState.getActiveWorkspaceOwner?.()).toBeNull();
+
+    syncState.setActiveWorkspaceOwner?.('uid-1');
+    expect(localStorage.getItem(key)).toBe('uid-1');
+    expect(compose().syncState.getActiveWorkspaceOwner?.()).toBe('uid-1');
+
+    syncState.setActiveWorkspaceOwner?.(null);
+    expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it('leaves the workspace unowned where storage is blocked', () => {
+    const { syncState } = compose();
+    const blocked = () => {
+      throw new DOMException('denied', 'SecurityError');
+    };
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked);
+
+    expect(syncState.getActiveWorkspaceOwner?.()).toBeNull();
+    expect(() => syncState.setActiveWorkspaceOwner?.('uid-1')).not.toThrow();
+  });
+
   it('stamps the persisted enablement flag through the sync store', () => {
     const deps = compose();
 

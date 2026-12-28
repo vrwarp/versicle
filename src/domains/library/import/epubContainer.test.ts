@@ -39,6 +39,18 @@ const namesIn = async (file: File) => Object.keys((await open(file)).files);
 const rootfileOf = async (file: File) =>
   /full-path="([^"]+)"/.exec(await (await open(file)).file('META-INF/container.xml')!.async('string'))?.[1];
 
+/** The records of the archive's directory, read by hand. */
+async function directoryOf(file: File) {
+  const view = new DataView(await file.arrayBuffer());
+  const records: { at: number; versionNeeded: number; attributes: number }[] = [];
+  let at = view.getUint32(view.byteLength - 22 + 16, true);
+  while (view.getUint32(at, true) === 0x02014b50) {
+    records.push({ at, versionNeeded: view.getUint16(at + 6, true), attributes: view.getUint32(at + 38, true) });
+    at += 46 + view.getUint16(at + 28, true) + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+  }
+  return records;
+}
+
 /** The title epub.js reads from the file, or a rejection when it cannot open it. */
 async function titleInEpubJs(file: File): Promise<string> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -130,6 +142,63 @@ describe('repairEpubContainer', () => {
     const repaired = await repairEpubContainer(bad);
     expect(await validateZipSignature(repaired)).toBe(true);
     expect(await namesIn(repaired)).toEqual(Object.keys(book()));
+  });
+
+  it('keeps what the archive says of each file, and the order of their data', async () => {
+    const zip = new JSZip();
+    const date = new Date(Date.UTC(2020, 1, 2, 3, 4, 6));
+    const files = Object.entries(book('wrapper/')).reverse();
+    for (const [name, text] of files) zip.file(name, text, { date, createFolders: false, unixPermissions: 0o640 });
+    const file = new File([await zip.generateAsync({ type: 'arraybuffer', platform: 'UNIX' })], 'a.epub');
+
+    const repaired = await repairEpubContainer(file);
+
+    // The type comes first and the container file second; the rest stay as they were.
+    expect(await namesIn(repaired)).toEqual(['mimetype', 'META-INF/container.xml', 'OEBPS/Text/ch 1.xhtml', 'OEBPS/content.opf']);
+    expect((await open(repaired)).file('OEBPS/content.opf')!.date).toEqual(date);
+
+    // Not shown by jszip: the version needed to read an entry, and its attributes.
+    const [before, after] = [await directoryOf(file), await directoryOf(repaired)];
+    expect(after.map((entry) => entry.versionNeeded)).toEqual([20, 20, 20, 20]);
+    expect(before[0].attributes).not.toBe(0);
+    expect(after.map((entry) => entry.attributes)).toEqual([before[0].attributes, 0, before[0].attributes, before[0].attributes]);
+  });
+
+  it('takes the type file from the book, and a type for the file where it has none', async () => {
+    const own = await epubFile({ ...book('wrapper/'), 'wrapper/mimetype': 'application/epub+zip\n' });
+    const untyped = new File([own], own.name);
+    const repaired = await repairEpubContainer(untyped);
+    expect(await (await open(repaired)).file('mimetype')!.async('string')).toBe('application/epub+zip\n');
+    expect(repaired.type).toBe('application/epub+zip');
+
+    const without = await repairEpubContainer(await epubFile({ 'content.opf': OPF }));
+    expect(await (await open(without)).file('mimetype')!.async('string')).toBe('application/epub+zip');
+  });
+
+  it('writes a container file that XML parsers read, whatever is in the path', async () => {
+    const repaired = await repairEpubContainer(await epubFile({ 'a<b"c.opf': OPF }));
+    const xml = await (await open(repaired)).file('META-INF/container.xml')!.async('string');
+    expect(xml).toMatch(/^<\?xml version="1\.0" encoding="UTF-8"\?>\n<container /);
+    const parsed = new DOMParser().parseFromString(xml, 'application/xml');
+    expect(parsed.querySelector('rootfile')?.getAttribute('full-path')).toBe('a<b"c.opf');
+  });
+
+  it('leaves a book with an encrypted entry as it is', async () => {
+    const bytes = new Uint8Array(await (await epubFile(book('wrapper/'))).arrayBuffer());
+    const view = new DataView(bytes.buffer);
+    const last = (await directoryOf(new File([bytes], 'a.epub'))).at(-1)!.at;
+    view.setUint16(last + 8, view.getUint16(last + 8, true) | 1, true);
+    const locked = new File([bytes], 'locked.epub');
+    expect(await repairEpubContainer(locked)).toBe(locked);
+  });
+
+  it('leaves a book alone whose directory points at something else than its files', async () => {
+    const bytes = new Uint8Array(await (await epubFile({ ...book('wrapper/'), 'wrapper/z.xhtml': CHAPTER })).arrayBuffer());
+    const view = new DataView(bytes.buffer);
+    const last = (await directoryOf(new File([bytes], 'a.epub'))).at(-1)!.at;
+    view.setUint32(last + 42, view.getUint32(last + 42, true) + 4, true);
+    const broken = new File([bytes], 'broken.epub');
+    expect(await repairEpubContainer(broken)).toBe(broken);
   });
 
   it('does not guess between two packages', async () => {
