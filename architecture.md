@@ -129,7 +129,7 @@ is an internal and may be rewritten at will.
 | C2 | CRDT document schema | `src/store/registry.ts`, `src/app/migrations.ts` | syncedKeys whitelist + merge-defaults hydration; coordinator chain at v10; doc-level quarantine on the meta map | `src/store/__tests__/crdt-contract/fixtures-manifest.test.ts`, `src/store/__tests__/crdt-contract/fixtures-hydration.test.ts`, `src/store/__tests__/crdt-contract/migrations.test.ts`, `src/test/fixtures/ydoc/manifest.json` |
 | C3 | Sync transport (SyncBackend) | `src/domains/sync/backend/SyncBackend.ts` | one behavioral spec, two transports (mock on every run, Firestore emulator gated); observe-mode zod on inbound docs | `src/lib/sync/syncBackendContract.ts`, `src/lib/sync/syncBackendContract.mock.test.ts`, `src/lib/sync/syncBackendContract.emulator.test.ts` |
 | C4 | TTS engine RPC | `src/lib/tts/engine/TtsEngine.ts`, `src/lib/tts/engine/WorkerTtsEngine.ts` | single monotonic PlaybackSnapshot{seq} channel; 23 parity scenarios × 2 transports | `src/lib/tts/engine/engineParityScenarios.ts`, `src/lib/tts/engine/engineParity.inprocess.test.ts`, `src/lib/tts/engine/engineParity.worker.test.ts` |
-| C5 | TTS provider plugin interface | `src/lib/tts/providers/types.ts`, `src/lib/tts/providers/registry.ts` | ProviderDescriptor registry (6 providers); reject-only play(), typed ProviderPlaybackError | `src/lib/tts/providers/describeProviderContract.ts` |
+| C5 | TTS provider plugin interface | `src/lib/tts/providers/types.ts`, `src/lib/tts/providers/registry.ts` | ProviderDescriptor registry (7 providers); reject-only play(), typed ProviderPlaybackError | `src/lib/tts/providers/describeProviderContract.ts` |
 | C6 | Store/selector public API | `src/store/registry.ts`, `src/store/yjs-provider.ts` | three declared tiers; synced stores created only via defineSyncedStore; generated README | `src/store/__tests__/registry.test.ts` |
 | C7 | Reader engine port | `src/domains/reader/engine/ReaderEngine.ts` | renderer-agnostic port; EpubJsEngine is the sole runtime epubjs importer (lint error) | `src/domains/reader/engine/ReaderEngine.contract.test.ts` |
 | C8 | Ingestion artifact contract | `src/lib/ingestion/sentence-extraction.ts`, `src/domains/library/import/extract.ts` | raw-at-rest extraction v3; CFI-comparison fixtures gate any extractionVersion bump; one extractBook() | `src/lib/ingestion/sentence-extraction.test.ts`, `src/lib/ingestion/extractSentences.test.ts`, `src/domains/library/import/extract.test.ts`, `src/domains/library/reingest.test.ts` |
@@ -287,6 +287,7 @@ construction all derive from this registry:
 | `webspeech` | Web Speech (Local) | device | no | web | locale-aware |
 | `capacitor` | System Speech (Local) | device | no | native | locale-aware |
 | `piper` | Piper (High Quality Local) | wasm | no | all | downloadable voices, locale-aware |
+| `kanti` | Kanti Tiny (Offline Local) | wasm | no | all | — |
 | `google` | Google Cloud TTS | cloud | yes | all | — |
 | `openai` | OpenAI | cloud | yes | all | — |
 | `lemonfox` | LemonFox.ai | cloud | yes | all | — |

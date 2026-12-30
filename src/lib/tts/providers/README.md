@@ -27,7 +27,7 @@ routes provider ids across the boundary as plain strings.
     `error` events are reserved for mid-playback failures.
 *   **`describeProviderContract.ts`**: The cross-provider behavioral contract — 7 cases
     (play/preload semantics, single-shot failure, unsubscribe, dispose hygiene, the
-    speed-at-sink policy with a non-1.0 test, speed-free cache key) run against ALL SIX
+    speed-at-sink policy with a non-1.0 test, speed-free cache key) run against ALL SEVEN
     providers in `providerContract.test.ts` through injected fakes. `vi.mock` is banned
     in this directory (eslint) except the Capacitor native plugin.
 
@@ -48,5 +48,9 @@ routes provider ids across the boundary as plain strings.
     and downloaded voices are enumerated offline from the model cache.
     Provenance/licensing of the vendored worker + onnxruntime:
     `third-party/piper/PROVENANCE.md`; CI smoke: `piperVendoredAssets.test.ts`.
+*   **`KantiProvider.ts`**: Local offline WASM synthesis backed by `kanti-tts` (Kanti
+    Tiny — 254 KB English 24 kHz voice + engine, Apache-2.0). Dynamically imported on
+    first synthesis so its embedded gzipped WASM worker stays out of the entry bundle;
+    no model downloads, no API key, no network egress.
 *   **`MockCloudProvider.ts`**: Dummy cloud provider for tests.
 *   **`FakePiperRuntime.ts`**: Injected `PiperRuntime` double for the Piper suites.

@@ -236,6 +236,19 @@
         "web",
         "android"
       ]
+    },
+    {
+      "name": "CMU Pronouncing Dictionary (embedded in kanti-tts WASM voice)",
+      "version": "kanti-tts@1.0.0 (derived from CMUDICT, Copyright 1993-2015 Carnegie Mellon University)",
+      "source": "https://github.com/kantiai/kanti-tts",
+      "license": "BSD-2-Clause (CMUDICT-LICENSE; Kanti Tiny engine and weights are Apache-2.0)",
+      "provenance": "Consumed via the production npm package kanti-tts@1.0.0 (Apache-2.0, built from kantiai/kanti-tts and kantiai/kanti-sdk). Per upstream NOTICE, the pronunciation dictionary embedded in the WASM voice is derived from the CMU Pronouncing Dictionary (Copyright (C) 1993-2015 Carnegie Mellon University) and its license (CMUDICT-LICENSE) and NOTICE travel with the package in node_modules/kanti-tts/ and are surfaced in THIRD-PARTY-NOTICES.md and the in-app General Settings attributions.",
+      "path": "node_modules/kanti-tts (production npm dependency; dynamically imported into a lazy dist/ chunk)",
+      "distribution": [
+        "web",
+        "android"
+      ],
+      "notes": "kanti-tts itself is also scanned by license-gate.mjs as an Apache-2.0 production npm dependency; this entry preserves the upstream NOTICE and CMUDICT-LICENSE attribution required by kantiai/kanti-tts."
     }
   ]
 }

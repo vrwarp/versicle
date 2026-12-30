@@ -1,7 +1,7 @@
 /**
- * The shared provider contract (describeProviderContract.ts), run against ALL SIX
+ * The shared provider contract (describeProviderContract.ts), run against ALL SEVEN
  * providers through per-provider harnesses (PiperProvider runs on an injected
- * `FakePiperRuntime`).
+ * `FakePiperRuntime`; KantiProvider runs on an injected fake `KantiSynthesizer`).
  *
  * vi.mock appears exactly once here: for the Capacitor NATIVE plugin module — the one
  * boundary with no injection seam (allowlisted in eslint.config.js, mirroring the
@@ -19,6 +19,7 @@ import { LemonFoxProvider } from './LemonFoxProvider';
 import { WebSpeechProvider } from './WebSpeechProvider';
 import { CapacitorTTSProvider } from './CapacitorTTSProvider';
 import { PiperProvider } from './PiperProvider';
+import { KantiProvider } from './KantiProvider';
 
 // ---------------------------------------------------------------------------
 // Capacitor native plugin double (no injection seam exists for a registered
@@ -167,6 +168,39 @@ describe('TTS provider contract (5a-PR2)', () => {
                 configUrl: req.configUrl,
                 speakerId: req.speakerId,
             })),
+            liveSpeakRates: () => [],
+            sink,
+        };
+    });
+
+    // -----------------------------------------------------------------------
+    // Kanti Tiny: injected fake KantiSynthesizer (no Web Worker / no network).
+    // -----------------------------------------------------------------------
+
+    describeProviderContract('kanti', async () => {
+        const sink = new FakeAudioSink();
+        const cache = new InMemoryTTSCache();
+        const synthesized: string[] = [];
+        let failNext = false;
+
+        const provider = new KantiProvider(sink, cache, {
+            async synthesize(text: string): Promise<Blob> {
+                synthesized.push(JSON.stringify({ text }));
+                if (failNext) {
+                    failNext = false;
+                    throw new Error('kanti synthesis failed');
+                }
+                return new Blob(['RIFF\x00\x00\x00\x00WAVEpcm'], { type: 'audio/wav' });
+            },
+        });
+        await provider.init();
+
+        return {
+            provider,
+            voiceId: 'kanti:tiny',
+            failureMode: 'reject' as const,
+            armPlayFailure: () => { failNext = true; },
+            synthesisBodies: () => synthesized,
             liveSpeakRates: () => [],
             sink,
         };
