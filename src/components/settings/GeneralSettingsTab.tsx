@@ -183,6 +183,31 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
                     </div>
 
                     <div className="text-sm">
+                        <span className="font-semibold block text-foreground mb-0.5">Kanti Tiny (Ultra-Light Offline Text-to-Speech)</span>
+                        <p className="text-muted-foreground leading-normal">
+                            Zero-download offline English speech synthesis is powered by{' '}
+                            <a
+                                href="https://github.com/kantiai/kanti-tts"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-primary underline hover:text-primary/80 transition-colors"
+                            >
+                                Kanti Tiny
+                            </a>{' '}
+                            (Apache License 2.0, Copyright 2026 Kanti AI), whose pronunciation dictionary is derived from the{' '}
+                            <a
+                                href="http://www.speech.cs.cmu.edu/cgi-bin/cmudict"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-primary underline hover:text-primary/80 transition-colors"
+                            >
+                                CMU Pronouncing Dictionary
+                            </a>{' '}
+                            (Copyright 1993–2015 Carnegie Mellon University).
+                        </p>
+                    </div>
+
+                    <div className="text-sm">
                         <span className="font-semibold block text-foreground mb-0.5">OpenCC (Chinese Conversion)</span>
                         <p className="text-muted-foreground leading-normal">
                             Simplified-to-Traditional character translation utilizes the web-optimized{' '}

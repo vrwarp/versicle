@@ -180,9 +180,18 @@ From `third-party/inventory.json` (authoritative for provenance and modification
 - **Path:** third-party/piper/onnxruntime/ (git-tracked; ships in dist/piper/onnxruntime/)
 - **Provenance:** Vendored into git at Phase 5a-PR3: ort.min.js + ort-wasm{,-simd,-threaded,-simd-threaded}.wasm extracted verbatim from the npm registry tarball onnxruntime-web-1.17.1.tgz (SHA-256 d48e46a437bc11d6b3a30e587fbae8aaa5061b567230e9aeecb5bc5059fcbd02; recorded in third-party/piper/PROVENANCE.md). Replaces the former cdnjs runtime fetch (deleted with piper-utils.ts) so Piper synthesis performs zero third-party egress.
 
+### CMU Pronouncing Dictionary (embedded in kanti-tts WASM voice)
+
+- **Version:** kanti-tts@1.0.0 (derived from CMUDICT, Copyright 1993-2015 Carnegie Mellon University)
+- **License:** BSD-2-Clause (CMUDICT-LICENSE; Kanti Tiny engine and weights are Apache-2.0)
+- **Source:** https://github.com/kantiai/kanti-tts
+- **Path:** node_modules/kanti-tts (production npm dependency; dynamically imported into a lazy dist/ chunk)
+- **Provenance:** Consumed via the production npm package kanti-tts@1.0.0 (Apache-2.0, built from kantiai/kanti-tts and kantiai/kanti-sdk). Per upstream NOTICE, the pronunciation dictionary embedded in the WASM voice is derived from the CMU Pronouncing Dictionary (Copyright (C) 1993-2015 Carnegie Mellon University) and its license (CMUDICT-LICENSE) and NOTICE travel with the package in node_modules/kanti-tts/ and are surfaced in THIRD-PARTY-NOTICES.md and the in-app General Settings attributions.
+- **Notes:** kanti-tts itself is also scanned by license-gate.mjs as an Apache-2.0 production npm dependency; this entry preserves the upstream NOTICE and CMUDICT-LICENSE attribution required by kantiai/kanti-tts.
+
 ## Bundled npm packages (production dependency tree)
 
-580 packages, grouped by license. The private
+581 packages, grouped by license. The private
 vendored forks `zustand-middleware-yjs` and `y-idb` (both MIT) are
 excluded from the scan and recorded in the inventory section above.
 
@@ -214,7 +223,7 @@ excluded from the scan and recorded in the inventory section above.
 
 - `ua-parser-js@2.0.8` — Copyright (C) 2007 Free Software Foundation, Inc.. <https://fsf.org/> — <https://github.com/faisalman/ua-parser-js>
 
-### Apache-2.0 (61)
+### Apache-2.0 (62)
 
 - `@firebase/ai@1.4.1` — Copyright Firebase — <https://github.com/firebase/firebase-js-sdk>
 - `@firebase/analytics-compat@0.2.23` — Copyright Firebase — <https://github.com/firebase/firebase-js-sdk>
@@ -272,6 +281,7 @@ excluded from the scan and recorded in the inventory section above.
 - `filelist@1.0.6` — Copyright Matthew Eernisse — <https://github.com/mde/filelist>
 - `firebase@11.10.0` — Copyright Firebase — <https://github.com/firebase/firebase-js-sdk>
 - `jake@10.9.4` — Copyright Matthew Eernisse — <https://github.com/jakejs/jake>
+- `kanti-tts@1.0.0` — Copyright Kanti AI — <https://github.com/kantiai/kanti-sdk>
 - `localforage@1.10.0` — Copyright Mozilla — <https://github.com/localForage/localForage>
 - `long@5.3.2` — Copyright Daniel Wirtz — <https://github.com/dcodeIO/long.js>
 - `web-vitals@4.2.4` — Copyright Philip Walton — <https://github.com/GoogleChrome/web-vitals>

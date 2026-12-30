@@ -32,6 +32,7 @@ import type { AudioSink } from '../engine/AudioSink';
 import { WebSpeechProvider } from './WebSpeechProvider';
 import { CapacitorTTSProvider } from './CapacitorTTSProvider';
 import { PiperProvider } from './PiperProvider';
+import { KantiProvider } from './KantiProvider';
 import { GoogleTTSProvider } from './GoogleTTSProvider';
 import { OpenAIProvider } from './OpenAIProvider';
 import { LemonFoxProvider } from './LemonFoxProvider';
@@ -110,6 +111,14 @@ export const PROVIDERS = [
         requiresApiKey: false,
         capabilities: { downloadableVoices: true, localeAware: true },
         build: (ctx) => new PiperProvider(ctx.language || 'en', ctx.sink),
+    },
+    {
+        id: 'kanti',
+        displayName: 'Kanti Tiny (Offline Local)',
+        kind: 'wasm',
+        requiresApiKey: false,
+        capabilities: { downloadableVoices: false, localeAware: false },
+        build: (ctx) => new KantiProvider(ctx.sink),
     },
     {
         id: 'google',

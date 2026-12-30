@@ -38,9 +38,9 @@ function fakeProvider(id: string): ITTSProvider {
 }
 
 describe('provider registry', () => {
-    it('registers exactly the six descriptors with unique ids', () => {
+    it('registers exactly the seven descriptors with unique ids', () => {
         expect([...PROVIDER_IDS].sort()).toEqual(
-            ['capacitor', 'google', 'lemonfox', 'openai', 'piper', 'webspeech'],
+            ['capacitor', 'google', 'kanti', 'lemonfox', 'openai', 'piper', 'webspeech'],
         );
         expect(new Set(PROVIDER_IDS).size).toBe(PROVIDERS.length);
     });
@@ -69,6 +69,7 @@ describe('provider registry', () => {
 
         it('resolves registered ids directly', () => {
             expect(resolveDescriptor('piper').id).toBe('piper');
+            expect(resolveDescriptor('kanti').id).toBe('kanti');
             expect(resolveDescriptor('google').id).toBe('google');
         });
 
@@ -81,11 +82,11 @@ describe('provider registry', () => {
     describe('selectableProviders (settings UI source)', () => {
         it('offers the device provider under its REAL post-split id, in stable order (5b-PR3)', () => {
             const web = selectableProviders('web');
-            expect(web.map((o) => o.id)).toEqual(['webspeech', 'piper', 'google', 'openai', 'lemonfox']);
+            expect(web.map((o) => o.id)).toEqual(['webspeech', 'piper', 'kanti', 'google', 'openai', 'lemonfox']);
             expect(web[0].displayName).toBe('Web Speech (Local)');
 
             const native = selectableProviders('native');
-            expect(native.map((o) => o.id)).toEqual(['capacitor', 'piper', 'google', 'openai', 'lemonfox']);
+            expect(native.map((o) => o.id)).toEqual(['capacitor', 'piper', 'kanti', 'google', 'openai', 'lemonfox']);
             expect(native[0].displayName).toBe('System Speech (Local)');
         });
 
@@ -125,7 +126,7 @@ describe('provider registry', () => {
         });
 
         it('returns null for non-capable providers — including unknown ids', () => {
-            for (const id of ['local', 'google', 'openai', 'lemonfox', 'mock-cloud']) {
+            for (const id of ['local', 'kanti', 'google', 'openai', 'lemonfox', 'mock-cloud']) {
                 expect(asVoiceDownloadable(fakeProvider(id)), id).toBeNull();
                 if (id === 'local') continue;
                 expect(asLocaleAware(fakeProvider(id)), id).toBeNull();
