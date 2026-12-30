@@ -35,7 +35,7 @@ production fetch against it (raw fetch is lint-banned outside
 | `openai-tts` | api.openai.com | gateway | book-content | provider-selection |
 | `lemonfox-tts` | api.lemonfox.ai | gateway | book-content | provider-selection |
 | `hf-piper-catalog` | huggingface.co | gateway | metadata | provider-selection |
-| `hf-piper-models` | huggingface.co, cdn-lfs.huggingface.co, cdn-lfs-us-1.huggingface.co | gateway | binary-asset | provider-selection |
+| `hf-piper-models` | huggingface.co, cdn-lfs.huggingface.co, cdn-lfs-us-1.huggingface.co, *.hf.co | gateway | binary-asset | provider-selection |
 | `drive` | www.googleapis.com | gateway | binary-asset | oauth |
 | `google-oauth` | accounts.google.com | sdk | auth | oauth |
 | `firebase` | firestore.googleapis.com, identitytoolkit.googleapis.com, securetoken.googleapis.com, www.googleapis.com, firebasestorage.googleapis.com, *.firebaseio.com | sdk | book-derived | oauth |

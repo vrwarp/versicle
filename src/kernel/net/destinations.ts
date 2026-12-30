@@ -184,9 +184,11 @@ export const EGRESS_DESTINATIONS: readonly EgressDestination[] = [
     id: 'hf-piper-models',
     hosts: [
       'huggingface.co',
-      // HF LFS download redirect targets.
+      // HF LFS / Xet CDN download redirect targets (e.g. us.gcp.cdn.hf.co,
+      // cas-bridge.xethub.hf.co).
       'cdn-lfs.huggingface.co',
       'cdn-lfs-us-1.huggingface.co',
+      '*.hf.co',
     ],
     via: 'gateway',
     purpose: 'Piper voice model downloads (onnx + config blobs)',

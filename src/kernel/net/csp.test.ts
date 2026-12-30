@@ -95,4 +95,11 @@ describe('registry==CSP invariant', () => {
       expect([...connect].sort()).toEqual([...expected].sort());
     });
   });
+
+  describe('regression: HuggingFace Xet CDN redirects for Piper models', () => {
+    it('allows *.hf.co in connect-src so 302 redirects to regional Xet hosts succeed', () => {
+      const connect = parseCsp(renderCsp()).get('connect-src') ?? [];
+      expect(connect).toContain('https://*.hf.co');
+    });
+  });
 });

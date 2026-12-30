@@ -251,7 +251,7 @@ Every destination the app may contact, from
 | `openai-tts` | api.openai.com | gateway | book-content | provider-selection | 30000 ms | fail |
 | `lemonfox-tts` | api.lemonfox.ai | gateway | book-content | provider-selection | 30000 ms | fail |
 | `hf-piper-catalog` | huggingface.co | gateway | metadata | provider-selection | 30000 ms | cache-fallback |
-| `hf-piper-models` | huggingface.co, cdn-lfs.huggingface.co, cdn-lfs-us-1.huggingface.co | gateway | binary-asset | provider-selection | unbounded (abortable) | fail |
+| `hf-piper-models` | huggingface.co, cdn-lfs.huggingface.co, cdn-lfs-us-1.huggingface.co, *.hf.co | gateway | binary-asset | provider-selection | unbounded (abortable) | fail |
 | `drive` | www.googleapis.com | gateway | binary-asset | oauth | unbounded (abortable) | fail |
 | `google-oauth` | accounts.google.com | sdk | auth | oauth | unbounded (abortable) | fail |
 | `firebase` | firestore.googleapis.com, identitytoolkit.googleapis.com, securetoken.googleapis.com, www.googleapis.com, firebasestorage.googleapis.com, *.firebaseio.com | sdk | book-derived | oauth | unbounded (abortable) | fail |
