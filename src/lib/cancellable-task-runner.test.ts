@@ -157,12 +157,15 @@ describe('runCancellable', () => {
 
     describe('regression: a promise yielded from a catch block is awaited', () => {
         it('resumes the generator with the resolved value, not the promise', async () => {
+            // Captured inside the generator: the result promise would unwrap a
+            // returned Promise, so asserting on `result` alone proves nothing.
+            let received: unknown;
             const generatorFn = function* (): Generator<unknown, unknown, unknown> {
                 try {
                     yield Promise.reject(new Error('primary failed'));
                 } catch {
-                    const fallback = yield Promise.resolve('fallback');
-                    return fallback;
+                    received = yield Promise.resolve('fallback');
+                    return received;
                 }
                 return 'unreachable';
             };
@@ -170,6 +173,7 @@ describe('runCancellable', () => {
             const { result } = runCancellable(generatorFn());
 
             await expect(result).resolves.toBe('fallback');
+            expect(received).toBe('fallback');
         });
 
         it('throws a rejection of that promise back into the generator', async () => {
