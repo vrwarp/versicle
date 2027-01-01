@@ -240,8 +240,10 @@ const provider = new FireProvider({
 p.on('saved', ((at: number) => emitter.emit('saved', at)) as never);
 ```
 
-The `saved` event is a fork delta added to `packages/y-cinder` in P9 (Surgery 1, documented in
-`packages/y-cinder/PROVENANCE.md`). It fires after every committed save and drives
+The `saved` event is a fork delta added to the `y-cinder` fork in P9 (Surgery 1). The fork is no
+longer vendored under `packages/`; it is consumed as the pinned git dependency
+`github:vrwarp/y-cinder#<sha>` in `package.json`, with its contract tests under
+`test/vendor-contracts/y-cinder/`. It fires after every committed save and drives
 `lastSyncTime` in the sync store — the old behavior was to stamp `lastSyncTime` on the
 `connected` state transition, which reported connection time rather than save time.
 
