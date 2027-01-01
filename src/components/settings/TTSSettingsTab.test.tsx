@@ -354,3 +354,48 @@ describe('regression: reading a book in a language other than English or Chinese
         expect(screen.getByTestId('select-item-x')).toHaveTextContent('x');
     });
 });
+
+// Absorbed from TTSSettingsTab_Accessibility.test.tsx (program rule 1).
+describe('regression: TTSSettingsTab accessibility (live-region status text)', () => {
+    const defaultProps: TTSSettingsTabProps = {
+        activeLanguage: 'en',
+        profiles: { en: { voiceId: 'voice1', rate: 1.0, minSentenceLength: 36 } },
+        providerId: 'webspeech',
+        onProviderChange: vi.fn(),
+        apiKeys: {},
+        onApiKeyChange: vi.fn(),
+        backgroundAudioMode: 'noise', // Enable noise mode to show the slider
+        onBackgroundAudioModeChange: vi.fn(),
+        whiteNoiseVolume: 0.5,
+        onWhiteNoiseVolumeChange: vi.fn(),
+        voice: null,
+        voices: [],
+        onVoiceChange: vi.fn(),
+        isVoiceReady: true,
+        isDownloading: false,
+        downloadProgress: 0,
+        downloadStatus: null,
+        onDownloadVoice: vi.fn(),
+        onDeleteVoice: vi.fn(),
+
+        onMinSentenceLengthChange: vi.fn(),
+    };
+
+    it('displays white noise volume with role="status" and aria-live="polite"', () => {
+        render(<TTSSettingsTab {...defaultProps} />);
+
+        // Find the percentage text
+        const volumeText = screen.getByText('50%');
+        expect(volumeText).toHaveAttribute('role', 'status');
+        expect(volumeText).toHaveAttribute('aria-live', 'polite');
+    });
+
+    it('displays minimum sentence length with role="status" and aria-live="polite"', () => {
+        render(<TTSSettingsTab {...defaultProps} />);
+
+        // Find the char count text
+        const lengthText = screen.getByText('36 chars');
+        expect(lengthText).toHaveAttribute('role', 'status');
+        expect(lengthText).toHaveAttribute('aria-live', 'polite');
+    });
+});
