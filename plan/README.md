@@ -7,6 +7,9 @@ This directory contains the architectural plans, design sprints, and step-by-ste
 ### Overhaul program (complete)
 *   **`overhaul/`**: The 2026 comprehensive overhaul. `overhaul/README.md` is the master plan (its §4 "Program rules" remain binding for every change); `analysis/`, `proposals/`, `prep/` and `judging.md` are the supporting research and per-phase preparation notes, written against the pre-overhaul tree (file paths in them are historical).
 
+### Five-year roadmap
+*   **`roadmap-2027-2031.md`**: Proposed 2027–2031 roadmap. Sequences the `vision/` PRDs, the pending TTS v2 specs and the overhaul hand-off list into yearly themes, a format-change queue and a list of owner decisions.
+
 ### Product vision
 *   **`vision/`**: Product requirement and UX documents for the long-range roadmap (see `vision/README.md`).
 
