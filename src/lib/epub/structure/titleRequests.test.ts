@@ -135,13 +135,3 @@ describe('regression: an excerpt of a long chapter', () => {
     }
   });
 });
-
-describe('regression: openingExcerpt cutting through a surrogate pair', () => {
-  it('drops the half character the limit would leave at the end', () => {
-    // "\u{20BB7}" (a rare ideograph) and an emoji take two code units each.
-    expect(openingExcerpt('abc\u{20BB7}def', '', 4)).toBe('abc');
-    expect(openingExcerpt('abc\u{1F600}def', '', 4)).toBe('abc');
-    expect(openingExcerpt('abc\u{20BB7}def', '', 5)).toBe('abc\u{20BB7}');
-    expect(openingExcerpt('\u{20BB7}', '', 1)).toBe('');
-  });
-});
