@@ -601,7 +601,7 @@ packages/
   y-cinder/                (P9)  — Firestore Yjs provider, `saved` flush events
 ```
 
-The depcruise configuration explicitly includes these in the cruise scope because since vendoring, they no longer appear as `node_modules/` paths in the sourcemap — the boundary check must cover them at their `packages/*/src` addresses:
+The depcruise configuration keeps `packages/…` alternatives for these forks in the cruise scope. Note the current tree has no `packages/` directory: the forks are installed from git (SHA-pinned in `package.json`) and resolve under `node_modules/`, where, per the config's own comment, only the `node_modules/zustand` / `node_modules/yjs` prefixes apply; the `packages/…` alternatives match a workspace checkout of the forks:
 
 ```js
 // .dependency-cruiser.cjs
