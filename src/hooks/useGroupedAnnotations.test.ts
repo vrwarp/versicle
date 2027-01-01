@@ -57,4 +57,31 @@ describe('useGroupedAnnotations', () => {
   it('returns nothing when neither the book nor the note matches', () => {
     expect(found('dracula')).toEqual([]);
   });
+
+  describe('regression: book title and author are folded like the query', () => {
+    beforeEach(() => {
+      useBookStore.setState({
+        books: {
+          mis: makeInventoryItem({ bookId: 'mis', title: 'Les Mis\u00e9rables', author: 'Victor Hugo' }),
+          tale: makeInventoryItem({ bookId: 'tale', title: 'The Handmaid\u2019s Tale', author: 'Margaret Atwood' }),
+        },
+      });
+      useAnnotationStore.setState({
+        annotations: {
+          m1: note('m1', 'mis', 'To love another person', 1),
+          t1: note('t1', 'tale', 'Nolite te bastardes', 2),
+        },
+      });
+    });
+
+    it('finds a book by its accented title, typed with or without the accent', () => {
+      expect(found('Les Mis\u00e9rables')).toEqual([['mis', ['m1']]]);
+      expect(found('miserables')).toEqual([['mis', ['m1']]]);
+    });
+
+    it('finds a book whose title has a curly apostrophe', () => {
+      expect(found("handmaid's")).toEqual([['tale', ['t1']]]);
+      expect(found('Handmaid\u2019s Tale')).toEqual([['tale', ['t1']]]);
+    });
+  });
 });

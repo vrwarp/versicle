@@ -41,7 +41,7 @@ export const useGroupedAnnotations = (searchQuery: string): BookAnnotationGroup[
         if (query) {
             for (const [bookId, book] of Object.entries(books)) {
                 const names = [book.customTitle || book.title, book.customAuthor || book.author];
-                if (names.some(name => name?.toLowerCase().includes(query))) matchedBooks.add(bookId);
+                if (names.some(name => !!name && foldForSearch(name).includes(query))) matchedBooks.add(bookId);
             }
         }
 
