@@ -1085,7 +1085,7 @@ The Chinese domain is **not depended on** by `domains/reader` or `hooks/useEpubR
 
 ## Phase history and issue ledger
 
-The current implementation is the result of Phase 6 §7 of the overhaul program (prep doc: `prep/phase6-reader-engine.md`, PRs PR-10 through PR-13). Each PR resolved one or more numbered issues from the pre-overhaul analysis (`plan/overhaul/analysis/chinese.md`):
+The current implementation is the result of Phase 6 §7 of the overhaul program (prep doc: `plan/overhaul/prep/phase6-reader-engine.md`, PRs PR-10 through PR-13). Each PR resolved one or more numbered issues from the pre-overhaul analysis (`plan/overhaul/analysis/chinese.md`):
 
 | Issue | Severity | Status | Fix |
 |---|---|---|---|
