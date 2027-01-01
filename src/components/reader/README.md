@@ -15,7 +15,7 @@ sole runtime epubjs importer, lint-enforced).
   `ReaderChrome` (header/immersive), `ReaderSidebars` (+`useTocController`,
   `useDeviceMarkers`), `ReaderViewport`, `AnnotationLayer` (highlights +
   note markers on `engine.highlights`), `DebugHighlightLayer`,
-  `ImportJumpPrompt`.
+  `ImportJumpPrompt`, `PageTurnRails`.
 * **`panels/`** — `TOCPanel`, `SearchPanel` (engine-port consumers).
 * **`tests/`** — the owning suites for this directory (D13: stray sibling
   test files merged here at Phase 6 exit).
