@@ -445,3 +445,23 @@ describe('regression: bytes already fetched are not requested again', () => {
     }
   });
 });
+
+describe('regression: a central directory entry whose name overruns the directory', () => {
+  it('is reported as unextractable rather than thrown as a RangeError', async () => {
+    const buf = await buildEpub({ title: 'Cut Short', coverStyle: 'none' });
+    const view = new DataView(buf);
+    // No ZIP comment: the end record is the last 22 bytes.
+    const eocd = buf.byteLength - 22;
+    const entryCount = view.getUint16(eocd + 10, true);
+    let offset = view.getUint32(eocd + 16, true);
+    for (let n = 0; n < entryCount - 1; n++) {
+      offset += 46 + view.getUint16(offset + 28, true) + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
+    }
+    // The last entry claims a name far longer than what is left of the directory.
+    view.setUint16(offset + 28, 0xffff, true);
+
+    const error = await readRemoteEpubPreview(bufferReader(buf)).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(UnextractableEpubError);
+    expect((error as UnextractableEpubError).reason).toBe('bad-central-directory');
+  });
+});

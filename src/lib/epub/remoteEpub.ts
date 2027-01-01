@@ -208,6 +208,11 @@ async function parseCentralDirectory(cd: ArrayBuffer, entryCount: number, prefix
     const nameLen = view.getUint16(offset + 28, true);
     const extraLen = view.getUint16(offset + 30, true);
     const commentLen = view.getUint16(offset + 32, true);
+    // A name that runs past the directory (truncated or corrupt record) is
+    // malformed structure, not a RangeError out of the typed-array views below.
+    if (offset + 46 + nameLen > cd.byteLength) {
+      throw new UnextractableEpubError('bad-central-directory', `entry ${n} name at ${offset}`);
+    }
     const extra = new Uint8Array(cd, offset + 46 + nameLen, Math.min(extraLen, cd.byteLength - offset - 46 - nameLen));
     const name = unicodeNameIn(extra) ?? new Uint8Array(cd, offset + 46, nameLen);
     const storedName = decoder.decode(name);
