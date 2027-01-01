@@ -208,16 +208,17 @@ graph BT
 
 ### 3.2 Layer-by-layer directory anatomy
 
-**`packages/` — vendored forks (npm workspaces)**
+**Forked dependencies (SHA-pinned git installs; no in-repo `packages/` directory)**
 
-Three upstream libraries are vendored as first-party npm workspaces so that surgeries applied
-to them are tested as first-party changes:
+Three upstream libraries are forked and installed from git at a pinned commit
+(`github:vrwarp/<name>#<sha>` in `package.json`); the surgeries applied to them are pinned
+by the in-repo contract suites under `test/vendor-contracts/`:
 
 | Package | Why forked |
 |---|---|
-| `packages/zustand-middleware-yjs/` | P2 surgeries: `syncedKeys` whitelist, `merge-defaults` hydration, `scopedDiff`, `api.yjs` handle |
-| `packages/y-idb/` | P3 surgeries: `flush()`, `writeSnapshot()`, `readSnapshot()`, durable `synced` signal |
-| `packages/y-cinder/` | P9 vendoring: Firestore Yjs provider with `saved` flush events |
+| `zustand-middleware-yjs` | P2 surgeries: `syncedKeys` whitelist, `merge-defaults` hydration, `scopedDiff`, `api.yjs` handle |
+| `y-idb` | P3 surgeries: `flush()`, `writeSnapshot()`, `readSnapshot()`, durable `synced` signal |
+| `y-cinder` | P9 vendoring: Firestore Yjs provider with `saved` flush events |
 
 All three are tested by the emulator contract suite (C3/C12). The `check:single-instance`
 gate asserts that only one physical copy of `yjs` and `zustand` reaches the bundle — the
