@@ -51,6 +51,10 @@ time), so they must not share state or lean on fixed sleeps — see TESTING.md
   `verification/perf-results/<project>.json` (gitignored). Run it one
   project at a time with `--workers=1` — it is a measurement, and the
   parallel load of a default run skews it.
+- `test_perf_jank.spec.ts` — the interaction-path counterpart (pinyin
+  overlay under CPU throttling on `test_chinese_large.epub`); same
+  one-project, `--workers=1` rule. See TESTING.md §"Performance / jank
+  instrumentation specs".
 
 ### Infrastructure
 
@@ -58,10 +62,13 @@ time), so they must not share state or lean on fixed sleeps — see TESTING.md
   `waitForPersistedWrites`, `ensureLibraryWithBook`, `captureScreenshot`,
   `getReaderFrame`) and the deterministic waits that replace fixed sleeps
   (`waitForReaderReady`/`waitForReaderLocated`, `waitForCfiChange`,
-  `waitForSectionChange`, `waitForTtsState`). It injects `tts-polyfill.js` into every page and
-  currently disables content sanitization on every page
-  (`__VERSICLE_SANITIZATION_DISABLED__` — a known honesty gap, see
-  TESTING.md "Honest caveats"). Deterministic persistence waits go through
+  `waitForSectionChange`, `waitForTtsState`,
+  `waitForTtsQueueOnCurrentSection`). It injects `tts-polyfill.js` into every page and
+  disables content sanitization by default through the
+  `sanitizationDisabled` fixture option (`__VERSICLE_SANITIZATION_DISABLED__`);
+  a spec opts back onto the real sanitize path with
+  `test.use({ sanitizationDisabled: false })` — a known honesty gap, see
+  TESTING.md "Honest caveats". Deterministic persistence waits go through
   `window.__versicleTest.flushPersistence()` (installed by `src/test-api.ts`
   in DEV/VITE_E2E builds).
 - `tts-polyfill.js` — main-thread mock of the Web Speech API with word
@@ -74,7 +81,12 @@ time), so they must not share state or lean on fixed sleeps — see TESTING.md
 ### Fixtures & artifacts
 
 - `*.epub` — test books (`alice.epub` is the standard fixture;
-  `create_test_chinese_epub.cjs` generates the Chinese-content fixture).
+  `create_test_chinese_epub.cjs` generates the Chinese-content fixture;
+  `create_perf_chinese_epub.cjs` generates `test_chinese_large.epub` for
+  the jank spec).
+- `fixtures/malformed/` — the malformed-EPUB corpus, generated and
+  drift-gated by `src/test/harness/epubFixtures.ts` (regenerate with
+  `npm run fixtures:epub`, never by hand).
 - `screenshots/` — created at runtime, mounted from the host by
   `run_verification.sh`; specs save key-step screenshots here via
   `captureScreenshot`. There are **no golden-image assertions yet**
