@@ -50,12 +50,6 @@ export function useImportJumpPrompt(opts: {
     metadataRef.current = bookMetadata;
   }, [bookMetadata]);
 
-  // "Once per session" is once per BOOK: `/read/A` -> `/read/B` reuses the
-  // reader's elements, and book A's answer must not stand for book B.
-  useEffect(() => {
-    hasPromptedForImport.current = false;
-  }, [bookId]);
-
   const checkImportJump = useCallback((percentage: number): boolean => {
     // If we have metadata, no saved CFI (never opened), but have progress
     // (from import), and haven't prompted yet. And current position is

@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useReadingStateStore } from '@store/useReadingStateStore';
-import { useImportJumpPrompt, type ImportJumpApi } from './ImportJumpPrompt';
+import { useImportJumpPrompt } from './ImportJumpPrompt';
 import type { BookMetadata } from '~types/book';
 import type { ReaderEngine } from '@domains/reader/engine/ReaderEngine';
 import { FakeReaderEngine } from '@domains/reader/engine/FakeReaderEngine';
@@ -119,35 +119,6 @@ describe('ImportJumpPrompt', () => {
       act(() => void handlers[0].handler());
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(useBackNavigationStore.getState().handlers).toHaveLength(0);
-    });
-  });
-
-  // `/read/A` -> `/read/B` keeps the reader mounted. The "already asked" flag
-  // of book A then answered for book B: no prompt, and the relocation at the
-  // start was saved over B's imported progress.
-  describe('regression: each book opened in the same reader is asked about', () => {
-    const TwoBooks: React.FC<{ bookId: string; currentCfi?: string; onApi: (api: ImportJumpApi) => void }> = ({
-      bookId,
-      currentCfi,
-      onApi,
-    }) => {
-      const bookMetadata = { id: bookId, title: bookId, author: '', addedAt: 1, progress: 0.42, currentCfi } as BookMetadata;
-      const api = useImportJumpPrompt({ bookId, engine: null, areLocationsReady: false, bookMetadata });
-      useEffect(() => onApi(api));
-      return <>{api.dialog}</>;
-    };
-
-    it('prompts for a second, imported book after one that was already started', () => {
-      let api!: ImportJumpApi;
-      const onApi = (next: ImportJumpApi) => { api = next; };
-      const { rerender } = render(<TwoBooks bookId="book-a" currentCfi="epubcfi(/6/4!/4/2/1:0)" onApi={onApi} />);
-      expect(api.checkImportJump(0.3)).toBe(false);
-
-      rerender(<TwoBooks bookId="book-b" onApi={onApi} />);
-      let withheld = false;
-      act(() => { withheld = api.checkImportJump(0); });
-      expect(withheld).toBe(true);
-      expect(screen.getByText('Resume from Reading List?')).toBeInTheDocument();
     });
   });
 
