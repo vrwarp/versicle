@@ -514,6 +514,41 @@ describe('LibraryService.hydrate — reading manifests', () => {
     expect(reads).toEqual(['a', 'a']);
   });
 
+  describe('regression: a forced pass ending first does not report a running pass as done', () => {
+    it('keeps hydrating set, and hydrated unset, until the overlapping pass ends', async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let reads = 0;
+      const f = build({
+        inventory: { a: item('a') },
+        persistence: {
+          getBookMetadata: async (id) => {
+            // The boot pass's read hangs; the forced one answers at once.
+            if (reads++ === 0) await gate;
+            return meta(id);
+          },
+        },
+      });
+
+      const boot = f.service.hydrate();
+      await f.service.hydrate(['a']);
+
+      expect(f.hydratingFlags).not.toContain(false);
+      expect(f.hasHydratedFlags).toEqual([]);
+      await f.service.hydrate(); // still dropped: the boot pass is reading
+      expect(reads).toBe(2);
+
+      release();
+      await boot;
+
+      expect(f.hydratingFlags.at(-1)).toBe(false);
+      expect(f.hydratingFlags.filter((flag) => !flag)).toHaveLength(1);
+      expect(f.hasHydratedFlags).toEqual([true]);
+    });
+  });
+
   it('reports hydrating true→false and hydrated exactly once per pass', async () => {
     const f = build({ inventory: { a: item('a') } });
 

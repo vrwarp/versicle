@@ -54,6 +54,11 @@ export interface LibraryServiceDeps {
 
 export class LibraryService {
   private hydrating = false;
+  /**
+   * Passes in flight. A forced hydrate is admitted while another pass runs, so
+   * the first one to end must not report the library idle for the other.
+   */
+  private activePasses = 0;
   /** Books arrived while a pass was reading: it did not see them, so run another. */
   private arrivedDuringPass = false;
   private unsubscribeInventory: (() => void) | null = null;
@@ -144,6 +149,7 @@ export class LibraryService {
     if (this.hydrating && !forceBookIds) return;
 
     this.hydrating = true;
+    this.activePasses += 1;
     projection.setHydrating(true);
     try {
       // Capture the offloaded snapshot BEFORE any async work to detect
@@ -231,12 +237,17 @@ export class LibraryService {
     } catch (err) {
       logger.error('Failed to hydrate static metadata:', err);
     } finally {
-      this.hydrating = false;
-      projection.setHydrating(false);
-      projection.setHasHydrated(true);
-      if (this.arrivedDuringPass) {
-        this.arrivedDuringPass = false;
-        this.hydrateDelta();
+      this.activePasses -= 1;
+      // An overlapping pass (a forced one, or the one it was admitted beside)
+      // is still reading: it reports the end, and starts the follow-up pass.
+      if (this.activePasses === 0) {
+        this.hydrating = false;
+        projection.setHydrating(false);
+        projection.setHasHydrated(true);
+        if (this.arrivedDuringPass) {
+          this.arrivedDuringPass = false;
+          this.hydrateDelta();
+        }
       }
     }
   }
