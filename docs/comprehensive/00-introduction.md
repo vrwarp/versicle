@@ -445,7 +445,7 @@ overhaul branch.
 
 ### Vendored packages
 
-Three forks live as npm workspaces under `packages/`:
+Three forks are installed as SHA-pinned git dependencies in `package.json` (`github:vrwarp/<name>#<sha>`; there is no in-repo `packages/` directory — their contract suites live in `test/vendor-contracts/`):
 
 | Package | What was added |
 |---------|---------------|
@@ -727,7 +727,7 @@ production-readiness details. The suggested reading order for a new engineer:
 # Node.js 22+ and npm are required (Docker optional for E2E)
 git clone <repo>
 cd versicle
-npm install        # also runs postinstall → npm run prepare-piper (copies WASM assets to public/piper)
+npm install        # also runs postinstall → patch-package (Piper assets are committed under third-party/piper)
 npm run dev        # local HTTPS (vite-plugin-mkcert)
 ```
 
