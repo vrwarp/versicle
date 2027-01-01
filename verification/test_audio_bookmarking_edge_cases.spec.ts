@@ -23,10 +23,12 @@ test('Timeout Protection', async ({ page }) => {
 
   // Wait 6 seconds (timeout threshold is 5s)
   console.log('Waiting 6 seconds to exceed capture window...');
+  // Elapsed time IS the scenario: the pause must outlast the 5s capture window.
   await page.waitForTimeout(6000);
 
   // Play again — should NOT trigger Dragnet
   await page.getByTestId('compass-pill-active').getByLabel('Play').click();
+  // A "nothing happens" window: a wrongly triggered Dragnet would land in it.
   await page.waitForTimeout(2000);
 
   // Verify NO bookmark in store
@@ -78,6 +80,7 @@ test('Navigation Guard', async ({ page }) => {
 
   // Play — should NOT trigger Dragnet because navigation cleared the timestamp
   await page.getByTestId('compass-pill-active').getByLabel('Play').click();
+  // A "nothing happens" window: a wrongly triggered Dragnet would land in it.
   await page.waitForTimeout(2000);
 
   // Verify NO bookmark in store
