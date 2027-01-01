@@ -60,6 +60,18 @@ The engine core touches the outside world through exactly three interfaces:
   the extracted units: GenAI mask/adaptation application (timestamp dedup, sequenced
   commands), the unified media-session metadata builder + deadbanded position pushes, and
   the pause→play audio-bookmark capture with engine-internal section-change invalidation.
+- **`SeekCoalescer.ts`** — coalesces a burst of absolute scrubber seeks (OS media controls
+  fire a rapid stream of `seekto` actions during a drag) into a single settled apply; a
+  sibling of `DragnetGesture`.
+- **`TtsEngine.ts`** — the C4 engine RPC contract: one immutable `PlaybackSnapshot` stream
+  (monotonic `seq`) is the engine's only notification path.
+- **`WorkerTtsEngine.ts`** — the worker-resident host: constructs the real
+  `PlaybackController` inside the Worker with a `WorkerEngineContext` and proxy
+  `PlaybackBackend`/`MediaPlatform`; exposed over Comlink by `src/workers/tts.worker.ts`.
+- **`FakeAudioSink.ts`** / **`FakePlaybackBackend.ts`** — the test doubles named in the
+  ports table above.
+- **`engineParityScenarios.ts`** — the behavioral parity scenarios, run over both
+  transports by `engineParity.inprocess.test.ts` and `engineParity.worker.test.ts`.
 - **`repoPorts.ts`** — production `BookContentPort`/`SessionStore` implementations over the
   `src/data` repos (both threads use the same modules; the worker reads IndexedDB directly).
 - **`parityHostDb.ts`** — the shared in-memory port implementations both parity transports
