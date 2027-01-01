@@ -240,6 +240,25 @@ export class ReadingSessionRecorder {
     }
   }
 
+  /** The newest recording that has not committed yet (queued or mid-snap). */
+  private newestQueued(): QueuedRecording | null {
+    const last = this.pending[this.pending.length - 1];
+    if (last) return last;
+    return this.inFlight && this.inFlight.seq > this.committedSeq ? this.inFlight : null;
+  }
+
+  /**
+   * {@link refreshPercentage} for a position whose recording has not committed
+   * yet: the better figure rides along with that recording.
+   */
+  private refreshQueuedPercentage(queued: QueuedRecording, percentage: number, isEstimate: boolean): void {
+    const settles = this.estimated && !isEstimate;
+    if (!(percentage > 0) && !settles) return;
+    if (isEstimate && queued.e.percentage > 0) return;
+    queued.e = { ...queued.e, percentage };
+    this.estimated = isEstimate;
+  }
+
   /**
    * Records one relocation: initialize-previous, no-op guard against the
    * saved CFI, async previous-range snapping + atomic session update, then
@@ -261,11 +280,25 @@ export class ReadingSessionRecorder {
     // usually, but double check). An open window holds a position that HAS
     // been committed but not yet written through, so it answers this instead
     // of the store — which keeps the guard equivalent to write-through.
-    const savedCfi = this.pendingCommit ? this.pendingCommit.currentCfi : this.deps.store.getCurrentCfi() || '';
+    //
+    // A recording still in the FIFO (queued, or mid-snap) is NEWER than both:
+    // it is where the reader was last seen, and it will commit. Judging a
+    // relocation against the older saved position would drop a flip back to
+    // it (A → B → A while B is still snapping) as "unchanged", and B would
+    // then commit as the final position with the reader on A.
+    const queued = this.newestQueued();
     const isEstimate = e.location.percentageIsEstimate === true;
-    if (e.location.startCfi === savedCfi) {
-      this.refreshPercentage(savedCfi, e.percentage, isEstimate);
-      return false;
+    if (queued) {
+      if (e.location.startCfi === queued.e.location.startCfi) {
+        this.refreshQueuedPercentage(queued, e.percentage, isEstimate);
+        return false;
+      }
+    } else {
+      const savedCfi = this.pendingCommit ? this.pendingCommit.currentCfi : this.deps.store.getCurrentCfi() || '';
+      if (e.location.startCfi === savedCfi) {
+        this.refreshPercentage(savedCfi, e.percentage, isEstimate);
+        return false;
+      }
     }
 
     // An estimate can put a jump into the last pages just short of them. Pages

@@ -758,3 +758,55 @@ describe('regression: coalesced CRDT commits', () => {
     expect(store.updateReadingSession).toHaveBeenCalledTimes(1);
   });
 });
+
+describe.each(MODES)(
+  'regression: a flip back to the saved position while the flip away is still snapping — $label',
+  (mode) => {
+    it('records the return instead of dropping it as unchanged', async () => {
+      // Every snap hangs until the test releases it.
+      const waiting: ((range: Range | null) => void)[] = [];
+      const resolver: SessionResolver = {
+        getRange: () => new Promise<Range | null>((resolve) => waiting.push(resolve)),
+        getLanguage: () => 'en',
+      };
+      const releaseAll = () => waiting.splice(0).forEach((resolve) => resolve(null));
+      const { recorder, store, advance } = createRecorder({ ...mode.deps, getResolver: () => resolver });
+      const relocate = (n: number, at: number) =>
+        recorder.onRelocated({ location: loc(n), percentage: n / 10, title: 'A', viewMode: 'paginated', at });
+
+      relocate(1, 100_000);
+      await settle();
+      // The store now holds page 1.
+      store.getCurrentCfi.mockReturnValue(loc(1).startCfi);
+
+      advance(5_000);
+      expect(relocate(2, 105_000)).toBe(true); // its snap hangs: still in the FIFO
+      advance(1_000);
+      // Back to page 1 before page 2 committed. The store still says page 1,
+      // but the reader has been to page 2 since: this is a move.
+      expect(relocate(1, 106_000)).toBe(true);
+
+      releaseAll();
+      await settle();
+      releaseAll();
+      await settle();
+      await settle();
+
+      // The reader is on page 1, so that is the final saved position.
+      expect(committedPositions(store).at(-1)).toBe(loc(1).startCfi);
+    });
+
+    it('still treats a repeat of the position being snapped as unchanged', async () => {
+      const { recorder, store } = createRecorder(mode.deps);
+      const relocate = (n: number, at: number) =>
+        recorder.onRelocated({ location: loc(n), percentage: n / 10, title: 'A', viewMode: 'paginated', at });
+
+      expect(relocate(2, 100_000)).toBe(true);
+      expect(relocate(2, 100_500)).toBe(false);
+      await settle();
+
+      expect(store.updateReadingSession).toHaveBeenCalledTimes(1);
+      expect(committedPositions(store)).toEqual([loc(2).startCfi]);
+    });
+  },
+);
