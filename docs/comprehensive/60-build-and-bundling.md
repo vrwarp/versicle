@@ -14,7 +14,7 @@ The primary goals, in priority order:
 
 2. **Keep the TTS worker stateless.** The TTS engine runs off-thread in an ES-module Web Worker. It must never bundle zustand, yjs, or any `src/store/` module — a second Y.Doc + IndexedDB persistence inside the worker is the data-corruption scenario the Phase 2 fork surgery was designed to prevent. This is checked on the emitted artifact, not just the source graph.
 
-3. **Ship exactly one instance of yjs, zustand, lib0, and firebase.** The three vendored workspace packages (`packages/zustand-middleware-yjs`, `packages/y-idb`, `packages/y-cinder`) declare their shared runtime deps as peer dependencies precisely so npm structurally deduplicates them. Vite/vitest reinforce this with `resolve.dedupe`. A CI script asserts exactly one physical copy of each in the tree.
+3. **Ship exactly one instance of yjs, zustand, lib0, and firebase.** The three fork dependencies (`zustand-middleware-yjs`, `y-idb`, `y-cinder`, installed from GitHub by pinned SHA) declare their shared runtime deps as peer dependencies precisely so npm structurally deduplicates them. Vite/vitest reinforce this with `resolve.dedupe`. A CI script asserts exactly one physical copy of each in the tree.
 
 4. **Generate the CSP from the egress registry, not from hand-edits.** The four copies of the policy (nginx.conf, vite preview headers, the build-time `<meta>` injected into index.html, and the unit test assertion) are all derived from a single `renderCsp()` renderer backed by a typed destination registry.
 
@@ -292,15 +292,26 @@ Vite identifies these as worker entry points because their consumer code uses th
 
 ## Vendored workspace packages
 
-Three packages are vendored as npm workspaces under `packages/`:
+> **Drift note (checked against the tree):** there is no `packages/` directory
+> any more. The three forks are ordinary npm dependencies installed into
+> `node_modules/` from GitHub, pinned by commit SHA in
+> [`package.json`](../../package.json). Every remaining `packages/<name>`
+> reference in this document (diagrams, the tsconfig reference rows, the
+> forbidden-module tables, the vitest `include` row) describes the earlier
+> workspace layout: read it as `node_modules/<name>`.
 
-| Package | Origin | Purpose |
+| Package | Origin (`package.json` specifier) | Purpose |
 |---|---|---|
-| [`packages/zustand-middleware-yjs`](../../packages/zustand-middleware-yjs/package.json) | Fork of `vrwarp/zustand-middleware-yjs` | Zustand middleware for Yjs sync; declares `yjs`/`zustand` as peer deps |
-| [`packages/y-idb`](../../packages/y-idb/package.json) | Fork of `vrwarp/y-idb` (upstream: y-indexeddb) | IndexedDB Yjs persistence; peer deps on `yjs`/`lib0` |
-| [`packages/y-cinder`](../../packages/y-cinder/package.json) | Fork of `vrwarp/y-cinder` (upstream: y-fire) | Firestore Yjs provider; peer deps on `firebase`/`yjs`/`lib0` |
+| `zustand-middleware-yjs` | `github:vrwarp/zustand-middleware-yjs#<sha>` | Zustand middleware for Yjs sync; declares `yjs`/`zustand` as peer deps |
+| `y-idb` | `github:vrwarp/y-idb#<sha>` (upstream: y-indexeddb) | IndexedDB Yjs persistence; peer deps on `yjs`/`lib0` |
+| `y-cinder` | `github:vrwarp/y-cinder#<sha>` (upstream: y-fire) | Firestore Yjs provider; peer deps on `firebase`/`yjs`/`lib0` |
 
-All three are `"private": true` in their `package.json` and are excluded from the license gate's npm scan (they are covered by `third-party/inventory.json` entries instead).
+Their first-party contract suites live in `test/vendor-contracts/` (black-box
+against the installed packages) and are discovered through the
+`test/**/*.{test,spec}.*` entry of the `include` list in
+[`vitest.config.ts`](../../vitest.config.ts). The build gate
+(`scripts/check-worker-chunk.mjs`) matches the forks by their
+`node_modules/<name>/` paths.
 
 The packages were vendored to replace floating `github:vrwarp/*#branch` references with source-in-repo paths, eliminating the risk that a CI run using `npm install` (rather than `npm ci`) would re-resolve to a different commit. With vendoring, the fork source is pinned in the working tree.
 
