@@ -67,6 +67,15 @@ export interface MockFireProviderEvents {
     saved: (at: number) => void;
 }
 
+const decodeBase64 = (base64: string): Uint8Array => {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+};
+
 /**
  * Mock implementation of FireProvider for testing
  */
@@ -125,13 +134,7 @@ export class MockFireProvider extends ObservableV2<MockFireProviderEvents> {
         const stored = this.loadFromStorage();
         if (stored?.snapshotBase64) {
             try {
-                const binary = atob(stored.snapshotBase64);
-                const snapshot = new Uint8Array(binary.length);
-                for (let i = 0; i < binary.length; i++) {
-                    snapshot[i] = binary.charCodeAt(i);
-                }
-
-                Y.applyUpdate(this.doc, snapshot);
+                Y.applyUpdate(this.doc, decodeBase64(stored.snapshotBase64));
                 logger.debug('Applied stored snapshot');
             } catch (e) {
                 logger.error('Failed to apply snapshot:', e);
@@ -176,19 +179,35 @@ export class MockFireProvider extends ObservableV2<MockFireProviderEvents> {
 
     private saveToStorage(): void {
         try {
-            const snapshot = Y.encodeStateAsUpdate(this.doc);
-            let snapshotBase64 = '';
-            for (let i = 0; i < snapshot.byteLength; i++) {
-                snapshotBase64 += String.fromCharCode(snapshot[i]);
-            }
-            snapshotBase64 = btoa(snapshotBase64);
-
             // Load existing data for other paths
             let allData: Record<string, MockStorageData> = {};
             const existing = localStorage.getItem(MOCK_STORAGE_KEY);
             if (existing) {
                 allData = JSON.parse(existing);
             }
+
+            // MERGE with the stored snapshot, never replace it: this doc may
+            // not hold what is stored (destroyed before the initial load ran,
+            // or another context saved since), and a real backend merges CRDT
+            // updates — a save can never erase another device's data.
+            let snapshot = Y.encodeStateAsUpdate(this.doc);
+            const prior = allData[this.documentPath]?.snapshotBase64;
+            if (prior) {
+                try {
+                    const merged = new Y.Doc();
+                    Y.applyUpdate(merged, decodeBase64(prior));
+                    Y.applyUpdate(merged, snapshot);
+                    snapshot = Y.encodeStateAsUpdate(merged);
+                    merged.destroy();
+                } catch (e) {
+                    logger.warn('Stored snapshot unreadable; overwriting it:', e);
+                }
+            }
+            let snapshotBase64 = '';
+            for (let i = 0; i < snapshot.byteLength; i++) {
+                snapshotBase64 += String.fromCharCode(snapshot[i]);
+            }
+            snapshotBase64 = btoa(snapshotBase64);
 
             const at = Date.now();
             // Spread the existing entry: MockBackend.tombstoneWorkspace stores

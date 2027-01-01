@@ -237,6 +237,34 @@ describe('MockFireProvider', () => {
         });
     });
 
+    describe('regression: a save merges with the stored snapshot instead of replacing it', () => {
+        it('keeps another device\'s data when a provider is destroyed before its initial load', async () => {
+            const path = 'users/test-uid/versicle/main';
+
+            // Device A syncs some data to the "cloud".
+            const docA = new Y.Doc();
+            const providerA = new MockFireProvider({ firebaseApp: mockApp, ydoc: docA, path, maxWaitTime: 50 });
+            await new Promise(resolve => setTimeout(resolve, 50));
+            docA.getMap('test').set('fromA', 'kept');
+            providerA.destroy();
+
+            // Device B connects with a local edit and is torn down before the
+            // simulated network delay elapses (it never loaded A's snapshot).
+            const docB = new Y.Doc();
+            docB.getMap('test').set('fromB', 'local');
+            const providerB = new MockFireProvider({ firebaseApp: mockApp, ydoc: docB, path, maxWaitTime: 50 });
+            providerB.destroy(); // final save
+
+            // A third device must see BOTH devices' data.
+            const docC = new Y.Doc();
+            const providerC = new MockFireProvider({ firebaseApp: mockApp, ydoc: docC, path });
+            await new Promise(resolve => setTimeout(resolve, 50));
+            expect(docC.getMap('test').get('fromA')).toBe('kept');
+            expect(docC.getMap('test').get('fromB')).toBe('local');
+            providerC.destroy();
+        });
+    });
+
     describe('regression: saves preserve the workspace tombstone', () => {
         it('keeps isDeleted/deletedAt written by MockBackend when the provider saves', () => {
             localStorage.setItem(
