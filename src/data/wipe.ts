@@ -277,17 +277,29 @@ export async function wipeAllData(options: WipeOptions = {}): Promise<void> {
   //    Independent databases, deleted together: each may take seconds (a large
   //    library, or a wait up to the step timeout) while the user looks at a
   //    frozen page.
+  //    allSettled, not all: one deletion that FAILS (a corrupt database is the
+  //    very thing "Reset Database" is for) must not skip the others' outcomes
+  //    or step 3 — the API keys in localStorage would survive the wipe.
   let blocked: string[] = [];
+  let failure: { reason: unknown } | undefined;
   if (typeof indexedDB !== 'undefined') {
-    const outcomes = await Promise.all(APP_DATABASES.map(deleteDatabase));
-    blocked = APP_DATABASES.filter((_, i) => outcomes[i] === 'blocked');
+    const outcomes = await Promise.allSettled(APP_DATABASES.map(deleteDatabase));
+    blocked = APP_DATABASES.filter((_, i) => {
+      const outcome = outcomes[i];
+      return outcome.status === 'fulfilled' && outcome.value === 'blocked';
+    });
+    const rejected = outcomes.find((outcome) => outcome.status === 'rejected');
+    if (rejected) failure = { reason: rejected.reason };
   }
 
   // 3. Clear the remaining origin storage the app owns. This runs even when a
-  //    database deletion was blocked: clear everything we can.
+  //    database deletion was blocked or failed: clear everything we can.
   clearAppLocalStorage();
   await clearAppCaches();
 
+  if (failure) {
+    throw failure.reason;
+  }
   if (blocked.length > 0) {
     throw new WipeBlockedError(blocked);
   }

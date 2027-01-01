@@ -235,6 +235,31 @@ describe('wipeAllData', () => {
     });
   });
 
+  describe('regression: a failed database deletion skipped the rest of the wipe', () => {
+    it('still clears localStorage and reports the failure', async () => {
+      const failure = new Error('UnknownError: corrupt backing store');
+      vi.spyOn(indexedDB, 'deleteDatabase').mockImplementation((name: string) => {
+        const request = { error: null } as { error: unknown } as IDBOpenDBRequest;
+        queueMicrotask(() => {
+          if (name === 'EpubLibraryDB') {
+            (request as { error: unknown }).error = failure;
+            request.onerror?.call(request, new Event('error'));
+          } else {
+            request.onsuccess?.call(request, new Event('success'));
+          }
+        });
+        return request;
+      });
+      localStorage.setItem('tts-settings', '{"state":{"apiKeys":{"openai":"sk-secret"}}}');
+      localStorage.setItem('versicle-device-id', 'device-1');
+
+      await expect(wipeAllData({ reload: false })).rejects.toBe(failure);
+
+      expect(localStorage.getItem('tts-settings')).toBeNull();
+      expect(localStorage.getItem('versicle-device-id')).toBeNull();
+    });
+  });
+
   describe('regression: databases are deleted together', () => {
     it('requests every deletion without waiting for the one before it', async () => {
       const requests: IDBOpenDBRequest[] = [];
