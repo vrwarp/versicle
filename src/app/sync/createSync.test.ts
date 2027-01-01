@@ -163,6 +163,24 @@ describe('getSyncOrchestratorAsync — the singleton', () => {
   });
 });
 
+describe('regression: a failed composition is not cached', () => {
+  it('composes again on the next access after an attempt rejected', async () => {
+    const orchestrator = makeOrchestrator();
+    composeSyncOrchestrator
+      .mockImplementationOnce(() => {
+        throw new Error('Failed to fetch dynamically imported module');
+      })
+      .mockReturnValue({ orchestrator, selection: { factory: vi.fn() } });
+
+    await expect(mod.getSyncOrchestratorAsync()).rejects.toThrow('Failed to fetch');
+    expect(mod.peekSyncOrchestrator()).toBeNull();
+
+    await expect(mod.getSyncOrchestratorAsync()).resolves.toBe(orchestrator);
+    expect(composeSyncOrchestrator).toHaveBeenCalledTimes(2);
+    expect(mod.peekSyncOrchestrator()).toBe(orchestrator);
+  });
+});
+
 describe('peekSyncOrchestrator', () => {
   it('is null before anything composed', () => {
     expect(mod.peekSyncOrchestrator()).toBeNull();

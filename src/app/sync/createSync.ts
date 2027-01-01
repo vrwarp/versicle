@@ -84,6 +84,12 @@ export async function getSyncOrchestratorAsync(): Promise<SyncOrchestrator> {
       },
     );
     instancePromise = p;
+    // A failed attempt (the chunk did not load, or composing threw) must not
+    // stay cached: every later caller would be handed the same rejection
+    // until the app is reloaded. Forget it so the next access tries again.
+    p.catch(() => {
+      if (instancePromise === p) instancePromise = null;
+    });
   }
   return instancePromise;
 }
