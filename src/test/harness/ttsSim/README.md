@@ -164,7 +164,7 @@ Playwright speech doubles held to one table), each a `*.test.ts` here.
 |---|---|
 | this simulator | what does the listener hear, over time, on a device that behaves like this? |
 | `FakePlaybackBackend` (`@lib/tts/engine/FakePlaybackBackend`) | which calls does the controller make, and what does it do with an event you emit by hand? |
-| parity scenarios (`engine/engineParityScenarios.ts`) | does the engine behave the same in-process and behind the worker boundary? |
+| parity scenarios (`src/lib/tts/engine/engineParityScenarios.ts`) | does the engine behave the same in-process and behind the worker boundary? |
 | Playwright journeys (`verification/`) | does it work in a real browser with the real UI? |
 
 The simulator says nothing about real browsers' timing, audio output or the UI.
