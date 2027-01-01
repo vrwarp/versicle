@@ -294,12 +294,16 @@ async function startPreview() {
   let output = '';
   child.stdout.on('data', (d) => (output += d));
   child.stderr.on('data', (d) => (output += d));
+  const stop = () => { try { process.kill(-child.pid); } catch { /* already gone */ } };
   for (let i = 0; i < 150; i++) {
     try {
-      if ((await fetch(ORIGIN)).ok) return () => { try { process.kill(-child.pid); } catch { /* already gone */ } };
+      if ((await fetch(ORIGIN)).ok) return stop;
     } catch { /* not listening yet */ }
     await new Promise((r) => setTimeout(r, 200));
   }
+  // The child is detached (its own process group), so it outlives this script
+  // unless it is stopped here: the caller never gets a handle on this path.
+  stop();
   throw new Error(`vite preview did not come up on ${ORIGIN}:\n${output}`);
 }
 
