@@ -44,6 +44,8 @@ const noopLog = { info: () => {}, warn: () => {}, error: () => {} };
 
 export class DriveLibrarySync {
   private readonly log: NonNullable<DriveLibrarySyncPorts['log']>;
+  /** Scans in flight: the scanning flag clears only when the last one ends. */
+  private activeScans = 0;
 
   constructor(private readonly ports: DriveLibrarySyncPorts) {
     this.log = ports.log ?? noopLog;
@@ -140,6 +142,7 @@ export class DriveLibrarySync {
       this.log.warn('No linked folder ID found.');
       return;
     }
+    this.activeScans += 1;
     try {
       this.ports.driveIndex.setScanning(true);
       this.log.info('Starting full drive scan...');
@@ -165,7 +168,10 @@ export class DriveLibrarySync {
       }
       throw error;
     } finally {
-      this.ports.driveIndex.setScanning(false);
+      // An overlapping scan (the folder was re-linked, or a rescan was asked
+      // for, while this one ran) is still working: leave the flag to it.
+      this.activeScans -= 1;
+      if (this.activeScans === 0) this.ports.driveIndex.setScanning(false);
     }
   }
 

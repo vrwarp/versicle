@@ -110,6 +110,41 @@ describe('DriveLibrarySync', () => {
     });
   });
 
+  describe('regression: overlapping scans keep the scanning flag until the last ends', () => {
+    it('an outdated scan finishing first does not clear the flag of the one still running', async () => {
+      const { sync, client, state, setScannedFiles } = makeHarness();
+      let finishFirst!: (files: unknown[]) => void;
+      let finishSecond!: (files: unknown[]) => void;
+      client.listFilesRecursive
+        .mockReturnValueOnce(new Promise((resolve) => (finishFirst = resolve)))
+        .mockReturnValueOnce(new Promise((resolve) => (finishSecond = resolve)));
+
+      const first = sync.scanAndIndex();
+      state.linkedFolderId = 'folder-456'; // re-linked while the first scan runs
+      const second = sync.scanAndIndex();
+
+      finishFirst([]);
+      await first;
+      expect(state.isScanning).toBe(true);
+
+      finishSecond([
+        { id: '9', name: 'New.epub', size: '10', modifiedTime: '2023-01-01', mimeType: 'application/epub+zip' },
+      ]);
+      await second;
+      expect(state.isScanning).toBe(false);
+      expect(setScannedFiles).toHaveBeenCalledTimes(1);
+    });
+
+    it('a failed scan still clears the flag once nothing else is scanning', async () => {
+      const { sync, client, state } = makeHarness();
+      client.listFilesRecursive.mockRejectedValueOnce(new Error('API Error'));
+      await expect(sync.scanAndIndex()).rejects.toThrow('API Error');
+      expect(state.isScanning).toBe(false);
+      await sync.scanAndIndex();
+      expect(state.isScanning).toBe(false);
+    });
+  });
+
   describe('checkForNewFiles', () => {
     it('regression: returns index entries missing from the library', async () => {
       const index: DriveFileIndex[] = [
