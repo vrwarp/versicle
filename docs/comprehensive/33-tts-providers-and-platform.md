@@ -55,7 +55,7 @@ export interface TTSVoice {
   id: string;
   name: string;
   lang: string;
-  provider: 'local' | 'google' | 'openai' | 'lemonfox' | 'piper';
+  provider: 'local' | 'google' | 'openai' | 'lemonfox' | 'piper' | 'kanti';
 }
 
 export interface TTSOptions {
@@ -165,6 +165,7 @@ The [`PROVIDERS`](../../src/lib/tts/providers/registry.ts) constant is an `as co
 | `webspeech` | Web Speech (Local) | device | no | web only | no | no |
 | `capacitor` | System Speech (Local) | device | no | native only | no | no |
 | `piper` | Piper (High Quality Local) | wasm | no | all | **yes** | **yes** |
+| `kanti` | Kanti Tiny (Offline Local) | wasm | no | all | no | no |
 | `google` | Google Cloud TTS | cloud | **yes** | all | no | no |
 | `openai` | OpenAI | cloud | **yes** | all | no | no |
 | `lemonfox` | LemonFox.ai | cloud | **yes** | all | no | no |
@@ -379,7 +380,7 @@ this.emit({ type: 'boundary', charIndex: info.start });
 
 ### 5.3 BaseCloudProvider (abstract, cloud/WASM base)
 
-[`BaseCloudProvider`](../../src/lib/tts/providers/BaseCloudProvider.ts) is the abstract base for providers that synthesize audio as a blob artifact (Google, OpenAI, LemonFox, Piper). It provides:
+[`BaseCloudProvider`](../../src/lib/tts/providers/BaseCloudProvider.ts) is the abstract base for providers that synthesize audio as a blob artifact (Google, OpenAI, LemonFox, Piper, Kanti). It provides:
 
 - **Cache-first playback** via `TTSCache` (IndexedDB-backed, SHA-256 keyed)
 - **In-flight request deduplication** via a `requestRegistry: Map<string, Promise<SpeechSegment>>`
@@ -511,6 +512,10 @@ Multiple WAV chunks are stitched by `stitchWavs()`, which parses real RIFF chunk
 - **Serialization**: `generate()` calls are serialized behind `queueTail`. A failed request resets the queue to a clean state rather than poisoning the chain (the old `piper-utils.ts` module-global promise chain swallowed errors with `.catch(() => {})`).
 - **Two-tier model store**: an in-memory LRU (default capacity 2 model+config pairs) over the durable Cache API. `getModelPair()` promotes a hit to the LRU front (Map insertion-order recency) and evicts the oldest entry when over budget.
 - **Same-origin asset serving**: all assets (`piper_worker.js`, `piper_phonemize.{js,wasm,data}`, local `onnxruntime-web` build) are served from `/piper/` — zero third-party network egress at synthesis time.
+
+### 5.8 KantiProvider
+
+[`KantiProvider`](../../src/lib/tts/providers/KantiProvider.ts) (`id = 'kanti'`, registry display name "Kanti Tiny (Offline Local)") is a second local WASM provider, backed by the `kanti-tts` package. It extends `BaseCloudProvider` and exposes a single built-in English voice, `kanti:tiny` (`lang: 'en-US'`), so `init()` is a no-op: there is no catalog fetch, no API key, and no model download (`downloadableVoices: false`, `localeAware: false`). `kanti-tts` is loaded through a dynamic `import()` so it stays in its own lazy chunk. `fetchAudioData()` strips NUL characters and trims the text (rejecting blank input), always synthesizes at speed 1.0 — playback rate is applied at the audio sink by `BaseCloudProvider` — and returns a WAV blob with no alignment data. Synthesis goes through the injectable `KantiSynthesizer` seam, which is how the unit and contract tests drive a fake without a Web Worker.
 
 ---
 
@@ -871,7 +876,7 @@ The composition root injects a `ProviderBuildContextSource` — a function `(pro
 
 ## 12. Provider contract test suite
 
-[`describeProviderContract`](../../src/lib/tts/providers/describeProviderContract.ts) is a parameterized test harness run against all six providers in [`providerContract.test.ts`](../../src/lib/tts/providers/providerContract.test.ts). It pins seven contract cases:
+[`describeProviderContract`](../../src/lib/tts/providers/describeProviderContract.ts) is a parameterized test harness run against all seven providers in [`providerContract.test.ts`](../../src/lib/tts/providers/providerContract.test.ts). It pins seven contract cases:
 
 1. `play()` resolves once playback has started and emits exactly one `'start'`.
 2. `preload()` never starts playback and never emits lifecycle events.
