@@ -1134,3 +1134,51 @@ describe('regression: a library delta does not re-render the notes context', () 
         expect(await screen.findByText('Content Missing')).toBeInTheDocument();
     });
 });
+
+// Absorbed from LibraryView_Accessibility.test.tsx (program rule 1).
+describe('regression: LibraryView accessibility (loading status, error dismiss, heading)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it('displays an accessible loading state when loading', () => {
+        // Set loading state
+        useLibraryStore.setState({
+            isLoading: true,
+            error: null,
+            addBook: vi.fn(),
+            restoreBook: vi.fn(),
+            isImporting: false,
+            sortOrder: 'recent',
+            hydrateStaticMetadata: vi.fn()
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any);
+
+        render(
+            <MemoryRouter>
+                <LibraryView />
+            </MemoryRouter>
+        );
+
+        // This check ensures we find the specific loading spinner with the correct accessible name
+        const loadingSpinner = screen.getByRole('status', { name: 'Loading library' });
+        expect(loadingSpinner).toBeInTheDocument();
+    });
+
+    it('regression: the error banner can be dismissed', () => {
+        useLibraryStore.setState({ isLoading: false, error: 'Failed to import book.' });
+        render(<MemoryRouter><LibraryView /></MemoryRouter>);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }));
+        expect(screen.queryByText('Failed to import book.')).not.toBeInTheDocument();
+    });
+
+    it('regression: the page has a heading and the import button keeps its name', () => {
+        useLibraryStore.setState({ isLoading: false, error: null, isImporting: true });
+        render(<MemoryRouter><LibraryView /></MemoryRouter>);
+
+        expect(screen.getByRole('heading', { level: 1, name: 'Library' })).toBeInTheDocument();
+        expect(screen.getByTestId('header-add-button')).toHaveAccessibleName('Importing...');
+        useLibraryStore.setState({ isImporting: false });
+    });
+});
