@@ -94,64 +94,51 @@ export function runCancellable<TReturn = void>(
   let cancelled = false;
 
   const resultPromise = new Promise<TReturn>((resolve, reject) => {
-    const iterate = async (arg?: unknown) => {
+    // One step of the generator: `advance` resumes it (with a value, or by
+    // throwing an error into it), then whatever it yields is awaited. A
+    // promise yielded from a `catch` block goes through here like any other,
+    // so it is awaited too and not handed back to the generator unresolved.
+    const step = async (advance: () => IteratorResult<unknown, TReturn>) => {
       if (cancelled) return;
 
+      let result: IteratorResult<unknown, TReturn>;
       try {
-        const result = generator.next(arg);
-        if (result.done) {
-          resolve(result.value);
-          return;
-        }
-
-        // Check if cancelled immediately after next (in case sync logic inside next caused cancellation)
-        if (cancelled) {
-          safelyIgnorePromise(result.value);
-          return;
-        }
-
-        // Wait for the yielded promise
-        // We use Promise.resolve() to ensure the value is a promise before attaching a catch handler.
-        // This catch handler prevents unhandled rejections if the generator yielded a promise that
-        // rejected AFTER the promise was awaited but cancelled during the await.
-        // Or if the promise rejected right away, the catch block catches it.
-        const value = await Promise.resolve(result.value).catch(e => {
-            if (cancelled) {
-                return undefined;
-            }
-            throw e;
-        });
-
-        if (cancelled) return;
-
-        iterate(value);
-      } catch (err) {
-        if (!cancelled) {
-          try {
-            const thrownResult = generator.throw?.(err);
-            if (thrownResult && thrownResult.done) {
-                resolve(thrownResult.value);
-            } else {
-                // If threw and not done, it means it caught the error and yielded again.
-                // Continue iteration with the value yielded from catch block.
-                // Note: standard generator behavior if catch block yields is `value` is the yielded thing.
-                if (thrownResult) {
-                    iterate(thrownResult.value);
-                }
-            }
-          } catch (e) {
-            // If the generator doesn't handle the error, it might be re-thrown here.
-            // We catch it to prevent unhandled promise rejections in the runner.
-            // And reject the result promise.
-            reject(e);
-          }
-        } else {
-          // If cancelled, just ignore errors returned by the unhandled promise rejection.
-        }
+        result = advance();
+      } catch (e) {
+        // The generator did not handle the error (or threw its own): reject
+        // the result promise. After a cancellation there is nobody to tell.
+        if (!cancelled) reject(e);
+        return;
       }
+
+      if (result.done) {
+        resolve(result.value);
+        return;
+      }
+
+      // Check if cancelled immediately after resuming (in case sync logic inside the generator caused cancellation)
+      if (cancelled) {
+        safelyIgnorePromise(result.value);
+        return;
+      }
+
+      // Wait for the yielded promise. A rejection that arrives after a
+      // cancellation is swallowed here, so it is never an unhandled rejection.
+      let value: unknown;
+      try {
+        value = await result.value;
+      } catch (err) {
+        if (cancelled) return;
+        void step(() => generator.throw(err));
+        return;
+      }
+
+      if (cancelled) return;
+
+      void step(() => generator.next(value));
     };
 
-    void iterate();
+    void step(() => generator.next());
   });
 
   // Attach a dummy catch handler to the returned promise so that if it rejects when nobody is awaiting it,

@@ -154,4 +154,41 @@ describe('runCancellable', () => {
 
         await expect(result).rejects.toThrow('Test error');
     });
+
+    describe('regression: a promise yielded from a catch block is awaited', () => {
+        it('resumes the generator with the resolved value, not the promise', async () => {
+            const generatorFn = function* (): Generator<unknown, unknown, unknown> {
+                try {
+                    yield Promise.reject(new Error('primary failed'));
+                } catch {
+                    const fallback = yield Promise.resolve('fallback');
+                    return fallback;
+                }
+                return 'unreachable';
+            };
+
+            const { result } = runCancellable(generatorFn());
+
+            await expect(result).resolves.toBe('fallback');
+        });
+
+        it('throws a rejection of that promise back into the generator', async () => {
+            const generatorFn = function* (): Generator<unknown, unknown, unknown> {
+                try {
+                    yield Promise.reject(new Error('primary failed'));
+                } catch {
+                    try {
+                        yield Promise.reject(new Error('fallback failed'));
+                    } catch (err) {
+                        return (err as Error).message;
+                    }
+                }
+                return 'unreachable';
+            };
+
+            const { result } = runCancellable(generatorFn());
+
+            await expect(result).resolves.toBe('fallback failed');
+        });
+    });
 });
