@@ -20,6 +20,6 @@ This directory contains reusable UI components, serving as the design system for
 *   **`Tabs.tsx`**: A tabbed interface component for organizing content into multiple views (e.g., in Global Settings).
 *   **`Toast.tsx`**: A notification toast component for displaying temporary messages (success, error, info).
 *   **`Checkbox.tsx`**, **`ConfirmDialog.tsx`**, **`DropdownMenu.tsx`**, **`LiveAnnouncer.tsx`**, **`PasswordInput.tsx`**, **`Progress.tsx`**, **`ScrollArea.tsx`**: Further primitives in this directory, not described individually here.
-*   **`ime.ts`**: IME (composition) helper shared by the inputs.
+*   **`ime.ts`**: Helper that tells whether a keydown belongs to an IME composition.
 
 Tests are co-located (`Foo.test.tsx` beside `Foo.tsx`); `axe-smoke.test.tsx` is the accessibility smoke suite for the directory.
