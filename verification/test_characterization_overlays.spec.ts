@@ -106,6 +106,7 @@ test('Characterization: TTS highlight follows playback with exactly ONE node', a
   // Single-node invariant while the sentence advances (orphan-sweep pin:
   // the HighlightLayerManager sweeps orphaned TTS SVG nodes on every add/remove).
   for (let i = 0; i < 4; i++) {
+    // Elapsed time IS the scenario: sample the invariant while sentences advance.
     await page.waitForTimeout(750);
     const count = await highlightNodeCount(page, 'tts-highlight');
     expect(count).toBeLessThanOrEqual(1);
@@ -114,9 +115,11 @@ test('Characterization: TTS highlight follows playback with exactly ONE node', a
 
   // Pause/resume keeps a single node.
   await page.getByTestId('compass-pill-active').getByLabel('Pause').click();
+  // A "nothing happens" window: an orphaned second node would appear in it.
   await page.waitForTimeout(500);
   expect(await highlightNodeCount(page, 'tts-highlight')).toBeLessThanOrEqual(1);
   await page.getByTestId('compass-pill-active').getByLabel('Play').click();
+  // A "nothing happens" window: an orphaned second node would appear in it.
   await page.waitForTimeout(500);
   expect(await highlightNodeCount(page, 'tts-highlight')).toBeLessThanOrEqual(1);
 
