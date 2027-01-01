@@ -140,8 +140,19 @@ export class AnalysisApplier {
             this.lastAppliedAnalysisSectionId = section.sectionId;
             this.lastAppliedAnalysisTimestamp = analysis.generatedAt;
 
-            void this.reapply(bookId, sectionIndex, section.sectionId, analysis, ++this.generation, knownContent)
-                .catch((e) => logger.warn('Failed to apply content analysis', e));
+            const generation = ++this.generation;
+            void this.reapply(bookId, sectionIndex, section.sectionId, analysis, generation, knownContent)
+                .catch((e) => {
+                    logger.warn('Failed to apply content analysis', e);
+                    // Nothing was applied: forget the dedup, or every later push
+                    // of this same analysis is dropped and it never lands.
+                    if (generation === this.generation
+                        && this.lastAppliedAnalysisSectionId === section.sectionId
+                        && this.lastAppliedAnalysisTimestamp === analysis.generatedAt) {
+                        this.lastAppliedAnalysisSectionId = null;
+                        this.lastAppliedAnalysisTimestamp = 0;
+                    }
+                });
         }
     }
 

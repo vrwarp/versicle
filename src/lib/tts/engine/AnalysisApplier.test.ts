@@ -276,4 +276,32 @@ describe('AnalysisApplier', () => {
             expect(h.reads).not.toHaveBeenCalled();
         });
     });
+
+    describe('regression: a failed application leaves the analysis deduplicated forever', () => {
+        it('re-applies the same analysis on the next push after a failed content read', async () => {
+            const h = makeApplier();
+            h.ctx.genAISettings = GENAI_ON as never;
+            h.ctx.ttsContent['book-1/section-1'] = { sentences: [{ text: 'foo', cfi: 'cfi1', sourceIndices: [0] }] };
+            h.seedActiveSection();
+            h.mapSentencesToAdaptations.mockReturnValue([{ indices: [0], text: 'Adapted table' }]);
+            const applyAdaptSpy = vi.spyOn(h.queue, 'applyTableAdaptations');
+            const analysis = {
+                status: 'success' as const,
+                generatedAt: 1,
+                tableAdaptations: [{ rootCfi: 'cfi1', text: 'Adapted table' }],
+            };
+
+            // A transient storage failure: both the shared read and the fallback reject.
+            const reads = vi.spyOn(h.ctx.content, 'getTTSPreparation');
+            reads.mockRejectedValueOnce(new Error('read failed')).mockRejectedValueOnce(new Error('read failed'));
+            h.pushAnalysis(analysis);
+            await h.settle();
+            expect(applyAdaptSpy).not.toHaveBeenCalled();
+
+            // The store emits again (same analysis, same timestamp); storage is back.
+            h.pushAnalysis(analysis);
+            await h.settle();
+            expect(applyAdaptSpy).toHaveBeenCalledWith([{ indices: [0], text: 'Adapted table' }]);
+        });
+    });
 });
