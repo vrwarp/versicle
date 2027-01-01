@@ -1,6 +1,6 @@
 # IndexedDB Schema & Migrations
 
-This document covers the `EpubLibraryDB` IndexedDB schema in full — every object store, its key path, its indexes, and the row types — plus the versioned migration registry, the IDB v25, v26, and v27 steps, the straggler snapshot-before-delete guard, the `schemaHistory` append-on-upgrade mechanism, the `by_lastAccessed` LRU index and its post-open idle size backfill, and multi-tab upgrade coordination. The authoritative source code is [src/data/schema.ts](../../src/data/schema.ts), [src/data/connection.ts](../../src/data/connection.ts), [src/data/rows/](../../src/data/rows/), and [src/data/migrations.test.ts](../../src/data/migrations.test.ts).
+This document covers the `EpubLibraryDB` IndexedDB schema in full — every object store, its key path, its indexes, and the row types — plus the versioned migration registry, the IDB v25–v32 steps, the straggler snapshot-before-delete guard, the `schemaHistory` append-on-upgrade mechanism, the `by_lastAccessed` LRU index and its post-open idle size backfill, and multi-tab upgrade coordination. The authoritative source code is [src/data/schema.ts](../../src/data/schema.ts), [src/data/connection.ts](../../src/data/connection.ts), [src/data/rows/](../../src/data/rows/), and [src/data/migrations.test.ts](../../src/data/migrations.test.ts).
 
 For the broader storage gateway context — the write gate, repos, wipe, and service-worker contract — see [Storage gateway](20-storage-gateway.md). For the Yjs CRDT that lives in the separate `versicle-yjs` database, see [CRDT format and migrations](22-crdt-format-and-migrations.md).
 
@@ -22,7 +22,7 @@ This taxonomy is embedded in the store naming convention (`static_*`, `cache_*`,
 
 The master plan (`plan/overhaul/README.md` §4 rule 4) enforces that at most one user-data format change is in flight at any time, in a specific chain: backup manifest v3 (Phase 0) → CRDT v6 (Phase 2) → **IDB v25** (Phase 3) → `tts-storage` v3 / `tts-settings` v1 (Phase 5b) → CRDT v7 (Phase 6) → CRDT v8 + IDB v26 (Phase 7) → CRDT v9 (Phase 9) → **IDB v27** (semantic search). IDB versions are monotonic — a v24 build cannot open a v25 database — which is why each IDB bump waits for the previous format change's stability window.
 
-The v27 bump is a **deviation** from the original plan: `plan/semantic-search-design.md` §6.2 reserved v27 for *retiring old surface* (the `sync_log` drop plus the SW legacy-cover fallback removal) and expected the embedding stores to take the next slot after that cleanup shipped. The cleanup was never done, so the embedding stores took v27 directly (both are purely additive cache-domain stores, so the deviation is safe). The reserved `sync_log`/SW-cover cleanup is therefore now the **next** (v28) bump (see §7 and the timeline in §8).
+The v27 bump is a **deviation** from the original plan: `plan/semantic-search-design.md` §6.2 reserved v27 for *retiring old surface* (the `sync_log` drop plus the SW legacy-cover fallback removal) and expected the embedding stores to take the next slot after that cleanup shipped. The cleanup was never done, so the embedding stores took v27 directly (both are purely additive cache-domain stores, so the deviation is safe). The reserved `sync_log`/SW-cover cleanup is therefore still outstanding — v28–v32 were in turn taken by other steps (§7.1), so it will be a later bump (see §7 and the timeline in §8).
 
 ---
 
@@ -165,12 +165,15 @@ erDiagram
 | `cache_search_text` | `bookId` | No | — | CACHE (v26) |
 | `cache_embeddings` | `bookId` | No | — | CACHE (v27) |
 | `cache_embed_jobs` | `bookId` | No | — | CACHE (v27) |
-| `checkpoints` | `id` | Yes | `by_timestamp` | APP |
+| `cache_query_embeddings` | `key` | No | — | CACHE (v29) |
+| `cache_drive_previews` | `fileId` | No | `by_lastAccessed` (on `lastAccessedAt`) | CACHE (v31) |
+| `cache_book_index` | `bookId` | No | — | CACHE (v32) |
+| `checkpoints` | `id` | Yes | `by_timestamp`, `by_trigger_timestamp` (v32) | APP |
 | `sync_log` | `id` | Yes | `by_timestamp` | APP |
 | `app_metadata` | out-of-line | No | — | APP |
 | `flight_snapshots` | `id` | No | — | APP |
 
-The complete 15-store set at `DB_VERSION = 27` is pinned by both `connection.test.ts` and `migrations.test.ts` (the `CURRENT_STORE_SET` constant at [src/data/migrations.test.ts](../../src/data/migrations.test.ts#L56)).
+The complete 18-store set at `DB_VERSION = 32` is pinned by both `connection.test.ts` and `migrations.test.ts` (the `CURRENT_STORE_SET` constant at [src/data/migrations.test.ts](../../src/data/migrations.test.ts#L66)).
 
 ### 2.2 Static Domain
 
@@ -218,7 +221,7 @@ Two **additive per-chunk char offsets** — `charStart` and `charEnd` — record
 
 **`checkpoints`** — recovery checkpoints for the Yjs document, written before migration steps and periodically by the sync layer. Uses autoincrement numeric keys (`id`). The `by_timestamp` index supports querying the most-recent checkpoint. The `protected` boolean (additive, absent on old rows) pins a checkpoint against the rolling 10-checkpoint prune limit. The checkpoints repo ([src/data/repos/checkpoints.ts](../../src/data/repos/checkpoints.ts)) enforces both invariants: supersede-older-protected (only the newest protected checkpoint stays pinned) and prune-skip-protected (protected rows are never pruned during the rolling trim).
 
-**`sync_log`** — a dead store at HEAD. Defined in the schema with a `by_timestamp` index and a typed `SyncLogEntryRow` shape (`level: 'info' | 'warn' | 'error'`, `message`, optional `details`), but has zero production readers or writers. Frozen as-is (`rows/app.ts` comment: "FROZEN (dead store at HEAD, see module docs)") for the Phase 4 sync strangler to adopt or Phase 9 to delete (the operator's hand-off checklist, point 4). The IDB bump that retires it must be a separate step — originally reserved as v27, but v27 was taken by the additive embedding stores (see §1, §7), so its retirement is now the **next** (v28) step (§8 timeline).
+**`sync_log`** — a dead store at HEAD. Defined in the schema with a `by_timestamp` index and a typed `SyncLogEntryRow` shape (`level: 'info' | 'warn' | 'error'`, `message`, optional `details`), but has zero production readers or writers. Frozen as-is (`rows/app.ts` comment: "FROZEN (dead store at HEAD, see module docs)") for the Phase 4 sync strangler to adopt or Phase 9 to delete (the operator's hand-off checklist, point 4). The IDB bump that retires it must be a separate step — originally reserved as v27, but v27 was taken by the additive embedding stores (see §1, §7), and v28–v32 were taken by later steps (§7.1), so its retirement is a still-pending future step (§8 timeline).
 
 **`app_metadata`** — an out-of-line-key key-value store repurposed by the v25 migration step as the schema-evolution envelope (previously it was unused since v18). Known keys are enumerated in `APP_METADATA_KEYS` ([src/data/rows/app.ts](../../src/data/rows/app.ts#L107)):
 
@@ -336,13 +339,18 @@ flowchart TD
     G --> H["versionchange transaction commits\nDB opens at new version"]
 ```
 
-The registry is the `MIGRATIONS` constant in [src/data/schema.ts](../../src/data/schema.ts#L363):
+The registry is the `MIGRATIONS` constant in [src/data/schema.ts](../../src/data/schema.ts#L524):
 
 ```typescript
 export const MIGRATIONS: readonly IdbMigration[] = [
   { toVersion: 25, migrate: migrateToV25 },
   { toVersion: 26, migrate: migrateToV26 },
   { toVersion: 27, migrate: migrateToV27 },
+  { toVersion: 28, migrate: migrateToV28 },
+  { toVersion: 29, migrate: migrateToV29 },
+  { toVersion: 30, migrate: migrateToV30 },
+  { toVersion: 31, migrate: migrateToV31 },
+  { toVersion: 32, migrate: migrateToV32 },
 ];
 ```
 
@@ -359,7 +367,7 @@ export interface IdbMigration {
 }
 ```
 
-**The append-only invariant** is a program rule, enforced by the migration test suite (`migrations.test.ts` runs the M suite against committed v18/v24 fixtures). A released step's body is part of the persisted format surface — a bug in a released step gets a new later step, never an edit to the existing one. The `M.* migration registry shape` test (line 103) checks that steps are ordered, have unique versions, end at `DB_VERSION`, and all have version numbers above 24 (the baseline).
+**The append-only invariant** is a program rule, enforced by the migration test suite (`migrations.test.ts` runs the M suite against committed v18/v24 fixtures). A released step's body is part of the persisted format surface — a bug in a released step gets a new later step, never an edit to the existing one. The `migration registry shape` test (line 117) checks that steps are ordered, have unique versions, end at `DB_VERSION`, and all have version numbers above 24 (the baseline).
 
 ### 4.1 The Upgrade Callback: Three Phases
 
@@ -468,7 +476,7 @@ async function appendSchemaHistory(
 }
 ```
 
-A fresh install produces `[{ from: 0, to: 27, at: <timestamp> }]`. A v24-to-current upgrade produces `[{ from: 24, to: 27, at: ... }]`. This is the only way to determine the upgrade path taken on a given device, which is useful for diagnosing issues in production (e.g. "was this database ever at v18?").
+A fresh install produces `[{ from: 0, to: 32, at: <timestamp> }]`. A v24-to-current upgrade produces `[{ from: 24, to: 32, at: ... }]`. This is the only way to determine the upgrade path taken on a given device, which is useful for diagnosing issues in production (e.g. "was this database ever at v18?").
 
 ---
 
@@ -507,9 +515,19 @@ function migrateToV27(db: IDBPDatabase<EpubLibraryDB>): void {
 
 Like v26, this step is entirely additive: no existing data is read, moved, or transformed, and each `createObjectStore` is guarded by `contains()`. It creates two empty object stores keyed by `bookId`. Both are cache-domain, device-local, and rebuildable — the rollback story is trivial, since a lost (or older-build-absent) `cache_embeddings`/`cache_embed_jobs` simply means the book gets re-embedded.
 
-**This is the deviation §1 flagged.** `plan/semantic-search-design.md` §6.2 reserved v27 for *retiring old surface* (dropping the dead `sync_log` store and the SW legacy-cover fallback) and expected the embedding stores to take the next free slot after that cleanup shipped. The cleanup was never done, so the embedding stores took v27 directly. Because both stores are purely additive, the decoupling is safe — but it means the reserved `sync_log`/SW-cover retirement is now the **next** (v28) bump, with its own append-only `MIGRATIONS` step (it must never be folded into a released step).
+**This is the deviation §1 flagged.** `plan/semantic-search-design.md` §6.2 reserved v27 for *retiring old surface* (dropping the dead `sync_log` store and the SW legacy-cover fallback) and expected the embedding stores to take the next free slot after that cleanup shipped. The cleanup was never done, so the embedding stores took v27 directly. Because both stores are purely additive, the decoupling is safe — but it means the reserved `sync_log`/SW-cover retirement is still pending as a later bump (v28–v32 were taken by the steps in §7.1), with its own append-only `MIGRATIONS` step (it must never be folded into a released step).
 
 The embedding stores hold the int8-quantized vectors that power semantic ("meaning-based") in-book search; they are written only on the device that built them and are never synced through the CRDT. (The expensive embedding blobs *can* be mirrored into the user's own BYO cloud storage so a second device downloads them rather than re-spending Gemini quota — the "Artifact Lane" — but that is a sync-layer + cloud-storage concern that touches neither `EpubLibraryDB` schema nor `DB_VERSION`; see [Domain: search](38-domain-search.md) and [Domain: sync](36-domain-sync.md).)
+
+### 7.1 IDB v28–v32: Later Steps
+
+Five further steps follow v27 in `MIGRATIONS` (all cache/app-domain; none reads or rewrites user-authored data):
+
+- **v28** (`migrateToV28`) — embedding-model switch: *clears* `cache_embeddings` and `cache_embed_jobs` once, because the default embedding model moved from `gemini-embedding-001` to `gemini-embedding-2` and the two vector spaces are incompatible. Every book re-embeds on its next index pass.
+- **v29** (`migrateToV29`) — creates the empty `cache_query_embeddings` store (keyPath `key`).
+- **v30** (`migrateToV30`) — re-asserts `cache_query_embeddings` (same `contains()`-guarded create) to force an upgrade where an intermediate state missed it.
+- **v31** (`migrateToV31`) — creates the empty `cache_drive_previews` store (keyPath `fileId`) plus its `by_lastAccessed` index on `lastAccessedAt`.
+- **v32** (`migrateToV32`) — large-library boot: creates the empty `cache_book_index` store (keyPath `bookId`, the cover-less projection of `static_manifests`, rebuilt outside the versionchange transaction on first `listBookIndex` read) and adds the `by_trigger_timestamp` index (`['trigger', 'timestamp']`) to `checkpoints`.
 
 ---
 
@@ -523,10 +541,15 @@ stateDiagram-v2
     v24 --> v25 : "Phase 3 (P3-13)\nStraggler guard\nby_lastAccessed index\napp_metadata repurposed\nschemaHistory begins"
     v25 --> v26 : "Phase 7 (§F)\ncache_search_text store added\npurely additive"
     v26 --> v27 : "Semantic search\ncache_embeddings + cache_embed_jobs added\npurely additive\n(took the slot reserved for the cleanup)"
-    v27 --> v28 : "Future\nsync_log retirement\nSW legacy-books fallback removal\n(documented hand-off item 4)"
+    v27 --> v28 : "Embedding-model switch\nclears cache_embeddings + cache_embed_jobs"
+    v28 --> v29 : "cache_query_embeddings store added"
+    v29 --> v30 : "Re-asserts cache_query_embeddings\n(forces upgrade if missed)"
+    v30 --> v31 : "cache_drive_previews store\n+ by_lastAccessed index"
+    v31 --> v32 : "Large-library boot\ncache_book_index store\ncheckpoints by_trigger_timestamp index"
+    v32 --> future : "Future\nsync_log retirement\nSW legacy-books fallback removal\n(documented hand-off item 4)"
 ```
 
-The version numbers below 24 are reconstructed from the deprecated-store list in [src/data/schema.ts](../../src/data/schema.ts#L194) and the v18-fixture documentation in [src/data/__fixtures__/schema-fixtures.ts](../../src/data/__fixtures__/schema-fixtures.ts#L17). v25, v26, and v27 are the three versioned steps in the live `MIGRATIONS` registry.
+The version numbers below 24 are reconstructed from the deprecated-store list in [src/data/schema.ts](../../src/data/schema.ts#L194) and the v18-fixture documentation in [src/data/__fixtures__/schema-fixtures.ts](../../src/data/__fixtures__/schema-fixtures.ts#L17). v25 through v32 are the eight versioned steps in the live `MIGRATIONS` registry.
 
 ---
 
