@@ -59,7 +59,8 @@ const dry = process.argv.includes('--dry');
 const ROOTS = [
   'app',
   'components',
-  'db',
+  'data',
+  'domains',
   'hooks',
   'kernel',
   'lib',
