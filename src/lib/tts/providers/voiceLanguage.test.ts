@@ -20,3 +20,17 @@ describe('regression: Chinese voices under every tag engines report', () => {
     expect(pick(['en-GB', 'zh-CN', 'en-US'], 'en')).toEqual(['en-GB', 'en-US']);
   });
 });
+
+describe('regression: a language code that is a prefix of another language', () => {
+  it('does not offer Filipino voices for a Finnish book', () => {
+    expect(voiceSpeaksLanguage(voice('fil-PH'), 'fi')).toBe(false);
+    expect(pick(['fil-PH', 'fi-FI', 'fi', 'fi_FI'], 'fi')).toEqual(['fi-FI', 'fi', 'fi_FI']);
+  });
+
+  it('still matches three-letter tags of the same language', () => {
+    expect(voiceSpeaksLanguage(voice('eng-USA'), 'en')).toBe(true);
+    expect(voiceSpeaksLanguage(voice('deu-DEU'), 'de')).toBe(true);
+    expect(voiceSpeaksLanguage(voice('en-US'), 'en-US')).toBe(true);
+    expect(voiceSpeaksLanguage(voice('en-GB'), 'en-US')).toBe(false);
+  });
+});
