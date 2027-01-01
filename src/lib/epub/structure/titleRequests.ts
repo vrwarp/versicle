@@ -95,8 +95,9 @@ export function openingExcerpt(text: string, bookTitle: string, limit: number): 
     if (own.length > limit) break;
     if (!running || titleKey(line) !== running) own += `${line}\n`;
   }
-  // A title page may hold nothing but the book's name.
-  return (own || lines.join('\n')).slice(0, limit).trim();
+  // A title page may hold nothing but the book's name. A cut through a
+  // character of two code units (an emoji, a rare ideograph) leaves no half.
+  return (own || lines.join('\n')).slice(0, limit).replace(/[\uD800-\uDBFF]$/, '').trim();
 }
 
 /**
