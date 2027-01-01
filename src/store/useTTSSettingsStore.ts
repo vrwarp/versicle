@@ -207,7 +207,15 @@ const migratingStorage = createJSONStorage<Partial<TTSSettingsState>>(() => ({
         if (!migrated) return null;
 
         const envelope = JSON.stringify({ state: migrated, version: 1 });
-        localStorage.setItem(name, envelope);
+        try {
+            localStorage.setItem(name, envelope);
+        } catch {
+            // A failed cache write (quota, storage disabled) must not fail the
+            // READ: a throw here aborts hydration, the store boots on defaults,
+            // and the first later write that does land creates `tts-settings`
+            // from those defaults — after which this migration never runs
+            // again and the legacy voice/rate/API keys are gone for good.
+        }
         return envelope;
     },
     setItem: (name: string, value: string) => localStorage.setItem(name, value),

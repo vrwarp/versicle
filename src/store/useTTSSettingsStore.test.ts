@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { useTTSSettingsStore, selectActiveRate, selectActiveVoiceId, selectActiveMinSentenceLength } from './useTTSSettingsStore';
 
 // Pure state transitions of the persisted settings store; engine commands live
@@ -121,5 +121,39 @@ describe('useTTSSettingsStore', () => {
     useTTSSettingsStore.getState().setRate(1.25);
     expect(spy).toHaveBeenCalledTimes(1);
     unsub();
+  });
+});
+
+describe('regression: legacy migration survives a failed write of the new key', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.removeItem('tts-storage');
+    localStorage.removeItem('tts-settings');
+  });
+
+  it('hydrates the migrated legacy settings when persisting them throws (quota)', async () => {
+    localStorage.removeItem('tts-settings');
+    localStorage.setItem('tts-storage', JSON.stringify({
+      version: 3,
+      state: {
+        activeLanguage: 'en',
+        profiles: { en: { voiceId: 'legacy-voice', rate: 1.75, minSentenceLength: 20 } },
+        providerId: 'openai',
+        apiKeys: { openai: 'sk-legacy' },
+      },
+    }));
+    const realSetItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key: string, value: string) => {
+      if (key === 'tts-settings') throw new DOMException('full', 'QuotaExceededError');
+      realSetItem(key, value);
+    });
+
+    await useTTSSettingsStore.persist.rehydrate();
+
+    const state = useTTSSettingsStore.getState();
+    expect(state.providerId).toBe('openai');
+    expect(state.apiKeys.openai).toBe('sk-legacy');
+    expect(selectActiveRate(state)).toBe(1.75);
+    expect(selectActiveVoiceId(state)).toBe('legacy-voice');
   });
 });
