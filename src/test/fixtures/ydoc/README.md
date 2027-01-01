@@ -42,7 +42,7 @@ Y.applyUpdate(doc, new Uint8Array(readFileSync('v5.update.bin')));
   doc GUID + clientID per era, single transaction — re-running produces
   byte-identical files.
 - **Method per era** (recorded in `manifest.json`):
-  - v4/v5 — `writer-current-mapping`: plain-JSON-into-Y-types via the
+  - v4–v9 — `writer-current-mapping`: plain-JSON-into-Y-types via the
     vendored middleware's own `objectToYMap` with `{ disableYText: true }`.
     Full fidelity: v4+ encoding IS plain JSON into Y types.
   - v1/v2 — `writer-ytext-fallback`: same mapping with default options
