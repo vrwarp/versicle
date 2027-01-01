@@ -125,11 +125,13 @@ export async function generateTableAdaptations(
   const parts: GenAIPromptPart[] = [];
   for (const node of nodes) {
     const base64 = await blobToBase64(node.imageBlob);
-    // Anchor the image to its unique key in the prompt stream
+    // Anchor the image to its unique key in the prompt stream. The key goes
+    // BEFORE its image, as the instruction says: a key that trailed its image
+    // sat right before the NEXT one, inviting an off-by-one pairing.
+    parts.push({ text: `Table Image CFI: ${node.rootCfi}` });
     // Blobs rehydrated from IDB ArrayBuffers can arrive with type "" — the API
     // rejects an empty inlineData mimeType, so default to the capture format.
     parts.push({ inlineData: { data: base64, mimeType: node.imageBlob.type || 'image/webp' } });
-    parts.push({ text: `Table Image CFI: ${node.rootCfi}` });
   }
   parts.push({ text: INSTRUCTION_PROMPT });
 

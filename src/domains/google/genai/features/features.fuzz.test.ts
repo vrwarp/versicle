@@ -571,3 +571,26 @@ describe('regression: a Chinese table is narrated in Chinese', () => {
     expect(prompt).toMatch(/Simplified or Traditional/);
   });
 });
+
+describe('regression: each table image follows its own CFI label', () => {
+  it('puts the CFI the instruction says comes "before each image" before that image', async () => {
+    let parts: { text?: string; inlineData?: { data: string } }[] = [];
+    const client = {
+      generateStructured: async (request: GenAIRequest<unknown>) => {
+        const prompt = request.prompt as { contents: { parts: typeof parts }[] };
+        parts = prompt.contents[0].parts;
+        return request.validate([]);
+      },
+    } as unknown as GenAIClient;
+    await generateTableAdaptations(client, [
+      { rootCfi: 'cfi-a', imageBlob: new Blob(['aaa'], { type: 'image/webp' }) },
+      { rootCfi: 'cfi-b', imageBlob: new Blob(['bbbbbb'], { type: 'image/webp' }) },
+    ]);
+    expect(parts[parts.length - 1].text).toMatch(/identifier provided before each image/);
+    const images = parts.flatMap((part, i) => (part.inlineData ? [i] : []));
+    expect(images).toHaveLength(2);
+    // Label-after-image left image 2 preceded by image 1's CFI.
+    expect(parts[images[0] - 1]?.text).toBe('Table Image CFI: cfi-a');
+    expect(parts[images[1] - 1]?.text).toBe('Table Image CFI: cfi-b');
+  });
+});
