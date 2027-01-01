@@ -55,6 +55,15 @@ function getDb(): Promise<IDBPDatabase<DictDB>> {
   return dbPromise;
 }
 
+/**
+ * A request issued without awaiting still REJECTS when it (or its
+ * transaction) fails — every queued request gets an AbortError when one
+ * quota-exceeded put aborts an import chunk. `tx.done` already carries that
+ * failure to the caller; leaving the per-request promises unobserved would
+ * also raise one unhandled rejection per queued headword.
+ */
+const silence = (request: Promise<unknown>) => void request.catch(() => {});
+
 export const dictionary = {
   /** One entry, or undefined. */
   async getEntry(word: string): Promise<DictEntryTuple | undefined> {
@@ -82,7 +91,7 @@ export const dictionary = {
     const db = await getDb();
     const tx = db.transaction('entries', 'readwrite');
     for (const [word, entry] of chunk) {
-      void tx.store.put(entry, word);
+      silence(tx.store.put(entry, word));
     }
     await tx.done;
   },
@@ -92,7 +101,7 @@ export const dictionary = {
     const db = await getDb();
     const tx = db.transaction('entries', 'readwrite');
     for (const word of await tx.store.getAllKeys()) {
-      if (!isKept(word)) void tx.store.delete(word);
+      if (!isKept(word)) silence(tx.store.delete(word));
     }
     await tx.done;
   },
@@ -116,8 +125,8 @@ export const dictionary = {
   async clearAll(): Promise<void> {
     const db = await getDb();
     const tx = db.transaction(['entries', 'meta'], 'readwrite');
-    void tx.objectStore('entries').clear();
-    void tx.objectStore('meta').clear();
+    silence(tx.objectStore('entries').clear());
+    silence(tx.objectStore('meta').clear());
     await tx.done;
   },
 };
