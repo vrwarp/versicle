@@ -29,9 +29,11 @@ const logger = createLogger('DragnetGesture');
 const CAPTURE_WINDOW_MS = 5000;
 
 // Chinese runs sentences together: no space after its punctuation, nor between
-// two Han characters (closing and opening quotes aside).
+// two Han characters (closing and opening quotes aside). Its ellipsis (……) and
+// dash (——) are General Punctuation, shared with Latin text: they only close up
+// when Han stands on both sides of them.
 const ENDS_IN_CJK_PUNCTUATION = /[\u3001-\u303f\uff01-\uff60]["'”’]*$/u;
-const ENDS_IN_HAN = /\p{Script=Han}["'”’]*$/u;
+const ENDS_IN_HAN = /\p{Script=Han}[\u2026\u2014]*["'”’]*$/u;
 const STARTS_IN_CJK = /^["'“‘]*[\p{Script=Han}\u3001-\u303f\uff01-\uff60]/u;
 
 function joinSentences(texts: string[]): string {

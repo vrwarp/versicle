@@ -45,4 +45,27 @@ describe('DragnetGesture', () => {
             expect(ctx.addedAnnotations[0]?.text).toBe('First sentence. Second sentence.');
         });
     });
+
+    describe('regression: a Chinese sentence ending in an ellipsis or dash gets a stray space', () => {
+        const cjk = (text: string, step: number): TTSQueueItem => ({ text, cfi: `epubcfi(/6/4!/4/${step}/1:0)`, sourceIndices: [step] });
+
+        it('closes up after …… and —— when the next sentence is Chinese too', async () => {
+            for (const ending of ['……', '——', '……”']) {
+                const { ctx, gesture } = makeGesture([cjk(`他沉默了${ending}`, 2), cjk('然后走了。', 4)], 1);
+                await gesture.captureNow();
+
+                expect(ctx.addedAnnotations[0]?.text).toBe(`他沉默了${ending}然后走了。`);
+            }
+        });
+
+        it('keeps the space after a Latin ellipsis, and before a Latin sentence', async () => {
+            const latin = makeGesture([cjk('Well…', 2), cjk('Then he left.', 4)], 1);
+            await latin.gesture.captureNow();
+            expect(latin.ctx.addedAnnotations[0]?.text).toBe('Well… Then he left.');
+
+            const mixed = makeGesture([cjk('他沉默了……', 2), cjk('Then he left.', 4)], 1);
+            await mixed.gesture.captureNow();
+            expect(mixed.ctx.addedAnnotations[0]?.text).toBe('他沉默了…… Then he left.');
+        });
+    });
 });
