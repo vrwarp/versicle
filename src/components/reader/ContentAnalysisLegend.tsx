@@ -31,6 +31,8 @@ export const ContentAnalysisLegend: React.FC<ContentAnalysisLegendProps> = ({ en
 
     const [cfiInput, setCfiInput] = useState('');
     const [mergedContent, setMergedContent] = useState('');
+    // Each typed CFI starts its own display(); only the latest may fill the text.
+    const cfiRequest = useRef(0);
     const [isExpanded, setIsExpanded] = useState(true);
     const [isReportOpen, setIsReportOpen] = useState(false);
     const showToast = useToastStore(state => state.showToast);
@@ -143,6 +145,7 @@ export const ContentAnalysisLegend: React.FC<ContentAnalysisLegendProps> = ({ en
 
         return engine.subscribe((event) => {
             if (event.type !== 'selected') return;
+            cfiRequest.current++;
             setCfiInput(event.cfiRange);
             setMergedContent(event.range.toString());
         });
@@ -151,12 +154,15 @@ export const ContentAnalysisLegend: React.FC<ContentAnalysisLegendProps> = ({ en
     const handleCfiChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const newCfi = e.target.value;
         setCfiInput(newCfi);
+        const request = ++cfiRequest.current;
 
         if (!engine || !newCfi) return;
 
         try {
             // Display the location
             await engine.display(newCfi);
+            // A newer CFI (or a selection) has replaced this one meanwhile.
+            if (request !== cfiRequest.current) return;
 
             // Try to select it visually
             const range = engine.getRenderedRange(newCfi);

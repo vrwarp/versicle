@@ -239,6 +239,36 @@ describe('ContentAnalysisLegend', () => {
     });
   });
 
+  describe('regression: a slow display() for an older CFI does not overwrite the newer one', () => {
+    it('keeps the text of the CFI typed last when the first display resolves late', async () => {
+      render(<ContentAnalysisLegend engine={makeEngine()} />);
+      const input = screen.getByPlaceholderText('epubcfi(...)');
+
+      let finishFirst: () => void = () => {};
+      mockRendition.display
+        .mockImplementationOnce(() => new Promise<void>((resolve) => { finishFirst = resolve; }))
+        .mockResolvedValueOnce(undefined);
+      mockRendition.getRange.mockImplementation((cfi: string) => ({
+        toString: () => (cfi === 'epubcfi(/6/4)' ? 'Old Text' : 'New Text'),
+      }));
+      mockRendition.getContents.mockReturnValue([]);
+
+      await act(async () => {
+        fireEvent.change(input, { target: { value: 'epubcfi(/6/4)' } });
+      });
+      await act(async () => {
+        fireEvent.change(input, { target: { value: 'epubcfi(/6/8)' } });
+      });
+      expect(screen.getByDisplayValue('New Text')).toBeInTheDocument();
+
+      await act(async () => { finishFirst(); });
+
+      expect((input as HTMLInputElement).value).toBe('epubcfi(/6/8)');
+      expect(screen.getByDisplayValue('New Text')).toBeInTheDocument();
+      expect(screen.queryByDisplayValue('Old Text')).toBeNull();
+    });
+  });
+
   describe('regression: the closed report does no work', () => {
     it('reads the TOC for the report only once it is opened', () => {
       let tocReads = 0;
