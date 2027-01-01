@@ -1184,9 +1184,7 @@ The DriveLibrarySync throw-on-access pattern is intentional: the orchestrator's 
 The Phase 7 overhaul left several elements in place for the P9 deletion-audit:
 
 - **`genAIConfigure()`** in `genaiPort.ts` — no-op shim for the EngineContext port that still declares `configure`. The port narrowing is a P9 item.
-- **`src/lib/google/GoogleIntegrationManager.ts`** — deprecated façade still referenced by some components during migration; marked for deletion at P9 once all call sites migrate to the domain.
-- **`src/lib/drive/DriveService.ts`** — deprecated façade until P9 deletion.
-- **`src/lib/drive/DriveScannerService.ts`** — deprecated façade; consumers migrate to `getDriveLibrarySync()` from the domain holder.
+- **`src/lib/google/GoogleIntegrationManager.ts`**, **`src/lib/drive/DriveService.ts`**, **`src/lib/drive/DriveScannerService.ts`** — the deprecated façades are now deleted (`src/lib/google/` and `src/lib/drive/` no longer exist); consumers use the domain holders (e.g. `getDriveLibrarySync()`). Only the test double `src/test/harness/MockDriveService.ts` keeps the old name.
 - **`ContentType = 'reference'`** — single-variant union in `~types/content-analysis.ts`. The generalized `TYPE_COLORS` map and legend loop exist for a type with one value; either collapse to the real variant or add a second (GG-9).
 
 ---
