@@ -92,6 +92,29 @@ export function runCancellable<TReturn = void>(
   onCancel?: () => void
 ) {
   let cancelled = false;
+  // True while the generator's own code is executing (inside next()/throw()).
+  let running = false;
+
+  // Throw CancellationError into the suspended generator to trigger finally blocks.
+  const unwind = () => {
+    try {
+        if (generator.throw) {
+            const result = generator.throw(new CancellationError());
+            if (!result.done) {
+                safelyIgnorePromise(result.value);
+                logger.warn(
+                    'Generator did not complete after cancellation. Ensure you are not catching CancellationError and continuing execution, or yielding more promises in the finally block.',
+                    new Error().stack
+                );
+            }
+        }
+    } catch (err) {
+        // If the generator throws an error (other than completing), log it if it's not the CancellationError itself re-thrown
+        if (!(err instanceof CancellationError)) {
+             logger.error('Error during generator cancellation:', err);
+        }
+    }
+  };
 
   const resultPromise = new Promise<TReturn>((resolve, reject) => {
     // One step of the generator: `advance` resumes it (with a value, or by
@@ -102,6 +125,7 @@ export function runCancellable<TReturn = void>(
       if (cancelled) return;
 
       let result: IteratorResult<unknown, TReturn>;
+      running = true;
       try {
         result = advance();
       } catch (e) {
@@ -109,6 +133,8 @@ export function runCancellable<TReturn = void>(
         // the result promise. After a cancellation there is nobody to tell.
         if (!cancelled) reject(e);
         return;
+      } finally {
+        running = false;
       }
 
       if (result.done) {
@@ -116,9 +142,12 @@ export function runCancellable<TReturn = void>(
         return;
       }
 
-      // Check if cancelled immediately after resuming (in case sync logic inside the generator caused cancellation)
+      // Check if cancelled immediately after resuming (in case sync logic inside the generator caused cancellation).
+      // cancel() could not throw into the generator then — it was the code
+      // running — so it is unwound here, now that it is suspended at a yield.
       if (cancelled) {
         safelyIgnorePromise(result.value);
+        unwind();
         return;
       }
 
@@ -150,24 +179,10 @@ export function runCancellable<TReturn = void>(
     if (cancelled) return;
     cancelled = true;
 
-    try {
-        // Throw CancellationError into the generator to trigger finally blocks
-        if (generator.throw) {
-            const result = generator.throw(new CancellationError());
-            if (!result.done) {
-                safelyIgnorePromise(result.value);
-                logger.warn(
-                    'Generator did not complete after cancellation. Ensure you are not catching CancellationError and continuing execution, or yielding more promises in the finally block.',
-                    new Error().stack
-                );
-            }
-        }
-    } catch (err) {
-        // If the generator throws an error (other than completing), log it if it's not the CancellationError itself re-thrown
-        if (!(err instanceof CancellationError)) {
-             logger.error('Error during generator cancellation:', err);
-        }
-    }
+    // A cancel() issued by the generator's own synchronous code cannot throw
+    // into it ("Generator is already running"); `step` unwinds it as soon as
+    // it suspends.
+    if (!running) unwind();
 
     onCancel?.();
   };

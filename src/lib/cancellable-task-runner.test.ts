@@ -195,4 +195,38 @@ describe('runCancellable', () => {
             await expect(result).resolves.toBe('fallback failed');
         });
     });
+    describe('regression: a cancel issued from inside the generator still runs its finally blocks', () => {
+        it('unwinds the generator at its next yield', async () => {
+            const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const events: string[] = [];
+            const task: { cancel?: () => void } = {};
+            let release: () => void = () => {};
+            const started = new Promise<void>((resolve) => { release = resolve; });
+            const onCancel = vi.fn();
+
+            const generatorFn = function* () {
+                try {
+                    yield started;
+                    // e.g. a state update whose subscriber tears the task down
+                    task.cancel!();
+                    events.push('after-cancel');
+                    yield new Promise(() => {});
+                    events.push('resumed');
+                } catch (err) {
+                    events.push(err instanceof CancellationError ? 'cancellation' : 'other-error');
+                    throw err;
+                } finally {
+                    events.push('finally');
+                }
+            };
+
+            task.cancel = runCancellable(generatorFn(), onCancel).cancel;
+            release();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+
+            expect(events).toEqual(['after-cancel', 'cancellation', 'finally']);
+            expect(onCancel).toHaveBeenCalledTimes(1);
+            expect(errorSpy).not.toHaveBeenCalled();
+        });
+    });
 });
