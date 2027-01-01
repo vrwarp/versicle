@@ -10,7 +10,8 @@ anything written here. Layer READMEs with per-module detail:
 *   **`store/README.md`** (generated) — the three-tier store registry.
 *   **`domains/README.md`** (generated) — the vertical feature modules.
 *   **`lib/README.md`**, **`workers/README.md`**, **`types/README.md`**,
-    **`hooks/README.md`**, **`components/README.md`** — hand-written.
+    **`hooks/README.md`**, **`components/README.md`**,
+    **`assets/README.md`**, **`test/README.md`** — hand-written.
 
 ## Root files
 
@@ -21,7 +22,11 @@ anything written here. Layer READMEs with per-module detail:
 *   **`sw.ts`**: the service worker (workbox precache, runtime caching,
     SKIP_WAITING handshake).
 *   **`test-api.ts`**: `window.__versicleTest` page-side test seams.
+*   **`test-flags.ts`**: typed readers for the E2E INPUT flags
+    (`window.__VERSICLE_MOCK_*`) that specs inject before boot — the one
+    place production code may read them.
+*   **`vite-env.d.ts`**: Vite client type declarations.
 *   **`index.css`**: global stylesheets — Tailwind directives and theme
     variables.
-*   **`App_*.test.tsx` / `integration.test.ts`**: the C11 entry-gate boot
+*   **`App_*.test.tsx` / `integration.test.ts`** (plus `test-api.test.ts`): the C11 entry-gate boot
     suites and cross-store integration tests.
