@@ -141,6 +141,10 @@ export class TableAdaptationProcessor {
         };
 
         const promise = (async () => {
+            // True from the moment this run claims the book's once-only
+            // empty-section confirmation until the live read that IS the
+            // confirmation has come back.
+            let unconfirmedClaim = false;
             try {
             // 1. Check DB for existing adaptations
             const analysis = await this.ctx.contentAnalysis.getContentAnalysis(bookId, sectionId);
@@ -185,7 +189,10 @@ export class TableAdaptationProcessor {
             // with no model to send tables to there is nothing to heal.
             const verifyEmptySection = sectionTables.length === 0
                 && this.emptySectionProbedBookId !== bookId;
-            if (verifyEmptySection) this.emptySectionProbedBookId = bookId;
+            if (verifyEmptySection) {
+                this.emptySectionProbedBookId = bookId;
+                unconfirmedClaim = true;
+            }
 
             if (workSet.length === 0 && !verifyEmptySection) return;
 
@@ -196,6 +203,7 @@ export class TableAdaptationProcessor {
                 // before wrapping, so other sections' images are never
                 // materialized).
                 const images = await this.ctx.content.getTableImages(bookId, sectionId);
+                unconfirmedClaim = false;
                 const blobsById = new Map(images.map(img => [img.id, img.imageBlob]));
                 let nodes = workSet
                     .map(t => ({ rootCfi: t.cfi, imageBlob: blobsById.get(t.id) }))
@@ -252,6 +260,15 @@ export class TableAdaptationProcessor {
 
             } catch (e) {
                 console.warn("Error processing table adaptations", e);
+            } finally {
+                // The claim is made before the read so concurrent loads do not
+                // each pay for it — but a read that failed (or never ran: the
+                // model was not ready) confirmed nothing. Keeping the claim
+                // would leave a moved table unhealed until the next book
+                // switch, and tell every prewarm there is no table work.
+                if (unconfirmedClaim && this.emptySectionProbedBookId === bookId) {
+                    this.emptySectionProbedBookId = null;
+                }
             }
         })();
 

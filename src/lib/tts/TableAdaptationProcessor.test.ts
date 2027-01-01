@@ -283,6 +283,40 @@ describe('regression: a table the reprocess moved to another section still heals
     });
 });
 
+// The once-per-book empty-section confirmation is claimed BEFORE the live read
+// (so concurrent loads do not each pay for it). A read that rejected confirmed
+// nothing, yet the claim stayed: every later tableless-per-memo section returned
+// early, so a table the reprocess moved there went unadapted until a book switch.
+describe('regression: a failed empty-section confirmation is not counted as done', () => {
+    const CFI = 'epubcfi(/6/14!/4/2)';
+    const SENTENCES: SentenceNode[] = [{ text: 'Row one, column one.', cfi: 'epubcfi(/6/14!/4/2/1:0)' }];
+
+    it('retries the confirmation on the next section after the live read rejects', async () => {
+        const ctx = new FakeEngineContext();
+        ctx.genAISettings = { isEnabled: true, isTableAdaptationEnabled: true, apiKey: 'test-key' };
+        ctx.genAIConfigured = true;
+        ctx.tableAdaptationResults = [{ cfi: CFI, adaptation: 'A table, in words.' }];
+        ctx.tableLocations['book1'] = [{ id: `book1-${CFI}`, cfi: CFI, sectionId: 'section1' }];
+        const processor = new TableAdaptationProcessor(ctx);
+        await processor.getTableLocations('book1');
+        // The open book is reprocessed: the table lands in section3.
+        ctx.tableLocations['book1'] = [{ id: `book1-${CFI}`, cfi: CFI, sectionId: 'section3' }];
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const imageReads = vi.spyOn(ctx.content, 'getTableImages')
+            .mockRejectedValueOnce(new Error('transient read failure'));
+
+        // The confirmation read for section2 fails…
+        await processor.processTableAdaptations('book1', 'section2', SENTENCES, () => {});
+        expect(await processor.mayHaveTableWork('book1', 'section3')).toBe(true);
+        // …so section3 must still be checked against the live rows.
+        await processor.processTableAdaptations('book1', 'section3', SENTENCES, () => {});
+
+        expect(imageReads).toHaveBeenCalledTimes(2);
+        expect(ctx.generateTableAdaptationsCalls.map(c => c.nodes.map(n => n.rootCfi))).toEqual([[CFI]]);
+        warn.mockRestore();
+    });
+});
+
 // The next section is pre-warmed with a no-op callback. When playback reaches it
 // while that run is still waiting on the model, the real load joins the run.
 describe('regression: a caller joining an in-flight analysis still hears from it', () => {
