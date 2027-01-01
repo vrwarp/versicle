@@ -1,12 +1,18 @@
 # Reader Tests
 
-This directory contains unit tests for the reader components.
+This directory contains the owning unit-test suites for the components in
+`src/components/reader/` (the `shell/`, `panels/` and `pills/` subdirectories
+keep their tests co-located instead).
 
 ## Files
 
-*   **`ReaderView.test.tsx`**: Tests for the main `ReaderView` component, often involving mocking `epub.js`.
+*   **`ReaderShell.test.tsx`**, **`ReaderShell.versionCheck.test.tsx`**, **`ReaderShell.fakeEngine.smoke.test.tsx`**: Tests for the `ReaderShell` route composition.
+*   **`ReaderOverlays.characterization.test.tsx`**: Characterization tests for the reader overlays.
+*   **`ReaderControlBar.test.tsx`**: Tests for the pill variant router.
+*   **`ReaderTTSController.test.tsx`**: Tests for the TTS sentence highlight / keyboard gating controller.
 *   **`AnnotationList.test.tsx`**: Tests for the annotation sidebar list.
-*   **`AnnotationPopover.test.tsx`**: Tests for the annotation creation popup.
-*   **`GestureOverlay.test.tsx`**: Tests for gesture recognition logic.
-*   **`TTSQueue.test.tsx`**: Tests for the TTS queue rendering and interactions.
-*   **`TTSQueue_AutoScroll.test.tsx`**: Specific tests verifying the auto-scroll behavior of the TTS queue to keep the active sentence in view.
+*   **`ReadingHistoryPanel.test.tsx`**, **`ReadingHistoryIntegration.test.tsx`**, **`useHistoryHighlights.test.ts`**: Tests for the reading-history panel and highlight layer.
+*   **`SyncStatusPanel.test.tsx`**, **`ContentAnalysisLegend.test.tsx`**: Tests for the sidebar panels.
+*   **`UnifiedAudioPanel.test.tsx`**, **`TTSQueue.test.tsx`**, **`LexiconManager.test.tsx`**, **`TTSAbbreviationSettings.test.tsx`**: Tests for the audio panel surfaces.
+*   **`VisualSettings.test.tsx`**: Tests for the visual settings panel.
+*   **`PinyinOverlay.test.tsx`**: Tests for the pinyin overlay.
