@@ -36,6 +36,10 @@ const ReadingListRow = React.memo(({ entry, isSelected, onToggleSelection, onEdi
     onEdit: (entry: ReadingListEntry) => void,
     onDelete: (entry: ReadingListEntry) => void
 }) => {
+    // An entry from before statuses were stored has none: it is judged by its
+    // progress, the way the CSV export does, not shown as "Read".
+    const status = entry.status
+        ?? (entry.percentage >= 0.98 ? 'read' : entry.percentage > 0 ? 'currently-reading' : 'to-read');
     return (
         <tr className={`border-b hover:bg-muted/20 transition-colors ${isSelected ? 'bg-muted/30' : ''}`}>
             <td className="px-4 py-3 text-center">
@@ -49,12 +53,12 @@ const ReadingListRow = React.memo(({ entry, isSelected, onToggleSelection, onEdi
             <td className="px-4 py-3 min-w-40 font-medium [overflow-wrap:anywhere]">{entry.title}</td>
             <td className="px-4 py-3 min-w-32 text-muted-foreground [overflow-wrap:anywhere]">{entry.author}</td>
             <td className="px-4 py-3">
-                <span className={`whitespace-nowrap px-2 py-0.5 rounded text-xs border ${entry.status === 'read' ? 'bg-success/10 text-success border-success/20' :
-                    entry.status === 'currently-reading' ? 'bg-primary/10 text-primary border-primary/20' :
+                <span className={`whitespace-nowrap px-2 py-0.5 rounded text-xs border ${status === 'read' ? 'bg-success/10 text-success border-success/20' :
+                    status === 'currently-reading' ? 'bg-primary/10 text-primary border-primary/20' :
                         'bg-muted text-muted-foreground border-border'
                     }`}>
-                    {entry.status === 'currently-reading' ? 'Reading' :
-                        entry.status === 'to-read' ? 'To Read' : 'Read'}
+                    {status === 'currently-reading' ? 'Reading' :
+                        status === 'to-read' ? 'To Read' : 'Read'}
                 </span>
             </td>
             <td className="px-4 py-3">

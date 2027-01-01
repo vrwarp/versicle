@@ -211,6 +211,28 @@ describe('ReadingListDialog', () => {
         });
     });
 
+    describe('regression: an entry without a stored status is not shown as Read', () => {
+        it('labels it by its progress', () => {
+            const extra = mockEntries as Record<string, unknown>;
+            extra['n1'] = { filename: 'n1', title: 'Unopened', author: 'A', percentage: 0, lastUpdated: 1 };
+            extra['n2'] = { filename: 'n2', title: 'Halfway', author: 'A', percentage: 0.4, lastUpdated: 1 };
+            extra['n3'] = { filename: 'n3', title: 'Read to the end', author: 'A', percentage: 1, lastUpdated: 1 };
+            try {
+                render(<ReadingListDialog open={true} onOpenChange={vi.fn()} />);
+                const statusOf = (title: string) =>
+                    within(screen.getByText(title).closest('tr')!).getAllByRole('cell')[3].textContent;
+
+                expect(statusOf('Unopened')).toBe('To Read');
+                expect(statusOf('Halfway')).toBe('Reading');
+                expect(statusOf('Read to the end')).toBe('Read');
+            } finally {
+                delete extra['n1'];
+                delete extra['n2'];
+                delete extra['n3'];
+            }
+        });
+    });
+
     describe('regression: text columns sort the way a reader expects', () => {
         it('does not put lowercase and accented titles after Z', () => {
             const extra = mockEntries as Record<string, unknown>;
