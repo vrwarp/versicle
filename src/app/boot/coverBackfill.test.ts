@@ -6,6 +6,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { StaticManifestRow } from '@data/rows/static';
 import { bookContent } from '@data/repos/bookContent';
 import { bookRepository } from '@app/repositories/BookRepository';
+import { useBookStore } from '@store/useBookStore';
+import type { PerceptualPalette } from '~types/book';
+import type { UserInventoryItem } from '~types/user-data';
 import { COVER_BACKFILL_FLAG, coverBackfillTask, rescanCovers, runCoverBackfill, type CoverBackfillDeps } from './coverBackfill';
 
 // The live pass loads the import preamble, which needs a real browser to decode images.
@@ -129,6 +132,32 @@ describe('regression: the pass overlaps with others that write the same rows', (
   it('writes nothing to a book that was deleted or got its cover meanwhile', async () => {
     expect(await rescanWhile(undefined)).toEqual([]);
     expect(await rescanWhile(row('b1', cover))).toEqual([]);
+  });
+});
+
+describe('regression: a cover found without one of its palettes keeps the synced one', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    useBookStore.setState({ books: {} });
+  });
+
+  it('does not clear the perceptual palette another device synced', async () => {
+    const synced = { swatches: ['from-another-device'] } as unknown as PerceptualPalette;
+    useBookStore.setState({
+      books: { b1: { bookId: 'b1', title: 'b1', author: 'a', addedAt: 1, perceptualPalette: synced } as UserInventoryItem },
+    });
+    vi.spyOn(bookContent, 'listManifests').mockResolvedValue([row('b1')]);
+    vi.spyOn(bookContent, 'getBookFile').mockResolvedValue(new Blob(['b1']));
+    vi.spyOn(bookContent, 'getManifest').mockResolvedValue(row('b1'));
+    vi.spyOn(bookRepository, 'getBookMetadata').mockResolvedValue(undefined);
+    vi.spyOn(bookContent, 'putManifests').mockResolvedValue();
+
+    // The mocked preamble finds a cover and a coverPalette, but no perceptual palette.
+    expect(await rescanCovers()).toMatchObject({ found: 1, failed: 0 });
+
+    const item = useBookStore.getState().books.b1;
+    expect(item.coverPalette).toEqual([7]);
+    expect(item.perceptualPalette).toEqual(synced);
   });
 });
 

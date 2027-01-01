@@ -139,11 +139,13 @@ function liveDeps(shouldContinue: () => boolean): CoverBackfillDeps {
           perceptualPalette: cover.perceptualPalette ?? current.perceptualPalette,
         },
       ]);
-      // The palette is synced inventory (same write reprocess makes).
+      // The palette is synced inventory (same write reprocess makes). Either
+      // palette can be missing on its own (each derivation fails separately):
+      // a missing one must not clear what another device synced for the book.
       if ((cover.coverPalette || cover.perceptualPalette) && useBookStore.getState().books[row.bookId]) {
         useBookStore.getState().updateBook(row.bookId, {
-          coverPalette: cover.coverPalette,
-          perceptualPalette: cover.perceptualPalette,
+          ...(cover.coverPalette && { coverPalette: cover.coverPalette }),
+          ...(cover.perceptualPalette && { perceptualPalette: cover.perceptualPalette }),
         });
       }
       // Refresh the library projection so the card switches to the cover.
