@@ -46,12 +46,13 @@ graph LR
   V6 -->|"canonicalize vocabulary keys\ntrad→simp min-timestamp"| V7
   V7 -->|"link reading-list bookId FKs\nexact filename + fuzzy title/author"| V8
   V8 -->|"clear preference husks\nretire library.__schemaVersion\nprune activeContext"| V9
+  V9 -->|"backfill reading-list finishedAt\nfrom lastUpdated for Read entries"| V10
 ```
 
 The version lives at [`src/store/yjs-provider.ts`](../../src/store/yjs-provider.ts):
 
 ```ts
-export const CURRENT_SCHEMA_VERSION = 9;
+export const CURRENT_SCHEMA_VERSION = 10;
 ```
 
 Each version increment requires a matching `CrdtMigration` step in the registry and fixture-matrix coverage. The comment block in `yjs-provider.ts` records the meaning of each bump.
@@ -69,6 +70,7 @@ Each version increment requires a matching `CrdtMigration` step in the registry 
 | v7 | `vocabulary.knownCharacters` keys canonicalized from traditional to simplified using the committed `trad2simp.json` table; duplicate pairs merged with min-timestamp semantics | P6 |
 | v8 | One-time `bookId` FK linked in `reading-list.entries` by exact `sourceFilename` join then fuzzy `title+author` join | P7 |
 | v9 | **Terminal:** legacy `preferences/<deviceId>` husks emptied; `library.__schemaVersion` frozen at 8 (meta becomes the sole version authority); `activeContext` key pruned from folded device maps | P9 |
+| v10 | Reading-list finish date: `ReadingListEntry.finishedAt` backfilled from `lastUpdated` for entries already Read; the bump quarantines pre-v10 clients, which would drop the unknown field on whole-entry rebuilds (`src/app/migrations.finishDates.ts`) | post-program |
 
 ---
 
