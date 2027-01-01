@@ -800,7 +800,7 @@ graph TD
 
 ### Contract suite (the fork)
 
-The contract suite lives at [packages/zustand-middleware-yjs/test/contract/](../../packages/zustand-middleware-yjs/test/contract/). It covers:
+The contract suite lives at [test/vendor-contracts/zustand/](../../test/vendor-contracts/zustand/) (the fork itself is a SHA-pinned git dependency in `package.json`, installed under `node_modules/zustand-middleware-yjs` as a built `dist/` — the `packages/zustand-middleware-yjs/...` source links in this chapter refer to the fork's own repository layout, not to paths in this tree). It covers:
 
 - `hydration.test.ts` — Cases A.1–A.6: legacy `'replace'` behavior pinned (A.5: a doc missing a key deletes the default under replace mode).
 - `merge-defaults.test.ts` — Cases C.1–C.8: `merge-defaults` retains declared defaults; nested deletes still propagate; lazy backfill (C.7) is pinned.
