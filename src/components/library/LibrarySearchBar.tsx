@@ -3,7 +3,6 @@ import { Search, X } from 'lucide-react';
 import { Input } from '../ui/Input';
 import { Button } from '../ui/Button';
 import { cn } from '@lib/utils';
-import { useDebounce } from '@hooks/useDebounce';
 
 interface LibrarySearchBarProps {
   onQueryChange: (debouncedQuery: string) => void;
@@ -36,8 +35,17 @@ export const LibrarySearchBar = forwardRef<LibrarySearchBarRef, LibrarySearchBar
 }, ref) => {
   const [searchQuery, setSearchQuery] = useState(initialQuery);
   const inputRef = useRef<HTMLInputElement>(null);
-  // Clearing applies at once; only typing waits.
-  const typedQuery = useDebounce(searchQuery, 300);
+  // Clearing applies at once; only typing waits. The clear also drops what
+  // the debounce holds (adjusted during render): left in place, the query from
+  // before the clear would be reported again for the first 300ms of the next
+  // one typed.
+  const [typedQuery, setTypedQuery] = useState(initialQuery);
+  if (!searchQuery && typedQuery) setTypedQuery('');
+  useEffect(() => {
+    if (!searchQuery) return;
+    const timer = setTimeout(() => setTypedQuery(searchQuery), 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
   const debouncedSearchQuery = searchQuery && typedQuery;
 
   useEffect(() => {

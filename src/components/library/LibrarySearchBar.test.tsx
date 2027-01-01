@@ -154,4 +154,37 @@ describe('LibrarySearchBar', () => {
             expect(screen.getByText('1 book found')).toBeInTheDocument();
         });
     });
+
+    describe('regression: typing right after a clear', () => {
+        it('does not report the query from before the clear again', () => {
+            vi.useFakeTimers();
+            try {
+                const onQueryChange = vi.fn();
+                render(<LibrarySearchBar onQueryChange={onQueryChange} filteredCount={5} isFilteredEmpty={false} initialQuery="old" />);
+                const input = screen.getByTestId('library-search-input');
+
+                fireEvent.keyDown(input, { key: 'Escape' });
+                expect(onQueryChange).toHaveBeenLastCalledWith('');
+                onQueryChange.mockClear();
+
+                // Inside the debounce window of the clear.
+                act(() => {
+                    vi.advanceTimersByTime(100);
+                });
+                fireEvent.change(input, { target: { value: 'n' } });
+                act(() => {
+                    vi.advanceTimersByTime(250);
+                });
+                expect(onQueryChange).not.toHaveBeenCalledWith('old');
+                expect(screen.queryByText('5 books found')).not.toBeInTheDocument();
+
+                act(() => {
+                    vi.advanceTimersByTime(100);
+                });
+                expect(onQueryChange).toHaveBeenLastCalledWith('n');
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+    });
 });
