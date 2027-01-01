@@ -26,7 +26,7 @@ Specifications for the advanced audio features, with `tts_v2_roadmap.md` as the 
 *   **Other**: `compass-pill-nav-phase2.md`, `epub-toc-cover-hardening.md`, `shared-ai-cache-design.md`.
 
 ### Module breakdown proposals
-*   **`module-breakdown/`**: Draft proposals for splitting large modules, one file per area (`components.md`, `epub.md`, `tts.md` at the time of writing). Proposals only — not yet scheduled work.
+*   **`module-breakdown/`**: Draft proposals for splitting large modules, one file per area, with a recommended order in its `README.md`. Proposals only — not yet scheduled work.
 
 ### Archive
 *   **`archive/`**: Completed, deprecated and superseded plans, including `setup.md` (initial environment setup) and `deprecated/tts_enhancement_plan.md` (the first TTS iteration). Do not treat archived plans as current instructions.
