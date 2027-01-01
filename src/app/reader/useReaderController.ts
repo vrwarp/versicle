@@ -313,9 +313,10 @@ export function useReaderController(
   );
 
   const [searchParams] = useSearchParams();
+  // Both already decoded by URLSearchParams. A second decode throws on a chapter
+  // file name (or a CFI id assertion, `[50%]`) holding '%', and turns an escaped
+  // Chinese name into one the spine lacks.
   const cfiOverride = searchParams.get('cfi');
-  // Already decoded by URLSearchParams. A second decode throws on a chapter file
-  // name holding '%' and turns an escaped Chinese name into one the spine lacks.
   const locationOverride = searchParams.get('location');
   const deepOffset = searchParams.get('offset');
   const deepLength = searchParams.get('length');
@@ -324,7 +325,7 @@ export function useReaderController(
   // (Kept only as the theming re-display fallback inside useEpubReader —
   // the DISPLAY target resolves live via getInitialLocation below.)
   const initialLocation = useMemo(() => {
-    if (cfiOverride) return decodeURIComponent(cfiOverride);
+    if (cfiOverride) return cfiOverride;
     if (locationOverride) return locationOverride;
     return bookId ? useReadingStateStore.getState().getProgress(bookId)?.currentCfi : undefined;
   }, [bookId, cfiOverride, locationOverride]);
@@ -355,7 +356,7 @@ export function useReaderController(
   const getInitialLocation = useCallback(() => {
     let location: string | undefined;
     if (cfiOverride) {
-      location = decodeURIComponent(cfiOverride);
+      location = cfiOverride;
     } else if (locationOverride) {
       location = locationOverride;
     } else {

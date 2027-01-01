@@ -292,3 +292,15 @@ describe('regression: a search deep link keeps the chapter path as the spine wri
     expect(params.get('location')).toBe(href);
   });
 });
+
+describe('regression: a ?cfi= deep link into an element whose id holds a percent sign', () => {
+  it('does not decode the cfi parameter a second time', () => {
+    // The writers encode once (LibraryView, GlobalNotesView) and URLSearchParams
+    // decodes once. A second decode threw URIError during render for this CFI.
+    expect(CONTROLLER).not.toContain('decodeURIComponent(cfiOverride)');
+    const cfi = 'epubcfi(/6/4[ch1]!/4/2[50%]/1:3)';
+    const params = new URLSearchParams(`?cfi=${encodeURIComponent(cfi)}`);
+    expect(params.get('cfi')).toBe(cfi);
+    expect(() => decodeURIComponent(cfi)).toThrow(URIError);
+  });
+});
