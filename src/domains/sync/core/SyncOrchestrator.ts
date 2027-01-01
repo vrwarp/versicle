@@ -236,6 +236,8 @@ export class SyncOrchestrator {
     } else {
       logger.info('User signed out');
       this.auth.setAuthStatus('signed-out');
+      // A connect sequence still in flight must not attach once it resumes.
+      this.connecting = null;
       this.provider.detach();
     }
   }
@@ -477,7 +479,7 @@ export class SyncOrchestrator {
 
       // Same rule as attachProvider: the download took a while, and another
       // library's data must not be merged into the one that is active now.
-      if (this.getActiveWorkspaceId() !== workspaceId) {
+      if (this.getActiveWorkspaceId() !== workspaceId || this.connecting !== sequence) {
         logger.info(`Workspace ${workspaceId} is no longer the active one; dropping its download.`);
         events.emit({ type: 'clean-sync', phase: 'cancelled' });
         this.attachProvider(sequence, maxWaitTime); // ends the sequence, attaches nothing
@@ -509,9 +511,18 @@ export class SyncOrchestrator {
 
   private attachProvider(sequence: ConnectSequence, maxWaitTime: number): void {
     const { backend, workspaceId } = sequence;
+    // Abandoned while in flight (sign-out, stop(), or a newer sequence took
+    // over): attaching now would sync the live doc with no owner left to
+    // detach the provider.
+    const abandoned = this.connecting !== sequence;
     // From here isAttached() answers a repeated connect, also one made from
     // inside the status fan-out below.
     this.endConnect(sequence);
+    if (abandoned) {
+      logger.info(`Connect to ${workspaceId} was abandoned while in flight; not attaching.`);
+      if (!this.provider.isAttached() && !this.connecting) this.setStatus('disconnected');
+      return;
+    }
     // The active library changed while this sequence was in flight: a provider
     // for the old one would keep syncing the live doc into it.
     if (this.getActiveWorkspaceId() !== workspaceId) {
@@ -560,6 +571,8 @@ export class SyncOrchestrator {
 
   /** Stop the orchestrator and release every resource. */
   stop(): void {
+    // A connect sequence still in flight must not attach after the stop.
+    this.connecting = null;
     this.provider.detach();
     this.auth.stop();
     this.statusCallbacks.clear();

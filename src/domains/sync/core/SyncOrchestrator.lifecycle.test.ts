@@ -1764,3 +1764,43 @@ describe('SyncOrchestrator diagnostics (read-only export surface)', () => {
     expect((r as { bytes: number }).bytes).toBeGreaterThan(0);
   });
 });
+
+describe('regression: a connect abandoned while in flight never attaches', () => {
+  const heldHarness = (): { h: Harness; release: () => void } => {
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const h = build({ deps: { whenLocalSynced: () => held } });
+    return { h, release };
+  };
+
+  it('does not attach a provider when the user signs out mid-connect', async () => {
+    const { h, release } = heldHarness();
+    await h.orchestrator.start();
+    const listener = onAuthStateChanged.mock.calls.at(-1)?.[1] as (u: User | null) => void;
+
+    listener(user());
+    // Let the sequence reach the local-hydration barrier.
+    await new Promise((r) => setTimeout(r, 0));
+    listener(null);
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(h.calls.filter((c) => c.startsWith('connect:'))).toEqual([]);
+    expect(h.orchestrator.getStatus()).toBe('disconnected');
+  });
+
+  it('does not attach a provider after stop()', async () => {
+    const { h, release } = heldHarness();
+    const connecting = h.orchestrator.connect('uid-1');
+    await new Promise((r) => setTimeout(r, 0));
+
+    h.orchestrator.stop();
+    release();
+    await connecting;
+
+    expect(h.calls.filter((c) => c.startsWith('connect:'))).toEqual([]);
+    expect(h.orchestrator.getStatus()).toBe('disconnected');
+  });
+});
