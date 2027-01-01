@@ -1018,7 +1018,7 @@ stateDiagram-v2
 - Component rendering
 
 **Key invariants (from boundary rules and tests):**
-1. `src/app/boot/bootstrap.ts` imports no subsystem — enforced by review (the
+1. `src/app/bootstrap.ts` imports no subsystem — enforced by review (the
    comment in `registerBootTasks.ts` states the rule explicitly).
 2. No domain or lib module imports `src/store/` — enforced by `depcruise
    domains-no-store` at error/0.
