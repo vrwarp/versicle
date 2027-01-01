@@ -498,8 +498,9 @@ const bootMeasures = () => Object.fromEntries(
  */
 async function primeProfile(profile) {
   const primed = copyProfile(profile, 'versicle-primed-');
-  const context = await launch(primed);
+  let context;
   try {
+    context = await launch(primed);
     const page = context.pages()[0] ?? (await context.newPage());
     await page.goto(ORIGIN, { timeout: 300_000 });
     await page.evaluate(async () => {
@@ -516,8 +517,15 @@ async function primeProfile(profile) {
     await page.waitForTimeout(4_000);
     await page.evaluate(() => window.__versicleTest?.flushPersistence());
     return { primed, firstBoot };
+  } catch (error) {
+    // The caller learns the copy's path only from the return value, so a
+    // failed prime has to remove the copy itself.
+    await context?.close().catch(() => {});
+    context = undefined;
+    fs.rmSync(primed, { recursive: true, force: true });
+    throw error;
   } finally {
-    await context.close();
+    await context?.close();
   }
 }
 
