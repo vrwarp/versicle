@@ -4,7 +4,7 @@
  * Initializes Firebase app, auth, and firestore for cloud sync.
  * Configuration values are loaded from the sync settings store (UI-configurable).
  */
-import { initializeApp } from 'firebase/app';
+import { deleteApp, initializeApp } from 'firebase/app';
 import type { FirebaseApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import type { Auth } from 'firebase/auth';
@@ -45,6 +45,15 @@ const getConfigHash = (config: FirebaseConfigSettings): string => {
  * Reset Firebase instances (used when config changes)
  */
 export const resetFirebase = (): void => {
+    // The SDK keeps the default app registered until it is deleted, and
+    // initializeApp() throws `app/duplicate-app` when asked for the same name
+    // with different options — so a changed config could never reinitialize.
+    // deleteApp() unregisters the name synchronously; its teardown is async.
+    if (app) {
+        void deleteApp(app).catch((err: unknown) => {
+            logger.warn('Failed to delete previous Firebase app:', err);
+        });
+    }
     app = null;
     auth = null;
     firestore = null;

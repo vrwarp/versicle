@@ -1,11 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { initializeFirebase, resetFirebase } from './firebase-config';
 import { wireSyncEvents } from '@app/sync/wireSyncEvents';
+import { initializeApp, deleteApp } from 'firebase/app';
+import { useSyncStore } from '@store/useSyncStore';
 import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
 
 // Mock firebase
 vi.mock('firebase/app', () => ({
   initializeApp: vi.fn(() => ({ name: '[DEFAULT]' })),
+  deleteApp: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock('firebase/auth', () => ({
@@ -95,5 +98,58 @@ describe('firebase-config initialization', () => {
         expect.stringContaining('persistence'),
         'error'
     );
+  });
+});
+
+describe('regression: a changed Firebase config reinitializes instead of hitting duplicate-app', () => {
+  type Options = Record<string, string>;
+  const configA = {
+    apiKey: 'key-a',
+    authDomain: 'a.firebaseapp.com',
+    projectId: 'project-a',
+    appId: 'app-a',
+  };
+  const configB = { ...configA, apiKey: 'key-b', projectId: 'project-b', appId: 'app-b' };
+  const useConfig = (firebaseConfig: Options) =>
+    vi.mocked(useSyncStore.getState).mockReturnValue({ firebaseConfig } as never);
+
+  beforeEach(() => {
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    resetFirebase();
+    vi.clearAllMocks();
+
+    // Model the SDK's registry: one default app, and a second initializeApp
+    // with different options throws until the first app is deleted.
+    let registered: { name: string; options: Options } | null = null;
+    vi.mocked(initializeApp).mockImplementation(((options: Options) => {
+      if (registered) {
+        if (registered.options.projectId === options.projectId) return registered;
+        throw new Error("Firebase App named '[DEFAULT]' already exists with different options or config (app/duplicate-app).");
+      }
+      registered = { name: '[DEFAULT]', options };
+      return registered;
+    }) as never);
+    vi.mocked(deleteApp).mockImplementation(((target: unknown) => {
+      if (target === registered) registered = null;
+      return Promise.resolve();
+    }) as never);
+  });
+
+  afterEach(() => {
+    resetFirebase();
+    vi.restoreAllMocks();
+  });
+
+  it('deletes the previous app so the new config can initialize', () => {
+    useConfig(configA);
+    expect(initializeFirebase()).toBe(true);
+
+    useConfig(configB);
+    expect(initializeFirebase()).toBe(true);
+
+    expect(deleteApp).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(initializeApp).mock.calls.at(-1)?.[0]).toMatchObject({ projectId: 'project-b' });
   });
 });
