@@ -11,4 +11,10 @@ This directory contains components used to render the Library view, where users 
     *   `FileUploader.test.tsx`: Unit tests for `FileUploader`.
 *   **`LibraryView.tsx`**: The main container for the library route. It manages the layout of the book grid (using virtualization for performance) and the ingestion process.
     *   `LibraryView.test.tsx`: Unit tests for `LibraryView`.
-*   **`index.ts`**: Re-exports public components for easier importing.
+*   **`BookListItem.tsx`**, **`BookCover.tsx`**, **`BookActionMenu.tsx`**, **`RemoteSessionsSubMenu.tsx`**, **`ResumeBadge.tsx`**: The list-row counterpart of `BookCard` and the pieces the book items share.
+*   **`LibrarySearchBar.tsx`**: The library search input.
+*   **`ImportSourceDialog.tsx`**, **`ImportProgressUI.tsx`**, **`ReprocessingInterstitial.tsx`**: Import-flow surfaces.
+*   **`ContentMissingDialog.tsx`**, **`DeleteBookDialog.tsx`**, **`OffloadBookDialog.tsx`**, **`ReplaceBookDialog.tsx`**, **`RestoreMismatchDialog.tsx`**: Per-book dialogs.
+*   **`libraryOrder.ts`**, **`libraryPaging.ts`**, **`librarySearch.ts`**, **`readingTime.ts`**: Non-component helpers used by the view.
+
+Tests are co-located (`Foo.test.tsx` beside `Foo.tsx`; `DeleteBookDialogUI.test.tsx` covers `DeleteBookDialog.tsx`, and `LibraryView_Performance.test.tsx` / `LibraryView_Search.test.tsx` cover `LibraryView.tsx`). There is no `index.ts` barrel — import each module directly.
