@@ -1097,6 +1097,36 @@ describe('EpubJsEngine — selection', () => {
     expect(addRange).toHaveBeenCalledWith(range);
   });
 
+  describe('regression: selectRange selects in the section that holds the range', () => {
+    it('uses the window of the second section on screen, not the first', () => {
+      const first = makeSelectionWindow();
+      const second = makeSelectionWindow();
+      const firstDoc = document.implementation.createHTMLDocument('first');
+      const secondDoc = document.implementation.createHTMLDocument('second');
+      secondDoc.body.textContent = 'text';
+      const range = secondDoc.createRange();
+      range.selectNodeContents(secondDoc.body);
+      const { engine } = build({
+        rendition: {
+          getRange: () => range,
+          manager: {
+            container: null,
+            getContents: () => [
+              { window: first.win, document: firstDoc },
+              { window: second.win, document: secondDoc },
+            ],
+          },
+        },
+      });
+
+      engine.selectRange('cfi');
+
+      expect(second.addRange).toHaveBeenCalledWith(range);
+      expect(first.addRange).not.toHaveBeenCalled();
+      expect(first.removeAllRanges).not.toHaveBeenCalled();
+    });
+  });
+
   it('selectRange does nothing when the range is not on screen', () => {
     const { win, addRange } = makeSelectionWindow();
     const { engine } = build({

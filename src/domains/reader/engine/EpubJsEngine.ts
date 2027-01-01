@@ -710,7 +710,11 @@ export class EpubJsEngine implements ReaderEngine {
   selectRange(cfiRange: string): void {
     try {
       const range = this.getRenderedRange(cfiRange);
-      const win = internals(this.deps.rendition).manager?.getContents()?.[0]?.window;
+      // A spread can show two sections, each in its own document: a selection
+      // only takes a range of its own document, so ask the one that holds it.
+      const contents = internals(this.deps.rendition).manager?.getContents() ?? [];
+      const owner = range?.startContainer?.ownerDocument;
+      const win = ((owner && contents.find((c) => c?.document === owner)) || contents[0])?.window;
       if (win && range) {
         // Tell the selection bridge this mutation is app-driven so it does not
         // morph the audio-triage pill into the annotation toolbar.
