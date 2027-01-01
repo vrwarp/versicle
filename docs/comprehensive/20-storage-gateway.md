@@ -89,14 +89,14 @@ The layering rule is absolute: `src/data` imports from `~types/*`, `@lib/logger`
 
 ---
 
-## The database: EpubLibraryDB at v27
+## The database: EpubLibraryDB at v32
 
-The database is named `EpubLibraryDB` (constant `DB_NAME` in [schema.ts](../../src/data/schema.ts)) and lives at version 27 ([`DB_VERSION = 27`](../../src/data/schema.ts#L87)). It holds three domains:
+The database is named `EpubLibraryDB` (constant `DB_NAME` in [schema.ts](../../src/data/schema.ts)) and lives at version 32 ([`DB_VERSION = 32`](../../src/data/schema.ts#L88)). It holds three domains:
 
 | Domain | Stores | Nature |
 |--------|--------|--------|
 | **STATIC** | `static_manifests`, `static_resources`, `static_structure` | Immutable book content; written at import, deleted with the book |
-| **CACHE** | `cache_render_metrics`, `cache_audio_blobs`, `cache_session_state`, `cache_tts_preparation`, `cache_table_images`, `cache_search_text`, `cache_embeddings`, `cache_embed_jobs` | Ephemeral, regenerable; can be wiped without data loss |
+| **CACHE** | `cache_render_metrics`, `cache_audio_blobs`, `cache_session_state`, `cache_tts_preparation`, `cache_table_images`, `cache_search_text`, `cache_embeddings`, `cache_embed_jobs`, `cache_query_embeddings`, `cache_drive_previews`, `cache_book_index` | Ephemeral, regenerable; can be wiped without data loss |
 | **APP** | `checkpoints`, `sync_log`, `flight_snapshots`, `app_metadata` | Sync infrastructure and schema-evolution envelope |
 
 The v27 stores `cache_embeddings` and `cache_embed_jobs` back semantic (meaning-based) search and are device-local and rebuildable like the rest of the CACHE domain. They are described under [Schema and migrations](#schema-and-migrations) and [searchText / embeddings](#embeddings-reposembeddingsts) below. The free-tier AI rate limiter's persisted daily counter does **not** get a store of its own — it lives as a single `quota-daily-usage` key in the existing `app_metadata` store (see [quotaCounter](#quotacounter-reposquotacounterts)).
@@ -326,8 +326,13 @@ Migrations are append-only `IdbMigration` entries in the `MIGRATIONS` array. A r
 | 25 | Straggler guard (snapshot surviving v17/v18 user-data stores before deletion), legacy-store deletion loop, `by_lastAccessed` index on `cache_audio_blobs` |
 | 26 | Creates the empty `cache_search_text` store (Phase 7 §F; additive, cache-domain, rebuildable) |
 | 27 | Creates the empty `cache_embeddings` + `cache_embed_jobs` stores (`migrateToV27`; additive, cache-domain, device-local, rebuildable). Each create is `contains()`-guarded; no existing data is read or moved |
+| 28 | Clears `cache_embeddings` + `cache_embed_jobs` once (embedding-model switch `gemini-embedding-001` → `gemini-embedding-2`; the vector spaces are incompatible, books re-embed) |
+| 29 | Creates the empty `cache_query_embeddings` store (keyPath `key`) |
+| 30 | Re-asserts `cache_query_embeddings` (same guarded create, forces an upgrade where it was missed) |
+| 31 | Creates the empty `cache_drive_previews` store (keyPath `fileId`) + its `by_lastAccessed` index on `lastAccessedAt` |
+| 32 | Creates the empty `cache_book_index` store (keyPath `bookId`, cover-less projection of `static_manifests`) and adds the `by_trigger_timestamp` index to `checkpoints` |
 
-The v27 step is **decoupled** from the long-reserved `sync_log`/SW-cover cleanup. That cleanup was never carried out, so semantic search took the next free additive bump (v27) rather than waiting on it — the cleanup is now the **next** bump (v28). On an older build the two v27 stores simply do not exist, which the embeddings repo treats as "never embedded" and re-derives, so the rollback story is trivial.
+The v27 step is **decoupled** from the long-reserved `sync_log`/SW-cover cleanup. That cleanup was never carried out, so semantic search took the next free additive bump (v27) rather than waiting on it — the cleanup is still pending (v28–v32 were in turn taken by the steps above), so it will be a later bump. On an older build the two v27 stores simply do not exist, which the embeddings repo treats as "never embedded" and re-derives, so the rollback story is trivial.
 
 The `upgradeSchema` function runs:
 1. `ensureBaselineStores()` — idempotent create-if-missing for every active store (the v24 baseline kept verbatim so any pre-24 straggler still converges)
