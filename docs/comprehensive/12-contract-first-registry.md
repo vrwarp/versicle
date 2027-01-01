@@ -750,7 +750,7 @@ Five files are generated from the live registries:
 
 The test in [src/app/docs/docs.test.ts](../../src/app/docs/docs.test.ts) has two responsibilities:
 
-**Completeness:** authored maps in `registryDocs.ts` must match the filesystem. The test reads `packages/`, `src/`, `src/domains/`, `src/kernel/`, `src/data/`, and `src/data/repos/` from disk and compares them with the `PACKAGE_MODULES`, `SRC_MODULES`, etc. maps. Adding a directory without updating the registry fails:
+**Completeness:** authored maps in `registryDocs.ts` must match the filesystem. The test reads `src/`, `src/domains/`, `src/kernel/`, `src/data/`, and `src/data/repos/` from disk and compares them with the `SRC_MODULES`, `DOMAIN_MODULES`, `KERNEL_MODULES`, `DATA_MODULES`, and `DATA_REPOS` maps. Adding a directory without updating the registry fails:
 
 ```typescript
 it('src/* directories match SRC_MODULES', () => {
