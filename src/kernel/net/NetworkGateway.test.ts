@@ -275,6 +275,31 @@ describe('NetworkGateway.egress', () => {
     });
   });
 
+  describe('regression: a call cancelled before it starts spends no quota', () => {
+    const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/x';
+
+    it('rejects with the abort reason before acquire, fetch and the counters', async () => {
+      const scheduler: QuotaScheduler = { acquire: vi.fn(async () => {}), release: vi.fn() };
+      setQuotaScheduler(scheduler);
+      const run = new AbortController();
+      run.abort();
+
+      await expect(
+        egress('gemini', GEMINI_URL, { method: 'POST', body: 'x' }, { signal: run.signal }),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      await expect(
+        egress('gemini', GEMINI_URL, { signal: run.signal }),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+
+      // The governor records the spend at acquire and never refunds it, so a
+      // cancelled call must not get that far.
+      expect(scheduler.acquire).not.toHaveBeenCalled();
+      expect(scheduler.release).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(getEgressCounters().get('gemini')).toBeUndefined();
+    });
+  });
+
   describe('per-destination timeout', () => {
     it('aborts after the destination timeout and throws NET_TIMEOUT', async () => {
       vi.useFakeTimers();

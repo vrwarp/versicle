@@ -254,6 +254,19 @@ export async function egress(
 
   checkConsent(destination, opts.consent ?? {});
 
+  // A call the caller has ALREADY cancelled never reaches the network: fetch
+  // rejects it with the signal's reason before sending. Refuse it here, with
+  // that same reason, BEFORE the throttle and the counters — otherwise every
+  // request still queued behind a cancelled run would spend a persisted daily
+  // quota slot (acquire records the spend and release never undoes it) and be
+  // counted as egress although no bytes left.
+  const callerSignals = [init.signal, opts.signal].filter((s): s is AbortSignal => s != null);
+  for (const s of callerSignals) {
+    if (s.aborted) {
+      throw s.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+    }
+  }
+
   // Throttle check for rate-limited destinations: the injected scheduler is
   // awaited BEFORE recordEgress/fetch, so a request that exceeds the provider's
   // budget throws NetRateLimitedError before any bytes leave and is NOT counted
@@ -275,10 +288,7 @@ export async function egress(
 
   // Compose caller signal(s) with the per-destination timeout.
   const controller = new AbortController();
-  const { signal, detach } = composeSignals(
-    controller,
-    [init.signal, opts.signal].filter((s): s is AbortSignal => s != null),
-  );
+  const { signal, detach } = composeSignals(controller, callerSignals);
 
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
