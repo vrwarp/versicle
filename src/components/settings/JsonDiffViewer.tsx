@@ -18,7 +18,7 @@ const DiffNodeView: React.FC<{ node: DiffNode; level?: number }> = ({ node, leve
   if (node.type === 'unchanged') {
     return (
       <div style={{ marginLeft: indent }} className="text-muted-foreground font-mono text-xs whitespace-pre-wrap opacity-60">
-        {node.key}: {typeof node.value === 'object' ? '...' : String(node.value)}
+        {node.key}: {typeof node.value === 'object' && node.value !== null ? '...' : String(node.value)}
       </div>
     );
   }

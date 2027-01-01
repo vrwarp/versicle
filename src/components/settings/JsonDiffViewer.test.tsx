@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import { computeDiff } from '@lib/json-diff';
+import { JsonDiffViewer } from './JsonDiffViewer';
 import { SeededRandom, DEFAULT_FUZZ_SEED, DEFAULT_FUZZ_ITERATIONS } from '@test/fuzz-utils';
 
 describe('computeDiff', () => {
@@ -142,5 +144,19 @@ describe('computeDiff', () => {
               }
           }
       });
+  });
+});
+
+describe('regression: unchanged null field is not shown as a collapsed object', () => {
+  it('renders "null" for an unchanged null value and "..." only for real objects', () => {
+    render(
+      <JsonDiffViewer
+        oldValue={{ title: 'Old', lastRead: null, tags: { a: 1 } }}
+        newValue={{ title: 'New', lastRead: null, tags: { a: 1 } }}
+      />,
+    );
+
+    expect(screen.getByText('lastRead: null')).toBeInTheDocument();
+    expect(screen.getByText('tags: ...')).toBeInTheDocument();
   });
 });
