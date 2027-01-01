@@ -8,8 +8,7 @@ sole runtime epubjs importer, lint-enforced).
 
 ## Layout
 
-* **`ReaderShell.tsx`** — the reader route as composition (<200 lines, CI
-  gate): engine construction + commands ride
+* **`ReaderShell.tsx`** — the reader route as composition: engine construction + commands ride
   `src/app/reader/useReaderController`; everything else mounts from here.
 * **`shell/`** — the decomposed ReaderView concerns:
   `ReaderChrome` (header/immersive), `ReaderSidebars` (+`useTocController`,
