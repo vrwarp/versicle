@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import * as Y from 'yjs';
 import { CheckpointInspector } from '@domains/sync/checkpoints/CheckpointInspector';
@@ -142,6 +142,39 @@ describe('RecoverySettingsTab', () => {
             fireEvent.click(screen.getByRole('button', { name: 'Backup Current State' }));
             expect(await screen.findByText('Backup created.')).toBeInTheDocument();
             expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        });
+    });
+
+    describe('regression: overlapping inspections keep the checkpoint chosen last', () => {
+        afterEach(() => vi.restoreAllMocks());
+
+        it('restores the last chosen checkpoint when an earlier read ends later', async () => {
+            const checkpoints = [
+                { id: 1, timestamp: 1706900000000, trigger: 'manual', size: 10 },
+                { id: 2, timestamp: 1706900100000, trigger: 'sync', size: 20 }
+            ];
+            const blob = Y.encodeStateAsUpdate(new Y.Doc());
+            const reads = new Map<number, (stored: (typeof checkpoints)[number] & { blob: Uint8Array }) => void>();
+            vi.spyOn(CheckpointService, 'getCheckpoint').mockImplementation(
+                (id) => new Promise((resolve) => reads.set(id, resolve)),
+            );
+            const restore = vi.spyOn(CheckpointService, 'restoreCheckpoint').mockRejectedValue(new Error('stop here'));
+            vi.spyOn(console, 'error').mockImplementation(() => {});
+            render(<RecoverySettingsTab {...defaultProps} checkpoints={checkpoints} />);
+
+            fireEvent.click(screen.getAllByText('Inspect')[0]);
+            fireEvent.click(screen.getAllByText('Inspect')[1]);
+            reads.get(2)!({ ...checkpoints[1], blob });
+            await screen.findByRole('button', { name: 'Confirm Restore' });
+            // The first, slower read lands after the preview is already open.
+            await act(async () => {
+                reads.get(1)!({ ...checkpoints[0], blob });
+            });
+
+            fireEvent.click(screen.getByRole('button', { name: 'Confirm Restore' }));
+
+            await waitFor(() => expect(restore).toHaveBeenCalled());
+            expect(restore.mock.calls[0][0]).toBe(2);
         });
     });
 

@@ -60,11 +60,18 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
         }
     };
 
+    // The rows stay clickable while a checkpoint is being read, and the preview
+    // does not name its checkpoint: a slower, earlier read must not replace the
+    // one chosen last, or Confirm Restore would restore the wrong checkpoint.
+    const inspectRequestRef = useRef(0);
+
     const handleInspect = async (checkpoint: SyncCheckpointSummary) => {
+        const request = ++inspectRequestRef.current;
         setStatus({ text: 'Analyzing checkpoint...' });
         try {
             // The list carries no document copies: read the one being inspected.
             const stored = await CheckpointService.getCheckpoint(checkpoint.id);
+            if (request !== inspectRequestRef.current) return;
             if (!stored) throw new Error(`Checkpoint ${checkpoint.id} no longer exists`);
             const diff = CheckpointInspector.diffCheckpoint(stored.blob);
             setDiffData(diff);
@@ -76,6 +83,7 @@ export const RecoverySettingsTab: React.FC<RecoverySettingsTabProps> = ({
             setStatus(null);
         } catch (error) {
             console.error(error);
+            if (request !== inspectRequestRef.current) return;
             setStatus({ text: 'Failed to inspect checkpoint. It may be damaged; try another one.', failed: true });
         }
     };
