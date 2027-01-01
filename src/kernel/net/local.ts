@@ -11,10 +11,24 @@
  * call sites) when handed a cross-origin absolute URL.
  */
 
+/**
+ * The URL parser's own input clean-up (WHATWG URL §4.4): ASCII tab and newline
+ * are removed from ANYWHERE in the string, and leading C0 controls and spaces
+ * are dropped.
+ */
+function stripLikeUrlParser(rawUrl: string): string {
+  const url = rawUrl.replace(/[\t\n\r]/g, '');
+  let start = 0;
+  while (start < url.length && url.charCodeAt(start) <= 0x20) start++;
+  return url.slice(start).trimStart();
+}
+
 function isLocalUrl(rawUrl: string): boolean {
   // URL parsers (and fetch) strip leading whitespace, so every check must too:
-  // "  https://evil.example/x" is absolute, not path-relative.
-  const url = rawUrl.trimStart();
+  // "  https://evil.example/x" is absolute, not path-relative. They also drop
+  // tabs and newlines mid-string, so "/\t/evil.example/x" is the network path
+  // "//evil.example/x" and "ht\ttps://evil.example/x" is absolute.
+  const url = stripLikeUrlParser(rawUrl);
   if (url.startsWith('blob:') || url.startsWith('data:')) return true;
   // Path-relative URLs are same-origin by construction. Network-path
   // references (`//host/x`, and the backslash variants URL parsers normalise to `/`)
