@@ -960,9 +960,10 @@ The `verification/` directory ships several test EPUBs:
 `create_test_chinese_epub.cjs` generates the Chinese test fixtures from a
 template using the `epub-gen` or similar library; the checked-in files are the
 pre-generated outputs. The `test_maintenance.spec.ts` and
-`test_journey_reprocessing.spec.ts` specs open `EpubLibraryDB` directly with a
-hardcoded version number — these must be updated when `src/db/db.ts` bumps the
-DB schema version (noted in AGENTS.md as a maintenance coupling).
+`test_journey_reprocessing.spec.ts` specs open `EpubLibraryDB` directly, but
+without an explicit version (`indexedDB.open("EpubLibraryDB")`), so nothing in
+the specs needs updating when `src/data/schema.ts` bumps `DB_VERSION` (see
+AGENTS.md §IndexedDB schema changes).
 
 ---
 
