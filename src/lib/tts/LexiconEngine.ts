@@ -127,9 +127,12 @@ export class LexiconAssembler {
         // Rules that failed to load are asked for again on the next request.
         if (!complete) return compiled;
 
-        // A version bump during the async assembly invalidates the entry
-        // immediately (version mismatch on the next read).
-        this.cache.set(key, { version: versionAtBuild, compiled });
+        // A version bump during the async assembly makes this result stale:
+        // memoizing it would overwrite the entry a newer request has already
+        // written for the current version, and cost that lexicon its identity.
+        if (versionAtBuild === this.version) {
+            this.cache.set(key, { version: versionAtBuild, compiled });
+        }
         return compiled;
     }
 

@@ -344,6 +344,32 @@ describe('CompiledLexicon memo + invalidation (5c-PR3: S15 dies)', () => {
     });
 });
 
+describe('regression: a superseded assembly does not evict the current memo', () => {
+    it('keeps the fresh lexicon identity when a slow, stale assembly finishes last', async () => {
+        let releaseScan!: (cites: boolean) => void;
+        const slowScan = new Promise<boolean>((resolve) => { releaseScan = resolve; });
+        let scans = 0;
+        const h = makeAssembler({
+            rules: [{ id: '1', original: 'a', replacement: 'b', created: 0 }],
+            systemProviders: NO_SYSTEM,
+            // The first request waits on the whole-book scan; later ones have it stored.
+            citesScripture: () => (scans++ === 0 ? slowScan : Promise.resolve(false)),
+        });
+
+        const stale = h.assembler.getCompiled('book1', 'en');
+        await Promise.resolve();
+        h.emitChange(); // a store write supersedes the in-flight assembly
+        const fresh = await h.assembler.getCompiled('book1', 'en');
+
+        releaseScan(false);
+        expect((await stale).version).toBeLessThan(fresh.version);
+
+        const again = await h.assembler.getCompiled('book1', 'en');
+        expect(again).toBe(fresh);
+        expect(again.rules).toBe(fresh.rules);
+    });
+});
+
 describe('regression: LexiconServiceInitialisms', () => {
     describe('core phonetic replacement', () => {
         it('replaces "A." with "Eigh" when followed by another initial', () => {
