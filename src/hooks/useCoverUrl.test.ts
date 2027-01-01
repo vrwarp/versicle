@@ -154,6 +154,47 @@ describe('useCoverUrl hook', () => {
     });
   });
 
+  describe('regression: a failed on-demand read does not keep the previous book\'s cover', () => {
+    const otherSwUrl = '/__versicle__/covers/other-book-id';
+
+    it('drops the revoked URL when the next book\'s cover cannot be read', async () => {
+      vi.spyOn(bookContent, 'getCoverBlob')
+        .mockResolvedValueOnce(mockBlob)
+        .mockRejectedValueOnce(new Error('idb closed'));
+
+      const { result, rerender } = renderHook(
+        ({ id, url }: { id: string; url: string }) => useCoverUrl(id, undefined, url),
+        { initialProps: { id: mockBookId, url: mockSwUrl } },
+      );
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(result.current).toBe('blob:mock-url');
+
+      rerender({ id: 'other-book-id', url: otherSwUrl });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-url');
+      expect(result.current).toBeUndefined();
+    });
+
+    it('drops the revoked URL when the next book has no stored cover', async () => {
+      vi.spyOn(bookContent, 'getCoverBlob')
+        .mockResolvedValueOnce(mockBlob)
+        .mockResolvedValueOnce(undefined);
+
+      const { result, rerender } = renderHook(
+        ({ id, url }: { id: string; url: string }) => useCoverUrl(id, undefined, url),
+        { initialProps: { id: mockBookId, url: mockSwUrl } },
+      );
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(result.current).toBe('blob:mock-url');
+
+      rerender({ id: 'other-book-id', url: otherSwUrl });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+      expect(result.current).toBeUndefined();
+    });
+  });
+
   it('revokes and recreates object URL when blob changes', () => {
     const blob1 = new Blob(['image-data-1'], { type: 'image/jpeg' });
     const blob2 = new Blob(['image-data-2'], { type: 'image/jpeg' });

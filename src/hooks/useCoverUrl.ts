@@ -59,6 +59,16 @@ export function useCoverUrl(
       }, 0);
     };
 
+    // The URL still in state belongs to the previous book and was revoked by
+    // that run's cleanup: with no cover to replace it, it has to go.
+    const clearStale = (): void => {
+      if (cancelled || !publishedRef.current) return;
+      handle = setTimeout(() => {
+        publishedRef.current = false;
+        setObjectUrl(undefined);
+      }, 0);
+    };
+
     if (coverBlob) {
       publish(coverBlob);
     } else if (bookId) {
@@ -66,9 +76,11 @@ export function useCoverUrl(
         .getCoverBlob(bookId)
         .then((blob) => {
           if (blob) publish(blob);
+          else clearStale();
         })
         .catch(() => {
           // A cover that cannot be read simply renders the palette fallback.
+          clearStale();
         });
     }
 
