@@ -94,11 +94,16 @@ export const GlobalNotesView: React.FC<GlobalNotesViewProps> = ({ onContentMissi
     const groups = useMemo(() => {
         if (foldedQuery) return filterGroups(matchedGroups, foldedQuery, books);
         if (debouncedQuery) return matchedGroups;
-        return matchedGroups.flatMap(group => {
+        // A hidden bookmark must not decide where its book sorts: the order
+        // follows the newest note that is actually listed (they are oldest first).
+        let trimmed = false;
+        const visible = matchedGroups.flatMap(group => {
             const annotations = group.annotations.filter(a => a.type !== 'audio-bookmark');
             if (annotations.length === group.annotations.length) return [group];
-            return annotations.length > 0 ? [{ ...group, annotations }] : [];
+            trimmed = true;
+            return annotations.length > 0 ? [{ ...group, annotations, latestActivity: annotations[annotations.length - 1].created }] : [];
         });
+        return trimmed ? visible.sort((a, b) => b.latestActivity - a.latestActivity) : visible;
     }, [matchedGroups, debouncedQuery, foldedQuery, books]);
     const matchCount = groups.reduce((total, g) => total + g.annotations.length, 0);
     const navigate = useNavigate();

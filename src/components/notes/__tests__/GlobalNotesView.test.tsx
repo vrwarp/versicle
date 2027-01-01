@@ -398,6 +398,25 @@ describe('GlobalNotesView', () => {
         });
     });
 
+    describe('regression: a pending audio bookmark does not reorder the books', () => {
+        it('sorts by the newest listed note, not by a bookmark shown only in the inbox', () => {
+            const note = (id: string, bookId: string, created: number) =>
+                ({ id, bookId, type: 'highlight', text: id, cfiRange: 'epubcfi(/1)', color: 'yellow', created });
+            const bookmark = { id: 'bm', bookId: 'book-old', type: 'audio-bookmark', text: 'Passage', cfiRange: 'epubcfi(/1)', color: 'yellow', created: 300 };
+            (useAnnotationStore as unknown as Mock).mockImplementation((selector) => selector({ annotations: { bm: bookmark } }));
+            // As the hook returns them: newest activity first, bookmark included.
+            (useGroupedAnnotations as Mock).mockReturnValue([
+                { bookId: 'book-old', annotations: [note('n1', 'book-old', 100), bookmark], latestActivity: 300 },
+                { bookId: 'book-new', annotations: [note('n2', 'book-new', 200)], latestActivity: 200 },
+            ]);
+
+            renderComponent();
+
+            const blocks = screen.getAllByTestId('book-notes-block');
+            expect(blocks.map((block) => block.getAttribute('data-book'))).toEqual(['book-new', 'book-old']);
+        });
+    });
+
     it('regression: tags inbox bookmarks with the book language so Han glyphs match it', () => {
         (useBook as Mock).mockReturnValue({ title: 'Book One', language: 'zh' });
         useBookStore.setState({
