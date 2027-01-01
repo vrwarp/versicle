@@ -43,7 +43,9 @@ runtime complement `single-yjs-instance.test.ts` runs in every vitest job).
 - **Single config:** `vitest.config.ts` at the repo root. Do **not** add a
   `test` block to `vite.config.ts` — when a root `vitest.config.ts` exists,
   vitest silently ignores it (this drift already happened once; see the
-  comment in `vitest.config.ts`).
+  comment in `vitest.config.ts`). (`vitest.mutation.config.ts` is not a
+  second source of discovery: it reuses this config and only narrows
+  `include` for Stryker — see Mutation testing below.)
 - **Discovery:** `src/**/*.{test,spec}.*` only. Tests are co-located with
   their subjects (`Foo.test.ts` next to `Foo.ts`). The Playwright suite
   (`verification/`) and agent worktrees (`.claude/`) are excluded.
@@ -148,7 +150,7 @@ At the Phase 9 end state most rules are at **error with zero violations**
 `lib-not-to-components`, `ui-imports-kernel-only`). Two legacy-geography
 counters remain severity **warn** with frozen baselines in
 `.dependency-cruiser-baseline.json` that may only go **down**:
-`lib-not-to-store` (19) and `worker-no-state-typegraph` (16). The full
+`lib-not-to-store` (19) and `worker-no-state-typegraph` (15). The full
 rule→enforcement table lives in `architecture.md` §3 and
 `plan/overhaul/prep/phase9-close.md` §3.
 
@@ -215,6 +217,22 @@ in the same PR. Not yet a CI gate — enforced by review against the committed
 baseline. Coverage counts **all** of `src/` (not just imported files), so
 deleting a test cannot inflate the percentages.
 
+## Mutation testing (Stryker — weekly, not part of the gate)
+
+```bash
+npm run test:mutation   # stryker run; HTML report in reports/mutation/index.html
+```
+
+`stryker.config.json` mutates the sync, reader and library domains plus
+`src/app/sync/` (test files, the `Mock*` sync backends and
+`FakeReaderEngine` excluded) and runs vitest through
+`vitest.mutation.config.ts`, which reuses `vitest.config.ts` and REPLACES
+`include` with the suites covering those domains — a mutation run executes
+tests once per mutant, so the full suite is not an option. Thresholds: high
+95, low 85, break 85. It is too slow for the PR gate:
+`.github/workflows/mutation.yml` runs it weekly (Mondays 04:00 UTC) and on
+`workflow_dispatch`.
+
 ## Emulator-gated suites (Firebase security rules + sync contract)
 
 Three suites run against the Firebase emulator and **auto-skip when no emulator
@@ -239,7 +257,12 @@ Running them (requires Java; ports come from `firebase.json` — Firestore
 8080, Auth 9099, Storage 9199):
 
 ```bash
-# one-shot: start emulators, run the suites, tear down
+# the packaged one-shot (package.json `test:emulator`): starts the emulators
+# under project demo-versicle-sync-contract, runs all three suites with
+# --no-file-parallelism, tears down
+npm run test:emulator
+
+# the same one-shot spelled out
 npx firebase-tools emulators:exec --only firestore,storage,auth \
   --project demo-versicle-rules \
   "npx vitest run src/lib/sync/security-rules.test.ts src/lib/sync/syncBackendContract.emulator.test.ts src/lib/sync/repairUpload.emulator.test.ts"
@@ -457,6 +480,7 @@ follow:
 | Path | What it is |
 |---|---|
 | `vitest.config.ts` | The single vitest config (discovery, jsdom, coverage settings) |
+| `stryker.config.json` + `vitest.mutation.config.ts` | Mutation-testing scope + its narrowed vitest `include` (`npm run test:mutation`) |
 | `src/test/setup.ts` | Global jsdom setup (fake-indexeddb, media/speech/localStorage mocks) |
 | `src/test/harness/` | Typed doubles, store seeding, `renderWithStores`, vitest-axe |
 | `src/test/harness/ttsSim/` | TTS simulator: the real read-aloud engine on simulated hardware and time ([README](src/test/harness/ttsSim/README.md)) |
@@ -478,3 +502,4 @@ follow:
 | `firebase.json` + `firestore.rules` + `storage.rules` | Emulator config + the rules under test |
 | `.github/workflows/ci.yml` | PR/push gate (lint, tsc, vitest shards, build, ratchets) |
 | `.github/workflows/e2e-verification.yml` | Docker E2E: desktop+mobile per-PR, webkit nightly/manual |
+| `.github/workflows/mutation.yml` | Weekly + manual Stryker mutation run |
