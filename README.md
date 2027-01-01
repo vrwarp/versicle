@@ -9,7 +9,7 @@
 *   **Local-First**: Your books live on your device. No cloud servers, no tracking, no accounts.
 *   **Privacy-Centric**: We don't know what you read. No analytics.
 *   **Hybrid Intelligence**:
-    *   **Offline TTS**: Use local Neural voices (Piper) for free, unlimited offline listening.
+    *   **Offline TTS**: Use local Neural voices (Piper, downloaded on demand from HuggingFace) or the built-in Kanti Tiny English voice (WASM, no model download) for free, unlimited offline listening.
     *   **Cloud TTS**: Connect your own API keys (OpenAI, Google, LemonFox) for studio-quality narration.
     *   **AI Enhanced**: Use Google Gemini to generate smart Tables of Content, filter content (by identifying reference boundaries), and narrate adapted tables. Includes **Smart Rotation** to maximize free quotas and prevent rate limits.
 *   **Sync**:
@@ -23,13 +23,13 @@
 *   **Language**: TypeScript 5.9.3
 *   **Testing**: Vitest 4.0.16
 *   **Linting**: ESLint 9.39.2
-*   **State**: Zustand + Yjs (CRDT) + `zustand-middleware-yjs` (github:vrwarp/zustand-middleware-yjs#master)
-*   **Sync**: `y-cinder` (github:vrwarp/y-cinder#main / Firestore 11.10.0) + Google Drive API
+*   **State**: Zustand + Yjs (CRDT) + `zustand-middleware-yjs` (github:vrwarp/zustand-middleware-yjs, pinned to a commit)
+*   **Sync**: `y-cinder` (github:vrwarp/y-cinder, pinned to a commit / Firestore 11.10.0) + Google Drive API
 *   **Storage**: IndexedDB (via `idb`) with Web Locks API (`navigator.locks`) for safe cross-context execution and deadlock prevention
 *   **Parsing**: epub.js + PapaParse (CSV) + `opencc-js` + `pinyin-pro`
-*   **Audio**: Piper (WASM) / Web Speech API / LemonFox.ai
+*   **Audio**: the TTS provider registry (`src/lib/tts/providers/registry.ts`) — Web Speech API (web) / Capacitor system speech (Android) / Piper (WASM, vendored runtime in `third-party/piper/`; voice models downloaded from HuggingFace) / Kanti Tiny (`kanti-tts`, offline WASM, English) / Google Cloud TTS / OpenAI / LemonFox.ai
 *   **AI**: Google Gemini (rotating Flash / Flash Lite models) via the Gemini REST API (`src/domains/google/genai/GeminiClient.ts`, routed through the egress gateway)
-*   **Mobile**: Capacitor 7.1.1 (Android) + `@capacitor/filesystem` + `@capawesome-team/capacitor-android-battery-optimization` + `@jofr/capacitor-media-session` + `@capgo/capacitor-social-login` + `@capacitor-community/text-to-speech`
+*   **Mobile**: Capacitor 7 (Android) + `@capacitor/filesystem` + `@capawesome-team/capacitor-android-battery-optimization` + `@jofr/capacitor-media-session` + `@capgo/capacitor-social-login` + `@capacitor-community/text-to-speech`
 *   **Workers**: Comlink + Web Workers
 *   **Styling**: Tailwind CSS v4.1.18 + Radix UI
 *   **Tools**: `browser-image-compression`, `JSZip`, `lucide-react`, `react-lazy-load-image-component`, `dompurify`, `y-cinder`, `y-idb`, `uuid`
@@ -66,7 +66,8 @@
 *   **Bible Lexicon**: Specialized pronunciation rules for Bible verses (e.g., "Gen 1:1"). Applied automatically to books that cite scripture (detected from the text), with a global switch in settings and a per-book Auto / On / Off override.
 *   **Offline Cache**: Generated audio is cached locally to save bandwidth and costs.
 *   **Transactional Download**: Piper voice models are downloaded, verified, and cached transactionally to prevent corruption.
-*   **Hardware Acceleration**: Uses WebGPU via ONNX Runtime Web for fast, local Piper voice generation, falling back to WebAssembly (WASM) when unavailable.
+*   **Local Inference**: Piper voices are generated on-device by the vendored ONNX Runtime Web WebAssembly (WASM) backend (`third-party/piper/`), multi-threaded where the browser allows, inside a Web Worker.
+*   **Kanti Tiny**: A zero-download offline English voice (`kanti-tts`, a small WASM engine loaded as a lazy chunk) for instant local narration without fetching a model.
 *   **Background Play**: Keeps playing when the screen is off (Mobile via Foreground Service) with optional White Noise generation.
     *   **Background Audio Mode**: Configurable options (Silence, White Noise, Off) to ensure the OS keeps the app alive during playback.
 *   **Battery Guard**: Explicitly checks and warns about aggressive Android battery optimizations that might kill background playback using `BatteryOptimization`.
@@ -98,12 +99,12 @@
 *   **Checkpoint Forensics**: Inspect the exact data difference between your live state and any backup checkpoint.
 *   **Flight Data Recorders**: Captures "Black Box" snapshots of application state (Zustand) during unexpected errors or manually via the Diagnostics UI for post-mortem debugging.
 *   **Safe Mode**: A fallback UI that activates on critical database initialization failures, allowing users to export debug info or perform a factory reset to recover usability.
-*   **Schema Quarantine (`ObsoleteLockView`)**: A safety mechanism that locks the app and severs cloud connections if a remote database with a newer schema version (currently V9 for CRDT schema, and V31 for local IndexedDB) is detected, preventing outdated clients from corrupting upgraded data structures.
+*   **Schema Quarantine (`ObsoleteLockView`)**: A safety mechanism that locks the app and severs cloud connections if a remote database with a newer schema version (currently V10 for CRDT schema, and V32 for local IndexedDB) is detected, preventing outdated clients from corrupting upgraded data structures.
 
 ## Setup & Development
 
 ### Prerequisites
-*   Node.js 22+
+*   Node.js 25 (`package.json` `engines`: `>=25 <26`; see `.nvmrc`)
 *   npm
 *   Docker (optional, for verification suite)
 
@@ -188,7 +189,7 @@ a11y scans) are specified and kept current there.
 npm test                                   # unit/integration tests (vitest)
 npx vitest run src/lib/ingestion.test.ts   # a single test file
 npm run lint                               # eslint
-npx tsc -b                                 # typecheck (app + tests + e2e)
+npx tsc -b                                 # typecheck (app + tests + e2e + packages)
 ```
 
 #### Android Tests (Docker)
