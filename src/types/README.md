@@ -23,8 +23,8 @@ split (plan/overhaul/README.md §Roadmap P1):
     `UserJourneyStep`, `UserAiInference` — plus `Annotation`, `LexiconRule`,
     reading history/sessions, and `ReadingListEntry`.
 *   **`tts.ts`**: Canonical home of `TTSQueueItem` and `Timepoint`
-    (re-exported by `lib/tts/AudioPlayerService.ts` and
-    `lib/tts/providers/types.ts` for their existing consumers), plus the
+    (`Timepoint` is re-exported by `lib/tts/providers/types.ts` for its
+    existing consumers), plus the
     persisted `TTSState`/`TTSPosition`/`TTSContent` rows.
 *   **`cache.ts`**: Transient, disposable cache rows — `CacheRenderMetrics`,
     `CacheAudioBlob`, `CacheSessionState`, `CacheTtsPreparation`,
@@ -41,7 +41,18 @@ split (plan/overhaul/README.md §Roadmap P1):
 *   **`errors.ts`**: The application error taxonomy.
 *   **`device.ts`**, **`search.ts`**, **`workspace.ts`**: Device identity,
     search, and sync-workspace types.
-*   **`epubjs.d.ts`**: A custom type declaration file for the `epubjs`
-    library. It augments and corrects the official types to expose missing
-    properties and methods required by the advanced reader implementation
-    (e.g., `Rendition` hooks, `Book` properties).
+*   **`tts-content.ts`**: TTS content-preparation consumption types
+    (`SentenceNode`, …) shared between the ingestion-side sentence extractor
+    (`src/lib/ingestion/sentence-extraction.ts`) and the TTS engine, so the
+    engine never type-imports the extractor.
+*   **`epubjs-epubcfi.d.ts`**: Maps the default export of the
+    `epubjs/src/epubcfi` submodule to the barrel's `EpubCFI` type (the CFI
+    class is imported from the submodule so DOM-heavy Book/Rendition code
+    stays out of the TTS engine worker).
+*   **`opencc-js.d.ts`**: Minimal ambient types for `opencc-js` (the package
+    ships none) — only the converter factory Versicle uses.
+*   **`vendor.d.ts`**: The one place vendor-prefixed / nonstandard platform
+    globals are typed (e.g. `window.webkitAudioContext`). Append-only; each
+    entry names its consumer.
+*   **`assets.d.ts`**: Module declarations for imported asset files
+    (`*.ogg`).
