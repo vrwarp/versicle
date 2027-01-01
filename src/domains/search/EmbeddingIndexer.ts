@@ -411,7 +411,18 @@ export class EmbeddingIndexer {
     // ArrayBuffer copy each one needs on write is taken lazily, only when a
     // write actually carries it, so a pass that resume-skips everything copies
     // nothing at all.
-    const priorSections = !stampMismatch && persisted?.sections ? persisted.sections : [];
+    //
+    // A prior section whose text has since changed is NOT carried forward: its
+    // vectors and offsets describe the old text. Carried into a write stamped
+    // with the corpus's new extractionVersion (a re-stamp, or an interrupted
+    // pass that never reached that section) it would pass search's version
+    // guard and resolve hits to the wrong passages. It is re-embedded below —
+    // its journal hash cannot match either — and rejoins the row then.
+    const textByHref = new Map(sections.map((s) => [s.href, s]));
+    const priorSections = (!stampMismatch && persisted?.sections ? persisted.sections : []).filter((s) => {
+      const source = textByHref.get(s.href);
+      return !source || s.sectionTextHash === effectiveSectionHash(source.text, source.sectionTextHash);
+    });
     const rowSections: PendingRowSection[] = priorSections.map((s) => ({ href: s.href, prior: s }));
     const jobSections: CacheEmbedJobsRow['sections'] = job ? [...job.sections] : [];
 
@@ -421,7 +432,6 @@ export class EmbeddingIndexer {
     // the vectors, or a partial download) — it must be treated as a MISS and
     // re-embedded, NOT resume-skipped forever.
     // So is one whose Chinese text was cut into windows several pages long.
-    const textByHref = new Map(sections.map((s) => [s.href, s]));
     const persistedHrefs = new Set(
       priorSections
         .filter((s) => {

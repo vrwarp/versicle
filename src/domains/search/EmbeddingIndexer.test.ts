@@ -940,3 +940,44 @@ describe('regression: books prepared again by a newer build', () => {
     expect(again.puts).toHaveLength(0);
   });
 });
+
+describe('regression: a re-stamped row never carries vectors of text that changed', () => {
+  it('drops the stale section from the row written when its re-embed fails', async () => {
+    // s0 came out of the re-extraction unchanged, s1 did not (its hash moved).
+    const persisted = {
+      model: 'gemini-embedding-001', dims: 4, quant: 'int8-pervec' as const, extractionVersion: 5,
+      sections: ['s0', 's1'].map((href) => ({
+        href,
+        sectionTextHash: href === 's0' ? 'h0' : 'h1-old',
+        chunks: [{ cfiStart: '', cfiEnd: '', tokenCount: 4, charStart: 0, charEnd: 16 }],
+        vectors: new Int8Array(4),
+        scales: new Float32Array(1),
+      })),
+    };
+    const job: CacheEmbedJobsRow = {
+      bookId: 'b',
+      extractionVersion: 5,
+      sections: [
+        { href: 's0', embeddedThroughChunk: 1, sectionTextHash: 'h0' },
+        { href: 's1', embeddedThroughChunk: 1, sectionTextHash: 'h1-old' },
+      ],
+      updatedAt: 0,
+    };
+    const { repo, puts } = makeRepo(job, persisted);
+    const client = {
+      isConfigured: () => true,
+      embed: vi.fn(async () => {
+        throw new AppError('daily quota', { code: 'NET_RATE_LIMITED', context: { dailyQuotaExhausted: true } });
+      }),
+    };
+    const textSource = makeTextSource([section('s0', 'h0'), section('s1', 'h1-new')], 6);
+    const indexer = new EmbeddingIndexer({ embeddingClient: client, textSource, embeddingsRepo: repo, quantize, getConfig: config });
+
+    await expect(indexer.enqueue('b')).rejects.toThrow('daily quota');
+
+    // The unchanged section is re-stamped; the changed one must not ride along
+    // under version 6, where search would trust its old offsets.
+    expect(puts.at(-1)?.extractionVersion).toBe(6);
+    expect(puts.at(-1)?.sections.map((s) => s.href)).toEqual(['s0']);
+  });
+});
