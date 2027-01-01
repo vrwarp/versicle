@@ -547,6 +547,31 @@ describe('regression: a rule typed in one Chinese script applies to the other', 
     });
 });
 
+describe('regression: a failed script-converter load is retried, not memoized', () => {
+    it('speaks with the rule as written, then picks the variants up on the next request', async () => {
+        let online = false;
+        const h = makeAssembler({
+            rules: [{ id: 'r', original: '重庆', replacement: '崇庆', created: 0 }],
+            systemProviders: NO_SYSTEM,
+            scriptVariants: async (text) => {
+                if (!online) throw new Error('chunk load failed');
+                return [text.replace('庆', '慶')];
+            },
+        });
+
+        // Offline: the user's own rule still applies (no rejection), minus the variant.
+        const offline = await h.assembler.getCompiled('b', 'zh');
+        expect(lexiconApplier.applyLexicon('他在重庆', offline.rules)).toBe('他在崇庆');
+        expect(lexiconApplier.applyLexicon('他在重慶', offline.rules)).toBe('他在重慶');
+
+        // Back online, with no lexicon-store change in between.
+        online = true;
+        const retried = await h.assembler.getCompiled('b', 'zh');
+        expect(lexiconApplier.applyLexicon('他在重慶', retried.rules)).toBe('他在崇庆');
+        expect(await h.assembler.getCompiled('b', 'zh')).toBe(retried);
+    });
+});
+
 describe('regression: a longer Chinese term is not shadowed by a rule for part of it', () => {
     const rule = (original: string, replacement: string, over: Partial<LexiconRule> = {}): LexiconRule =>
         ({ id: original, original, replacement, created: 0, ...over });

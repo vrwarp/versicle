@@ -60,6 +60,8 @@ export interface AssemblerDeps {
     /**
      * The Simplified and Traditional spellings of a Chinese string. A reader
      * picks a term in the DISPLAYED script, while rules run on the book's own.
+     * Rejects when the converter is unavailable: the lexicon is then built
+     * without the variants and not memoized, so the next request retries.
      */
     scriptVariants?(text: string): Promise<string[]>;
 }
@@ -172,7 +174,13 @@ export class LexiconAssembler {
         }
 
         const [high, global, low] = await Promise.all(
-            [highPriority, globalRules, lowPriority].map((group) => this.withScriptVariants(group)),
+            [highPriority, globalRules, lowPriority].map((group) => this.withScriptVariants(group).catch((e) => {
+                // Same as an unreachable system lexicon: speak with the rules
+                // as written, and ask for the other spellings again next time.
+                logger.warn('Script variants unavailable', e);
+                complete = false;
+                return group;
+            })),
         );
 
         // Assembly order: high-priority book → global → system → standard book.

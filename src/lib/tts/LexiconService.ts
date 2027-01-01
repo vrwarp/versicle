@@ -32,17 +32,23 @@ export type { CompiledLexicon };
 
 let scriptConverters: Promise<Array<(text: string) => string>> | null = null;
 
-/** Both script spellings of a Chinese string; [] when the converter cannot load (offline). */
+/**
+ * Both script spellings of a Chinese string. Rejects when the converter
+ * cannot load (offline): the assembler then leaves that lexicon un-memoized,
+ * so the retry armed here is actually taken on the next request.
+ */
 async function scriptVariants(text: string): Promise<string[]> {
     scriptConverters ??= import('opencc-js').then((OpenCC) => [
         OpenCC.Converter({ from: 'cn', to: 'tw' }),
         OpenCC.Converter({ from: 'tw', to: 'cn' }),
     ]);
+    const loading = scriptConverters;
     try {
-        return (await scriptConverters).map((convert) => convert(text));
-    } catch {
-        scriptConverters = null;
-        return [];
+        return (await loading).map((convert) => convert(text));
+    } catch (e) {
+        // Only forget the load that failed, not a retry already under way.
+        if (scriptConverters === loading) scriptConverters = null;
+        throw e;
     }
 }
 
