@@ -116,7 +116,7 @@ You do not need to read all 44 documents. Pick a path:
 | [63 — Testing Strategy](63-testing-strategy.md) | The test pyramid and Vitest configuration. |
 | [64 — End-to-End Verification](64-e2e-verification.md) | The Dockerized Playwright verification suite. |
 | [65 — CI & Quality Gates](65-ci-and-quality-gates.md) | The ratchet model, parallel CI jobs, and boundary bans. |
-| [66 — Vendored Forks](66-vendored-forks.md) | The `packages/` workspaces: zustand-yjs, y-idb, y-cinder. |
+| [66 — Vendored Forks](66-vendored-forks.md) | The forked dependencies (SHA-pinned git installs in `package.json`): zustand-middleware-yjs, y-idb, y-cinder. |
 
 ### Cross-Cutting
 
