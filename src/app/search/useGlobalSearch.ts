@@ -636,6 +636,12 @@ export function useGlobalSearch(deps: Partial<GlobalSearchDeps> = {}) {
         }
       }
 
+      // The cards of THIS page have asked for nothing yet. A background refresh
+      // leaves the old page on screen while it ranks, and a card scrolled into
+      // view meanwhile claims its key after the clear above — its scores land on
+      // the page being replaced, and the claim would keep the same passage of
+      // the new page from ever asking again.
+      requestedCardsRef.current.clear();
       setResults(grouped);
       // Published with the results a superseded run never reaches, so the
       // notice can never outlive the page it describes.

@@ -765,6 +765,50 @@ describe('useGlobalSearch', () => {
     });
   });
 
+  describe('regression: a card scrolled to during a background refresh is still highlighted', () => {
+    it('lets the refreshed page ask again for a passage claimed while it was ranking', async () => {
+      seedBooks('bk-1');
+      const { deps, spies } = makeDeps({
+        corpora: new Map([['bk-1', corpusRow('bk-1', 1)]]),
+        embeddings: new Map([['bk-1', embeddedRow('bk-1', 1, 6)]]),
+        jobs: new Map([['bk-1', jobRow('bk-1', 1, 1)]]),
+        rowsPerSection: 6,
+      });
+      const { result } = renderHook(() => useGlobalSearch(deps));
+      await act(async () => {
+        await result.current.executeSearch('whale');
+      });
+      const sixth = result.current.results[0].matches[5];
+
+      // A library change re-runs the query; hold its ranking open.
+      const rows = Array.from({ length: 6 }, (_unused, row) => ({ row, cosine: 1 - row / 1000 }));
+      let rank!: (value: typeof rows) => void;
+      spies.rankInt8.mockImplementationOnce(() => new Promise((resolve) => { rank = resolve; }));
+      let refresh!: Promise<void>;
+      act(() => {
+        refresh = result.current.executeSearch('whale', { background: true });
+      });
+      await waitFor(() => expect(rank).toBeDefined());
+
+      // The old page is still on screen: its sixth card scrolls into view.
+      await act(async () => {
+        await result.current.triggerHighlightFor('bk-1', sixth.href, sixth.charOffset, sixth.excerpt);
+      });
+      await act(async () => {
+        rank(rows);
+        await refresh;
+      });
+      expect(result.current.results[0].matches[5].sentenceHighlights).toEqual([{ start: 0, end: 10, score: 0 }]);
+
+      // The refreshed page asks for the same passage, and is answered.
+      spies.findBestSentences.mockResolvedValueOnce([{ index: 0, cosine: 1, scores: [0.9] }]);
+      await act(async () => {
+        await result.current.triggerHighlightFor('bk-1', sixth.href, sixth.charOffset, sixth.excerpt);
+      });
+      expect(result.current.results[0].matches[5].sentenceHighlights).toEqual([{ start: 0, end: 10, score: 0.5 }]);
+    });
+  });
+
   describe('regression: failures are told apart', () => {
     const oneBook = () => ({
       corpora: new Map([['bk-1', corpusRow('bk-1', 1)]]),
