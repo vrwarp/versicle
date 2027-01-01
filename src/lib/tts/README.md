@@ -72,3 +72,9 @@ decomposition (`plan/overhaul/prep/phase5-tts-strangler.md`) is complete.
     provider swaps.
 *   **`CsvUtils.ts` / `lexiconSample.ts`**: Lexicon CSV import/export helpers.
 *   **`earcons.ts`**: Oscillator-based UI earcons.
+*   Also in this directory, not described above (see each file's header):
+    `TableAdaptationProcessor.ts`, `TextScanningTrie.ts`, `LexiconApplier.ts`,
+    `bible-lexicon.ts`, `abbreviationMerge.ts`, `chineseScript.ts`,
+    `emptySectionMessages.ts`, `noteTail.ts`, `sectionTitle.ts`,
+    `speechLength.ts`, `genaiReady.ts`, `detectionTelemetry.ts`,
+    `WebAudioKeepalive.ts`, `KeepaliveSelector.ts`, `keepaliveFlags.ts`.
