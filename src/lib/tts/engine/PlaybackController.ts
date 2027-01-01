@@ -770,15 +770,21 @@ export class PlaybackController implements TtsEngine {
         return this.providerManager.getVoices();
     }
 
+    // Voice artifacts belong to a provider too (see init/getVoices above): asked of
+    // the outgoing one, a download resolves without fetching anything and a
+    // downloaded voice reads as missing.
     async downloadVoice(voiceId: string): Promise<void> {
+        await this.providerSwap;
         await this.providerManager.downloadVoice(voiceId);
     }
 
     async deleteVoice(voiceId: string): Promise<void> {
+        await this.providerSwap;
         await this.providerManager.deleteVoice(voiceId);
     }
 
     async isVoiceDownloaded(voiceId: string): Promise<boolean> {
+        await this.providerSwap;
         return await this.providerManager.isVoiceDownloaded(voiceId);
     }
 

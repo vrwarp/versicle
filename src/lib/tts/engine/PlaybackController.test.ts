@@ -449,6 +449,22 @@ describe('PlaybackController', () => {
         });
     });
 
+    describe('regression: voice downloads reach the provider just switched to', () => {
+        it('downloadVoice, isVoiceDownloaded and deleteVoice wait for a swap that is still queued', async () => {
+            const { svc, backend } = makeEngine();
+            const asked: string[] = [];
+            backend.downloadVoice = async () => { asked.push(`download:${backend.currentProviderId}`); };
+            backend.isVoiceDownloaded = async () => { asked.push(`check:${backend.currentProviderId}`); return true; };
+            backend.deleteVoice = async () => { asked.push(`delete:${backend.currentProviderId}`); };
+
+            // The worker handle fires the swap without awaiting it.
+            void svc.setProviderById('piper');
+            await Promise.all([svc.downloadVoice('v'), svc.isVoiceDownloaded('v'), svc.deleteVoice('v')]);
+
+            expect(asked).toEqual(['download:piper', 'check:piper', 'delete:piper']);
+        });
+    });
+
     describe('regression: jumpTo while playing stays in the session', () => {
         // The 'tts-active' shortcut scope is live only while playing|paused. A
         // jump that flashed 'stopped' handed a quick second ArrowRight to the
