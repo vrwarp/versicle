@@ -52,5 +52,11 @@ routes provider ids across the boundary as plain strings.
     Tiny — 254 KB English 24 kHz voice + engine, Apache-2.0). Dynamically imported on
     first synthesis so its embedded gzipped WASM worker stays out of the entry bundle;
     no model downloads, no API key, no network egress.
+*   **`voiceLanguage.ts`**: Which voices can read a book of a given language, and in
+    what order of preference (engines tag the same Chinese voice differently —
+    `zh-CN`, `zh_CN`, `cmn-CN`, `cmn-Hans-CN`, `zho-CHN`).
+*   **`splitLongSentence.ts`**: `splitLongSentence(text, maxLen)` — cuts text into
+    chunks of about `maxLen` characters at a clause mark where there is one (separate
+    mark sets for Chinese and non-Chinese text).
 *   **`MockCloudProvider.ts`**: Dummy cloud provider for tests.
 *   **`FakePiperRuntime.ts`**: Injected `PiperRuntime` double for the Piper suites.
