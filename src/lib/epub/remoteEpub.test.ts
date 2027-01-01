@@ -465,3 +465,47 @@ describe('regression: a central directory entry whose name overruns the director
     expect((error as UnextractableEpubError).reason).toBe('bad-central-directory');
   });
 });
+
+describe('regression: reads that fail count against the cover search budget', () => {
+  it('stops asking for documents once six requests for them have failed', async () => {
+    const numbers = Array.from({ length: 20 }, (_, i) => i);
+    // Longer than what is read of the next file along with one.
+    const filling = ' '.repeat(4000);
+    const page = (body: string) => `<html xmlns="http://www.w3.org/1999/xhtml">${filling}<body>${body}</body></html>`;
+    const opf = `<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The Tide</dc:title><dc:creator>Ada Marsh</dc:creator></metadata>
+      <manifest>
+        ${numbers.map((i) => `<item id="p${i}" href="p${i}.xhtml" media-type="application/xhtml+xml"/>`).join('')}
+        <item id="art" href="art.png" media-type="image/png"/>
+      </manifest>
+      <spine>${numbers.map((i) => `<itemref idref="p${i}"/>`).join('')}</spine>
+    </package>`;
+    const zip = new JSZip();
+    zip.file('META-INF/container.xml', CONTAINER_XML);
+    zip.file('OEBPS/content.opf', opf);
+    for (const i of numbers) zip.file(`OEBPS/p${i}.xhtml`, page(`<!--document ${i}--><p>Nothing to see.</p>`));
+    zip.file('OEBPS/art.png', `${filling}picture;`);
+    // The end of the archive is read in one piece: keep everything else out of it.
+    zip.file('OEBPS/padding.bin', new Uint8Array(200_000));
+    const reader = bufferReader(await zip.generateAsync({ type: 'arraybuffer', compression: 'STORE' }));
+
+    // Every request for a content document fails, as when the connection drops
+    // or the host throttles: each one was still a request.
+    let failed = 0;
+    const failing: RangeReader = {
+      size: reader.size,
+      async readRange(start, end) {
+        const bytes = await reader.readRange(start, end);
+        if (/document \d+/.test(new TextDecoder().decode(bytes))) {
+          failed++;
+          throw new Error('network down');
+        }
+        return bytes;
+      },
+    };
+    const preview = await readRemoteEpubPreview(failing, { probe: async () => ({ width: 40, height: 40 }) });
+    expect(preview.title).toBe('The Tide');
+    expect(preview.cover).toBeUndefined();
+    expect(failed).toBe(6);
+  });
+});

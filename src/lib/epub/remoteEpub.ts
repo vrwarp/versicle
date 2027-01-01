@@ -383,12 +383,22 @@ async function openPackage(port: RangeReader) {
   return { epub, opf, index: new PackageIndex(parsePackageDocument(opf, epub.opfPath)) };
 }
 
-/** `read`, answering `undefined` once `limit` files were fetched. Paths not in the archive are free. */
+/**
+ * `read`, answering `undefined` once `limit` files were fetched. Paths not in
+ * the archive are free; a read that fails is not, as it was a request all the
+ * same (a dropped connection, an entry that does not inflate).
+ */
 function budgeted<T>(limit: number, read: (zipPath: string) => Promise<T | undefined>) {
   let reads = 0;
   return async (zipPath: string): Promise<T | undefined> => {
     if (reads >= limit) return undefined;
-    const content = await read(zipPath);
+    let content: T | undefined;
+    try {
+      content = await read(zipPath);
+    } catch (error) {
+      reads++;
+      throw error;
+    }
     if (content !== undefined) reads++;
     return content;
   };
