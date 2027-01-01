@@ -648,3 +648,11 @@ describe('regression: a Chinese co-author in a creator element of its own', () =
     expect(authorOf('海明威', '张三 译')).toBe('海明威');
   });
 });
+
+describe('regression: a word between & and ; that is a property of every object', () => {
+  it('is kept as written, like any unknown entity', () => {
+    expect(cleanTitle('The &constructor; Pattern')).toBe('The &constructor; Pattern');
+    expect(cleanTitle('The &Constructor; Pattern')).toBe('The &Constructor; Pattern');
+    expect(cleanTitle('Fish &amp; Chips &Eacute;t&eacute;')).toBe('Fish & Chips Été');
+  });
+});

@@ -139,7 +139,9 @@ const NAMED_ENTITIES: Record<string, string> = {
 function decodeEntities(text: string): string {
   return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, body: string) => {
     if (!body.startsWith('#')) {
-      const character = NAMED_ENTITIES[body.toLowerCase()] ?? whole;
+      const name = body.toLowerCase();
+      // Own names only: `&constructor;` is no entity, and would read `Object.prototype`.
+      const character = Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, name) ? NAMED_ENTITIES[name] : whole;
       // `&Eacute;` is the capital of `&eacute;`.
       return character !== whole && /^[A-Z]/.test(body) ? character.toUpperCase() : character;
     }
