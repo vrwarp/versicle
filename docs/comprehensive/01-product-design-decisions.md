@@ -229,7 +229,7 @@ Notice that `remote-code` has a single entry in the live registry, `app-updates`
 Android app's own web build, downloaded over the air and run only when its signature
 verifies against the key built into the APK
 ([Capacitor native §6.8](62-capacitor-native.md)). No third-party code is fetched: Phase 5a
-vendored `onnxruntime` into `/public/piper/` as same-origin assets, eliminating the
+vendored `onnxruntime` as same-origin assets (now committed under `third-party/piper/` and served at `/piper/`), eliminating the
 `cdnjs.cloudflare.com` `importScripts` that the privacy report flagged as a supply-chain
 injection vector.
 
@@ -472,7 +472,7 @@ are network-backed despite appearing in `speechSynthesis`). On Android: the syst
 **wasm (piper):** The Piper TTS runtime (Mozilla Research's neural voice engine compiled
 to WASM) runs entirely on-device. Voice models are downloaded once (from HuggingFace,
 mediated by `NetworkGateway.egress('hf-piper-models', …)`) and cached. Phase 5a vendored
-`onnxruntime-web` into `public/piper/` to eliminate the `cdnjs.cloudflare.com`
+`onnxruntime-web` (now committed under `third-party/piper/`, served at `/piper/`) to eliminate the `cdnjs.cloudflare.com`
 `importScripts` dependency that had broken offline use and introduced a remote-code
 supply-chain risk. When WebGPU is available, `onnxruntime` uses it for hardware
 acceleration; it falls back to WASM.
