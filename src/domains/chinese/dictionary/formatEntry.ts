@@ -57,6 +57,30 @@ function demote(joined: string, separator: string, minor: RegExp): string {
   );
 }
 
+const CAPITALISED = /^\p{Lu}/u;
+const SURNAME = /^surname /;
+
+/**
+ * The readings and their definition groups, minor ones last. The compiler
+ * appends one ` | ` group per ` / ` reading, so when the counts agree both
+ * lists move as PAIRS: sorting each by its own test put 华's huá above the
+ * gloss of Huá ("abbr. for China"), whose group does not start "surname ".
+ */
+function demoteReadings(pinyin: string, definitions: string): DictEntryTuple {
+  const readings = pinyin.split(' / ');
+  const groups = definitions.split(' | ');
+  if (readings.length !== groups.length) {
+    return [demote(pinyin, ' / ', CAPITALISED), demote(definitions, ' | ', SURNAME)];
+  }
+  const minor = readings.map((reading, i) => CAPITALISED.test(reading) || SURNAME.test(groups[i]));
+  const indices = readings.map((_, i) => i);
+  const order = [
+    ...indices.filter((i) => !minor[i]),
+    ...indices.filter((i) => minor[i]),
+  ];
+  return [order.map((i) => readings[i]).join(' / '), order.map((i) => groups[i]).join(' | ')];
+}
+
 /**
  * The source sorts capitalised (surname / proper-name) readings first, but the
  * card leads with the first one: 都 must read dōu, not the surname Dū.
@@ -65,8 +89,6 @@ export function formatEntry(
   [pinyin, definitions]: DictEntryTuple,
   word: string,
 ): DictEntryTuple {
-  return [
-    formatPinyin(demote(pinyin, ' / ', /^\p{Lu}/u)),
-    formatReferences(demote(definitions, ' | ', /^surname /), word),
-  ];
+  const [orderedPinyin, orderedDefinitions] = demoteReadings(pinyin, definitions);
+  return [formatPinyin(orderedPinyin), formatReferences(orderedDefinitions, word)];
 }

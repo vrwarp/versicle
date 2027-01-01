@@ -491,6 +491,31 @@ describe('regression: surname readings do not displace the common reading', () =
   });
 });
 
+describe('regression: a demoted proper-name reading takes its own definitions along', () => {
+  beforeEach(async () => {
+    await closeDictionaryConnection();
+    await deleteDb();
+  });
+
+  it('keeps 华 huá with "magnificent", not with the gloss of Huá', async () => {
+    const service = new DictionaryService({
+      runImport: createInProcessDictionaryImport(async (url: string) =>
+        url.startsWith('/dict/cedict.json')
+          ? jsonResponse({
+              华: ['Hua2 / Hua4 / hua2', 'abbr. for China | Mt Hua in Shaanxi; surname Hua | magnificent; splendid'],
+            })
+          : jsonResponse(null, false, 404),
+      ),
+    });
+    await service.ensureReady();
+
+    expect(await service.getEntry('华')).toEqual([
+      'huá / Huá / Huà',
+      'magnificent; splendid | abbr. for China | Mt Hua in Shaanxi; surname Hua',
+    ]);
+  });
+});
+
 describe('regression: raw cross-reference notation is not shown to the reader', () => {
   beforeEach(async () => {
     await closeDictionaryConnection();
