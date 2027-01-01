@@ -807,6 +807,26 @@ describe('extractContentOffscreen', () => {
       expect(tableMarkupOf('<tablet>x</tablet>')).toBe('');
     });
 
+    describe('regression: a nested table does not cut the outer table short', () => {
+      it('keeps the cells that follow the inner table', () => {
+        const html =
+          '<p>before.png</p><table id="outer"><tr><td><table><td>inner</td></table></td>' +
+          '<td><img src="img/after-inner.png"/></td></tr></table><p>between.png</p><table>z</table>';
+        const markup = tableMarkupOf(html);
+        expect(markup).toContain('after-inner.png');
+        expect(markup).toContain('z');
+        // Still only the tables: adjacent ones stay separate blocks.
+        expect(markup).not.toContain('before.png');
+        expect(markup).not.toContain('between.png');
+        expect(assetReferenceMatcher('OEBPS/img/after-inner.png')(markup)).toBe(true);
+      });
+
+      it('ignores a stray closing tag and keeps a table that is never closed', () => {
+        expect(tableMarkupOf('<p>x</p></table><p>y</p>')).toBe('');
+        expect(tableMarkupOf('</table><table><img src="a.png"/>')).toContain('a.png');
+      });
+    });
+
     it('matches a reference across relative-path and encoding shapes', () => {
       const markup = '<table><img src="../img/pea%20cock.png"/></table>';
       expect(assetReferenceMatcher('OEBPS/img/pea cock.png')(markup)).toBe(true);

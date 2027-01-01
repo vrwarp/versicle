@@ -89,8 +89,8 @@ const HEAVY_MEDIA_TYPE_PATTERN = /^(?:image|audio|video)\//i;
 /** Fallback for manifests that omit `media-type`. */
 const HEAVY_MEDIA_EXTENSION_PATTERN =
   /\.(?:png|jpe?g|gif|webp|avif|bmp|tiff?|svgz?|ico|mp3|m4a|aac|ogg|oga|opus|wav|flac|mp4|m4v|webm|mov)$/i;
-/** Non-greedy so adjacent tables stay separate blocks; `(?=[\s/>])` so `<tablefoo>` never matches. */
-const TABLE_BLOCK_PATTERN = /<table(?=[\s/>])[\s\S]*?<\/table\s*>/gi;
+/** A table's opening or closing tag; `(?=[\s/>])` so `<tablefoo>` never matches. */
+const TABLE_TAG_PATTERN = /<(\/?)table(?=[\s/>])/gi;
 
 /**
  * Is this manifest entry one of the bulk media payloads — the images, audio
@@ -103,8 +103,26 @@ export function isHeavyMediaAsset(asset: EpubManifestItemLike): boolean {
 
 /** Every `<table>` element's raw markup in `html`, concatenated ('' if none). */
 export function tableMarkupOf(html: string): string {
-  const blocks = html.match(TABLE_BLOCK_PATTERN);
-  return blocks ? blocks.join('\n') : '';
+  // Counted, not matched lazily up to the first `</table>`: that one closes
+  // the INNER table of a nested pair, and the rest of the outer table — the
+  // images in its other cells — was left out, so they were never inflated
+  // and the stored capture of the table came out without them. Adjacent
+  // tables still stay separate blocks.
+  const blocks: string[] = [];
+  let depth = 0;
+  let blockStart = 0;
+  for (const tag of html.matchAll(TABLE_TAG_PATTERN)) {
+    if (!tag[1]) {
+      if (depth === 0) blockStart = tag.index;
+      depth++;
+    } else if (depth > 0 && --depth === 0) {
+      const close = html.indexOf('>', tag.index);
+      blocks.push(html.slice(blockStart, close === -1 ? html.length : close + 1));
+    }
+  }
+  // Never closed: all that follows may be inside it.
+  if (depth > 0) blocks.push(html.slice(blockStart));
+  return blocks.join('\n');
 }
 
 /**
