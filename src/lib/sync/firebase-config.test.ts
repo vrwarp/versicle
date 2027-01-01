@@ -150,6 +150,6 @@ describe('regression: a changed Firebase config reinitializes instead of hitting
     expect(initializeFirebase()).toBe(true);
 
     expect(deleteApp).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(initializeApp).mock.calls.at(-1)?.[0]).toMatchObject({ projectId: 'project-b' });
+    expect(initializeApp).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: 'project-b' }));
   });
 });
