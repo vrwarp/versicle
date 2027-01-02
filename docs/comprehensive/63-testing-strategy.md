@@ -52,7 +52,7 @@ changes safe to ship.
 ```mermaid
 graph TB
     subgraph L5["L5 — E2E journeys (Playwright, Docker)"]
-        E2E["78 spec files — 3 browser projects\ndesktop 1280×720  mobile Pixel5  webkit Safari\nRuns nightly; NOT a PR gate today"]
+        E2E["78 spec files — 9 browser projects\nChromium · WebKit · Firefox on desktop · tablet · mobile\nRuns nightly; NOT a PR gate today"]
     end
     subgraph L4["L4 — Emulator-gated suites (Firebase emulator, Node env)"]
         EMU["security-rules.test.ts  +  syncBackendContract.emulator.test.ts\nReal Firestore rules  ·  Real anonymous auth  ·  Auto-skips without emulator"]
@@ -685,7 +685,7 @@ graph LR
     subgraph Projects["Playwright projects"]
         D["desktop — Desktop Chrome 1280×720"]
         M["mobile — Pixel 5 375×667"]
-        WK["webkit — Desktop Safari\ntimeout 120s · retries 3"]
+        WK["webkit-desktop, -tablet, -mobile\ntimeout 120s · retries 3"]
     end
     SH -->|"docker build versicle-verify"| NCI
     NCI --> VB
@@ -842,7 +842,7 @@ flowchart TD
     T2 --> MERGE
     B --> MERGE
 
-    NIGHTLY["Nightly / workflow_dispatch"] --> E2E["e2e-verification.yml\nDocker build × 3 matrix jobs\ndesktop · mobile · webkit\nscreenshots uploaded as artifacts"]
+    NIGHTLY["Nightly / workflow_dispatch"] --> E2E["e2e-verification.yml\nDocker build × 18 matrix jobs\n3 engines × desktop · tablet · mobile\nscreenshots uploaded as artifacts"]
 ```
 
 Key CI invariants from [.github/workflows/ci.yml](../../.github/workflows/ci.yml):
@@ -995,7 +995,7 @@ erDiagram
 | [scripts/lint-debt-ratchet.mjs](../../scripts/lint-debt-ratchet.mjs) | `as any`/`eslint-disable` count enforcer |
 | [scripts/assert-single-instance.cjs](../../scripts/assert-single-instance.cjs) | One physical yjs/zustand/lib0/firebase install |
 | [lint-debt-allowlist.json](../../lint-debt-allowlist.json) | Justified rest (20 `any` + 25 disables, each with reason) |
-| [playwright.config.ts](../../playwright.config.ts) | Three Playwright projects (desktop, mobile, webkit) |
+| [playwright.config.ts](../../playwright.config.ts) | Nine Playwright projects: three engines on three screens |
 | [verification/utils.ts](../../verification/utils.ts) | Custom Playwright fixture (TTS polyfill, sanitization switch, `flushPersistence`, helpers) |
 | [verification/tts-polyfill.js](../../verification/tts-polyfill.js) | Main-thread Web Speech mock (150 WPM, word-timing events) |
 | [run_verification.sh](../../run_verification.sh) | Dockerized E2E runner (builds `versicle-verify`, mounts screenshots) |

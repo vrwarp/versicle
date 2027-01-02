@@ -261,9 +261,9 @@ emulator before merge.
 ## E2E suite (Playwright in Docker)
 
 The journey suite lives in `verification/*.spec.ts` (Playwright;
-`playwright.config.ts` defines three projects: `desktop` — 1280×720 Chrome,
-`mobile` — Pixel 5, `webkit` — Desktop Safari with extended timeout/retries,
-each with rationale comments worth reading).
+`playwright.config.ts` defines nine projects, three engines on three screens:
+`desktop`, `tablet` and `mobile` are Chromium, and `webkit-*` and `firefox-*`
+have the same three; with rationale comments worth reading).
 
 **What `./run_verification.sh` actually does** (cited from the script):
 
@@ -283,7 +283,8 @@ deleted long ago):
 ```bash
 ./run_verification.sh                                       # desktop + mobile (the default when no --project given)
 ./run_verification.sh verification/test_journey_library.spec.ts
-./run_verification.sh --project=webkit                      # one test at a time (project workers: 1)
+./run_verification.sh --project=webkit-desktop              # one test at a time (project workers: 1)
+./run_verification.sh '--project=firefox-*'                 # one engine on all screens
 ./run_verification.sh --logs <spec>                         # verbose page/console logs
 ./run_verification.sh --probe <spec>                        # IndexedDB/event-loop hang probe
 ```
@@ -296,10 +297,10 @@ not performance — raising a timeout is a last resort.
 
 The suite runs **in parallel**: 3 workers in CI and in every
 `./run_verification.sh` run (the script sets `CI=1`, which
-`playwright.config.ts` maps to 3 workers). The `webkit` project caps itself
+`playwright.config.ts` maps to 3 workers). Each `webkit-*` project caps itself
 at one worker (`workers: 1` on the project), so a mixed run keeps WebKit
 serial while the Chromium projects go wide; the nightly CI lane splits
-WebKit across three runners instead. `--workers=N` overrides (`--workers=1`
+each WebKit project across three runners and each Firefox one across two. `--workers=N` overrides (`--workers=1`
 for debugging).
 
 Parallel is safe because tests share nothing: every test gets a fresh
@@ -336,6 +337,19 @@ min per project (after-runs capped at 2.6 CPUs to approximate the runners'
 SMT cores); a default desktop + mobile run 35.5 → 10.9 min; WebKit 31 → 24
 min serial, which CI splits into three shards of at most 8.5 min. CI jobs
 add ~2.5 min of image build on top.
+
+**What Playwright's engines cannot do**, and how the specs deal with it:
+
+- WebKit and Firefox do not route the requests a service worker makes, so a
+  spec that answers requests with `page.route()` declares
+  `test.use({ serviceWorkers: noWorkerPastRoutes })`.
+- WebKit with `context.setOffline(true)` refuses `blob:` URLs and whatever a
+  service worker would answer from its cache. It also has no `StorageManager`,
+  no mouse wheel in its mobile variant, and `toBeInViewport()` never sees an
+  SVG shape in it.
+- Firefox with touch on sends mouse events without pointer events; the `browser`
+  fixture in `verification/utils.ts` adds them. It has no `isMobile`, and needs
+  a sound card to decode audio, for which the image starts a silent one.
 
 **Honest caveats (know what a green run proves):** every page gets
 `verification/tts-polyfill.js` (a mock Web Speech engine — no real TTS
@@ -396,7 +410,7 @@ because the Chinese journeys pin against it.
 `.github/workflows/e2e-verification.yml`, one job per project (3 workers
 each), screenshots uploaded as artifacts. The **desktop and mobile** projects
 run on every PR (informational checks — no branch protection requires
-them); **webkit** stays nightly + `workflow_dispatch` only (one test at a
+them); the others run nightly and on `workflow_dispatch` only (WebKit one test at a
 time, timing-sensitive TTS journeys), split into three `--shard` jobs on
 separate runners.
 
@@ -477,4 +491,4 @@ follow:
 | `run_verification.sh` / `jules_run_verification.sh` | Dockerized E2E runner (+ sudo wrapper) |
 | `firebase.json` + `firestore.rules` + `storage.rules` | Emulator config + the rules under test |
 | `.github/workflows/ci.yml` | PR/push gate (lint, tsc, vitest shards, build, ratchets) |
-| `.github/workflows/e2e-verification.yml` | Docker E2E: desktop+mobile per-PR, webkit nightly/manual |
+| `.github/workflows/e2e-verification.yml` | Docker E2E: desktop+mobile per-PR, all nine projects nightly/manual |

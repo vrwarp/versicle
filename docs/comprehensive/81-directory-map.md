@@ -74,7 +74,7 @@ The table below is the quick-reference index for the root:
 | `index.html` | Single-page app shell. The build injects a CSP `<meta>` tag from the egress registry at build time. |
 | `vite.config.ts` | Vite + VitePWA + mkcert + rollup-visualizer configuration. Includes the `cspMetaPlugin` and `piperVendorPlugin`. |
 | `vitest.config.ts` | Single vitest config (AGENTS.md rule 3: one config only). |
-| `playwright.config.ts` | Playwright E2E config: desktop, mobile, webkit projects. |
+| `playwright.config.ts` | Playwright E2E config: Chromium, WebKit and Firefox on a desktop, a tablet and a phone. |
 | `tsconfig.app.json` | App TypeScript config with the ten path aliases (see `paths` section). References the two composite packages. |
 | `tsconfig.test.json` | Extends `tsconfig.app.json`; includes test files and repeats composite references. |
 | `tsconfig.e2e.json` | Separate tsconfig for Playwright specs (`verification/`). |

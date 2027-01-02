@@ -15,12 +15,12 @@ this directory.
 ```bash
 ./run_verification.sh                                      # Docker; desktop + mobile projects
 ./run_verification.sh verification/test_journey_library.spec.ts
-./run_verification.sh --project=webkit                     # one test at a time (project workers: 1)
+./run_verification.sh --project=webkit-desktop             # one test at a time (project workers: 1)
 ./run_verification.sh --help                               # full usage
 ```
 
 `./jules_run_verification.sh` is the `sudo` wrapper. Projects (`desktop`,
-`mobile`, `webkit`) and their worker/timeout/retry rationale are in
+`tablet`, `mobile`, and the same with `webkit-` and `firefox-` in front) and their worker/timeout/retry rationale are in
 `playwright.config.ts` — read its comments before "fixing" flakiness with
 bigger timeouts. Specs run in parallel (3 workers; WebKit one test at a
 time), so they must not share state or lean on fixed sleeps — see TESTING.md

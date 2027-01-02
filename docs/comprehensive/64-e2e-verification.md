@@ -68,7 +68,7 @@ flowchart TD
     M --> N["playwright.config.ts"]
     N --> O["desktop project"]
     N --> P["mobile project"]
-    N --> Q["webkit project"]
+    N --> Q["webkit-* and firefox-* projects"]
     O --> R["verification/*.spec.ts"]
     P --> R
     Q --> R
@@ -85,7 +85,7 @@ handing the remainder to `docker run … versicle-verify`:
 | `--help` | Print LLM.txt-format usage and exit (no Docker build) |
 | `--logs` | Set `-e DEBUG_PAGE_LOGS=1` in the container; enables `page.on('console')` forwarding in the `utils.ts` page fixture |
 | `--probe` | Set `-e TTS_IDB_PROBE=1`; causes `utils.ts` to inject `_idb_probe.js` into every page and dump its summary after each test |
-| *(no `--project`)* | Appends `--project=desktop --project=mobile` (webkit excluded from the default run) |
+| *(no `--project`)* | Appends `--project=desktop --project=mobile` (the others are excluded from the default run) |
 
 All other arguments pass through to `npx playwright test` unchanged, including
 `--grep`, `--workers`, specific spec file paths, and `--headed`.
@@ -156,33 +156,21 @@ code change.
 
 ## 4. The Playwright project matrix
 
-[playwright.config.ts](../../playwright.config.ts) declares three projects with
-rationale comments worth reading verbatim:
+[playwright.config.ts](../../playwright.config.ts) declares nine projects, three
+engines on the same three screens, with rationale comments worth reading:
 
-```mermaid
-graph TD
-    Config["playwright.config.ts"] --> PD["desktop project"]
-    Config --> PM["mobile project"]
-    Config --> PW["webkit project"]
+| | 1280×720 | 820×1180, touch | 375×667, touch |
+|---|---|---|---|
+| Chromium | `desktop` | `tablet` | `mobile` |
+| WebKit | `webkit-desktop` | `webkit-tablet` | `webkit-mobile` |
+| Firefox | `firefox-desktop` | `firefox-tablet` | `firefox-mobile` |
 
-    PD --> D1["devices['Desktop Chrome']"]
-    PD --> D2["viewport: 1280x720"]
-
-    PM --> M1["devices['Pixel 5']"]
-    PM --> M2["viewport: 375x667"]
-    PM --> M3["isMobile: true, hasTouch: true"]
-
-    PW --> W1["devices['Desktop Safari']"]
-    PW --> W2["viewport: 1280x720"]
-    PW --> W3["launchOptions: {} (overrides global Chromium args)"]
-    PW --> W4["serviceWorkers: 'allow'"]
-    PW --> W5["timeout: 120000ms (vs global 90s)"]
-    PW --> W6["retries: 3 (vs CI global 2)"]
-```
+What each engine cannot do under Playwright, and how the specs deal with it, is
+listed in [TESTING.md](../../TESTING.md).
 
 ### Shared settings
 
-All three projects share a base `use` configuration:
+All projects share a base `use` configuration:
 
 ```typescript
 use: {
@@ -210,17 +198,17 @@ inert but harmless.
 Chrome, 1280×720. The default project for development runs. The global
 `launchOptions` arguments above apply. No per-project overrides.
 
-### Mobile project
+### Tablet and mobile projects
 
-Pixel 5 device emulation, 375×667, `isMobile: true`, `hasTouch: true`.
+Galaxy Tab S4 and Pixel 5 device emulation, `isMobile: true`, `hasTouch: true`.
 Exercises responsive layout breakpoints, the mobile settings tablist (which
 has lower tabs that sit below the fold and must be scrolled into view before
 clicking), and touch event paths.
 
-### WebKit project
+### WebKit projects
 
-WebKit ("Desktop Safari") at the same 1280×720 viewport. The WebKit project
-carries additional configuration that encodes hard-won lessons about headless
+"Desktop Safari", an iPad and an iPhone. The WebKit projects
+carry additional configuration that encodes hard-won lessons about headless
 WebKit behavior in a container:
 
 **`launchOptions: {}`** — overrides the shared `launchOptions` to an empty
@@ -228,14 +216,11 @@ object, dropping the Chromium-specific flags (`--disable-web-security`,
 `--disable-features=IsolateOrigins,site-per-process`, `--ignore-certificate-errors`)
 that are invalid for WebKit and cause launch errors if passed.
 
-**`serviceWorkers: 'allow'`** — initially Playwright's default, but the project
-once had it explicitly disabled. The comment explains the full story: when
-service workers were blocked, `navigator.serviceWorker.ready` never resolved,
-so the app's `waitForServiceWorkerController()` — which gates the entire UI
-behind a `swInitialized` flag — fell through to its 3-second timeout on every
-single page load. This added roughly 2 seconds of dead time per load on WebKit
-alone. With service workers allowed, the SW registers and activates in ~10ms,
-reaching parity with Chromium.
+**Service workers** stay allowed, except in the specs that answer requests with
+`page.route()` (`noWorkerPastRoutes` in `verification/utils.ts`): only Chromium
+routes what a page asks for through its worker. Without a worker every page load
+waits 3 seconds for one (`waitForServiceWorkerController()`), which is why they
+are not blocked everywhere.
 
 **`timeout: 120000`** — WebKit's extended test timeout (120 seconds vs the
 global 90 seconds). The comment attributes the previous need for a 180-second
@@ -265,7 +250,7 @@ that retries absorb:
 `run_verification.sh` passes `-e CI=1` to the container, and
 `playwright.config.ts` maps `CI` to **3 workers** (`workers: process.env.CI ?
 3 : undefined`; without `CI` Playwright's own default of half the cores
-applies). The `webkit` project carries its own `workers: 1`, so:
+applies). Each `webkit-*` project carries its own `workers: 1`, so:
 
 - **Desktop and mobile**: 3 tests at a time, across both projects when a run
   includes both. Safe because tests share nothing — each gets a fresh browser
@@ -901,29 +886,28 @@ A11Y_ENFORCE=1 ./run_verification.sh --project=desktop --grep @a11y
 
 The Docker E2E lane is an **informational** lane, not a required check. Per
 [TESTING.md](../../TESTING.md), the desktop and mobile projects run on every
-PR (no branch protection requires them) and WebKit runs nightly + on
-`workflow_dispatch`.
+PR (no branch protection requires them); the other seven run nightly and on
+`workflow_dispatch`, which takes `projects` and `args` to run only some.
 
 [.github/workflows/e2e-verification.yml](../../.github/workflows/e2e-verification.yml)
-runs one job per project via a matrix of `include` entries; the nightly
-matrix splits WebKit — which runs one test at a time — into three
-`--shard` jobs on separate runners:
+plans its jobs in a first one (`plan`): one per project, with WebKit, which runs
+one test at a time, split into three `--shard` jobs and Firefox into two. At most
+eight run at once, since the account's runners are shared:
 
 ```yaml
 strategy:
   fail-fast: false
-  matrix:
-    # PR: desktop + mobile. Nightly/manual: + webkit shards 1/3, 2/3, 3/3.
-    include: ${{ fromJSON(github.event_name == 'pull_request' && '[...]' || '[...]') }}
+  max-parallel: 8
+  matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
 steps:
   - uses: actions/checkout@v4
   - name: Run verification suite (Docker)
-    run: ./run_verification.sh --project=${{ matrix.project }} ${{ matrix.shard && format('--shard={0}', matrix.shard) || '' }}
+    run: ./run_verification.sh --project=${{ matrix.project }} --shard=${{ matrix.shard }} $ARGS
   - name: Upload screenshots
     if: always()
     uses: actions/upload-artifact@v4
     with:
-      name: verification-screenshots-${{ matrix.slug || matrix.project }}
+      name: verification-screenshots-${{ matrix.slug }}
       path: verification/screenshots/
       retention-days: 14
 ```
@@ -931,12 +915,12 @@ steps:
 `fail-fast: false` ensures that a WebKit failure does not cancel the desktop
 and mobile runs. Screenshots are uploaded unconditionally (`if: always()`) as
 14-day artifacts, providing visual evidence even from failing runs; each
-WebKit shard uploads its own (`slug` keeps the names unique). The per-job
+shard uploads its own (`slug` keeps the names unique). The per-job
 `timeout-minutes: 90` covers the worst-case combined Docker build + suite run
 time.
 
 The `run_verification.sh` script passes `-e CI=1` to the container, which:
-- Selects 3 workers in `playwright.config.ts` (the webkit project keeps its
+- Selects 3 workers in `playwright.config.ts` (the webkit projects keep their
   own `workers: 1`)
 - Enables retries: 2 (global) and 3 (WebKit)
 - Forbids `test.only` (the `forbidOnly: !!process.env.CI` config flag)

@@ -723,7 +723,7 @@ in Docker; arguments pass through to \`npx playwright test\`:
 # Otherwise:
 ./run_verification.sh                                      # desktop + mobile projects
 ./run_verification.sh verification/test_journey_library.spec.ts
-./run_verification.sh --project=webkit                     # one test at a time
+./run_verification.sh --project=webkit-desktop             # one test at a time
 \`\`\`
 
 Rules for E2E work:

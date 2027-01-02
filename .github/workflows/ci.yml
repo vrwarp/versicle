@@ -9,7 +9,7 @@
 #     different tree than the lockfile.
 #   - The Docker/Playwright E2E lane lives in e2e-verification.yml:
 #     desktop+mobile run per-PR (informational, not branch-protected),
-#     webkit stays nightly + manual.
+#     WebKit, Firefox and the tablet stay nightly + manual.
 name: CI
 
 on:
