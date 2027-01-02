@@ -63,7 +63,11 @@ test.describe('Data management and General settings', () => {
   test('storage summary shows real usage and a healthy database is reported', async ({ page }) => {
     await openDataTab(page);
 
-    await expect(page.getByTestId('storage-usage-summary')).toHaveText(
+    // Playwright's WebKit has no StorageManager; the line is left out there.
+    const measurable = await page.evaluate(() => 'storage' in navigator);
+    const usage = page.getByTestId('storage-usage-summary');
+    if (!measurable) await expect(usage).toHaveCount(0);
+    else await expect(usage).toHaveText(
       /^Storage used: (?!0 )[\d.,]+ (byte|kB|MB|GB) of [\d.,]+ (byte|kB|MB|GB|TB) \((less than )?\d+%\)$/,
     );
 

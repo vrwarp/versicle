@@ -86,7 +86,9 @@ async function installApp(page: Page, origin: Origin) {
 
 async function goOffline(context: BrowserContext, origin: Origin) {
   await origin.stop();
-  await context.setOffline(true);
+  // Playwright's WebKit refuses every request then, also the ones that the
+  // service worker answers from its cache. The stopped server is the real test.
+  if (context.browser()?.browserType().name() !== 'webkit') await context.setOffline(true);
 }
 
 test.describe('installed app', () => {

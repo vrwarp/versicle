@@ -123,7 +123,14 @@ async function expectLandedOn(page: Page, section: string) {
   await expect
     .poll(() => page.evaluate(() => window.__versicleTest?.reader.highlightCount('search') ?? 0))
     .toBe(1);
-  await expect(page.locator('.search-highlight rect').first()).toBeInViewport();
+  // By its box: toBeInViewport() never sees a shape inside an SVG in WebKit.
+  await expect
+    .poll(async () => {
+      const box = await page.locator('.search-highlight rect').first().boundingBox();
+      const { width, height } = page.viewportSize()!;
+      return !!box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height;
+    })
+    .toBe(true);
 }
 
 /**
