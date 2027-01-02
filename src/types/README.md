@@ -41,7 +41,3 @@ split (plan/overhaul/README.md §Roadmap P1):
 *   **`errors.ts`**: The application error taxonomy.
 *   **`device.ts`**, **`search.ts`**, **`workspace.ts`**: Device identity,
     search, and sync-workspace types.
-*   **`epubjs.d.ts`**: A custom type declaration file for the `epubjs`
-    library. It augments and corrects the official types to expose missing
-    properties and methods required by the advanced reader implementation
-    (e.g., `Rendition` hooks, `Book` properties).

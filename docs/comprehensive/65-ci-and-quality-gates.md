@@ -689,7 +689,7 @@ split, lazy GenAI facade).
 const ENTRY_FORBIDDEN = [
   { pattern: 'node_modules/firebase/', label: 'firebase' },
   { pattern: 'packages/y-cinder/', label: 'y-cinder (vendored sync provider)' },
-  { pattern: 'node_modules/epubjs/src/epub.js', label: 'epubjs (engine entry)' },
+  { pattern: 'node_modules/epubjs/es/epub.js', label: 'epubjs (engine entry)' },
   // ... (seven more patterns)
 ];
 ```

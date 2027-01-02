@@ -4,8 +4,8 @@
  * shapes (5-arg vs 6-arg).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-// @ts-expect-error — epubjs ships declarations only for its package barrel
-import EpubAnnotations from 'epubjs/src/annotations';
+import type { Rendition } from 'epubjs';
+import EpubAnnotations from 'epubjs/es/annotations';
 import { HighlightLayerManager, type AnnotatingRendition } from './HighlightLayerManager';
 
 const makePaneWithOrphans = (count: number) => {
@@ -169,14 +169,14 @@ const setup = () => {
       unloaded: { register: () => {} },
     },
     views: () => mounted,
-  });
+  } as unknown as Rendition);
   const makeView = (): StubView => ({
     index: 1, // the spine position every CFI below points into (/6/4)
     highlight: (cfi) => { drawn.push(cfi); },
     unhighlight: () => {},
   });
   return {
-    manager: new HighlightLayerManager({ annotations, views: () => mounted }),
+    manager: new HighlightLayerManager({ annotations: annotations as unknown as AnnotatingRendition['annotations'], views: () => mounted }),
     drawn,
     mount: () => { mounted = [makeView()]; },
     tearDown: () => { mounted = []; },

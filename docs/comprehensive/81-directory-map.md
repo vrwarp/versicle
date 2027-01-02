@@ -285,7 +285,6 @@ The former god type `db.ts` was dissolved by domain in Phase 1a (plan/overhaul) 
 | [`search.ts`](../../src/types/search.ts) | Search types (`DetailedSearchResult`, `SearchBatchResult`, `SearchSection`) — shared by the regex and semantic paths and the RRF fusion. |
 | [`workspace.ts`](../../src/types/workspace.ts) | Sync workspace shape. |
 | [`assets.d.ts`](../../src/types/assets.d.ts) | Module declaration for static asset imports (SVG, EPUB, audio). |
-| [`epubjs-epubcfi.d.ts`](../../src/types/epubjs-epubcfi.d.ts) | Custom augmentation of the epubjs types: missing `Rendition` hooks, `Book` properties. |
 | [`opencc-js.d.ts`](../../src/types/opencc-js.d.ts) | Type declarations for the `opencc-js` Chinese conversion library. |
 | [`vendor.d.ts`](../../src/types/vendor.d.ts) | Ambient declarations for vendored assets without types. |
 

@@ -70,10 +70,10 @@ vi.mock('epubjs', () => {
     }
 });
 
-// The kernel's epubcfiShim imports EpubCFI from the lean submodule (epubjs/src/epubcfi) so the
+// The kernel's epubcfiShim imports EpubCFI from the lean submodule (epubjs/es/epubcfi) so the
 // TTS worker doesn't bundle DOM-heavy epubjs. Mirror the 'epubjs' mock onto that path (as a
 // default export).
-vi.mock('epubjs/src/epubcfi', async () => {
+vi.mock('epubjs/es/epubcfi', async () => {
     const epubjs = await import('epubjs') as { EpubCFI: unknown };
     return { default: epubjs.EpubCFI };
 });

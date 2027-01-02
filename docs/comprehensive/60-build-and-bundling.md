@@ -253,7 +253,7 @@ const SettingsShellLazy = lazy(() =>
 );
 ```
 
-The `epubjs` content assertion in the build gate (`ENTRY_FORBIDDEN` in `check-worker-chunk.mjs`) verifies that `epubjs/src/epub.js`, `epubjs/src/book.js`, `epubjs/src/rendition.js`, and `epubjs/src/managers/` never appear in the entry chunk's static closure. Note that the kernel CFI shim (`src/kernel/cfi/epubcfiShim.ts`) is _sanctioned_ to import `epubjs/src/epubcfi` (a lean sub-module: just `epubcfi.js` + `utils/core.js`), so the assertions name the full-engine entry points rather than the entire package prefix.
+The `epubjs` content assertion in the build gate (`ENTRY_FORBIDDEN` in `check-worker-chunk.mjs`) verifies that `epubjs/es/epub.js`, `epubjs/es/book.js`, `epubjs/es/rendition.js`, and `epubjs/es/managers/` never appear in the entry chunk's static closure. Note that the kernel CFI shim (`src/kernel/cfi/epubcfiShim.ts`) is _sanctioned_ to import `epubjs/es/epubcfi` (a lean sub-module: just `epubcfi.js` + `utils/core.js`), so the assertions name the full-engine entry points rather than the entire package prefix.
 
 ### Firebase split
 
@@ -458,10 +458,10 @@ Two sub-checks:
 | `node_modules/firebase/` | firebase |
 | `node_modules/@firebase/` | @firebase |
 | `packages/y-cinder/` | y-cinder (vendored sync provider) |
-| `node_modules/epubjs/src/epub.js` | epubjs engine entry |
-| `node_modules/epubjs/src/book.js` | epubjs Book |
-| `node_modules/epubjs/src/rendition.js` | epubjs Rendition |
-| `node_modules/epubjs/src/managers/` | epubjs view managers |
+| `node_modules/epubjs/es/epub.js` | epubjs engine entry |
+| `node_modules/epubjs/es/book.js` | epubjs Book |
+| `node_modules/epubjs/es/rendition.js` | epubjs Rendition |
+| `node_modules/epubjs/es/managers/` | epubjs view managers |
 | `src/domains/sync/backend/FirestoreBackend` | FirestoreBackend |
 | `src/app/sync/composeSync` | sync composition heavy half |
 | `src/domains/google/genai/GeminiClient` | GeminiClient |

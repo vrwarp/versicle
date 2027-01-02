@@ -8,7 +8,7 @@
  * book was imported, so the answer can be worked out closely without waiting.
  */
 
-/** Registry granularity: a section fills one location per this many characters, and at least one. */
+/** Registry granularity: a section fills one location per this many characters, and at least one even without text. */
 export const CHARS_PER_LOCATION = 1000;
 
 /**
@@ -41,9 +41,7 @@ export function estimatePercentage(
 ): number {
   const size = (section: { href?: string; linear?: boolean }): number => {
     if (section.linear === false) return 0;
-    if (lengths.size === 0) return 1;
-    const chars = lengths.get(section.href ?? '') ?? 0;
-    return chars > 0 ? Math.max(1, chars / CHARS_PER_LOCATION) : 0;
+    return Math.max(1, (lengths.get(section.href ?? '') ?? 0) / CHARS_PER_LOCATION);
   };
 
   let before = 0;

@@ -294,6 +294,13 @@ describe('EpubJsEngine — the locations facade', () => {
     expect(engine.locations.cfiFromPercentage(0.5)).toBe('');
   });
 
+  it('has no position to offer where epub.js answers -1 for having none', () => {
+    const { engine } = build({
+      book: { locations: { length: () => 0, percentageFromCfi: () => 0, cfiFromPercentage: () => -1 } },
+    });
+    expect(engine.locations.cfiFromPercentage(0.5)).toBe('');
+  });
+
   it('substitutes empty answers when the registry returns nullish', () => {
     const { engine } = build({
       book: {
@@ -1385,6 +1392,24 @@ describe('regression: display() with nav-relative href', () => {
       ['Text/CH1.xhtml#p2', false],
       ['Text/Ch2.xhtml', false],
       ['../Text/gone.xhtml', true],
+    ]);
+  });
+
+  it('getToc() reads hrefs that epub.js has joined to the nav folder as the nav wrote them', () => {
+    const { navigation } = makeNavBook();
+    const book = makeNavBook({
+      navigation: {
+        ...navigation,
+        path: 'Text/toc.xhtml',
+        toc: [
+          { id: 'Text/CH1.xhtml', href: 'Text/CH1.xhtml', label: 'One' },
+          { id: '2', href: 'Text/Text/Ch2.xhtml', label: 'Two, linked as if the nav were next to the package' },
+        ],
+      },
+    });
+    expect(build({ book }).engine.getToc().map((i) => [i.id, i.href])).toEqual([
+      ['CH1.xhtml', 'Text/CH1.xhtml'],
+      ['2', 'Text/Ch2.xhtml'],
     ]);
   });
 

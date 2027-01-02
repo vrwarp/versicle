@@ -125,10 +125,10 @@ export interface ReaderEngine extends CfiRangeResolver {
   /**
    * Resolve a TOC tree's hrefs onto this book's spine (@lib/epub/structure):
    * nav-relative, differently-encoded or -cased hrefs become spine hrefs and
-   * entries that cannot be displayed get `unresolved: true`. `stored` order
-   * (default) is idempotent — safe on TOCs persisted by any earlier build.
+   * entries that cannot be displayed get `unresolved: true`. Idempotent —
+   * safe on TOCs persisted by any earlier build.
    */
-  normalizeToc(items: NavigationItem[], order?: 'raw' | 'stored'): NavigationItem[];
+  normalizeToc(items: NavigationItem[]): NavigationItem[];
   resolveSection(cfiOrHref: string): ResolvedSection | null;
   /**
    * Of `fragments` (element ids inside the RENDERED section `sectionHref`,

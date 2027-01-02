@@ -13,7 +13,7 @@ import { parseNavDocument, parseNcxDocument, type ParsedNav } from './navParser'
 import { PackageIndex } from './packageIndex';
 import { parsePackageDocument } from './packageModel';
 import { chooseTocSource, type TocChoice } from './tocLabels';
-import { resolveToc } from './tocResolver';
+import { hrefsAsWritten, resolveToc } from './tocResolver';
 
 export interface ArchivePort {
   /** Text of a zip entry by zip path (as written; may be percent-encoded). */
@@ -79,11 +79,12 @@ export function resolveStructureToc(structure: BookStructure): TocChoice {
 /**
  * Resolve a TOC tree parsed elsewhere (epub.js's navigation) against this
  * package — the fallback when neither nav nor NCX parsed here yielded
- * entries but epub.js did.
+ * entries but epub.js did. `path` is the document it says it read.
  */
-export function resolveForeignToc(structure: BookStructure, items: NavigationItem[]): NavigationItem[] {
+export function resolveForeignToc(structure: BookStructure, items: NavigationItem[], path?: string): NavigationItem[] {
   const { index } = structure;
-  return resolveToc(items, { index, tocPath: index.model.navPath ?? index.model.ncxPath, order: 'raw' });
+  const tocPath = path ?? index.model.navPath ?? index.model.ncxPath;
+  return resolveToc(hrefsAsWritten(items, path), { index, tocPath, order: 'raw' });
 }
 
 export interface CoverResolution extends CoverChoice {

@@ -385,14 +385,13 @@ export default tseslint.config(
   // ingestion-side epubjs, sanctioned by C8).
   // The offscreen renderer (src/domains/reader/engine/offscreen/) is covered
   // by the engine carve-out.
-  // The `epubjs/src/epubcfi` submodule is additionally banned
+  // The `epubjs/es/epubcfi` submodule is additionally banned
   // EVERYWHERE except the kernel's quarantine shim
   // (src/kernel/cfi/epubcfiShim.ts — see cfi.kernel-boundary.test.ts).
   // Tests are exempt (production-boundary rule; fixtures mock epubjs).
   {
     files: ['src/**/*.{ts,tsx}'],
-    // .d.ts: ambient declaration files (epubjs-epubcfi.d.ts maps the
-    // submodule's types) — declarations carry no runtime imports.
+    // .d.ts: declaration files carry no runtime imports.
     ignores: ['src/**/*.test.{ts,tsx}', 'src/test/**', 'src/**/*.d.ts'],
     rules: {
       '@typescript-eslint/no-restricted-imports': [
@@ -409,7 +408,7 @@ export default tseslint.config(
                 'engine constructs books via createEpubJsBook.',
             },
             {
-              name: 'epubjs/src/epubcfi',
+              name: 'epubjs/es/epubcfi',
               allowTypeImports: true,
               message:
                 'The epubcfi submodule is quarantined to the kernel shim ' +
@@ -431,7 +430,7 @@ export default tseslint.config(
         {
           paths: [
             {
-              name: 'epubjs/src/epubcfi',
+              name: 'epubjs/es/epubcfi',
               allowTypeImports: true,
               message:
                 'The epubcfi submodule is quarantined to the kernel shim ' +
@@ -456,7 +455,7 @@ export default tseslint.config(
               name: 'epubjs',
               allowTypeImports: true,
               message:
-                'kernel/cfi may import ONLY the epubjs/src/epubcfi submodule ' +
+                'kernel/cfi may import ONLY the epubjs/es/epubcfi submodule ' +
                 '(worker-chunk safety) — never the full package.',
             },
           ],
@@ -478,7 +477,7 @@ export default tseslint.config(
         {
           paths: [
             {
-              name: 'epubjs/src/epubcfi',
+              name: 'epubjs/es/epubcfi',
               allowTypeImports: true,
               message:
                 'The epubcfi submodule is quarantined to the kernel shim ' +

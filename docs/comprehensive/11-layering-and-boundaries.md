@@ -88,7 +88,7 @@ graph TD
 
 **`src/kernel/`** houses the four universal sub-layers: `cfi/` (canonical CFI algebra), `diagnostics/` (flight-recorder ring-buffer), `locale/` (typed message catalog + formatters), and `net/` (NetworkGateway + egress destination registry). The kernel admission rule is strict: any module entering `kernel/` must have **zero internal dependencies** (beyond `~types`) and **at least two consuming domains**. This is the anti-junk-drawer constraint. Rule: `kernel-imports-nothing` at **error/0**.
 
-The kernel boundary is also tested in `src/kernel/cfi/cfi.kernel-boundary.test.ts`, which scans the source tree at runtime to assert that `epubjs/src/epubcfi` is imported only by the shim (`kernel/cfi/epubcfiShim.ts`) and that no `kernel/` file imports outside `kernel/` or `types/` — a belt-and-suspenders check over the depcruise rule that also covers test files.
+The kernel boundary is also tested in `src/kernel/cfi/cfi.kernel-boundary.test.ts`, which scans the source tree at runtime to assert that `epubjs/es/epubcfi` is imported only by the shim (`kernel/cfi/epubcfiShim.ts`) and that no `kernel/` file imports outside `kernel/` or `types/` — a belt-and-suspenders check over the depcruise rule that also covers test files.
 
 ### 2.2 L1 — `data/`
 
@@ -274,7 +274,7 @@ The Bible lexicon data (`src/lib/tts/bible-lexicon.json`, ~85 KB) must exist onl
 
 **Check 4 — Entry-chunk budget (Phase 8)**
 
-Check 4a asserts the entry static closure contains none of the first-use-loaded modules: `firebase`, `@firebase`, `y-cinder` (vendored Firestore Yjs provider), `epubjs` engine modules (the kernel CFI shim's `epubjs/src/epubcfi` submodule is allowed — it's the whole point of Phase 5c), `FirestoreBackend`, `composeSync`, `GeminiClient`, GenAI feature modules, and `ReaderShell`. Check 4b asserts the gzip size of the entry closure does not exceed the fixed budget in `bundle-baseline.json` (512 KiB). It is a deliberate ceiling, not a ratchet: the figure changes only on purpose, with the reason in the PR.
+Check 4a asserts the entry static closure contains none of the first-use-loaded modules: `firebase`, `@firebase`, `y-cinder` (vendored Firestore Yjs provider), `epubjs` engine modules (the kernel CFI shim's `epubjs/es/epubcfi` submodule is allowed — it's the whole point of Phase 5c), `FirestoreBackend`, `composeSync`, `GeminiClient`, GenAI feature modules, and `ReaderShell`. Check 4b asserts the gzip size of the entry closure does not exceed the fixed budget in `bundle-baseline.json` (512 KiB). It is a deliberate ceiling, not a ratchet: the figure changes only on purpose, with the reason in the PR.
 
 **Check 5 — PWA shell (Phase 8)**
 
@@ -385,10 +385,10 @@ All network egress must route through `NetworkGateway.egress(destinationId, …)
 
 Only three production paths may import epubjs at runtime:
 1. `src/domains/reader/engine/**` — `EpubJsEngine.ts` is the sole runtime importer (the C7 ReaderEngine port)
-2. `src/kernel/cfi/epubcfiShim.ts` — the kernel CFI shim for the `epubjs/src/epubcfi` submodule only
+2. `src/kernel/cfi/epubcfiShim.ts` — the kernel CFI shim for the `epubjs/es/epubcfi` submodule only
 3. `src/domains/library/import/extract.ts` — the ingestion-side extractor preamble (sanctioned by C8)
 
-Type-only imports (`allowTypeImports: true`) remain legal everywhere — `Book` and `Rendition` type references in hooks don't create runtime dependencies. The `epubjs/src/epubcfi` submodule is separately banned **everywhere** (including the engine carve-out) except `kernel/cfi/epubcfiShim.ts`, preventing accidental use of epubjs internals across the codebase.
+Type-only imports (`allowTypeImports: true`) remain legal everywhere — `Book` and `Rendition` type references in hooks don't create runtime dependencies. The `epubjs/es/epubcfi` submodule is separately banned **everywhere** (including the engine carve-out) except `kernel/cfi/epubcfiShim.ts`, preventing accidental use of epubjs internals across the codebase.
 
 ### 6.8 Audio player import ban (error, `src/**` except `src/app/tts/**`)
 

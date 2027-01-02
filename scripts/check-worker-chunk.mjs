@@ -300,7 +300,7 @@ console.log(
 //     fails, find the static import that re-eagered the chunk
 //     (`ANALYZE=true vite build` → stats.html) — do not weaken the list.
 // NOTE on epubjs: the kernel CFI shim (src/kernel/cfi/epubcfiShim.ts) is
-// SANCTIONED to import the lean `epubjs/src/epubcfi` submodule (it rides
+// SANCTIONED to import the lean `epubjs/es/epubcfi` submodule (it rides
 // the entry AND the worker — that is the point of the kernel CFI module).
 // The submodule's closure is epubcfi.js + utils/core.js only, so the
 // forbidden markers below name the FULL-ENGINE modules instead of the
@@ -311,10 +311,10 @@ const ENTRY_FORBIDDEN = [
   // The y-cinder sync provider rides FirestoreBackend (the lazy composeSync
   // chunk).
   { pattern: 'node_modules/y-cinder/', label: 'y-cinder (fork sync provider)' },
-  { pattern: 'node_modules/epubjs/src/epub.js', label: 'epubjs (engine entry)' },
-  { pattern: 'node_modules/epubjs/src/book.js', label: 'epubjs (Book)' },
-  { pattern: 'node_modules/epubjs/src/rendition.js', label: 'epubjs (Rendition)' },
-  { pattern: 'node_modules/epubjs/src/managers/', label: 'epubjs (view managers)' },
+  { pattern: 'node_modules/epubjs/es/epub.js', label: 'epubjs (engine entry)' },
+  { pattern: 'node_modules/epubjs/es/book.js', label: 'epubjs (Book)' },
+  { pattern: 'node_modules/epubjs/es/rendition.js', label: 'epubjs (Rendition)' },
+  { pattern: 'node_modules/epubjs/es/managers/', label: 'epubjs (view managers)' },
   { pattern: 'src/domains/sync/backend/FirestoreBackend', label: 'FirestoreBackend' },
   { pattern: 'src/app/sync/composeSync', label: 'sync composition (heavy half)' },
   { pattern: 'src/domains/google/genai/GeminiClient', label: 'GeminiClient' },
@@ -325,6 +325,24 @@ const ENTRY_FORBIDDEN = [
   { pattern: 'src/domains/google/genai/features/', label: 'GenAI feature modules' },
   { pattern: 'src/components/reader/ReaderShell', label: 'ReaderShell (reader surface)' },
 ];
+
+// The epubjs patterns name files INSIDE the package, which move when it is
+// built differently (src/ → es/ with the fork), and a pattern that matches
+// nothing passes forever. Each must name a module some lazy chunk does contain.
+const emittedSources = readdirSync(assetsDir)
+  .filter((f) => f.endsWith('.js.map'))
+  .flatMap((f) => JSON.parse(readFileSync(join(assetsDir, f), 'utf8')).sources ?? [])
+  .map((source) => source.replaceAll('\\', '/'));
+const stalePatterns = ENTRY_FORBIDDEN.filter(
+  ({ pattern }) => pattern.includes('/epubjs/') && !emittedSources.some((source) => source.includes(pattern)),
+);
+if (stalePatterns.length > 0) {
+  console.error(
+    '\nFAIL: these entry-chunk patterns match no module of the build, so they guard nothing: ' +
+      `${stalePatterns.map(({ pattern }) => pattern).join(', ')}. Point them at where the package keeps those files now.`,
+  );
+  process.exit(1);
+}
 
 const entryClosure = collectStaticClosure(entryChunks);
 console.log(
