@@ -26,7 +26,7 @@
 *   **State**: Zustand + Yjs (CRDT) + `zustand-middleware-yjs` (github:vrwarp/zustand-middleware-yjs#master)
 *   **Sync**: `y-cinder` (github:vrwarp/y-cinder#main / Firestore 11.10.0) + Google Drive API
 *   **Storage**: IndexedDB (via `idb`) with Web Locks API (`navigator.locks`) for safe cross-context execution and deadlock prevention
-*   **Parsing**: epub.js + PapaParse (CSV) + `opencc-js` + `pinyin-pro`
+*   **Parsing**: epub.js ([verso-epub](https://github.com/vrwarp/verso-epub) fork) + PapaParse (CSV) + `opencc-js` + `pinyin-pro`
 *   **Audio**: Piper (WASM) / Web Speech API / LemonFox.ai
 *   **AI**: Google Gemini (rotating Flash / Flash Lite models) via the Gemini REST API (`src/domains/google/genai/GeminiClient.ts`, routed through the egress gateway)
 *   **Mobile**: Capacitor 7.1.1 (Android) + `@capacitor/filesystem` + `@capawesome-team/capacitor-android-battery-optimization` + `@jofr/capacitor-media-session` + `@capgo/capacitor-social-login` + `@capacitor-community/text-to-speech`

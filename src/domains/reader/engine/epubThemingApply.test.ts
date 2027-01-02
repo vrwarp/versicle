@@ -11,10 +11,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Contents, Rendition } from 'epubjs';
-// @ts-expect-error — epubjs ships declarations only for its package barrel
-import EpubThemes from 'epubjs/src/themes';
-// @ts-expect-error — epubjs ships declarations only for its package barrel
-import EpubContents from 'epubjs/src/contents';
+import EpubThemes from 'epubjs/es/themes';
+import EpubContents from 'epubjs/es/contents';
 import {
   applyNeutralPresentation,
   applyReaderTheme,
@@ -760,7 +758,7 @@ const makeThemed = () => {
     flow: () => {},
     themes: undefined as unknown,
   };
-  rendition.themes = new EpubThemes(rendition);
+  rendition.themes = new EpubThemes(rendition as unknown as Rendition);
   const sheet = (name: string) =>
     Array.from((doc.getElementById(`epubjs-inserted-css-${name}`) as HTMLStyleElement).sheet!.cssRules).map((r) => r.cssText);
   return { rendition: rendition as unknown as Rendition, sheet, doc };

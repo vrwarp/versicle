@@ -12,8 +12,7 @@ import {
   observeAndPatchSandbox,
   type EpubJsBookLike,
 } from './epubSecurity';
-// @ts-expect-error -- epub.js ships no types for its internals
-import Hook from 'epubjs/src/utils/hook';
+import Hook from 'epubjs/es/utils/hook';
 import * as sanitizer from '@lib/sanitizer';
 
 const sanitizeSpy = vi.spyOn(sanitizer, 'sanitizeContent');

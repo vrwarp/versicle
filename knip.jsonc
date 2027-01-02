@@ -50,8 +50,7 @@
       "ignore": [
         // Ambient declaration files: compile-time only (tsconfig include),
         // never imported — assets.d.ts (Vite asset modules), opencc-js.d.ts
-        // (untyped dependency), epubjs-epubcfi.d.ts (the quarantined
-        // submodule's types, see src/kernel/cfi/epubcfiShim.ts).
+        // (untyped dependency).
         "src/types/*.d.ts"
       ],
       "ignoreDependencies": [

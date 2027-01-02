@@ -1,5 +1,5 @@
 /**
- * epubcfiShim — the ONE module allowed to import `epubjs/src/epubcfi`.
+ * epubcfiShim — the ONE module allowed to import `epubjs/es/epubcfi`.
  * Everything else in the kernel (and the rest of the tree) goes through
  * these typed wrappers, so the `@ts-expect-error`'d epubjs internals are
  * quarantined to a single file.
@@ -7,10 +7,11 @@
  *
  * Kernel admission (master plan §2 rule 1): no internal imports — epubjs is
  * an external package, and we import the CFI class from its submodule so the
- * DOM-heavy Book/Rendition code stays out of the TTS worker bundle (the
- * submodule's type mapping lives in src/types/epubjs-epubcfi.d.ts).
+ * DOM-heavy Book/Rendition code stays out of the TTS worker bundle. It is the
+ * compiled `es/` module, the same file the `epubjs` entry point uses: the
+ * TypeScript source under `src/` would be bundled as a second copy.
  */
-import EpubCFI from 'epubjs/src/epubcfi';
+import EpubCFI from 'epubjs/es/epubcfi';
 
 /**
  * An epubjs-parsed CFI point, opaque to callers. Produced by

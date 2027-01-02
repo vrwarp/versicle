@@ -11,9 +11,9 @@
  * and the locations cache live in sibling engine modules (`epubTheming`,
  * `selectionBridge`, `locations`).
  *
- * Typing: imports resolve to the REAL upstream `epubjs/types/*`
- * declarations; the untyped internals come from `./epubjsInternals` — see
- * its header for the decision record.
+ * `epubjs` is the verso-epub fork. Typing: imports resolve to its generated
+ * declarations; where those say less than the running library, the types come
+ * from `./epubjsInternals` — see its header for the decision record.
  */
 import { markNavigationJump, markNavigationReading } from '../session/navigationIntent';
 import ePub, { type Book, type Contents, type Rendition, type Location } from 'epubjs';
@@ -27,7 +27,7 @@ import { splitFragment } from '@lib/epub/structure/paths';
 import { parseMarkup } from '@lib/epub/structure/markup';
 import { parseNcxDocument } from '@lib/epub/structure/navParser';
 import { chooseTocSource } from '@lib/epub/structure/tocLabels';
-import { resolveToc, resolveTocHref } from '@lib/epub/structure/tocResolver';
+import { hrefsAsWritten, resolveToc, resolveTocHref } from '@lib/epub/structure/tocResolver';
 import { collectTextBlocks } from '@lib/epub/structure/textBlocks';
 import { chineseScriptOf, chineseStandInTitle } from '@lib/tts/chineseScript';
 import { HighlightLayerManager, type AnnotatingRendition } from './HighlightLayerManager';
@@ -269,7 +269,9 @@ export class EpubJsEngine implements ReaderEngine {
       },
       cfiFromPercentage: (p: number) => {
         try {
-          return this.deps.book.locations.cfiFromPercentage(p) ?? '';
+          // -1 while there are no locations to choose from.
+          const cfi = this.deps.book.locations.cfiFromPercentage(p);
+          return typeof cfi === 'string' ? cfi : '';
         } catch {
           return '';
         }
@@ -395,9 +397,9 @@ export class EpubJsEngine implements ReaderEngine {
     const raw: NavigationItem[] = this.deps.book.navigation?.toc || [];
     if (this.arbitratedToc?.source === raw) return this.arbitratedToc.toc;
     if (this.resolvedToc?.source !== raw) {
-      // epub.js keeps nav hrefs as written (relative to the nav document);
+      // epub.js resolves nav hrefs against the nav document and no further;
       // map them onto the spine once per navigation object.
-      this.resolvedToc = { source: raw, toc: this.normalizeToc(raw, 'raw') };
+      this.resolvedToc = { source: raw, toc: this.resolveEpubJsToc(raw) };
     }
     return this.resolvedToc.toc;
   }
@@ -439,11 +441,20 @@ export class EpubJsEngine implements ReaderEngine {
     return this.arbitratedToc.toc;
   }
 
-  normalizeToc(items: NavigationItem[], order: 'raw' | 'stored' = 'stored'): NavigationItem[] {
+  normalizeToc(items: NavigationItem[]): NavigationItem[] {
     const index = this.getPackageIndex();
     if (!index || items.length === 0) return items;
     const { navPath, ncxPath } = index.model;
-    return resolveToc(items, { index, tocPath: navPath ?? ncxPath, order });
+    return resolveToc(items, { index, tocPath: navPath ?? ncxPath, order: 'stored' });
+  }
+
+  private resolveEpubJsToc(items: NavigationItem[]): NavigationItem[] {
+    const index = this.getPackageIndex();
+    if (!index || items.length === 0) return items;
+    // The file epub.js read: the NCX where a declared nav document is missing.
+    const { path } = this.deps.book.navigation;
+    const tocPath = path ?? index.model.navPath ?? index.model.ncxPath;
+    return resolveToc(hrefsAsWritten(items, path), { index, tocPath, order: 'raw' });
   }
 
   /**
@@ -465,8 +476,8 @@ export class EpubJsEngine implements ReaderEngine {
           opfPath: book.container?.packagePath ?? '',
           manifest: packaging.manifest,
           spineHrefs,
-          navPath: packaging.navPath,
-          ncxPath: packaging.ncxPath,
+          navPath: packaging.navPath || undefined,
+          ncxPath: packaging.ncxPath || undefined,
         }),
       );
       return this.packageIndex;
@@ -573,8 +584,8 @@ export class EpubJsEngine implements ReaderEngine {
     if (!section) return null;
 
     if (section.href) {
-      // The RESOLVED TOC: epub.js's navigation.get() is keyed by the raw nav
-      // hrefs, which miss for a nav document outside the OPF's folder.
+      // The RESOLVED TOC: epub.js's navigation.get() is keyed by hrefs as it
+      // reads them, which miss where a nav document writes them its own way.
       const sectionFile = splitFragment(section.href)[0];
       const navItem =
         this.navItemByFile().get(sectionFile) ??

@@ -191,13 +191,14 @@ export class HighlightLayerManager {
   }
 
   /**
-   * epub.js 0.3.93 `Annotations.remove` prunes its per-section index only
+   * The published epub.js (0.3.93) prunes its per-section index only
    * inside a loop over the MOUNTED views. A remove while none are mounted —
    * a resize tore them down and its re-display has not run (no frames while
    * the page is hidden) — leaves the key listed after the annotation is
    * gone, and the section's next render throws in `inject()` before
    * attaching anything listed after it: the TTS highlight re-added on
-   * unlock never draws. Drop the key epub.js left behind.
+   * unlock never draws. Drop a key left behind. Our fork prunes it itself,
+   * which makes this a safety net.
    *
    * The key is only ever listed under the annotation's own section, so with
    * `sectionIndex` known the other sections are not searched: this runs for

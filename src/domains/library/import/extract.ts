@@ -331,7 +331,7 @@ export async function extractPreamble(file: Blob, options: PreambleOptions): Pro
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const navigation = await (book.loaded as any).navigation;
       const raw: NavigationItem[] = navigation?.toc ?? [];
-      toc = structure && raw.length > 0 ? resolveForeignToc(structure, raw) : raw;
+      toc = structure && raw.length > 0 ? resolveForeignToc(structure, raw, navigation?.path) : raw;
     }
 
     const rawTitle: string = metadata.title || 'Untitled';

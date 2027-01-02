@@ -1,8 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
+import EpubNavigation from 'epubjs/es/navigation';
 import type { NavigationItem } from '~types/book';
 import { PackageIndex } from './packageIndex';
 import type { PackageModel } from './packageModel';
-import { resolveToc, resolveTocHref, scoreToc, tocEquals } from './tocResolver';
+import { hrefsAsWritten, resolveToc, resolveTocHref, scoreToc, tocEquals } from './tocResolver';
 
 function model(spine: string[], extra: string[] = [], opfDir = 'OEBPS/'): PackageModel {
   const manifest = [...spine, ...extra].map((href, i) => ({
@@ -210,5 +211,37 @@ describe('regression: many sections in one file', () => {
     expect(toc[49]).toMatchObject({ href: 'Text/ch2.xhtml#s49' });
     // At most two readings of a path at four strengths, for three files.
     expect(total).toBeLessThanOrEqual(24);
+  });
+});
+
+describe('regression: epub.js hands over TOC hrefs already joined to the folder of the nav document', () => {
+  const navOf = (hrefs: string[]) =>
+    new DOMParser().parseFromString(
+      `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>${hrefs
+        .map((href) => `<li><a href="${href}">${href}</a></li>`)
+        .join('')}</ol></nav></body></html>`,
+      'application/xhtml+xml',
+    );
+  const parsedByEpubJs = (hrefs: string[], path: string) => new EpubNavigation(navOf(hrefs), path).toc as NavigationItem[];
+
+  it.each(['nav.xhtml', 'text/nav.xhtml', 'a/b/nav.xhtml'])('gives back what %s says', (path) => {
+    const hrefs = ['ch1.xhtml', 'ch%201.xhtml#p2', '../front/ch1.xhtml', '../../ch1.xhtml', 'text/ch1.xhtml', '#here', '/OEBPS/x.xhtml', 'https://example.com/a'];
+    const items = hrefsAsWritten(parsedByEpubJs(hrefs, path), path);
+    expect(items.map((item) => item.href)).toEqual(hrefs);
+    expect(items.map((item) => item.id)).toEqual(hrefs);
+  });
+
+  it('keeps apart files of one name in nested folders of one name', () => {
+    const index = new PackageIndex(model(['ch1.xhtml', 'text/ch1.xhtml', 'text/text/ch1.xhtml']));
+    const toc = parsedByEpubJs(['../ch1.xhtml', 'ch1.xhtml', 'text/ch1.xhtml'], 'text/nav.xhtml');
+    const resolved = resolveToc(hrefsAsWritten(toc, 'text/nav.xhtml'), { index, tocPath: 'text/nav.xhtml', order: 'raw' });
+    expect(resolved.map((item) => item.href)).toEqual(['ch1.xhtml', 'text/ch1.xhtml', 'text/text/ch1.xhtml']);
+  });
+
+  it('still reads links that were relative to the package after all', () => {
+    const index = new PackageIndex(model(['text/ch1.xhtml', 'old/ch1.xhtml']));
+    const toc = parsedByEpubJs(['text/ch1.xhtml'], 'text/nav.xhtml');
+    const resolved = resolveToc(hrefsAsWritten(toc, 'text/nav.xhtml'), { index, tocPath: 'text/nav.xhtml', order: 'raw' });
+    expect(resolved.map((item) => item.href)).toEqual(['text/ch1.xhtml']);
   });
 });

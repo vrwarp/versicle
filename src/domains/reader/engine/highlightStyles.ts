@@ -20,7 +20,7 @@
  *      effective rendering below stays exactly what it is.
  *
  * EFFECTIVE rendering (pinned by highlightStyles.test.ts; verified against
- * epubjs/src/managers/views/iframe.js `highlight()` + marks-pane/src/marks.js
+ * epubjs/es/managers/views/iframe.js `highlight()` + marks-pane/src/marks.js
  * `Highlight.bind()`):
  *   - annotation colors: class fill (#fde047/#86efac/#93c5fd/#fca5a5),
  *     fill-opacity 0.8 light / 0.4 dark, multiply/screen (parent CSS wins).

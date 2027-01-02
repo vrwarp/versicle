@@ -1,7 +1,7 @@
 /**
  * Kernel-boundary invariants:
  *
- *  1. `epubjs/src/epubcfi` is imported by EXACTLY ONE module — the kernel's
+ *  1. `epubjs/es/epubcfi` is imported by EXACTLY ONE module — the kernel's
  *     typed shim (src/kernel/cfi/epubcfiShim.ts). The `@ts-expect-error`'d
  *     epubjs internals are quarantined there; everything else uses the
  *     kernel's typed surface.
@@ -35,7 +35,7 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 describe('CFI kernel boundary', () => {
-    it('only the kernel shim imports epubjs/src/epubcfi', () => {
+    it('only the kernel shim imports epubjs/es/epubcfi', () => {
         const offenders: string[] = [];
         for (const file of walk(SRC)) {
             const rel = relative(SRC, file).replaceAll('\\', '/');
@@ -45,7 +45,7 @@ describe('CFI kernel boundary', () => {
                 offenders.push(rel);
             }
         }
-        expect(offenders, 'epubjs/src/epubcfi is quarantined to the kernel shim — use src/kernel/cfi instead').toEqual([]);
+        expect(offenders, 'epubjs/es/epubcfi is quarantined to the kernel shim — use src/kernel/cfi instead').toEqual([]);
     });
 
     it('src/kernel production modules import nothing internal outside src/kernel (~types excepted)', () => {

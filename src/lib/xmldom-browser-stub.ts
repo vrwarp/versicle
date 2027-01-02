@@ -7,7 +7,7 @@
  * native `DOMParser`/`XMLSerializer` (Node, IE). The package declares no
  * `sideEffects`, so bundlers cannot tree-shake the import even though the
  * fallback branch is unreachable — costing ~158KB (minified) of parse/eval
- * in BOTH the entry chunk (via kernel/cfi → epubjs/src/epubcfi →
+ * in BOTH the entry chunk (via kernel/cfi → epubjs/es/epubcfi →
  * utils/core) and the TTS worker chunk, on every boot.
  *
  * In this app the fallback can never legitimately run: the main thread has

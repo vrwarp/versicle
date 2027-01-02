@@ -2,9 +2,9 @@
  * Map raw TOC hrefs onto the spine — the TOC half of the malformed-EPUB
  * hardening (plan/epub-toc-cover-hardening.md §4.2).
  *
- * epub.js stores nav hrefs verbatim and only ever resolves against the OPF's
- * directory, so a nav document in a subfolder (`Text/toc.xhtml` linking
- * `../Text/ch1.xhtml`) would yield a TOC whose every click fails. Here each
+ * A nav document may sit in a subfolder (`Text/toc.xhtml` linking
+ * `../Text/ch1.xhtml`), and the tools that write one do not agree on what its
+ * links are relative to, so taking them at their word leaves dead links. Each
  * href is tried against a ladder of interpretations and rewritten to the
  * exact spine href (+ fragment) epub.js expects; entries that cannot land in
  * the spine are kept and flagged `unresolved` so the UI can grey them out.
@@ -15,7 +15,7 @@
  */
 import type { NavigationItem } from '~types/book';
 import type { MatchStrength, PackageIndex } from './packageIndex';
-import { normalizePath, resolveRelative, splitFragment, withFragment } from './paths';
+import { dirname, normalizePath, resolveRelative, splitFragment, withFragment } from './paths';
 
 export interface TocResolveContext {
   index: PackageIndex;
@@ -27,6 +27,41 @@ export interface TocResolveContext {
    * try the href as-is first, so re-resolving is a no-op.
    */
   order?: 'raw' | 'stored';
+}
+
+/** Hrefs epub.js leaves as written: empty, a fragment or query alone, from the root, or with a scheme. */
+const KEPT_BY_EPUBJS = /^(?:$|[#?/]|[a-z][a-z\d+.-]*:)/i;
+
+/**
+ * A TOC as its document wrote it, from the one epub.js parsed out of it.
+ *
+ * epub.js joins every href to the folder of the document at `tocPath`, which
+ * is the right reading of a sound book only. The ladder below tries others as
+ * well ("relative to the package after all"), and has to start from the
+ * written href (in its shortest spelling) to get to them. An entry without an
+ * id has its href for one.
+ */
+export function hrefsAsWritten(items: NavigationItem[], tocPath: string | undefined): NavigationItem[] {
+  const folders = dirname(tocPath ?? '').split('/').slice(0, -1);
+  if (folders.length === 0) return items;
+  const written = (href: string): string => {
+    if (KEPT_BY_EPUBJS.test(href)) return href;
+    const parts = href.split('/');
+    let shared = 0;
+    while (shared < folders.length && shared < parts.length - 1 && parts[shared] === folders[shared]) shared++;
+    return '../'.repeat(folders.length - shared) + parts.slice(shared).join('/');
+  };
+  const walk = (list: NavigationItem[]): NavigationItem[] =>
+    list.map((item) => {
+      const href = written(item.href ?? '');
+      return {
+        ...item,
+        href,
+        id: item.id === item.href ? href : item.id,
+        ...(item.subitems ? { subitems: walk(item.subitems) } : {}),
+      };
+    });
+  return walk(items);
 }
 
 const STRENGTHS: MatchStrength[] = ['strict', 'canonical', 'basename'];

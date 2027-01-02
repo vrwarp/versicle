@@ -54,9 +54,8 @@ export function withinChapterTimeLimit<T>(
 }
 
 /**
- * epub.js 0.3.93 `Archive`/`Resources` internals the asset-scoping pass
- * below drives. All of it is real at runtime and undeclared upstream; these
- * structural types exist so the pass needs no `any` (epubjsInternals.ts
+ * The `Archive`/`Resources` internals the asset-scoping pass below drives:
+ * structural types, so that it needs no `any` (epubjsInternals.ts
  * covers the RENDITION internals the live reader shares — this is the one
  * ingestion-only surface, so it stays local to the extractor).
  */
