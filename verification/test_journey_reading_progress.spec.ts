@@ -219,9 +219,10 @@ test.describe('Finishing a book', () => {
 
   test('in the scrolled layout the last chapter counts as finished only once its end is reached', async ({ page }) => {
     await resetApp(page);
-    // Small print, so that a screen holds more than the 1000 characters the
-    // position is counted in, on a phone as well.
-    const fine = Array.from({ length: 200 }, (_, i) => `<p id="c2-${i + 1}" style="font-size: 0.35em">${sentence.repeat(4)}</p>`).join('');
+    // Small print, set tight because the reader enlarges it, so that a screen
+    // holds well over the 1000 characters the position is counted in, on a
+    // phone and in every engine's fonts.
+    const fine = Array.from({ length: 200 }, (_, i) => `<p id="c2-${i + 1}" style="font-size: 0.35em; letter-spacing: -0.25em">${sentence.repeat(4)}</p>`).join('');
     await importBook(page, TIDES, [
       { title: 'Ebb', body: `<h1>Ebb</h1>${lines('c1', 5)}` },
       { title: 'Flood', body: `<h1>Flood</h1>${fine}` },

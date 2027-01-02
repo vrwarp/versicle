@@ -124,6 +124,52 @@ export const noWorkerPastRoutes = async (
   use: (value: 'allow' | 'block') => Promise<void>,
 ) => use(browserName === 'chromium' ? 'allow' : 'block');
 
+/**
+ * With touch on, Playwright's Firefox sends the mouse events of click(), hover()
+ * and page.mouse without the pointer events that come before them on any real
+ * device, and the menus and dialogs open and close on those. This adds them, as
+ * in the other engines. Taps are complete and left alone.
+ */
+function completeFirefoxMouse(): void {
+  if (!('mozInputSource' in MouseEvent.prototype) || !matchMedia('(pointer: coarse)').matches) return;
+  const MOUSE = 1;
+  let genuine = ''; // the pointer event the browser has just sent itself
+  for (const kind of ['over', 'out', 'move', 'down', 'up']) {
+    window.addEventListener(`pointer${kind}`, (event) => {
+      if (event.isTrusted) genuine = kind;
+    }, true);
+    // On the document, one step after the window: Playwright looks there whether
+    // something covers the target, which a menu opened by this event would.
+    document.addEventListener(`mouse${kind}` as 'mousedown', (event) => {
+      const sent = genuine === kind;
+      genuine = '';
+      if (sent || !event.isTrusted || (event as MouseEvent & { mozInputSource: number }).mozInputSource !== MOUSE) return;
+      event.target?.dispatchEvent(
+        new PointerEvent(`pointer${kind}`, {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          view: window,
+          pointerId: 1,
+          pointerType: 'mouse',
+          isPrimary: true,
+          button: kind === 'down' || kind === 'up' ? event.button : -1,
+          buttons: event.buttons,
+          clientX: event.clientX,
+          clientY: event.clientY,
+          screenX: event.screenX,
+          screenY: event.screenY,
+          ctrlKey: event.ctrlKey,
+          shiftKey: event.shiftKey,
+          altKey: event.altKey,
+          metaKey: event.metaKey,
+          relatedTarget: event.relatedTarget,
+        }),
+      );
+    }, true);
+  }
+}
+
 /** Fixture pages that have committed a main-frame navigation (see resetApp). */
 const navigatedPages = new WeakSet<Page>();
 
@@ -150,6 +196,22 @@ export const test = base.extend<{ sanitizationDisabled: boolean }, { _suppressLo
       await use();
     },
     { scope: 'worker', auto: true },
+  ],
+
+  // Here and not in `page`, for the contexts that the multi-device journeys open themselves.
+  browser: [
+    async ({ browser, browserName }, use) => {
+      if (browserName === 'firefox') {
+        const newContext = browser.newContext.bind(browser);
+        browser.newContext = async (options) => {
+          const context = await newContext(options);
+          await context.addInitScript(completeFirefoxMouse);
+          return context;
+        };
+      }
+      await use(browser);
+    },
+    { scope: 'worker' },
   ],
 
   // NOTE: We deliberately use Playwright's default shared-browser-per-worker model.

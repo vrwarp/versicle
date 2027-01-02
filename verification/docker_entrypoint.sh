@@ -1,6 +1,9 @@
 #!/bin/bash
 set -e
 
+# 0. A silent sound card for Firefox (Dockerfile.verification)
+pulseaudio -n -D --exit-idle-time=-1 --load=module-native-protocol-unix --load=module-null-sink
+
 # 1. Start the Preview Server in the Background
 echo "🚀 Starting Vite Preview Server..."
 npm run preview -- --port 5173 --host &

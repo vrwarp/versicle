@@ -180,7 +180,7 @@ test("seamless handoff", async ({ browser, baseURL }) => {
     await pageA.waitForSelector('[data-testid="reader-toc-sidebar"]', { state: "visible", timeout: 8000 }).catch(() => {});
     await pageA.waitForSelector('[data-testid^="toc-item-"]', { state: "visible", timeout: 8000 }).catch(() => {});
     await pageA.getByTestId("toc-item-6").scrollIntoViewIfNeeded().catch(() => {});
-    await pageA.getByTestId("toc-item-6").click({ force: true });
+    await pageA.getByTestId("toc-item-6").click();
     await expect(pageA.getByTestId("reader-toc-sidebar")).not.toBeVisible();
     // Let the jump's display land.
     await waitForCfiChange(pageA, cfiBeforeJump);
@@ -406,7 +406,7 @@ test("note marker affordance", async ({ browser, baseURL }) => {
   await page.waitForSelector('[data-testid="reader-toc-sidebar"]', { state: "visible", timeout: 8000 }).catch(() => {});
   await page.waitForSelector('[data-testid^="toc-item-"]', { state: "visible", timeout: 8000 }).catch(() => {});
   await page.getByTestId("toc-item-6").scrollIntoViewIfNeeded().catch(() => {});
-  await page.getByTestId("toc-item-6").click({ force: true });
+  await page.getByTestId("toc-item-6").click();
   await expect(page.getByTestId("reader-toc-sidebar")).not.toBeVisible();
   // Let the chapter's display land, so the frame resolved below is the new
   // section's.
