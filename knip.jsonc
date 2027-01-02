@@ -59,6 +59,10 @@
         // package.json, no JS import by design — it injects the
         // --safe-area-inset-* CSS variables consumed in src/index.css.
         "@capacitor-community/safe-area",
+        // Imported by @khmyznikov/pwa-install, which declares it as a peer.
+        // Listed in package.json because the E2E image installs with
+        // --legacy-peer-deps, which leaves peers out.
+        "lit",
         // CSS-pipeline imports knip does not parse: src/index.css does
         // `@import "tailwindcss"` / `@import "tw-animate-css"` (Tailwind v4
         // via @tailwindcss/postcss).

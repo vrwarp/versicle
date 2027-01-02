@@ -875,6 +875,42 @@ cache on upgrade.
 
 ---
 
+## Installing the web app
+
+Settings → General offers **Install Versicle** where the browser can do it. The
+browser differences are handled by the `<pwa-install>` custom element
+([`@khmyznikov/pwa-install`](https://github.com/khmyznikov/pwa-install));
+[`installPrompt.ts`](../../src/app/install/installPrompt.ts) owns the element
+and [`InstallAppCard.tsx`](../../src/app/install/InstallAppCard.tsx) is the
+settings section.
+
+| Where | What the button does |
+|---|---|
+| Chrome, Edge and other Chromium browsers | Opens the browser's own install prompt |
+| Safari on iPhone, iPad and Mac | Closes Settings and shows the Add to Home Screen / Add to Dock steps |
+| Android browsers without an install prompt | Closes Settings and shows the steps for the browser menu |
+| Already installed, or a browser that cannot install | The section is not shown |
+| The Android app (Capacitor) | The section is not shown, and the element is never loaded |
+
+- **The native app is excluded with `Capacitor.isNativePlatform()`, not by the
+  element.** To the element the WebView is an Android browser with no install
+  prompt, so it would tell the reader to add the app they are in to the home
+  screen.
+- **The prompt is captured in `main.tsx`.** Chromium fires
+  `beforeinstallprompt` once, soon after load. The event is held until Settings
+  creates the element. Holding it also stops Chrome on Android from showing its
+  own install bar; the install entry in the browser's menu is not affected.
+- **The element loads with the General panel**, in its own chunk, because only it
+  can say whether installing is possible. It is created once per page and
+  attached to `<body>`, since it has to outlive the settings dialog.
+- **While closed it is `inert`.** Its Safari template keeps the closed dialog's
+  buttons focusable. `hidden` would not do: the Android sheet measures itself on
+  first render.
+- **Safari gives the installed app separate storage**, so it starts with an empty
+  library. The section says so and points to sync or a backup.
+
+---
+
 ## CSP interaction
 
 The SW runtime cache routes interact with the Content Security Policy in two

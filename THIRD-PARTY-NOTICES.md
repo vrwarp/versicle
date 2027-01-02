@@ -191,7 +191,7 @@ From `third-party/inventory.json` (authoritative for provenance and modification
 
 ## Bundled npm packages (production dependency tree)
 
-581 packages, grouped by license. The private
+589 packages, grouped by license. The private
 vendored forks `zustand-middleware-yjs` and `y-idb` (both MIT) are
 excluded from the scan and recorded in the inventory section above.
 
@@ -306,8 +306,11 @@ excluded from the scan and recorded in the inventory section above.
 - `terser@5.44.1` — Copyright 2012-2018 (c) Mihai Bazon <mihai.bazon@gmail.com> — <https://github.com/terser/terser>
 - `webidl-conversions@4.0.2` — Copyright (c) 2014, Domenic Denicola. All rights reserved. — <https://github.com/jsdom/webidl-conversions>
 
-### BSD-3-Clause (16)
+### BSD-3-Clause (22)
 
+- `@lit-labs/ssr-dom-shim@1.6.0` — Copyright Google LLC — <https://github.com/lit/lit>
+- `@lit/react@1.0.8` — Copyright (c) 2017 Google LLC. All rights reserved. — <https://github.com/lit/lit>
+- `@lit/reactive-element@2.1.2` — Copyright (c) 2017 Google LLC. All rights reserved. — <https://github.com/lit/lit>
 - `@protobufjs/aspromise@1.1.2` — Copyright (c) 2016, Daniel Wirtz  All rights reserved. — <https://github.com/dcodeIO/protobuf.js>
 - `@protobufjs/base64@1.1.2` — Copyright (c) 2016, Daniel Wirtz  All rights reserved. — <https://github.com/dcodeIO/protobuf.js>
 - `@protobufjs/codegen@2.0.5` — Copyright (c) 2016, Daniel Wirtz  All rights reserved. — <https://github.com/dcodeIO/protobuf.js>
@@ -319,6 +322,9 @@ excluded from the scan and recorded in the inventory section above.
 - `@protobufjs/pool@1.1.0` — Copyright (c) 2016, Daniel Wirtz  All rights reserved. — <https://github.com/dcodeIO/protobuf.js>
 - `@protobufjs/utf8@1.1.1` — Copyright (c) 2016, Daniel Wirtz  All rights reserved. — <https://github.com/dcodeIO/protobuf.js>
 - `fast-uri@3.1.2` — Copyright (c) 2011-2021, Gary Court until https://github.com/garycourt/uri-js/commit/a1acf730b4bba3f1097c9f52e7d9d3aba8cdcaae. Copyright (c) 2021-present The Fastify team <https://github.com/fastify/fastify#team>. All rights reserved. — <https://github.com/fastify/fast-uri>
+- `lit-element@4.2.2` — Copyright (c) 2017 Google LLC. All rights reserved. — <https://github.com/lit/lit>
+- `lit-html@3.3.3` — Copyright (c) 2017 Google LLC. All rights reserved. — <https://github.com/lit/lit>
+- `lit@3.3.3` — Copyright (c) 2017 Google LLC. All rights reserved. — <https://github.com/lit/lit>
 - `protobufjs@7.6.2` — Copyright (c) 2016, Daniel Wirtz  All rights reserved. — <https://github.com/protobufjs/protobuf.js>
 - `serialize-javascript@7.0.5` — Copyright 2014 Yahoo! Inc.. All rights reserved. — <https://github.com/yahoo/serialize-javascript>
 - `source-map-js@1.2.1` — Copyright Valentin 7rulnik Semirulnik — <https://github.com/7rulnik/source-map-js>
@@ -368,7 +374,7 @@ excluded from the scan and recorded in the inventory section above.
 - `yaml@2.9.0` — Copyright Eemeli Aro <eemeli@gmail.com> — <https://github.com/eemeli/yaml>
 - `yargs-parser@21.1.1` — Copyright (c) 2016, Contributors — <https://github.com/yargs/yargs-parser>
 
-### MIT (446)
+### MIT (449)
 
 - `@alloc/quick-lru@5.2.0` — Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com) — <https://github.com/sindresorhus/quick-lru>
 - `@apideck/better-ajv-errors@0.3.6` — Copyright (c) 2021 Apideck — <https://github.com/apideck-libraries/better-ajv-errors>
@@ -471,7 +477,7 @@ excluded from the scan and recorded in the inventory section above.
 - `@capacitor/share@7.0.3` — Copyright 2020-present Ionic. https://ionic.io — <https://github.com/ionic-team/capacitor-plugins>
 - `@capawesome-team/capacitor-android-battery-optimization@7.0.0` — Copyright (c) 2022 Robin Genz — <https://github.com/capawesome-team/capacitor-plugins>
 - `@capawesome/capacitor-live-update@7.5.2` — Copyright (c) 2022 Robin Genz — <https://github.com/capawesome-team/capacitor-plugins>
-- `@esbuild/linux-x64@0.27.2` — <https://github.com/evanw/esbuild>
+- `@esbuild/darwin-x64@0.27.2` — <https://github.com/evanw/esbuild>
 - `@floating-ui/core@1.7.3` — Copyright (c) 2021-present Floating UI contributors — <https://github.com/floating-ui/floating-ui>
 - `@floating-ui/dom@1.7.4` — Copyright (c) 2021-present Floating UI contributors — <https://github.com/floating-ui/floating-ui>
 - `@floating-ui/react-dom@2.1.6` — Copyright (c) 2021-present Floating UI contributors — <https://github.com/floating-ui/floating-ui>
@@ -482,6 +488,7 @@ excluded from the scan and recorded in the inventory section above.
 - `@jridgewell/source-map@0.3.11` — Copyright 2024 Justin Ridgewell <justin@ridgewell.name> — <https://github.com/jridgewell/sourcemaps>
 - `@jridgewell/sourcemap-codec@1.5.5` — Copyright 2024 Justin Ridgewell <justin@ridgewell.name> — <https://github.com/jridgewell/sourcemaps>
 - `@jridgewell/trace-mapping@0.3.31` — Copyright 2024 Justin Ridgewell <justin@ridgewell.name> — <https://github.com/jridgewell/sourcemaps>
+- `@khmyznikov/pwa-install@0.7.0` — Copyright (c) 2023 Gleb Khmyznikov — <https://github.com/khmyznikov/pwa-install>
 - `@radix-ui/number@1.1.1` — <https://github.com/radix-ui/primitives>
 - `@radix-ui/primitive@1.1.3` — Copyright (c) 2022 WorkOS — <https://github.com/radix-ui/primitives>
 - `@radix-ui/react-arrow@1.1.7` — Copyright (c) 2022 WorkOS — <https://github.com/radix-ui/primitives>
@@ -527,11 +534,9 @@ excluded from the scan and recorded in the inventory section above.
 - `@rollup/plugin-replace@6.0.3` — Copyright (c) 2019 RollupJS Plugin Contributors (https://github.com/rollup/plugins/graphs/contributors) — <https://github.com/rollup/plugins>
 - `@rollup/plugin-terser@1.0.0` — Copyright (c) 2019 RollupJS Plugin Contributors (https://github.com/rollup/plugins/graphs/contributors) — <https://github.com/rollup/plugins>
 - `@rollup/pluginutils@5.4.0` — Copyright (c) 2019 RollupJS Plugin Contributors (https://github.com/rollup/plugins/graphs/contributors) — <https://github.com/rollup/plugins>
-- `@rollup/rollup-linux-x64-gnu@4.61.1` — Copyright Lukas Taegert-Atkinson — <https://github.com/rollup/rollup>
-- `@rollup/rollup-linux-x64-musl@4.61.1` — Copyright Lukas Taegert-Atkinson — <https://github.com/rollup/rollup>
+- `@rollup/rollup-darwin-x64@4.61.1` — Copyright Lukas Taegert-Atkinson — <https://github.com/rollup/rollup>
 - `@tailwindcss/node@4.1.18` — Copyright (c) Tailwind Labs, Inc. — <https://github.com/tailwindlabs/tailwindcss>
-- `@tailwindcss/oxide-linux-x64-gnu@4.1.18` — Copyright (c) Tailwind Labs, Inc. — <https://github.com/tailwindlabs/tailwindcss>
-- `@tailwindcss/oxide-linux-x64-musl@4.1.18` — Copyright (c) Tailwind Labs, Inc. — <https://github.com/tailwindlabs/tailwindcss>
+- `@tailwindcss/oxide-darwin-x64@4.1.18` — Copyright (c) Tailwind Labs, Inc. — <https://github.com/tailwindlabs/tailwindcss>
 - `@tailwindcss/oxide@4.1.18` — Copyright (c) Tailwind Labs, Inc. — <https://github.com/tailwindlabs/tailwindcss>
 - `@tailwindcss/postcss@4.1.18` — Copyright (c) Tailwind Labs, Inc. — <https://github.com/tailwindlabs/tailwindcss>
 - `@ternlight/mini@0.1.0` — Copyright (c) 2026 Wenshu Tang — <https://github.com/soycaporal/ternlight>
@@ -539,6 +544,7 @@ excluded from the scan and recorded in the inventory section above.
 - `@types/babel__generator@7.27.0` — <https://github.com/DefinitelyTyped/DefinitelyTyped>
 - `@types/babel__template@7.4.4` — <https://github.com/DefinitelyTyped/DefinitelyTyped>
 - `@types/babel__traverse@7.28.0` — <https://github.com/DefinitelyTyped/DefinitelyTyped>
+- `@types/dom-chromium-installation-events@101.0.4` — <https://github.com/DefinitelyTyped/DefinitelyTyped>
 - `@types/estree@1.0.9` — <https://github.com/DefinitelyTyped/DefinitelyTyped>
 - `@types/localforage@0.0.34` — <https://github.com/localForage/localForage>
 - `@types/node@25.0.3` — <https://github.com/DefinitelyTyped/DefinitelyTyped>
@@ -546,6 +552,7 @@ excluded from the scan and recorded in the inventory section above.
 - `@types/react@19.2.7` — <https://github.com/DefinitelyTyped/DefinitelyTyped>
 - `@types/resolve@1.20.2` — <https://github.com/DefinitelyTyped/DefinitelyTyped>
 - `@types/trusted-types@2.0.7` — <https://github.com/DefinitelyTyped/DefinitelyTyped>
+- `@types/web-app-manifest@1.0.9` — <https://github.com/DefinitelyTyped/DefinitelyTyped>
 - `@xmldom/xmldom@0.8.13` — Copyright 2019 - present Christopher J. Brody and other contributors, as listed in: https://github.com/xmldom/xmldom/graphs/contributors. Copyright 2012 - 2017 @jindw <jindw@xidea.org> and other contributors, as listed in: https://github.com/jindw/xmldom/graphs/contributors — <https://github.com/xmldom/xmldom>
 - `@zumer/snapdom@2.0.1` — Copyright (c) 2025 ZumerLab — <https://github.com/zumerlab/snapdom>
 - `acorn@8.16.0` — Copyright (C) 2012-2022 by various contributors (see AUTHORS) — <https://github.com/acornjs/acorn>
@@ -618,6 +625,7 @@ excluded from the scan and recorded in the inventory section above.
 - `file-saver@2.0.5` — Copyright © 2016 [Eli Grey][1]. — <https://github.com/eligrey/FileSaver.js>
 - `for-each@0.3.5` — Copyright (c) 2012 Raynos. — <https://github.com/Raynos/for-each>
 - `fs-extra@9.1.0` — Copyright (c) 2011-2017 JP Richardson — <https://github.com/jprichardson/node-fs-extra>
+- `fsevents@2.3.3` — Copyright (C) 2010-2020 by Philipp Dunkel, Ben Noordhuis, Elan Shankar, Paul Miller — <https://github.com/fsevents/fsevents>
 - `function-bind@1.1.2` — Copyright (c) 2013 Raynos. — <https://github.com/Raynos/function-bind>
 - `function.prototype.name@1.1.8` — Copyright (c) 2016 Jordan Harband — <https://github.com/es-shims/Function.prototype.name>
 - `functions-have-names@1.2.3` — Copyright (c) 2019 Jordan Harband — <https://github.com/inspect-js/functions-have-names>
@@ -637,6 +645,7 @@ excluded from the scan and recorded in the inventory section above.
 - `hasown@2.0.4` — Copyright (c) Jordan Harband and contributors — <https://github.com/inspect-js/hasOwn>
 - `http-parser-js@0.5.10` — Copyright (c) 2015 Tim Caswell (https://github.com/creationix) and other. contributors. All rights reserved. — <https://github.com/creationix/http-parser-js>
 - `immediate@3.0.6` — Copyright (c) 2012 Barnesandnoble.com, llc, Donavon West, Domenic Denicola, Brian Cavalier — <https://github.com/calvinmetcalf/immediate>
+- `inapp-spy@5.0.10` — Copyright (c) 2024 Shalanah Dawson — <https://github.com/shalanah/inapp-spy>
 - `internal-slot@1.1.0` — Copyright (c) 2019 Jordan Harband — <https://github.com/ljharb/internal-slot>
 - `is-array-buffer@3.0.5` — Copyright (c) 2015 Chen Gengyuan, Inspect JS — <https://github.com/inspect-js/is-array-buffer>
 - `is-async-function@2.1.1` — Copyright (c) 2021 Jordan Harband — <https://github.com/inspect-js/is-async-function>
@@ -817,9 +826,8 @@ excluded from the scan and recorded in the inventory section above.
 - `zod@4.3.5` — Copyright (c) 2025 Colin McDonnell — <https://github.com/colinhacks/zod>
 - `zustand@5.0.9` — Copyright (c) 2019 Paul Henschel — <https://github.com/pmndrs/zustand>
 
-### MPL-2.0 (4)
+### MPL-2.0 (3)
 
 - `@capgo/capacitor-social-login@7.20.0` — Copyright Martin Donadieu — <https://github.com/Cap-go/capacitor-social-login>
-- `lightningcss-linux-x64-gnu@1.30.2` — <https://github.com/parcel-bundler/lightningcss>
-- `lightningcss-linux-x64-musl@1.30.2` — <https://github.com/parcel-bundler/lightningcss>
+- `lightningcss-darwin-x64@1.30.2` — <https://github.com/parcel-bundler/lightningcss>
 - `lightningcss@1.30.2` — <https://github.com/parcel-bundler/lightningcss>

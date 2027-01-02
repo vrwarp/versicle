@@ -14,6 +14,8 @@ export interface GeneralSettingsTabProps {
     // Handlers
     /** Receives an empty list when a picked folder holds no books. */
     onBatchImport: (files: File[]) => void;
+    /** Shown under Appearance; renders nothing where the app cannot be installed. */
+    installSection?: React.ReactNode;
 }
 
 /**
@@ -27,7 +29,8 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
     currentTheme,
     onThemeChange,
     isImporting,
-    onBatchImport
+    onBatchImport,
+    installSection
 }) => {
     const zipImportRef = useRef<HTMLInputElement>(null);
     const folderImportRef = useRef<HTMLInputElement>(null);
@@ -64,6 +67,8 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
                     </div>
                 </div>
             </div>
+
+            {installSection}
 
             <div className="border-t pt-6">
                 <h3 className="text-lg font-medium mb-4">Advanced Import</h3>

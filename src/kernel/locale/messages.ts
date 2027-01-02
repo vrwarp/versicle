@@ -147,6 +147,14 @@ export const messages = {
 
   // --- PWA shell ---------------------------------------------------------
   'app.updateReady': 'A new version of Versicle is ready.',
+  // Installing the web app (src/app/install)
+  'app.install.title': 'Install Versicle',
+  'app.install.body':
+    'Open Versicle from your home screen, dock or desktop, in a window of its own.',
+  'app.install.startsEmpty':
+    'The installed app keeps a separate library, so it starts empty. To bring your books and notes along, set up sync or export a backup first.',
+  'app.install.action': 'Install',
+  'app.install.failed': 'Versicle could not be installed. Try again, or use your browser’s menu.',
   // Android over-the-air updates (src/app/update)
   'app.updateAvailable': 'A new version of Versicle is available ({size}).',
   'app.updateDownloading': 'Downloading the new version…',
