@@ -1,7 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { Button } from './ui/Button';
 import { createLogger } from '@lib/logger';
-import { isChunkLoadError } from '@lib/chunkReload';
+import { isChunkLoadError, reloadWithFreshChunks } from '@lib/chunkReload';
 import { DataRecoveryView } from './settings/DataRecoveryView';
 import { MigrationStateService } from '@domains/sync/workspaces/MigrationStateService';
 import { CriticalMigrationFailureView } from './sync/CriticalMigrationFailureView';
@@ -56,7 +56,8 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   handleReload = () => {
-    window.location.reload();
+    if (isChunkLoadError(this.state.error)) reloadWithFreshChunks();
+    else window.location.reload();
   };
 
   handleToggleRecovery = () => {

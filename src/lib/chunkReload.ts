@@ -8,7 +8,13 @@
  * React.lazy memoizes the rejection on top. Every later visit to that route
  * then fails instantly without touching the network, so a Safari user whose
  * connection blipped once is locked out of the reader until they manually
- * refresh. The only cure is a reload, which gives the page a fresh module map.
+ * refresh. The cure is a reload, which gives the page a fresh module map.
+ *
+ * In WebKit a reload alone is not enough for a file it was told to preload,
+ * which is every chunk Vite imports: the failure stays in its memory cache, and
+ * neither a reload, by hand or by script, nor leaving the page and coming back
+ * asks for the file again. Fetching it past the cache first does replace the
+ * failure, so reloadWithFreshChunks() does that.
  *
  * reloadOnceForChunkError() performs that reload at most once per
  * RELOAD_WINDOW_MS (sessionStorage-guarded) so a genuinely broken deploy
@@ -19,11 +25,9 @@
  * - WebKit, fetch cancelled mid-flight (the reload-storm mode): heals — a
  *   cancelled load is not cached, so the post-reload fetch succeeds.
  * - WebKit, connection reset: WebKit retries transparently; we never fire.
- * - WebKit, completed HTTP error response: does NOT heal — WebKit's per-page
- *   memory cache keeps the failed module entry across a JS-initiated reload
- *   (fetch() of the same URL succeeds; import() keeps failing). The guard
- *   then surfaces the error normally, so this mode is no worse than before.
+ * - WebKit, offline or a failed request: heals once the chunk was fetched anew.
  */
+import { localFetch } from '@kernel/net';
 import { createLogger } from '@lib/logger';
 
 const logger = createLogger('ChunkReload');
@@ -51,6 +55,25 @@ function reloadWouldLoseThePage(): boolean {
   if (typeof navigator === 'undefined' || navigator.onLine !== false) return false;
   if (navigator.serviceWorker?.controller) return false;
   return !(window.location.hostname === 'localhost' && window.location.port === '');
+}
+
+/** Longest the reload is held up for the chunks; without them it is a plain reload. */
+const REFETCH_TIMEOUT_MS = 5_000;
+
+/**
+ * Reload the page, fetching the chunks it has asked for anew (see above). Which
+ * of them failed is not known: WebKit's error does not name the file.
+ */
+export function reloadWithFreshChunks(): void {
+  const chunks = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="modulepreload"]'), (link) => link.href);
+  if (chunks.length === 0) {
+    window.location.reload();
+    return;
+  }
+  void Promise.race([
+    Promise.allSettled(chunks.map(async (url) => (await localFetch(url, { cache: 'reload' })).arrayBuffer())),
+    new Promise((resolve) => setTimeout(resolve, REFETCH_TIMEOUT_MS)),
+  ]).then(() => window.location.reload());
 }
 
 /**
@@ -82,7 +105,7 @@ export function reloadOnceForChunkError(scope: string): boolean {
     return false;
   }
   logger.warn(`chunk '${scope}' failed to import; reloading once to refresh the module map`);
-  window.location.reload();
+  reloadWithFreshChunks();
   return true;
 }
 

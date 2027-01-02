@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { isChunkLoadError, reloadOnceForChunkError, importWithChunkReload } from './chunkReload';
+import { isChunkLoadError, reloadOnceForChunkError, reloadWithFreshChunks, importWithChunkReload } from './chunkReload';
 
 const reloadSpy = vi.fn();
 
@@ -121,5 +121,45 @@ describe('regression: offline chunk failure must not reload into the browser err
     stubNetwork(false, {});
     expect(reloadOnceForChunkError('settings-shell')).toBe(true);
     expect(reloadSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('regression: WebKit kept a failed chunk across every reload', () => {
+  const preload = (href: string) => {
+    const link = document.createElement('link');
+    link.rel = 'modulepreload';
+    link.href = href;
+    document.head.append(link);
+  };
+  afterEach(() => document.head.replaceChildren());
+
+  it('fetches the chunks past the cache before it reloads', async () => {
+    preload('/assets/TTSPanel.js');
+    const order: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      order.push(`${new URL(url).pathname} ${init?.cache}`);
+      return new Response('');
+    }));
+    reloadSpy.mockImplementationOnce(() => order.push('reload'));
+    expect(reloadOnceForChunkError('settings-panel-tts')).toBe(true);
+    await vi.waitFor(() => expect(order).toEqual(['/assets/TTSPanel.js reload', 'reload']));
+  });
+
+  it('reloads although a chunk cannot be fetched, or takes too long', async () => {
+    vi.useFakeTimers();
+    try {
+      preload('/assets/gone.js');
+      vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Load failed'))));
+      reloadWithFreshChunks();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+
+      vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+      reloadWithFreshChunks();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(reloadSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
