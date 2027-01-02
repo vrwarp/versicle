@@ -61,6 +61,8 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      # The account's runners are limited and shared with the other repositories.
+      max-parallel: 8
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
