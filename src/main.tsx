@@ -11,6 +11,7 @@ import { useAnnotationStore } from './store/useAnnotationStore';
 import { useReaderUIStore } from './store/useReaderUIStore';
 import { markStandalonePlatform } from './app/boot/standaloneChrome';
 import { startLiveUpdates } from './app/update/agent';
+import { startInstallPromptCapture } from './app/install/installPrompt';
 
 declare global {
   interface Window {
@@ -42,6 +43,10 @@ markStandalonePlatform();
 // soon as its entry script runs, and the update channel has to stay open when
 // boot fails, because that is how a broken build gets replaced.
 startLiveUpdates();
+
+// Keep the browser's install prompt for Settings (web only; a no-op in the
+// native app). Before React: the browser may offer it while the app boots.
+startInstallPromptCapture();
 
 // Typed E2E test API (window.__versicleTest, src/test-api.ts).
 // DEV + E2E builds only (Dockerfile.verification sets VITE_E2E=true); the

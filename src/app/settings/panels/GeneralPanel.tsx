@@ -1,6 +1,6 @@
 /**
  * General settings panel: self-contained wiring for the presentational
- * GeneralSettingsTab — theme + batch import.
+ * GeneralSettingsTab — theme + app install + batch import.
  */
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -9,6 +9,7 @@ import { usePreferencesStore } from '@store/usePreferencesStore';
 import { useLibraryStore } from '@store/useLibraryStore';
 import { useToastStore } from '@store/useToastStore';
 import { useImportController } from '@app/library/useImportController';
+import { InstallAppCard } from '@app/install/InstallAppCard';
 import { GeneralSettingsTab } from '@components/settings';
 
 const GeneralPanel: React.FC = () => {
@@ -27,6 +28,7 @@ const GeneralPanel: React.FC = () => {
       currentTheme={currentTheme}
       onThemeChange={setTheme}
       isImporting={isImporting}
+      installSection={<InstallAppCard />}
       onBatchImport={(files) => {
         if (files.length === 0) {
           useToastStore.getState().showToast('import.batch.noBooks', 'error');

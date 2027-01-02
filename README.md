@@ -94,6 +94,7 @@
     *   **Full Backup**: ZIP archive including all book files (optimizing space by ignoring offloaded books), powered by a **V2 Binary Snapshot** (`Y.encodeStateAsUpdate(yDoc)`) that perfectly preserves the Yjs state without merge conflicts. Restores destructively by clearing `yjsPersistence.clearData()`.
     *   **Unified Export**: Share files natively (AirDrop, Nearby Share) or download via browser.
 *   **Smart Offloading**: Delete the heavy book file to save space but keep your reading stats, highlights, and metadata. Re-download or re-import later to restore instantly.
+*   **Install as an App**: Settings offers to install the web version, with the browser's own prompt or step-by-step instructions for Safari and Firefox on Android.
 *   **Maintenance**: Built-in tools to scan for and prune orphaned data.
 *   **Checkpoint Forensics**: Inspect the exact data difference between your live state and any backup checkpoint.
 *   **Flight Data Recorders**: Captures "Black Box" snapshots of application state (Zustand) during unexpected errors or manually via the Diagnostics UI for post-mortem debugging.
