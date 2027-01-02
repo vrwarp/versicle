@@ -27,11 +27,12 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // to src/test/harness/pwaRegisterStub.ts; the mock replaces the stub).
 const h = vi.hoisted(() => ({
   needRefresh: false,
+  setNeedRefresh: vi.fn(),
   updateServiceWorker: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('virtual:pwa-register/react', () => ({
   useRegisterSW: () => ({
-    needRefresh: [h.needRefresh, vi.fn()],
+    needRefresh: [h.needRefresh, h.setNeedRefresh],
     offlineReady: [false, vi.fn()],
     updateServiceWorker: h.updateServiceWorker,
   }),
@@ -163,7 +164,7 @@ describe('regression: sw.ts update-flow source contract (prep risk #1)', () => {
 });
 
 describe('regression: Reload did nothing when the page was uncontrolled at registration', () => {
-  it('reloads once the new worker takes control, whatever the plugin decides', () => {
+  it('reloads once the new worker takes control, whatever the plugin decides', async () => {
     const container = new EventTarget();
     const reload = vi.fn();
     vi.stubGlobal('navigator', { serviceWorker: container });
@@ -177,7 +178,7 @@ describe('regression: Reload did nothing when the page was uncontrolled at regis
           <ToastHost />
         </>,
       );
-      fireEvent.click(screen.getByTestId('toast-action'));
+      fireEvent.click(await screen.findByTestId('toast-action'));
       expect(reload).not.toHaveBeenCalled();
       container.dispatchEvent(new Event('controllerchange'));
       container.dispatchEvent(new Event('controllerchange'));
@@ -185,5 +186,36 @@ describe('regression: Reload did nothing when the page was uncontrolled at regis
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('regression: a first visit was told that a new version is ready', () => {
+  const promptFor = async (registration: { waiting: object | null; active: object | null }) => {
+    const answer = Promise.resolve(registration);
+    vi.stubGlobal('navigator', { serviceWorker: Object.assign(new EventTarget(), { getRegistration: () => answer }) });
+    try {
+      useToastStore.getState().hideToast();
+      h.setNeedRefresh.mockClear();
+      h.needRefresh = true;
+      const { unmount } = render(<SWUpdatePrompt />);
+      await answer;
+      await new Promise((resolve) => setTimeout(resolve));
+      const shown = useToastStore.getState().toasts.length;
+      unmount();
+      return shown;
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  };
+
+  it('stays quiet about the first worker, however long it takes to start', async () => {
+    expect(await promptFor({ waiting: {}, active: null })).toBe(0);
+    expect(await promptFor({ waiting: null, active: {} })).toBe(0);
+    // Armed again, so that an update later in the session is announced.
+    expect(h.setNeedRefresh).toHaveBeenCalledWith(false);
+  });
+
+  it('announces a build that waits behind the one in use', async () => {
+    expect(await promptFor({ waiting: {}, active: {} })).toBe(1);
   });
 });

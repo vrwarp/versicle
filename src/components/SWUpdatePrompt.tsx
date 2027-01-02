@@ -8,6 +8,16 @@ import { servedFromDevice } from '@app/update/appShell';
 const logger = createLogger('SWUpdatePrompt');
 
 /**
+ * Whether a new build really waits behind the one in use. workbox-window takes
+ * any worker that stays installed for 200ms to be one, and on a slow device the
+ * very first worker does: a new visitor was told of an update.
+ */
+async function updateIsWaiting(): Promise<boolean> {
+  const registration = await navigator.serviceWorker.getRegistration();
+  return !!registration?.waiting && !!registration.active;
+}
+
+/**
  * The prompt-style service-worker update flow. Every fix ships through this
  * channel, so it must keep working.
  *
@@ -40,7 +50,7 @@ const logger = createLogger('SWUpdatePrompt');
  */
 export const SWUpdatePrompt: FC = () => {
   const {
-    needRefresh: [needRefresh],
+    needRefresh: [needRefresh, setNeedRefresh],
     updateServiceWorker,
   } = useRegisterSW({
     onRegisterError(error: unknown) {
@@ -85,9 +95,10 @@ export const SWUpdatePrompt: FC = () => {
   // ── Web prompt flow ────────────────────────────────────────────────────
   useEffect(() => {
     if (!needRefresh) return;
+    let cancelled = false;
     // Persistent (duration ∞) keyed toast; dedupe-by-message in the queue
     // store makes repeated flips idempotent.
-    useToastStore.getState().showToast('app.updateReady', 'info', Infinity, {
+    const prompt = () => useToastStore.getState().showToast('app.updateReady', 'info', Infinity, {
       label: 'common.reload',
       onAction: () => {
         // The plugin reloads only if a worker already controlled the page when
@@ -101,7 +112,19 @@ export const SWUpdatePrompt: FC = () => {
         void updateServiceWorker(true);
       },
     });
-  }, [needRefresh, updateServiceWorker]);
+    if (!('serviceWorker' in navigator)) prompt();
+    else {
+      // Without an answer, better one prompt too many than a missed update.
+      void updateIsWaiting().catch(() => true).then((waiting) => {
+        if (cancelled) return;
+        if (waiting) prompt();
+        else setNeedRefresh(false); // or a real update later in this session goes unnoticed
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [needRefresh, setNeedRefresh, updateServiceWorker]);
 
   return null;
 };
