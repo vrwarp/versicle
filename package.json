@@ -74,6 +74,7 @@
     "jszip": "^3.10.1",
     "kanti-tts": "^1.0.0",
     "lib0": "^0.2.117",
+    "lit": "^3.3.3",
     "lucide-react": "^0.562.0",
     "opencc-js": "^1.0.5",
     "papaparse": "^5.5.3",
