@@ -656,7 +656,8 @@ export async function acceptConfirm(page: Page) {
 
 /** Open Global Settings from the library header and wait for the tablist. */
 export async function openSettings(page: Page) {
-  await page.getByTestId('header-settings-button').click();
+  // A reload comes back to an open settings page, whose button is then covered.
+  if (!new URL(page.url()).pathname.startsWith('/settings')) await page.getByTestId('header-settings-button').click();
   await expect(page.getByRole('tablist', { name: 'Settings sections' })).toBeVisible({ timeout: 10000 });
 }
 

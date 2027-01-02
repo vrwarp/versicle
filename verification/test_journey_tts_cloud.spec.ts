@@ -155,6 +155,24 @@ async function recordDeviceSpeech(page: Page): Promise<() => Promise<string[]>> 
   return () => page.evaluate(() => (window as unknown as { __deviceSpeech: string[] }).__deviceSpeech);
 }
 
+/** How many synthesized sentences the app has stored. */
+const storedClips = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const open = indexedDB.open('EpubLibraryDB');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const count = open.result.transaction('cache_audio_blobs').objectStore('cache_audio_blobs').count();
+          count.onsuccess = () => {
+            open.result.close();
+            resolve(count.result);
+          };
+          count.onerror = () => reject(count.error);
+        };
+      }),
+  );
+
 test.beforeEach(async ({ page }) => {
   await resetApp(page);
   await ensureLibraryWithBook(page);
@@ -441,7 +459,7 @@ test('Pause takes effect while the service is still synthesizing', async ({ page
   await expectStatus(page, 'playing');
 });
 
-test('offline, sentences already synthesized keep the cloud voice', async ({ page, context }) => {
+test('offline, sentences already synthesized keep the cloud voice', async ({ page, context, browserName }) => {
   const requests = await mockSpeechEndpoint(page, OPENAI_URL, (route) => audioReply(route));
   await chooseProvider(page, 'OpenAI', 'openai', 'sk-e2e');
   await closeSettings(page);
@@ -453,8 +471,13 @@ test('offline, sentences already synthesized keep the cloud voice', async ({ pag
   await playPause(page).click();
   await expect.poll(() => requests.map((r) => r.body.input)).toEqual([queue[0].text, queue[1].text]);
   await expectStatus(page, 'playing');
+  // Asked for is not yet kept: going offline now would lose the second answer.
+  await expect.poll(() => storedClips(page)).toBe(2);
 
-  await context.setOffline(true);
+  // Playwright's WebKit, set offline, refuses blob: URLs too, which is how a
+  // stored clip is played. There the requests are refused instead.
+  if (browserName === 'webkit') await page.route(/^https?:/, (route) => route.abort('internetdisconnected'));
+  else await context.setOffline(true);
   await page.getByTestId('tts-queue-item-1').click();
   await expect.poll(async () => (await ttsState(page))?.currentIndex).toBe(1);
   await expectStatus(page, 'playing');
@@ -464,5 +487,4 @@ test('offline, sentences already synthesized keep the cloud voice', async ({ pag
   await page.getByTestId('tts-queue-item-5').click();
   await expect.poll(deviceSpeech).toEqual([queue[5].text]);
   await expectStatus(page, 'playing');
-  await context.setOffline(false);
 });

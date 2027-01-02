@@ -133,6 +133,14 @@ async function selectVisibleText(page: Page): Promise<string> {
   });
 }
 
+/** What a finger does to the page, for Playwright's mobile WebKit, which has neither a wheel nor a swipe. */
+const swipeUp = (page: Page, distance: number) =>
+  page.evaluate((by) => {
+    const container = document.querySelector('.epub-container')!;
+    container.querySelector('iframe')!.contentDocument!.dispatchEvent(new Event('touchmove', { bubbles: true }));
+    container.scrollBy(0, by);
+  }, distance);
+
 test.describe('Audio follow', () => {
   test('the pill tells the audio state apart: idle, playing, paused, stopped', async ({ page }) => {
     await openChapter(page);
@@ -300,7 +308,7 @@ test.describe('Audio follow', () => {
     await expect.poll(() => highlightOnScreen(page)).toBe(true);
   });
 
-  test('scrolling the text away in scrolled mode detaches; Re-center goes back', async ({ page }) => {
+  test('scrolling the text away in scrolled mode detaches; Re-center goes back', async ({ page, browserName, isMobile }) => {
     await openChapter(page);
     await page.getByTestId('reader-visual-settings-button').click();
     await page.getByRole('tab', { name: 'Scrolled' }).click();
@@ -316,7 +324,8 @@ test.describe('Audio follow', () => {
     expect(box).not.toBeNull();
     if (box) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await expect(async () => {
-      await page.mouse.wheel(0, 1200);
+      if (browserName === 'webkit' && isMobile) await swipeUp(page, 1200);
+      else await page.mouse.wheel(0, 1200);
       expect(await highlightOnScreen(page)).toBe(false);
     }).toPass({ timeout: 10000 });
     await expect(recenter(page)).toBeVisible();
