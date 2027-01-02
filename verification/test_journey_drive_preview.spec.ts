@@ -1,7 +1,9 @@
 import { deflateSync } from 'node:zlib';
 import type { Page, Route } from '@playwright/test';
 import JSZip from 'jszip';
-import { test, expect, resetApp, captureScreenshot, waitForPersistedWrites, waitForReaderReady } from './utils';
+import { test, expect, resetApp, captureScreenshot, waitForPersistedWrites, waitForReaderReady, noWorkerPastRoutes } from './utils';
+
+test.use({ serviceWorkers: noWorkerPastRoutes });
 
 /**
  * Journey: looking at a Google Drive book BEFORE importing it.

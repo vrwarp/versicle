@@ -1,4 +1,22 @@
-import { defineConfig, devices } from '@playwright/test';
+import { defineConfig, devices, type Project } from '@playwright/test';
+
+type Device = 'desktop' | 'tablet' | 'mobile';
+
+/** The same three screens for every engine, so that a layout is tested on all of them. */
+const SCREENS: Record<Device, NonNullable<Project['use']>> = {
+  desktop: { viewport: { width: 1280, height: 720 } },
+  tablet: { viewport: { width: 820, height: 1180 }, hasTouch: true },
+  mobile: { viewport: { width: 375, height: 667 }, hasTouch: true },
+};
+
+const onEachDevice = (prefix: string, uses: Record<Device, NonNullable<Project['use']>>): Project[] =>
+  (Object.keys(SCREENS) as Device[]).map((device) => ({
+    name: `${prefix}${device}`,
+    use: { ...uses[device], ...SCREENS[device] },
+  }));
+
+const firefoxForAndroid = (kind: 'Tablet' | 'Mobile') =>
+  devices['Desktop Firefox'].userAgent.replace(/\([^)]*rv:/, `(Android 15; ${kind}; rv:`);
 
 export default defineConfig({
   testDir: './verification',
@@ -43,38 +61,19 @@ export default defineConfig({
     },
   },
 
-  /* Configure projects for major browsers */
+  /* Three engines, each on a desktop, a tablet and a phone. */
   projects: [
-    {
-      name: 'desktop',
-      use: {
-        ...devices['Desktop Chrome'],
-        viewport: { width: 1280, height: 720 },
-      },
-    },
-    {
-      name: 'mobile',
-      use: {
-        ...devices['Pixel 5'],
-        viewport: { width: 375, height: 667 },
-        isMobile: true,
-        hasTouch: true,
-      },
-    },
-    {
-      name: 'webkit',
-      use: {
-        ...devices['Desktop Safari'],
-        viewport: { width: 1280, height: 720 },
-        launchOptions: {},
-        // Allow service workers (Playwright default). Blocking them made
-        // navigator.serviceWorker.ready never resolve, so the app's
-        // waitForServiceWorkerController() fell through to its 3s timeout on EVERY
-        // page load (it gates the whole UI behind swInitialized). That added ~2s of
-        // dead time per load on WebKit alone — the real reason WebKit looked slow.
-        // With SWs allowed the SW registers + controls in ~10ms (parity with Chromium).
-        serviceWorkers: 'allow',
-      },
+    ...onEachDevice('', {
+      desktop: devices['Desktop Chrome'],
+      tablet: { ...devices['Galaxy Tab S4'], isMobile: true },
+      mobile: { ...devices['Pixel 5'], isMobile: true },
+    }),
+    ...onEachDevice('webkit-', {
+      desktop: { ...devices['Desktop Safari'], launchOptions: {} },
+      tablet: { ...devices['iPad (gen 7)'], launchOptions: {} },
+      mobile: { ...devices['iPhone 12'], launchOptions: {} },
+    }).map((project) => ({
+      ...project,
       // Parallel WebKit instances contend heavily for CPU/IO in the container,
       // which makes the timing-sensitive TTS journeys flaky: WebKit runs one
       // test at a time even when the run's other projects go parallel.
@@ -91,6 +90,13 @@ export default defineConfig({
       // these retries also absorb the CPU/IO contention that intermittently lags a
       // reader/library load.
       retries: 3,
-    },
+    })),
+    // Playwright cannot emulate a mobile Firefox (`isMobile`): these have the
+    // size, the touch events and the user agent of one.
+    ...onEachDevice('firefox-', {
+      desktop: { ...devices['Desktop Firefox'], launchOptions: {} },
+      tablet: { ...devices['Desktop Firefox'], launchOptions: {}, userAgent: firefoxForAndroid('Tablet') },
+      mobile: { ...devices['Desktop Firefox'], launchOptions: {}, userAgent: firefoxForAndroid('Mobile') },
+    }),
   ],
 });

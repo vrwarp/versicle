@@ -12,7 +12,10 @@ import {
   acceptConfirm,
   captureScreenshot,
   getReaderFrame,
+  noWorkerPastRoutes,
 } from './utils';
+
+test.use({ serviceWorkers: noWorkerPastRoutes });
 
 /**
  * Journeys: searching the whole library by meaning (`/search`).

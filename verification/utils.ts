@@ -112,6 +112,18 @@ declare global {
   }
 }
 
+/**
+ * For the specs that answer requests with `page.route()`. Only Chromium routes
+ * what a page asks for through its service worker: in WebKit and Firefox the
+ * worker went to the real network, so there these specs run without one.
+ *
+ *   test.use({ serviceWorkers: noWorkerPastRoutes });
+ */
+export const noWorkerPastRoutes = async (
+  { browserName }: { browserName: string },
+  use: (value: 'allow' | 'block') => Promise<void>,
+) => use(browserName === 'chromium' ? 'allow' : 'block');
+
 /** Fixture pages that have committed a main-frame navigation (see resetApp). */
 const navigatedPages = new WeakSet<Page>();
 

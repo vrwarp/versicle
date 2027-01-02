@@ -1,5 +1,7 @@
 import { test, expect } from "./utils";
-import { captureScreenshot, resetApp } from "./utils";
+import { captureScreenshot, noWorkerPastRoutes, resetApp } from "./utils";
+
+test.use({ serviceWorkers: noWorkerPastRoutes });
 
 test("piper provider selection", async ({ page }) => {
   await resetApp(page);

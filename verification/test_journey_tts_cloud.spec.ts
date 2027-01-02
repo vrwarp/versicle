@@ -14,7 +14,10 @@ import {
   closeSettings,
   switchAudioPanelView,
   captureScreenshot,
+  noWorkerPastRoutes,
 } from './utils';
+
+test.use({ serviceWorkers: noWorkerPastRoutes });
 
 /**
  * Cloud voices, end to end: provider + key in settings, the request each

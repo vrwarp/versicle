@@ -19,7 +19,10 @@ import {
   resetApp,
   waitForPersistedWrites,
   waitForReaderReady,
+  noWorkerPastRoutes,
 } from './utils';
+
+test.use({ serviceWorkers: noWorkerPastRoutes });
 
 const TITLE = 'Chinese Study Book';
 const SENTENCE = '他还在步行去银行，书都好。';

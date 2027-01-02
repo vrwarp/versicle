@@ -1,9 +1,9 @@
-# Docker/Playwright E2E lane. Desktop + mobile run on every PR (informational
-# checks — not required by branch protection), 3 tests at a time each
-# (playwright.config.ts `workers`). webkit remains nightly/manual only: it runs
-# one test at a time (the webkit project's own `workers: 1`) and its TTS
-# journeys are too timing-sensitive for a PR gate, so the nightly lane splits
-# it into three shards on separate runners instead of loading one machine.
+# Docker/Playwright E2E lane: Chromium, WebKit and Firefox, each on a desktop, a
+# tablet and a phone (playwright.config.ts `projects`). Chromium desktop and
+# mobile run on every PR (informational checks — not required by branch
+# protection), 3 tests at a time each. The others are nightly/manual: WebKit
+# runs one test at a time (its projects' own `workers: 1`) and its TTS journeys
+# are too timing-sensitive for a PR gate.
 #
 # Uses the run_verification.sh flow: builds Dockerfile.verification,
 # serves the production build via `vite preview` inside the container, and
@@ -12,39 +12,71 @@ name: E2E verification
 
 on:
   workflow_dispatch:
+    inputs:
+      projects:
+        description: 'Only the projects whose name has this in it (webkit, tablet, firefox-mobile, ...)'
+        default: ''
+      args:
+        description: 'More Playwright arguments: spec files, --grep, ...'
+        default: ''
   pull_request:
   schedule:
     # Nightly at 09:23 UTC (off the top of the hour to dodge GH cron load).
     - cron: '23 9 * * *'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.projects }}-${{ inputs.args }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          ONLY: ${{ inputs.projects }}
+          ARGS: ${{ inputs.args }}
+        # One job per project; the slower engines are split over several
+        # runners, except where a run is narrowed to a few specs.
+        run: |
+          jq -cn --arg event "$EVENT" --arg only "$ONLY" --arg args "$ARGS" '
+            {"": 1, "firefox-": 2, "webkit-": 3} as $shards
+            | [ ($shards | keys_unsorted[]) as $engine
+                | ("desktop", "tablet", "mobile") as $device
+                | ($engine + $device) as $project
+                | select($event != "pull_request" or $project == "desktop" or $project == "mobile")
+                | select($project | contains($only))
+                | (if $args == "" then $shards[$engine] else 1 end) as $of
+                | range(1; $of + 1)
+                | {project: $project, shard: "\(.)/\($of)", slug: (if $of > 1 then "\($project)-\(.)of\($of)" else $project end)} ]
+            | "matrix=\({include: .})"' -r >> "$GITHUB_OUTPUT"
+
   e2e:
-    name: Playwright (${{ matrix.slug || matrix.project }})
+    name: Playwright (${{ matrix.slug }})
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      matrix:
-        # WebKit is nightly/manual only, so PR runs get just desktop+mobile.
-        # (jobs.<id>.if cannot see the matrix context, hence the dynamic
-        # matrix instead of a per-leg condition.) `shard` feeds Playwright's
-        # --shard; `slug` keeps each shard's job and artifact names unique.
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"project":"desktop"},{"project":"mobile"}]' || '[{"project":"desktop"},{"project":"mobile"},{"project":"webkit","shard":"1/3","slug":"webkit-1of3"},{"project":"webkit","shard":"2/3","slug":"webkit-2of3"},{"project":"webkit","shard":"3/3","slug":"webkit-3of3"}]') }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
       - name: Run verification suite (Docker)
         # run_verification.sh builds the versicle-verify image and mounts
         # verification/screenshots; playwright.config.ts sets the workers.
-        run: ./run_verification.sh --project=${{ matrix.project }} ${{ matrix.shard && format('--shard={0}', matrix.shard) || '' }}
+        env:
+          ARGS: ${{ inputs.args }}
+        # Unquoted on purpose: several arguments.
+        # shellcheck disable=SC2086
+        run: ./run_verification.sh --project=${{ matrix.project }} --shard=${{ matrix.shard }} $ARGS
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: verification-screenshots-${{ matrix.slug || matrix.project }}
+          name: verification-screenshots-${{ matrix.slug }}
           path: verification/screenshots/
           retention-days: 14
       - name: Upload Playwright traces
@@ -55,7 +87,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: verification-test-results-${{ matrix.slug || matrix.project }}
+          name: verification-test-results-${{ matrix.slug }}
           path: test-results/
           retention-days: 14
           if-no-files-found: warn

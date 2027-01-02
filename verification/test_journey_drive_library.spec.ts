@@ -10,7 +10,10 @@ import {
   closeSettings,
   waitForPersistedWrites,
   captureScreenshot,
+  noWorkerPastRoutes,
 } from './utils';
+
+test.use({ serviceWorkers: noWorkerPastRoutes });
 
 /**
  * Journeys: the Google Drive shelf (/drive), from sign-in to an imported book.

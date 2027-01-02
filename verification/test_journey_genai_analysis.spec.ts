@@ -21,7 +21,10 @@ import {
   waitForPersistedWrites,
   currentSectionHref,
   captureScreenshot,
+  noWorkerPastRoutes,
 } from './utils';
+
+test.use({ serviceWorkers: noWorkerPastRoutes });
 
 const API_KEY = 'AIzaSy-e2e-secret-key-0123456789';
 interface GeminiBody {
